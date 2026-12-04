@@ -228,6 +228,7 @@ class Part:
     stat: str
     param: int
     raw: int          # in the game's units (<< ValShift)
+    origin: int = 0   # the one item (or socketed item) it came from, 0 for anything else: tells two items of one name apart
 
 
 @dataclass
@@ -508,7 +509,7 @@ def _own_lists(t: Tables, w: Worn) -> list[tuple[str, str, list[dict]]]:
                 st = _gem_stats(t, ch.code, d.gemapplytype if d else 0, d, weapon)
             else:
                 st = ch.stats
-            out.append((f"{_item_name(t, ch)} in {w.name}", "socket", st))
+            out.append((f"{_item_name(t, ch)} socketed in {w.name}", "socket", st))
     return out
 
 
@@ -850,8 +851,15 @@ def _list_parts(t: Tables, label: str, kind: str, stats: list[dict]) -> list[Par
 
 def _own_parts(t: Tables, w: Worn) -> list[Part]:
     """The Parts of one counted item's own lists and sockets (_own_lists), kept by the item (D976.7)."""
-    return _kept("parts", t, w.item, (w.name, w.slot == "charm"),
-                 lambda: [p for label, kind, st in _own_lists(t, w) for p in _list_parts(t, label, kind, st)])
+    def make() -> list[Part]:
+        owners = [w.item, *w.item.children]   # _own_lists: the item's own list, then one per socket, in that order
+        out = []
+        for n, (label, kind, st) in enumerate(_own_lists(t, w)):
+            for p in _list_parts(t, label, kind, st):
+                p.origin = id(owners[n]) if n < len(owners) else 0
+                out.append(p)
+        return out
+    return _kept("parts", t, w.item, (w.name, w.slot == "charm"), make)
 
 
 def casts(t: Tables, ctx: Ctx, worn: list[Worn]) -> tuple[list[dict], list[dict]]:
@@ -1410,17 +1418,27 @@ def _party_who(p: dict, cap: bool | None = None) -> str:
 
 
 # ---------------------------------------------------------------- output
+def _merged(parts, stat: str, param: int = 0, skip: str | None = None) -> list[tuple[str, str, int]]:
+    """(label, kind, raw) of the parts of one stat, one row per label. Two items of one name (seven magic Small
+    Charms, the two Ber Runes of a runeword) are one row that says how many: "7 x Small Charm"."""
+    merged: dict[tuple[str, str], int] = {}
+    items: dict[tuple[str, str], set] = {}
+    for p in parts:
+        if p.stat == stat and p.param == param and p.source != skip:
+            k = (p.source, p.kind)
+            merged[k] = merged.get(k, 0) + p.raw
+            if p.origin:
+                items.setdefault(k, set()).add(p.origin)
+    return [(f"{len(items[k])} x {k[0]}" if len(items.get(k, ())) > 1 else k[0], k[1], raw) for k, raw in merged.items()]
+
+
 def _sources(ctx: Ctx, stat: str, param: int = 0) -> list[dict]:
     t = ctx.t
     out = []
     b = ctx.base.get((stat, param), 0)
     if b:
         out.append({"from": ctx.base_label, "kind": "base", "value": display(ctx, stat, b)})
-    merged: dict[tuple[str, str], int] = {}
-    for p in ctx.parts:
-        if p.stat == stat and p.param == param:
-            merged[(p.source, p.kind)] = merged.get((p.source, p.kind), 0) + p.raw
-    for (src, kind), raw in merged.items():
+    for src, kind, raw in _merged(ctx.parts, stat, param):
         out.append({"from": src, "kind": kind, "value": display(ctx, stat, raw)})
     if not param:
         total(ctx, stat)
@@ -2561,10 +2579,20 @@ def _unit_damage(t: Tables, ctx: Ctx, weapon_w) -> dict:
 
     def other(stat: str) -> int:
         return sum(p.raw for p in ctx.parts if p.stat == stat and not p.param and p.source != own) >> _shift(t, stat)
-    out = {}
+    out, src = {}, []
     for key, mn, mx in (("one_handed", "mindamage", "maxdamage"), ("two_handed", "secondary_mindamage", "secondary_maxdamage")):
         w = wd.get(key) or [0, 0]
         out[key] = [w[0] + other(mn), w[1] + other(mx)]
+        hand = "1h" if key == "one_handed" else "2h"
+        if w[0] or w[1]:
+            src.append({"from": f"{hand}: {own}, the weapon's own damage", "kind": "item",
+                        "value": f"{w[0]}-{w[1]}"})
+        for stat, word in ((mn, "minimum"), (mx, "maximum")):
+            for label, kind, raw in _merged(ctx.parts, stat, 0, skip=own):
+                if raw >> _shift(t, stat):
+                    src.append({"from": f"{hand} {word}: {label}", "kind": kind, "value": raw >> _shift(t, stat)})
+    if not ctx.lean:
+        out["sources"] = src
     return out
 
 

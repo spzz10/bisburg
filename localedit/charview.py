@@ -369,7 +369,19 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
             "repair": bool(o.get("repair")), "corruptions": outs, "corruption_why": o.get("corruption_why"),
+            "corruption_left": _left_out(o.get("corruptions")),
             **_socket_choices(mgr, owner, pv)}
+
+
+def _left_out(every) -> str:
+    """What the game's slam also does to this item and the editor does not make, in words; "" when nothing."""
+    from .resolve import left_out
+    gone, what = left_out(every)
+    if not gone:
+        return ""
+    plain = all(c.get("mods") == ["sock"] for c in every or [] if c.get("forgeable"))
+    return ((f"The game has no corruption stat for this item as it is. " if plain else "")
+            + f"In the game {gone:g}% of slams {what} instead; that outcome is not made here.")
 
 
 def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:

@@ -531,6 +531,7 @@ const CV = (() => {
           h("span", { class: "ed-line", text: cin.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
       });
       body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox);
+      if (o.corruption_left) body.push(h("div", { class: "hint", text: o.corruption_left }));
     } else if (o.corruption_why) body.push(h("div", { class: "hint", text: `Corruption: ${o.corruption_why}.` }));
     const go = () => {
       const ch = {}, rr = {};
@@ -757,8 +758,9 @@ const CV = (() => {
      pd2save's sheet of the save with the unsaved changes on it. A click on a line shows where its number comes from. */
   const BH_TONE = { 0: "g-white", 1: "g-red", 2: "g-green", 3: "g-blue", 4: "g-gold", 5: "g-grey", 7: "g-tan", 8: "g-orange", 9: "g-yellow", ":": "g-dkgreen", ";": "g-purple" };
   const bhSeg = ([c, t]) => h("span", { class: BH_TONE[c] || "", text: t });
-  const bhSrc = (src) => h("ul", { class: "bh-src" }, src.map((x) => h("li", {}, h("span", { text: clean(x.from) }),
-    h("b", { text: (x.value > 0 && x.kind !== "base" ? "+" : "") + fmt(x.value) }))));
+  const SOCKET_WHY = "The socketed rune's, gem's or jewel's own bonus (the game's Gems.txt, or the jewel's own lines). A runeword's runes keep giving theirs: the runeword's own list does not hold these.";
+  const bhSrc = (src) => h("ul", { class: "bh-src" }, src.map((x) => h("li", x.kind === "socket" ? { title: SOCKET_WHY } : {}, h("span", { text: clean(x.from) }),
+    h("b", { text: typeof x.value === "string" ? x.value : (x.value > 0 && x.kind !== "base" ? "+" : "") + fmt(x.value) }))));
   function bhLine(segs, src) {
     const kids = segs.map(bhSeg);
     if (!src || !src.length) return h("div", { class: "bh-l" }, kids);
@@ -819,7 +821,12 @@ const CV = (() => {
   function bhPage(r, diff, merc) {
     const A = r.advanced || {};
     const v = (s) => ((A[s] || {}).value || 0);
-    const src = (...ss) => ss.flatMap((s) => ((A[s] || {}).sources || []).map((x) => ({ ...x, from: `${(A[s] || {}).label || s}: ${x.from}` })));
+    const RAW = { poisonmindam: "Poison damage, minimum (in 1/256 a frame, as the save holds it)", poisonmaxdam: "Poison damage, maximum (in 1/256 a frame)",
+      poisonlength: "Poison length (in frames, 25 a second)", skill_poison_override_length: "Poison length set by a skill (in frames)" };
+    const src = (...ss) => ss.flatMap((s) => ((A[s] || {}).sources || []).map((x) => ({ ...x, from: `${RAW[s] || (A[s] || {}).label || s}: ${x.from}` })));
+    // a resistance line shows the number after the difficulty's penalty: that penalty is one of its rows
+    const DIFF_NAME = { normal: "Normal", nightmare: "Nightmare", hell: "Hell" };
+    const resSrc = (...ss) => src(...ss).concat(p ? [{ from: `${DIFF_NAME[diff] || diff} difficulty's penalty`, kind: "base", value: p }] : []);
     const res = r.resistances || {}, pen = ((res.fire || {}).by_difficulty || {})[diff] || {};
     const p = pen.penalty || 0;
     const rv = (k) => (res[k] ? res[k].total + p : 0), rmax = (k) => (res[k] ? res[k].max : 75);
@@ -827,11 +834,11 @@ const CV = (() => {
     L.push(bhPair(bhLine([[4, "Name:"], merc ? [";", " Mercenary"] : [0, ` ${clean(r.name)}`]]), bhLine([[4, "Level:"], [0, ` ${r.level}`]]), false, true));
     L.push(h("div", { class: "bh-l", title: "The game works the first number out from the area you are in; a save does not hold it." },
       h("span", { class: "g-gold", text: "XP: – / Additional XP:" }), h("span", { class: "g-dkgreen", text: ` ${v("item_addexperience")}%` })));
-    L.push(bhGap(bhLine([[4, "Fire Resist:"], [1, ` ${rv("fire")}`], [0, ` / ${rmax("fire")}`]], src("fireresist", "maxfireresist"))));
+    L.push(bhGap(bhLine([[4, "Fire Resist:"], [1, ` ${rv("fire")}`], [0, ` / ${rmax("fire")}`]], resSrc("fireresist", "maxfireresist"))));
     const coldLen = v("item_cannotbefrozen") > 0 ? 0 : (2 - Math.min(v("item_halffreezeduration"), 2)) * 50;
-    L.push(bhLine([[4, "Cold Resist:"], [3, ` ${rv("cold")}`], [0, ` / ${rmax("cold")}`], [4, "  Length:"], [3, ` ${coldLen}%`]], src("coldresist", "maxcoldresist", "item_halffreezeduration", "item_cannotbefrozen")));
-    L.push(bhLine([[4, "Lightning Resist:"], [9, ` ${rv("lightning")}`], [0, ` / ${rmax("lightning")}`]], src("lightresist", "maxlightresist")));
-    L.push(bhLine([[4, "Poison Resist:"], [2, ` ${rv("poison")}`], [0, ` / ${rmax("poison")}`], [4, "  Length:"], [":", ` ${100 - v("item_poisonlengthresist") - p}%`]], src("poisonresist", "maxpoisonresist", "item_poisonlengthresist")));
+    L.push(bhLine([[4, "Cold Resist:"], [3, ` ${rv("cold")}`], [0, ` / ${rmax("cold")}`], [4, "  Length:"], [3, ` ${coldLen}%`]], resSrc("coldresist", "maxcoldresist", "item_halffreezeduration", "item_cannotbefrozen")));
+    L.push(bhLine([[4, "Lightning Resist:"], [9, ` ${rv("lightning")}`], [0, ` / ${rmax("lightning")}`]], resSrc("lightresist", "maxlightresist")));
+    L.push(bhLine([[4, "Poison Resist:"], [2, ` ${rv("poison")}`], [0, ` / ${rmax("poison")}`], [4, "  Length:"], [":", ` ${100 - v("item_poisonlengthresist") - p}%`]], resSrc("poisonresist", "maxpoisonresist", "item_poisonlengthresist")));
     // the game compares both bounds unsigned: a negative value shows 75, a negative length stays
     const ce = v("curse_effectiveness"), cl = 100 - v("curse_resistance");
     L.push(bhLine([[4, "Curse Resist:"], [8, ` ${(ce >>> 0) < 75 ? ce : 75} /`], [0, " 75"], [4, " Length:"], [0, ` ${(cl >>> 0) <= 25 ? 25 : cl}%`]], src("curse_effectiveness", "curse_resistance")));
@@ -850,12 +857,15 @@ const CV = (() => {
     const ar = A.bh_base_ar, arEq = ar ? ar.equip : v("tohit");
     const arDex = ar ? `${ar.dex}` : merc ? "–" : `${r.attack_rating ? r.attack_rating.value - v("tohit") : 0}`;
     L.push(bhLine([[4, "Base AR:"], [5, " dex:"], [0, ` ${arDex}`], [5, " equip:"], [0, arEq < 0 ? `${arEq}` : ` ${arEq}`], [5, " total:"],
-      [0, ` ${ar ? ar.total : merc ? "–" : Number(arDex) + arEq}`]], ar ? ar.sources : merc ? null : r.attack_rating ? r.attack_rating.sources : null));
+      [0, ` ${ar ? ar.total : merc ? "–" : Number(arDex) + arEq}`]],
+      ar ? (merc ? ar.sources.map((x) => (/ToHitFactor/.test(x.from) ? { ...x, from: `${x.from}: your class, which the game's page uses for the mercenary too` } : x)) : ar.sources)
+        : merc ? null : r.attack_rating ? r.attack_rating.sources : null));
     const defDex = Math.trunc(v("dexterity") / 4), equip = r.defense && r.defense.equip !== undefined ? r.defense.equip : v("armorclass");
-    L.push(bhLine([[4, "Base Def:"], [5, " dex:"], [0, ` ${defDex}`], [5, " equip:"], [0, ` ${equip}`], [5, " total:"], [0, ` ${defDex + equip}`]], r.defense ? r.defense.sources : null));
+    L.push(bhLine([[4, "Base Def:"], [5, " dex:"], [0, ` ${defDex}`], [5, " equip:"], [0, ` ${equip}`], [5, " total:"], [0, ` ${defDex + equip}`]],
+      r.defense ? r.defense.sources.filter((x) => !/^[+-]\d+% /.test(x.from) && x.from !== "rounding") : null));
     const bd = A.base_damage || { one_handed: [v("mindamage"), v("maxdamage")], two_handed: [v("secondary_mindamage"), v("secondary_maxdamage")] };
     L.push(bhLine([[4, "Base Damage:"], [5, " 1h:"], [0, ` ${bd.one_handed[0]}-${bd.one_handed[1]}`], [5, " 2h:"], [0, ` ${bd.two_handed[0]}-${bd.two_handed[1]}`]],
-      src("mindamage", "maxdamage", "secondary_mindamage", "secondary_maxdamage")));
+      bd.sources || src("mindamage", "maxdamage", "secondary_mindamage", "secondary_maxdamage")));
     const plain = ([l, s]) => bhLine([[4, l], [0, ` ${v(s)}`]], src(s));
     [[["Cast Rate:", "item_fastercastrate"], ["Block Rate:", "item_fasterblockrate"]], [["Hit Recovery:", "item_fastergethitrate"], ["Run/Walk:", "item_fastermovevelocity"]],
       [["Attack Rate:", "attackrate"], ["IAS:", "item_fasterattackrate"]]].forEach(([a, b], i) => L.push(bhPair(plain(a), plain(b), i === 0)));

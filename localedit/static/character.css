@@ -135,7 +135,7 @@
 .cv .bh-rr > :last-child { text-align:right; }
 .cv .bh-src { list-style:none; margin:2px 0 6px 10px; padding:0 0 0 8px; border-left:1px solid #333; color:#9a9a9a; font-size:12px; }
 .cv .bh-src li { display:flex; justify-content:space-between; gap:12px; }
-.cv .bh-src b { color:#e9e9e9; font-weight:600; }
+.cv .bh-src b { color:#e9e9e9; font-weight:600; white-space:nowrap; }
 .cv .g-white { color:#e9e9e9; } .cv .g-red { color:#ff4d4d; } .cv .g-green { color:#18e000; } .cv .g-blue { color:#7b7bff; }
 .cv .g-gold { color:#c7b377; } .cv .g-grey { color:#8a8a8a; } .cv .g-tan { color:#d0c27d; } .cv .g-orange { color:#ffa800; }
 .cv .g-yellow { color:#ffff64; } .cv .g-dkgreen { color:#00a000; } .cv .g-purple { color:#c64bff; }
