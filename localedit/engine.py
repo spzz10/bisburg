@@ -28,6 +28,16 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
         cmds, info = llm.ask(request, chars, selected, url)
     except llm.ModelError as e:
         return Understood(Plan(asks=[Ask(f"The model did not answer: {e}")]), error=str(e))
+    try:
+        return _read(rv, request, selected, strict, chars, cmds, info)
+    except Exception as e:   # noqa: BLE001  a slip in the reading is a question, never a dead answer
+        return Understood(Plan(asks=[Ask("I tripped over that request and changed nothing. Say it another way, or "
+                                         "name the item, skill or number you want.")]), cmds, [],
+                          [f"error: {type(e).__name__}: {e}"], info.get("seconds", 0.0), f"{type(e).__name__}: {e}")
+
+
+def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars: list[dict], cmds: list[dict],
+          info: dict) -> Understood:
     request = ground.slang(request)   # "ebotd" is an eth botd, for every reading after the model's
     g, notes = ground.ground(request, cmds, chars)
     # A request that is nothing but names the tables know ("jah ith ber", "shako arach soj") needs no reading:
@@ -60,11 +70,14 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
         # as that plain thing; it stands only when the tables know the name and the trial gives steps and no
         # question. The plan is shown before anything is made, as always.
         for alt in plain:
+            if any(c.get("do") == "new_character" for c in cmds):
+                break   # the request is about a new character; the question about it stands
             if alt[0]["do"] == "give" and not rv.known(alt[0]["item"], request):
                 names = rv.listed(alt[0]["item"])   # "shako arach soj": several names and nothing else
-                if not names:
+                if names:
+                    alt = [{"do": "give", "item": n} for n in names]
+                elif not rv.close(alt[0]["item"]):   # "enimga": a name a letter or two off stands, the plan shows it
                     continue
-                alt = [{"do": "give", "item": n} for n in names]
             g2, more = ground.ground(request, alt, chars)
             p2 = rehearse(rv, g2, selected, request, strict)
             if p2.steps and not p2.asks:

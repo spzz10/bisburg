@@ -25,7 +25,12 @@ NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't",
 ADD_WORDS = ("add", "plus", "more", "increase", "raise", "extra", "another", "bump", "up", "pump", "boost",
              "additional")
 # "put 100 points into vit": points put in are added to what is there
-POINTS_INTO = re.compile(r"\d+\s+(?:more\s+|extra\s+)?(?:points?|pts)\s+(?:in|into|to)\b")
+POINTS_INTO = re.compile(r"\d+\s+(?:more\s+|extra\s+)?(?:points?|pts)\s+(?:in|into|to)\b"
+                         r"|\b(?:put|dump|throw|invest|spend|drop|pump|sink|stick)\s+\d+\s+(?:more\s+|extra\s+)?(?:in|into)\b")
+# "1 point in everything", "one point in every skill": every skill, not the four attributes
+POINT_IN_ALL = re.compile(r"\b(\d{1,2}|one|a|two|three)\s+(?:points?|pts?)\s+(?:in|into|to|on)\s+(?:every|each|all)"
+                          r"(?:thing|\s+(?:of\s+)?(?:my\s+|the\s+)?skills?)?\b")
+GOLD_TALK = ("gold", "gp", "money", "cash", "coin", "coins", "rich", "broke", "stash", "bank", "wealth")
 LOWER_WORDS = ("lower", "reduce", "minus", "decrease", "subtract", "less", "down", "remove", "take", "drop", "cut")
 RESPEC_WORDS = ("respec", "respecs", "respecced", "respeccing", "reset", "redo", "unspend", "refund")
 SKILL_WORDS = ("skill", "skills", "skillpoints", "tree", "trees")
@@ -171,6 +176,19 @@ def quests_named(text: str) -> list[tuple[int, int]]:
     return hits
 
 
+def acts_said(raw: str) -> set:
+    """Every act the request names ("act 1 and act 2", "a3")."""
+    found = {int(m) if m.isdigit() else ("i", "ii", "iii", "iv", "v").index(m) + 1
+             for m in re.findall(r"\bacts?\s*([1-5]|iv|v|i{1,3})\b|\ba([1-5])\b", raw.lower()) for m in m if m}
+    # "acts 1 2 and 3", "act 1 and 2", "acts 1-3": a list or a range after the word, when quests follow it
+    for m in re.finditer(r"\bacts?\s+([1-5](?:\s*(?:,|and|&|\+|-|to|through)?\s*[1-5]\b)+)(?=\s*(?:$|quests?\b|on\b|in\b"
+                         r"|for\b|done\b|complete|finished|normal\b|norm\b|nm\b|nightmare\b|hell\b|[.,!?]))", raw.lower()):
+        nums = [int(x) for x in re.findall(r"[1-5]", m.group(1))]
+        found |= set(range(nums[0], nums[1] + 1)) if len(nums) == 2 and re.search(r"-|to|through", m.group(1)) \
+            else set(nums)
+    return found
+
+
 def act_said(raw: str) -> int | None:
     """"act 2", "act ii", "a2": the one act the request names."""
     found = {int(m) if m.isdigit() else ("i", "ii", "iii", "iv", "v").index(m) + 1
@@ -311,8 +329,9 @@ def move_request(request: str) -> tuple[str, str] | None:
         x = m.group("x").strip()
         where = " ".join((m.groupdict().get("p") or place or "").split())
         where = {"inv": "inventory", "bag": "inventory", "bags": "inventory", "backpack": "inventory"}.get(where, where)
-        if not x or len(x.split()) > 5 or where not in ("inventory", "stash", "cube", "shared stash") \
-                or re.search(r"\b(?:gold|points?|skills?|stats?|and|then)\b", x):
+        if not x or len(x.split()) > (9 if re.search(r",|\band\b", x) else 5) \
+                or where not in ("inventory", "stash", "cube", "shared stash") \
+                or re.search(r"\b(?:gold|points?|skills?|stats?|then)\b", x):
             return None
         return x, where
     return None
@@ -344,15 +363,25 @@ def _attr_said(field: str, toks: list[str]) -> bool:
 
 
 def count_before(item: str, request: str) -> int | None:
-    """ "3 perfect skulls" for the item "skulls": the number written before the item's words."""
+    """ "3 perfect skulls" for the item "skulls": the number written before the item's words; "dusk shroud x2":
+    or the times written after them."""
     ws, rs = fold(item).split(), fold(request).split()
     for i in range(len(rs) - len(ws) + 1):
         if rs[i:i + len(ws)] == ws:
+            after = rs[i + len(ws):i + len(ws) + 2]
+            m = re.fullmatch(r"x(\d{1,2})|(\d{1,2})x", after[0]) if after else None
+            if not m and len(after) == 2 and after[0] in ("x", "times") and after[1].isdigit():
+                m = re.fullmatch(r"(\d{1,2})()", after[1])
+            if m and 2 <= int(m.group(1) or m.group(2)) <= 40:
+                return int(m.group(1) or m.group(2))
             j = i - 1
             while j >= 0 and rs[j] in _COUNT_SKIP:
                 j -= 1
             if j >= 0 and rs[j].isdigit() and 2 <= int(rs[j]) <= 40:
                 return int(rs[j])
+            m = re.fullmatch(r"x(\d{1,2})|(\d{1,2})x", rs[j]) if j >= 0 else None   # "2x ber"
+            if m and 2 <= int(m.group(1) or m.group(2)) <= 40:
+                return int(m.group(1) or m.group(2))
             return None
     return None
 
@@ -632,6 +661,11 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 if "level" in cmd:
                     out.append({"do": "level", "level": cmd["level"], "character": of[0]})
                 continue
+        if cmd.get("do") == "new_character" and any(fold(c["name"]) == fold(str(cmd.get("name", ""))) for c in chars):
+            # "another sorc" named after the one there is: a save is never written over
+            cmd = {"do": "ask", "question": f"What should the new {cmd.get('class') or 'character'} be called? "
+                                            f"There already is a {cmd.get('name')}."}
+            notes.append("new_character: the name is taken")
         if cmd.get("do") in ("ask", "new_character"):
             out.append(cmd)
             continue
@@ -895,6 +929,15 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 cmd.pop("skills", None)
         out.append(cmd)
 
+    pa = POINT_IN_ALL.search(raw)
+    if pa and not _any(toks, STAT_WORDS) and not any(_attr_said(f, toks) for f in _FIELD_WORDS) and out and all(
+            c.get("do") in ("stats", "ask") or (c.get("do") == "skills" and not c.get("skills") and "all_to" not in c)
+            for c in out):
+        n = int(pa.group(1)) if pa.group(1).isdigit() else NUMBER_WORDS.get(pa.group(1), 1)
+        who = next((c["character"] for c in out if c.get("character")), None)
+        out = [{"do": "skills", "all_to": n, **({"character": who} if who else {})}]
+        notes.append(f"skills: every skill to {n} (a point in everything is about skills)")
+
     # "a new sorc at 80" written as the new character and its level again: once
     made_lv = {fold(str(c.get("name", ""))): c.get("level") for c in out if c.get("do") == "new_character"}
     if made_lv:
@@ -979,12 +1022,16 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     if mv and not any(c.get("do") == "move" for c in out):
         x, where = mv
         xt = tokens(x)
+        # "my torch and anni": each of them
+        xs = [re.sub(r"^(?:my|his|her|their|the)\s+", "", p.strip()) for p in re.split(r"\s*(?:,|\band\b|&|\+)\s*", x)
+              if p.strip()]
         hit = [c for c in out if c.get("do") in ("remove", "give", "equip") and said(str(c.get("item", "")), xt)]
-        if hit or all(c.get("do") == "ask" for c in out):
+        if (hit or all(c.get("do") == "ask" for c in out)) and xs and all(
+                len(p.split()) <= 4 and not _any(p.split(), ("on", "off", "in", "into", "to")) for p in xs):
             who = next((c["character"] for c in hit if c.get("character")), None)
-            at = out.index(hit[0]) if hit else 0
+            at = next((i for i, c in enumerate(out) if c is hit[0]), 0) if hit else 0
             out = [c for c in out if not any(c is h for h in hit) and (hit or c.get("do") != "ask")]
-            out.insert(at, {"do": "move", "item": x, "where": where, **({"character": who} if who else {})})
+            out[at:at] = [{"do": "move", "item": p, "where": where, **({"character": who} if who else {})} for p in xs]
             notes.append(f"move {x!r} to the {where} (an item the character has, not a new one)")
     gt = None if fr or deleting or mv else _GIVE_TO.search(_TAIL.sub("", " ".join(raw.split())))
     if gt and not any(c.get("do") == "move" for c in out):
@@ -1099,7 +1146,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 a, q = named_q[0]
                 c["quest"] = QUEST_NAMES[a - 1][q - 1]
                 notes.append(f"quests: quest {c['quest']!r} from the request")
-            if "act" in c and act_said(raw) != c["act"]:
+            if "act" in c and c["act"] in acts_said(raw):
+                pass   # one of the acts the request names ("act 1 and act 2")
+            elif "act" in c and act_said(raw) != c["act"]:
                 if act_said(raw):
                     c["act"] = act_said(raw)
                     notes.append(f"quests: act {c['act']} from the request")
@@ -1119,6 +1168,13 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             out[i] = {"do": "waypoints", "difficulty": diff_said(toks) or "normal", "on": True, "waypoint": w,
                       **({"character": c["character"]} if "character" in c else {})}
             notes.append(f"{do} {c['item']!r} -> waypoints (the request asks for a waypoint)")
+
+    acts = sorted(acts_said(raw))
+    qs_all = [c for c in out if c.get("do") == "quests" and "quest" not in c]
+    if len(acts) > 1 and qs_all and not any("act" in c for c in qs_all):
+        # "act 1 and act 2 on normal" written as the whole difficulty: the acts the request names
+        out = [x for c in out for x in ([dict(c, act=a) for a in acts] if any(c is q for q in qs_all) else [c])]
+        notes.append(f"quests: acts {acts} from the request")
 
     # "throw a hoto on Phasinghydravid": put ... on (not in a container) is wearing it
     if re.search(r"\b(put|throw|slap|stick|toss)\b.*\bon\b", raw) and not any(
@@ -1146,6 +1202,10 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     none = _GOLD_NONE.search(raw) is not None and not amts and not most
     if (most or none) and not any(c.get("do") == "gold" for c in out) and all(c.get("do") == "ask" for c in out):
         out = [{"do": "gold", "gold": 0}]   # the model asked back: the request is plain enough
+    if not most and not none and not _any(toks, GOLD_TALK) and not re.search(rf"\d\s*{_UNITS}\b", rawn) \
+            and not any(a >= 1000 for a in amts) and any(c.get("do") == "gold" for c in out):
+        out = [c for c in out if c.get("do") != "gold"]   # "5 tokens" is not 5,000 gold
+        notes.append("gold: dropped (the request has no gold in it)")
     for i, c in enumerate(out):
         if c.get("do") != "gold":
             continue

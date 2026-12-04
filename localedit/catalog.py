@@ -118,6 +118,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "key": ("Key of Terror", "Key of Hate", "Key of Destruction"),
     "uber key": ("Key of Terror", "Key of Hate", "Key of Destruction"),
     "pandemonium key": ("Key of Terror", "Key of Hate", "Key of Destruction"),
+    "keys to uber": ("Key of Terror", "Key of Hate", "Key of Destruction"),
+    "keyset": ("Key of Terror", "Key of Hate", "Key of Destruction"),
+    "uber keyset": ("Key of Terror", "Key of Hate", "Key of Destruction"),
     "organ": ("Diablo's Horn", "Baal's Eye", "Mephisto's Brain"),
     "essence": ("Twisted Essence of Suffering", "Charged Essence of Hatred", "Burning Essence of Terror",
                 "Festering Essence of Destruction"),
@@ -377,17 +380,12 @@ class Catalog:
         """The items one name stands for when the player asks for all of them: a set's pieces ("tal rasha
         set", "ik set", "sigons"), by the set's name or its owner in the tables, or a group of plain items
         ("keys"). Empty when `text` names no one set or group."""
-        qs = [w for w in _singular(fold(text)).split() if w not in WHOLE_WORDS and w not in _SMALL]
+        qs = [w for w in _singular(fold(text)).split() if w not in WHOLE_WORDS and w not in _SMALL and not w.isdigit()]
         if not qs:
             return []
-        q = " ".join(qs)
-        for cand in dict.fromkeys((q, _singular(q))):
-            if cand in GROUPS:
-                out = [self.by_name[fold(n)][0] for n in GROUPS[cand] if fold(n) in self.by_name]
-                return out if len(out) == len(GROUPS[cand]) else []
-            if cand == "rune":   # "one of each rune": the tables' runes, El to Zod
-                return sorted((e for e in self.entries if e.kind == "item" and e.code and self.t.is_type(e.code, "rune")
-                               and re.fullmatch(r"r\d\d", e.code)), key=lambda e: e.code)
+        g = self.group(text)
+        if g is not None:
+            return g
         rest = [x for w in qs for x in OWNER_WORDS.get(w, (w,))]
         groups: dict[str, list[Entry]] = {}
         for e in self.entries:
@@ -401,6 +399,20 @@ class Catalog:
             if fit and fit == best:
                 sets.append(g)
         return groups[sets[0]] if len(sets) == 1 else []
+
+    def group(self, text: str) -> list[Entry] | None:
+        """The plain items a group's name stands for ("keys", "organs", "perfect gems", "runes"); None when
+        `text` is no group's name."""
+        q = " ".join(w for w in _singular(fold(text)).split()
+                     if w not in WHOLE_WORDS and w not in _SMALL and not w.isdigit())
+        for cand in dict.fromkeys((q, _singular(q))):
+            if cand in GROUPS:
+                out = [self.by_name[fold(n)][0] for n in GROUPS[cand] if fold(n) in self.by_name]
+                return out if len(out) == len(GROUPS[cand]) else []
+            if cand == "rune":   # "one of each rune": the tables' runes, El to Zod
+                return sorted((e for e in self.entries if e.kind == "item" and e.code and self.t.is_type(e.code, "rune")
+                               and re.fullmatch(r"r\d\d", e.code)), key=lambda e: e.code)
+        return None
 
     def kinds_in(self, text: str) -> list[tuple[str, ...]]:
         """The kinds of item `text` names ("spirit shield" -> the shield types), as item type codes."""

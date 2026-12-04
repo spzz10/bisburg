@@ -249,6 +249,7 @@ class Resolver:
         "3 of each key") is one command per piece, "the runes for enigma" one per rune, and an item with a base
         that is an item of its own is two items. Each is then resolved and tried in its turn."""
         self._said = catalog.fold(request)
+        self._raised: set = set()
         out: list[dict] = []
         cmds = [c for c in commands if isinstance(c, dict)]
         m = _RUNES_FOR.search(request.lower())
@@ -296,7 +297,7 @@ class Resolver:
         # "a monarch with 4 sockets and a spirit in it": the runeword made in that base, not the bare base
         inside = re.search(r"\b(?:in|inside|into)\s+(?:it|that|there)\b", self._said)
         bases = [c for c in cmds if c.get("do") in ("give", "equip") and "item" in c and not c.get("base")
-                 and self.cat.base(c["item"]).ok and self.cat.find(c["item"]).entry.kind == "item"]
+                 and self.cat.base(c["item"]).ok and getattr(self.cat.find(c["item"]).entry, "kind", "") == "item"]
         if inside and len(bases) == 1:
             before = self._said[:inside.start()].split()[-4:]
             for n in range(len(before), 0, -1):
@@ -328,8 +329,8 @@ class Resolver:
             if c.get("do") in ("give", "equip") and c.get("base") and not self.cat.base(c["base"]).ok \
                     and self._whole(c["base"]) and self.cat.pieces(c["base"]):
                 c = {k: v for k, v in dict(c, item=c["base"]).items() if k != "base"}   # item "griswold", base "griswold set"
-            if c.get("do") in ("give", "equip") and "item" in c and not c.get("base") and (
-                    self._whole(c["item"]) or self._group_only(c["item"])):
+            if c.get("do") in ("give", "equip") and "item" in c and not c.get("base") and not self._single(c["item"], c.get("count", 1)) \
+                    and (self._whole(c["item"]) or self._group_only(c["item"])):
                 es = self.cat.pieces(c["item"])
                 if es:
                     one = {k: v for k, v in c.items() if k not in ("slot",) and (k != "count" or es[0].kind == "item")}
@@ -434,10 +435,19 @@ class Resolver:
     def known(self, text: str, request: str) -> bool:
         """`text` names something the tables have, by more than a spelling that looks alike: an item, a runeword
         with its base ("grief pb"), a set or group asked for whole."""
+        from . import ground
         self._said = catalog.fold(request)
+        if all(any(w in ws for ws in ground.CLASS_WORDS.values()) for w in catalog.fold(text).split()):
+            return False   # "another sorc" is about a character, not the item with that word in its name
         cmd = self._mend({"do": "give", "item": text})
         m = self.cat.find(cmd["item"])
-        return (m.ok and m.how != "close") or bool(m.choices) or (self._whole(text) and bool(self.cat.pieces(text)))
+        return (m.ok and m.how != "close") or bool(m.choices) or (self._whole(text) and bool(self.cat.pieces(text))) \
+            or self._group_only(text)
+
+    def close(self, text: str) -> bool:
+        """`text` is one short name a letter or two off an item's ("enimga", "arachnid mash")."""
+        m = self.cat.find(text)
+        return m.ok and m.how == "close" and len(text.split()) <= 3
 
     def skills_named(self, selected: str | None, request: str) -> bool:
         """The request names a skill of the selected character with points for it."""
@@ -473,7 +483,17 @@ class Resolver:
     def _group_only(self, text: str) -> bool:
         """`text` is a group's name in the plural and no item's ("uber keys", "organs", "essences"): all of it."""
         q = catalog.fold(text)
-        return catalog._singular(q) != q and catalog._singular(q) in catalog.GROUPS and not self.cat.find(q).ok
+        return catalog._singular(q) != q and bool(self.cat.group(q)) and not self.cat.find(q).ok
+
+    def _single(self, text: str, count: int = 1) -> bool:
+        """`text` is one plain item by its name ("ber", "jah rune") and no group's: "3 each of ber jah and lo"
+        asks for runes, not for the set whose name starts with ber."""
+        m = self.cat.find(text)
+        if not (m.ok and m.how in ("exact", "alias", "words") and m.entry.kind == "item") or self.cat.group(text) is not None:
+            return False
+        ws = set(catalog.fold(text).split())   # "each tal piece": a word of a set's own name is the set
+        return count > 1 or not any(e.kind == "set" and ws <= set(catalog.fold(f"{e.group or ''} {e.name}").split())
+                                    for e in self.cat.entries)
 
     def _whole(self, text: str) -> bool:
         """The player asks for all of what `text` names: the words stand in the request beside "full", "whole",
@@ -497,7 +517,10 @@ class Resolver:
             return who
         level = cmd["level"]
         up = _LEVELS_UP.search(self._said)
-        if up:   # "5 more levels": on top of the level the character has
+        if up:   # "5 more levels": on top of the level the character has, once
+            if who in getattr(self, "_raised", set()):
+                return []
+            getattr(self, "_raised", set()).add(who)
             word = next((v.strip() for v in up.groupdict().values() if v), "1")
             cur = int(self._summary(who)["summary"]["level"])
             if cur >= 99:
@@ -591,6 +614,12 @@ class Resolver:
                 if isinstance(hit, tuple) and str(hit[0]) not in skills:
                     skills[str(hit[0])] = s["points"]
                     said.append(f"{hit[1]} {s['points']}")
+            # "20 blizzard, 1 cold mastery" written as 20 for both: the number written beside a skill is its own
+            for s in self._skills_said(who, digits=True):
+                hit = self.cat.skill(s["skill"], cid)
+                if isinstance(hit, tuple) and skills.get(str(hit[0])) not in (None, s["points"]):
+                    said = [f"{hit[1]} {s['points']}" if x == f"{hit[1]} {skills[str(hit[0])]}" else x for x in said]
+                    skills[str(hit[0])] = s["points"]
         args = {"name": who}
         if "all_to" in cmd:
             args["all_to"] = cmd["all_to"]
@@ -604,7 +633,7 @@ class Resolver:
             return Ask("Which skills, and how many points?")
         return Step("set_skills", args, f"{who}: " + ", ".join(said))
 
-    def _skills_said(self, who: str) -> list[dict]:
+    def _skills_said(self, who: str, digits: bool = False) -> list[dict]:
         """The skills of `who`'s class the request names, by name or short name, each with the points the
         request gives it: a number beside it ("battle orders to 20", "10 in amplify damage"), "max" before it
         (20), else what the skill named before or after it gets ("max bo and ww"). Read only when the model's
@@ -624,21 +653,43 @@ class Resolver:
                     hits.append([i, i + len(ws), names[ws], None])
                     used |= span
         hits.sort()
-        for h in hits:
+        maxw = ("max", "maxed", "maxing", "maxes")
+
+        def beside(h):
+            """(where the number written before the skill stands, where the one after it stands), None for none."""
             j = h[1]
             while j < len(rs) and rs[j] in ("to", "at", "up", "be", "is"):
                 j += 1
-            if j < len(rs) and rs[j].isdigit() and int(rs[j]) <= 99:
-                h[3] = int(rs[j])
-                continue
             k = h[0] - 1
             while k >= 0 and rs[k] in ("in", "into", "to", "on", "points", "point", "pts", "of", "my", "the", "for",
                                        "hard"):
                 k -= 1
-            if k >= 0 and rs[k].isdigit() and int(rs[k]) <= 99:
-                h[3] = int(rs[k])
-            elif any(w in ("max", "maxed", "maxing", "maxes") for w in rs[:h[0]]):
+            ok = lambda i: 0 <= i < len(rs) and rs[i].isdigit() and int(rs[i]) <= 99
+            return (k if ok(k) else None), (j if ok(j) else None)
+
+        # "20 blizzard, 20 glacial spike, 1 cold mastery": numbers stand before their skills when the first one
+        # does; "bo 20 shout 20 bc 1": after them. A number is one skill's only.
+        first = beside(hits[0]) if hits else (None, None)
+        before = bool(hits) and (first[0] is not None or (hits[0][0] > 0 and rs[hits[0][0] - 1] in maxw))
+        taken: set = set()
+        sure: set = set()
+        for n, h in enumerate(hits):
+            b, a = beside(h)
+            b, a = (None if b in taken else b), (None if a in taken else a)
+            if before and a is not None and n + 1 < len(hits) and beside(hits[n + 1])[0] == a:
+                a = None   # "max bo and shout, 1 bc": the 1 is the next skill's
+            if h[0] > 0 and rs[h[0] - 1] in maxw:
                 h[3] = 20
+            elif b is not None and (before or a is None):
+                h[3] = int(rs[b]); taken.add(b); sure.add(n)
+            elif a is not None:
+                h[3] = int(rs[a]); taken.add(a); sure.add(n)
+            elif b is not None:
+                h[3] = int(rs[b]); taken.add(b); sure.add(n)
+            elif any(w in maxw for w in rs[:h[0]]):
+                h[3] = 20
+        if digits:
+            return [{"skill": h[2], "points": h[3]} for n, h in enumerate(hits) if n in sure]
         def joined(a, b, words):
             return all(w in words for w in rs[a[1]:b[0]])
         for a, b in zip(hits, hits[1:]):            # "max bo and ww": the points of the skill named before it
@@ -904,6 +955,12 @@ class Resolver:
                 return self._c_skills({"do": "skills", "skills": [{"skill": cmd["item"], "points": pts}],
                                        "character": who}, selected)
             return e
+        if e.kind == "item" and e.code and (self.t.is_type(e.code, "char") or any(
+                self.t.type_row.get(ty, {}).get("Magic", "").strip() == "1"
+                for ty in (self.t.items[e.code].type, self.t.items[e.code].type2))):
+            return Ask(f"A plain {e.name} does not exist in the game: it is always a magic item with stats of its "
+                       "own, and I can't make items with stats you choose. I can make uniques, set items, "
+                       "runewords and plain items.")
         where = cmd.get("where", "inventory")
         owner = "shared" if where == "shared stash" else who
         cls = self._summary(who)["summary"]["class"]
@@ -1550,7 +1607,7 @@ def _socks(n: int) -> str:
 
 _NOTE_ID = re.compile(r"\s*\(D\d+\.\d+(?:, `[^`]*`)?\)")
 _SITE_WORDS = "(unlock difficulties with the progress editor or the difficulty option)"
-_APP_WORDS = "(choose the progress in the import box, or say \"unlock hell\" afterwards)"
+_APP_WORDS = "(say \"unlock hell\" or \"finish all quests\" afterwards)"
 
 
 def _import_info(pv: dict) -> list[dict]:
