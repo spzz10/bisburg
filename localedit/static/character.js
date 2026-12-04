@@ -134,6 +134,9 @@ const CV = (() => {
     let res;
     try { res = await api("/api/apply", { id: S.plan.id }); } catch (e) { res = { error: "BISburg did not answer." }; }
     S.busy = false;
+    if (res.game_running) {   // nothing written: the edits and the plan stay for when the game is closed
+      S.note = { text: res.error, cls: "err" }; render(); poll(); return;
+    }
     const n = (res.done || []).length;
     if (!n && /no longer waiting/.test(res.error || "")) {   // a chat request took the plan's place: try again
       await replan(S.pending, S.pending.length);

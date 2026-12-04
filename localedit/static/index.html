@@ -428,7 +428,12 @@ function planCard(r) {
       yes.disabled = no.disabled = true;
       const w = working("Saving (a backup is kept)…");
       const res = await api("/api/apply", { id: r.id });
-      w.done(); acts.replaceChildren();
+      w.done();
+      if (res.game_running) {   // nothing written, the plan waits: press again once the game is closed
+        yes.disabled = no.disabled = false;
+        acts.replaceChildren(yes, no, el("div", "err", res.error)); poll(); return;
+      }
+      acts.replaceChildren();
       if (res.done && res.done.length) acts.append(el("div", "done", "Done: " + res.done.length + " change" + (res.done.length > 1 ? "s" : "") + " saved (a backup was kept)."));
       if (res.error) acts.append(el("div", "err", res.error));
       if (res.select && st) st.selected = res.select;
@@ -453,15 +458,24 @@ $("#f").onsubmit = async (ev) => {
   catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
   busy = false; $("#send").disabled = false; $("#q").focus(); poll();
 };
-$("#undo").onclick = async () => {
-  const r = await api("/api/undo", {});
+async function undo(force) {
+  const r = await api("/api/undo", force ? { force: true } : {});
   const c = el("div", "msg bot");
   if (r.undone) c.append(el("div", "done", "Undone: " + r.undone.join("; ")));
+  if (r.warn) {   // the game wrote those files since the change: Undo would wipe that play too
+    c.append(el("div", "err", r.warn));
+    const acts = el("div", "acts"), yes = el("button", "", "Undo anyway"), no = el("button", "", "Keep my play");
+    yes.onclick = () => { acts.replaceChildren(); undo(true); };
+    no.onclick = () => { acts.replaceChildren(el("div", "hint", "Nothing was put back.")); };
+    acts.append(yes, no); c.append(acts);
+  }
   if (r.note) c.append(el("div", "hint", r.note));
   if (r.error) c.append(el("div", "err", r.error));
+  if (tab !== "chat" && (r.warn || r.game_running)) showTab("chat");
   $("#log").append(c); scroll(); poll();
-  CV.stale(r.undone ? { text: "Undone: " + r.undone.join("; "), cls: "done" } : r.error ? { text: r.error, cls: "err" } : null);
-};
+  if (r.undone || (r.error && !r.game_running)) CV.stale(r.undone ? { text: "Undone: " + r.undone.join("; "), cls: "done" } : { text: r.error, cls: "err" });
+}
+$("#undo").onclick = () => undo(false);
 $("#gear").onclick = () => { if (tab !== "chat") showTab("chat"); settingsPanel(); };
 for (const b of $("#tabs").children) b.onclick = () => showTab(b.dataset.tab);
 $("#quit").onclick = async () => {

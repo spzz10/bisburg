@@ -488,7 +488,7 @@ class SaveManager:
             if not self.writes_enabled:
                 raise Refused("writes are switched off on this machine (read-only mode)")
             if self.game_running():
-                raise GameRunning("the game is running; not writing save files")
+                raise GameRunning("the game is running; close Diablo II, then press again (nothing was written)")
             paths = [self._confine(p) for p, _ in writes]
             writes = [(p, self._compact_fillers(p, data)[0]) for p, data in writes]
             for p, (_, data) in zip(paths, writes):
@@ -539,7 +539,7 @@ class SaveManager:
         with self._lock():
             if op in WRITE_OPS and self.game_running():
                 if not stage_if_running:
-                    raise GameRunning("the game is running; close it first (or stage the change)")
+                    raise GameRunning("the game is running; close Diablo II, then press again")
                 return self._stage(op, args)
             return self._call(op, args)
 

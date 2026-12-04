@@ -35,7 +35,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pd2save.ops import HC_SHARED, Refused, SaveManager
+from pd2save.ops import HC_SHARED, GameRunning, Refused, SaveManager
 
 from . import __version__, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer
@@ -404,6 +404,9 @@ class App:
                 "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes}
 
     def apply(self, pid: str) -> dict:
+        if str(pid) in self.plans and self.mgr.game_running():   # keep the plan: it is pressed again once the game is closed
+            return {"done": [], "game_running": True,
+                    "error": "Diablo II is running: close it, then press Do it again. Nothing was written."}
         p = self.plans.pop(str(pid), None)
         if not p:
             return {"error": "That change is no longer waiting. Ask again."}
@@ -418,6 +421,14 @@ class App:
                 try:
                     random.seed(s.seed)   # None: from the system, as ever
                     r = self.mgr.run(s.op, s.args)
+                except GameRunning:
+                    if not done:   # the game started just now: nothing written, the plan waits
+                        self.plans[str(pid)] = p
+                        return {"done": [], "game_running": True,
+                                "error": "Diablo II is running: close it, then press Do it again. Nothing was written."}
+                    self._remember(first_backup, done, p.get("created", []))
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": Diablo II was started. "
+                                                   "Close it; Undo puts back what was saved."}
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {e}"}
@@ -437,19 +448,33 @@ class App:
     def _remember(self, first_backup: dict, done: list, created: list) -> None:
         if not done:
             return
-        restore = []
+        restore, files = [], set()
         for f, b in first_backup.items():
             if not b:
                 continue
             name = "shared" if f.endswith(".stash") else f[:-4]
             if name not in created:
                 restore.append((name, b))
-        self.last = {"restore": restore, "lines": done, "created": list(created)}
+                files.add(f)
+        # the files as this change left them: Undo tells when the game has written them since (play would be lost)
+        stamp = rehearse.stamp(self.mgr.save_dir, files)
+        self.last = {"restore": restore, "lines": done, "created": list(created), "stamp": stamp, "files": sorted(files)}
 
-    def undo(self) -> dict:
-        last, self.last = self.last, None
+    def undo(self, force: bool = False) -> dict:
+        last = self.last
         if not last:
             return {"error": "Nothing to undo."}
+        if self.mgr.game_running():   # keep what Undo would put back until the game is closed
+            return {"game_running": True, "error": "Diablo II is running: close it, then press Undo again. Nothing was put back."}
+        if not force and "stamp" in last:
+            now = rehearse.stamp(self.mgr.save_dir, set(last.get("files", [])))
+            moved = sorted({n[:-4] if n.endswith(".d2s") else "the shared stash"
+                            for n in set(now) | set(last["stamp"]) if now.get(n) != last["stamp"].get(n)})
+            if moved:
+                return {"warn": (f"{', '.join(moved)} changed since this change was saved (did you play?). "
+                                 "Undo puts back the files from before the change, so that play would be lost too."),
+                        "lines": last["lines"]}
+        self.last = None
         out, errs = [], []
         with self.work:
             for name, b in last["restore"]:
@@ -560,7 +585,7 @@ def make_handler(app: App):
                 return self._json({"error": "bad json"}, 400)
             route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
                      "/api/apply": lambda: app.apply(body.get("id")),
-                     "/api/undo": app.undo,
+                     "/api/undo": lambda: app.undo(bool(body.get("force"))),
                      "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
