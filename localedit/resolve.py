@@ -11,6 +11,7 @@ for a runeword, the item a "remove" names, a min-max plan), all on the same Save
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 
 from pd2save import forge
@@ -18,7 +19,7 @@ from pd2save.gamedata import baserank
 from pd2save.ops import Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
-from . import catalog
+from . import catalog, itemwords
 from .commands import CLASSES, check
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
@@ -32,6 +33,8 @@ class Step:
     op: str
     args: dict
     line: str
+    seed: str | None = None   # the Character tab: what the random ids of a new item come from, so the item
+    #                           has the same key in every trial and when it is written (later steps name it)
 
     def key(self) -> tuple:
         """What two steps must share to be the same change (the eval's comparison)."""
@@ -176,6 +179,7 @@ class Resolver:
         """`request`: the player's words, to choose among several names the one the request spells out in
         full ("colossus" written for "a botd in a colossus voulge")."""
         self._said = catalog.fold(request)
+        self._slams = sum(1 for c in commands if isinstance(c, dict) and (c.get("do") == "corrupt" or "corrupt" in c))
         out = Result()
         for cmd in commands:
             bad = check(cmd)
@@ -324,11 +328,17 @@ class Resolver:
         n = cmd.get("count", 1)
         place = "the shared stash" if owner == "shared" else f"{who}'s {where}"
         if kind == "forge":
-            if n > 1:
-                return [Step("forge_item", {"owner": owner, "spec": what, "where": _PLACE[where]},
-                             f"Make {label} (perfect rolls) in {place}" + f" ({i + 1} of {n})") for i in range(n)]
-            return Step("forge_item", {"owner": owner, "spec": what, "where": _PLACE[where]},
-                        f"Make {label} (perfect rolls) in {place}")
+            out = []
+            for i in range(n):   # each its own rolls when they are random
+                d = self._dress(what, cmd, label)
+                if isinstance(d, Ask):
+                    return d
+                out.append(Step("forge_item", {"owner": owner, "spec": d[0], "where": _PLACE[where]},
+                                f"Make {label} ({d[1]}) in {place}" + (f" ({i + 1} of {n})" if n > 1 else "")))
+            return out if n > 1 else out[0]
+        if cmd.get("corrupt") or cmd.get("rolls") in ("random", "low"):
+            return Ask(f"{label} is a plain item: it has no rolls, and I can only corrupt uniques, set items and "
+                       "runewords here.")
         args = {"owner": owner, "code": what, "where": _PLACE[where], "count": n}
         if cmd.get("sockets"):
             args["sockets"] = cmd["sockets"]
@@ -365,16 +375,244 @@ class Resolver:
         if isinstance(s, Ask):
             return s
         kind, what, label = s
+        made = " (new)"
+        if kind == "forge":
+            d = self._dress(what, cmd, label)
+            if isinstance(d, Ask):
+                return d
+            what, made = d[0], f" (new, {d[1]})"
         args = {"name": who, ("forge" if kind == "forge" else "code"): what}
         if kind == "code" and cmd.get("ethereal"):
             args["ethereal"] = True
         if cmd.get("slot") and not merc:
             args["slot"] = cmd["slot"]
         whom = f"{who}'s mercenary" if merc else who
-        made = " (new, perfect rolls)" if kind == "forge" else " (new)"
         return Step("merc_equip" if merc else "equip_item", args,
                     f"Put {label}{made} on {whom}" + (f" ({cmd['slot']})" if args.get("slot") else "")
                     + "; what was there goes to the inventory")
+
+    # ------------------------------------------------------------ rolls and corruptions
+    def _outcome(self, text: str | None, item_text: str, outs: list[dict], name: str):
+        """(outcome, its roll values, how it was chosen) for a corruption: the one the player named (`text`, or
+        the request's own words when it has one slam), else a slam as the game rolls it, by its own odds among
+        the outcomes that keep the item. Roll values: a number the player gave when it is in the roll's range,
+        else perfect for a named outcome and the game's random roll for a slam."""
+        t = (text or "").strip()
+        named = bool(itemwords.words(t)) and catalog.fold(t) not in ("random", "any")
+        if named:
+            src = t
+        else:
+            src = itemwords.without(self._said, item_text) if self._slams == 1 else ""
+        cands = [(c["id"], c.get("lines") or []) for c in outs]
+        ids = itemwords.pick(src, cands, strict=named)
+        by = {c["id"]: c for c in outs}
+        short = item_text.strip()
+        if named and not ids:
+            can = []
+            for c in sorted(outs, key=lambda c: -c.get("chance", 0)):
+                line = "; ".join(c.get("lines") or [])
+                if line and line not in can:
+                    can.append(line)
+            return Ask(f"{name} cannot get a corruption like \"{t}\". It can get: {', '.join(can[:14])}"
+                       + (f" and {len(can) - 14} more." if len(can) > 14 else "."))
+        if len(ids) > 1:
+            return Ask(f"Which corruption for {name}?",
+                       [f"corrupt my {short} with {'; '.join(by[i].get('lines') or [])}" for i in ids[:8]])
+        if ids:
+            c, slam = by[ids[0]], False
+        else:
+            c, slam = random.choices(outs, weights=[max(float(o.get("chance") or 0), 0.01) for o in outs])[0], True
+        want = itemwords.numbers(src)
+        rolls = {}
+        for r in c.get("rolls") or []:
+            lo, hi = sorted((r["min"], r["max"]))
+            hit = [v for v in want if lo <= v <= hi]
+            if hit:
+                rolls[r["key"]] = hit[0]
+            elif slam:
+                rolls[r["key"]] = random.randint(lo, hi)
+        how = f" (a random slam: {c.get('chance')}% in the game)" if slam else ""
+        return c, rolls, how
+
+    def _dress(self, spec: dict, cmd: dict, label: str):
+        """A new item's rolls and corruption as the player asked: (spec, words for the plan's line). Left to
+        itself the forge makes perfect rolls and no corruption."""
+        mode, want = cmd.get("rolls"), cmd.get("corrupt")
+        if want is None and mode in (None, "perfect"):
+            return spec, "perfect rolls"
+        spec = dict(spec)
+        pv = self.mgr.run("forge_preview", {"spec": spec})
+        said = {"random": "random rolls", "low": "lowest rolls"}.get(mode, "perfect rolls")
+        fixed: dict = {}
+        if want is not None:
+            outs = [c for c in pv.get("corruptions") or [] if c.get("forgeable")]
+            if not outs:
+                return Ask(f"{label} cannot be corrupted.")
+            o = self._outcome(want, cmd["item"], outs, label)
+            if isinstance(o, Ask):
+                return o
+            c, fixed, how = o
+            spec["corruption"] = c["id"]
+            pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
+            said += ", corrupted: " + _outcome_lines(c, fixed) + how
+        rolls = dict(fixed)
+        for r in pv.get("rolls") or []:
+            if r["key"] in rolls:
+                continue
+            lo, hi = sorted((r["min"], r["max"]))
+            if mode == "random":
+                rolls[r["key"]] = random.randint(lo, hi)
+            elif mode == "low":
+                rolls[r["key"]] = lo if r.get("value") == hi else hi
+        if rolls:
+            spec["rolls"] = rolls
+        return spec, said
+
+    def _mine(self, who: str, q: str) -> list[dict]:
+        """The items of `who` (the mercenary's too) whose name matches `q`."""
+        hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
+        return [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+
+    def _own_item(self, cmd: dict, who: str):
+        """The item of `who` the command names (worn first, then carried, stashed, the mercenary's): its key,
+        whether the mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
+        def mine(q: str) -> list[dict]:
+            return self._mine(who, q)
+        got, ws = [], cmd["item"].split()
+        for n in range(len(ws), 0, -1):   # "gore riders crushing blow": the longest start of it the character has
+            text = " ".join(ws[:n])
+            got = mine(text)
+            if not got:
+                m = self.cat.find(text)
+                if m.ok and m.how in ("exact", "alias"):
+                    got = mine(m.entry.name)
+            if got:
+                break
+        if not got:
+            return Ask(f"{who} has no item matching \"{cmd['item']}\".")
+        if len({h["name"] for h in got}) > 1:
+            worn = [h for h in got if h.get("container") in ("equipped", "mercenary")]
+            if len({h["name"] for h in worn}) == 1:
+                got = worn
+            else:
+                return Ask(f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?",
+                           sorted({h["name"] for h in got})[:8])
+        got.sort(key=lambda h: h.get("container") not in ("equipped", "mercenary"))
+        h = got[0]
+        merc = h.get("container") == "mercenary"
+        key = h.get("key")
+        if merc:
+            mi = self.mgr.run("show", {"name": who, "section": "mercenary"})["mercenary"]
+            key = next((i["key"] for i in mi.get("items", []) if i.get("where") == f"equipped {h.get('slot')}"), None)
+        if not key:
+            return Ask(f"I could not find {h['name']} on {who} again.")
+        place = "the mercenary" if merc else h.get("container") or "?"
+        if h.get("slot") and not merc and len(got) > 1:
+            place += f", {h['slot']}"
+        return {"key": key, "merc": merc, "name": h["name"], "place": place}
+
+    def _edit_step(self, who: str, it: dict, changes: dict, line: str) -> Step:
+        args = {"owner": who, "key": it["key"], "changes": changes}
+        if it["merc"]:
+            args["merc"] = True
+        return Step("item_edit", args, line)
+
+    def _c_corrupt(self, cmd, selected):
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        it = self._own_item(cmd, who)
+        if isinstance(it, Ask):
+            return it
+        pv = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "merc": it["merc"]})
+        outs = [c for c in pv["options"].get("corruptions") or [] if c.get("forgeable")]
+        if not outs:
+            why = pv["options"].get("corruption_why") or "nothing in the game's tables corrupts it"
+            if "already corrupted" in why:
+                return Ask(f"{it['name']} is already corrupted, and an item is corrupted only once. I can change the "
+                           f"value its corruption rolled (\"set the ... on my {cmd['item']} to N\"), or make a new "
+                           f"one: \"give me a {cmd['item']} corrupted with ...\".")
+            return Ask(f"{it['name']} cannot be corrupted: {why}.")
+        o = self._outcome(cmd.get("outcome"), cmd["item"], outs, it["name"])
+        if isinstance(o, Ask):
+            return o
+        c, rolls, how = o
+        changes = {"corrupt": c["id"], **({"rolls": rolls} if rolls else {})}
+        p2 = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "changes": changes, "merc": it["merc"]})
+        return self._edit_step(who, it, p2["changes"], f"Corrupt {it['name']} ({who}, {it['place']}): "
+                               + _outcome_lines(c, rolls) + how)
+
+    def _c_edit(self, cmd, selected):
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        # "set fist of the heavens to 20" read as an item: a skill's name is a skill, unless an item has that name
+        if isinstance(self.cat.skill(cmd["item"], self._class_id(who)), tuple) and not self._mine(who, cmd["item"]):
+            pts = ([s["value"] for s in cmd.get("set", [])] or [n for n in itemwords.numbers(self._said) if n <= 99]
+                   or ([20] if cmd.get("rolls") == "perfect" else []))
+            if len(pts) == 1 and 0 <= pts[0] <= 99:
+                return self._c_skills({"do": "skills", "skills": [{"skill": cmd["item"], "points": pts[0]}],
+                                       **({"character": cmd["character"]} if "character" in cmd else {})}, selected)
+        it = self._own_item(cmd, who)
+        if isinstance(it, Ask):
+            return it
+        pv = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "merc": it["merc"]})
+        rolls = [r for r in pv.get("rolls") or [] if r.get("editable")]
+        opt = pv.get("options") or {}
+        changes: dict = {}
+        said: list[str] = []
+        mode = cmd.get("rolls")
+        if mode and not rolls:
+            return Ask(f"{it['name']} has no rolls that can change.")
+        if mode == "perfect":
+            changes["perfect"] = True
+            said.append("every roll perfect")
+        elif mode == "random":
+            changes["reroll"] = True
+            said.append("every roll rolled again")
+        elif mode == "low":
+            changes["rolls"] = {r["key"]: (r["min"] if r.get("perfect_value") == r["max"] else r["max"]) for r in rolls}
+            said.append("every roll at its lowest")
+        for s in cmd.get("set", []):
+            ids = itemwords.pick(s["stat"], [(r["key"], [r.get("line") or ""]) for r in rolls])
+            if not ids:
+                has = ", ".join(f"{r['line']} ({min(r['min'], r['max'])} to {max(r['min'], r['max'])})" for r in rolls)
+                return Ask(f"{it['name']} has no roll like \"{s['stat']}\"." + (f" It rolled: {has}." if has else
+                                                                                  " Nothing on it can change."))
+            if len(ids) > 1:
+                return Ask(f"Which stat of {it['name']} is \"{s['stat']}\"?",
+                           [r["line"] for r in rolls if r["key"] in ids][:8])
+            r = next(r for r in rolls if r["key"] == ids[0])
+            lo, hi = sorted((r["min"], r["max"]))
+            if not lo <= s["value"] <= hi:
+                return Ask(f"{r['line']} on {it['name']} can be {lo} to {hi}, not {s['value']}.")
+            changes.setdefault("rolls", {})[r["key"]] = s["value"]
+            said.append(f"{r['line']} -> {s['value']}")
+        if "sockets" in cmd:
+            so = opt.get("sockets") or {}
+            if not so.get("changeable"):
+                return Ask(f"The sockets of {it['name']} cannot change: {so.get('why') or 'this item has none'}.")
+            if cmd["sockets"] > so.get("max", 0):
+                return Ask(f"{it['name']} can have at most {so.get('max', 0)} sockets.")
+            if cmd["sockets"] != so.get("current"):
+                changes["sockets"] = cmd["sockets"]
+                said.append(f"sockets {so.get('current', 0)} -> {cmd['sockets']}")
+        if "ethereal" in cmd:
+            eo = opt.get("ethereal") or {}
+            if cmd["ethereal"] != bool(eo.get("current")):
+                if not eo.get("can_set" if cmd["ethereal"] else "can_clear"):
+                    return Ask(f"{it['name']} cannot be made {'ethereal' if cmd['ethereal'] else 'not ethereal'}"
+                               + (f": {eo['why']}." if eo.get("why") else "."))
+                changes["ethereal"] = cmd["ethereal"]
+                said.append("ethereal" if cmd["ethereal"] else "not ethereal")
+        if not changes:
+            return Ask(f"What should change on {it['name']}? I can set a stat it rolled (\"mf to 40\"), make its "
+                       "rolls perfect, random or low, change its sockets, or make it ethereal.")
+        # the preview fixes a re-roll's values, so "Do it" writes what this plan shows
+        p2 = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "changes": changes, "merc": it["merc"]})
+        if not p2.get("changes"):
+            return Ask(f"{it['name']} already is like that.")
+        return self._edit_step(who, it, p2["changes"], f"Change {it['name']} ({who}, {it['place']}): " + ", ".join(said))
 
     def _c_remove(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -407,6 +645,10 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
+        one = self._one_item(who)
+        if one:   # "make my shako perfect": that item, not everything worn
+            return self._c_edit({"do": "edit", "item": one, "rolls": "perfect",
+                                 **({"character": cmd["character"]} if "character" in cmd else {})}, selected)
         plan = self.mgr.run("minmax_plan", {"name": who, "merc": cmd.get("merc", True), "goal": "mapping"})
         apply = plan.get("apply")
         if not apply or not apply.get("args", {}).get("steps"):
@@ -416,6 +658,22 @@ class Resolver:
                     f"{who}: min-max {n} item{'s' if n != 1 else ''} (perfect rolls, best corruptions and "
                     f"sockets{', mercenary included' if cmd.get('merc', True) else ''})")
 
+    def _one_item(self, who: str) -> str | None:
+        """The one item of `who` a "perfect" request is about ("make my shako perfect"), when it names no gear as
+        a whole and is not a min-max by name."""
+        ws = self._said.split()
+        if any(w in ws for w in ("gear", "items", "everything", "all", "equipment", "stuff", "min", "minmax", "bis",
+                                 "character", "build", "equips", "everyone")) or "my" not in ws:
+            return None
+        rest = [w for w in ws[ws.index("my") + 1:] if w not in ("merc", "mercs", "mercenary", "mercenarys", "hireling")]
+        chars = {catalog.fold(c["name"]) for c in self.characters()}
+        for n in (3, 2, 1):
+            text = " ".join(rest[:n])
+            if len(rest) >= n and text and text not in chars and not any(text in v for v in catalog.CLASS_WORDS.values()) \
+                    and self._mine(who, text):
+                return text
+        return None
+
     def _c_new_character(self, cmd, selected):
         lvl = cmd.get("level", 1)
         return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl},
@@ -424,6 +682,18 @@ class Resolver:
 
 def _flat(r):
     return r if isinstance(r, list) else [r]
+
+
+def _outcome_lines(c: dict, rolls: dict) -> str:
+    """A corruption outcome's own lines (what it adds, not the item's new totals), with the values it rolled."""
+    out = []
+    for line in c.get("lines") or []:
+        for r in c.get("rolls") or []:
+            if r.get("line") == line and r["key"] in rolls:
+                perfect = r["max"] if abs(r["max"]) >= abs(r["min"]) else r["min"]
+                line = line.replace(str(abs(perfect)), str(abs(rolls[r["key"]])), 1)
+        out.append(line)
+    return "; ".join(out) or "no change"
 
 
 def merc_can_use(t, act: int, code: str) -> bool:

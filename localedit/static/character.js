@@ -123,7 +123,7 @@ const CV = (() => {
       }
       S.note = { text: r.error, cls: "err" }; S.skillEdit = null; render(); return;
     }
-    S.pending = steps; S.plan = r; S.view = r.view; S.sel = null; S.note = null; S.skillEdit = null;
+    S.pending = steps; S.plan = r; S.view = r.view; S.sel = null; S.edit = null; S.note = null; S.skillEdit = null;
     if (wantSheet()) return replan(steps, steps.length);
     render();
   }
@@ -154,7 +154,12 @@ const CV = (() => {
     t.append(h("span", { class: "lbl", text: tileLabel(it, w) }));
     if (it.ethereal && w * hh > 1) t.append(h("span", { class: "eth", text: "eth" }));
     if (it.quantity > 1) t.append(h("span", { class: "qty", text: it.quantity }));
-    const pick = () => { S.sel = isSel(owner, it) ? null : { owner, key: it.key }; hideTip(); render(); };
+    if (it.sockets > 0) {
+      const full = (it.socketed || []).length;
+      t.append(h("span", { class: "socks", title: `${it.sockets} socket${it.sockets === 1 ? "" : "s"}, ${full} filled` },
+        Array.from({ length: it.sockets }, (_, i) => h("i", { class: i < full ? "on" : "" }))));
+    }
+    const pick = () => { S.sel = isSel(owner, it) ? null : { owner, key: it.key }; S.edit = null; hideTip(); render(); };
     t.addEventListener("click", pick);
     t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
     t.addEventListener("mouseenter", (e) => showTip(it, e));
@@ -291,7 +296,35 @@ const CV = (() => {
     const owner = S.place.startsWith("shared:") ? stashOwner() : v.name;
     return h("div", { class: "cv-col fit" }, h("div", { class: "cv-bar" }, seg, shared),
       dims ? grid(owner, S.place, dims, placeItems(v, S.place)) : h("div", { class: "hint", text: "The game's tables give no size for this grid." }),
-      v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null);
+      v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null, dims ? adder() : null);
+  }
+  /* ---- a new item: search the game's items by name, a click makes it (perfect rolls) in the open grid */
+  let addTimer = null;
+  function adder() {
+    const list = h("div", { class: "cv-add-list", hidden: true });
+    const where = S.place.startsWith("shared:") ? `shared tab ${S.place.slice(7)}` : S.place;
+    const q = h("input", { type: "search", id: "cv-add-q", placeholder: `Add a new item to the ${where}: type its name`, autocomplete: "off", spellcheck: "false" });
+    const make = async (n) => {
+      if (S.busy) return;
+      let r;
+      try { r = await api("/api/make", { name: S.name, n, where: S.place }); } catch (e) { r = { error: "BISburg did not answer." }; }
+      if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }
+      push(...r.steps);
+    };
+    const find = async () => {
+      const text = q.value.trim();
+      if (text.length < 2) { list.hidden = true; return; }
+      let r;
+      try { r = await api("/api/find_items", { q: text }); } catch (e) { r = { items: [] }; }
+      if (q.value.trim() !== text) return;
+      list.replaceChildren(...(r.items.length ? r.items.map((i) => h("button", { type: "button", class: `k-${i.kind}`, onclick: () => make(i.n) }, i.label))
+        : [h("div", { class: "hint", text: "No item of the game has that name." })]));
+      list.hidden = false;
+    };
+    q.addEventListener("input", () => { clearTimeout(addTimer); addTimer = setTimeout(find, 180); });
+    q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const b = list.querySelector("button"); if (b) b.click(); } });
+    return h("div", { class: "cv-add" }, q, list,
+      h("div", { class: "hint", text: "Uniques, set items, runewords (in the best base the character can use) and plain items. Made with perfect rolls: select it to change them." }));
   }
 
   /* ---- paper doll, belt, mercenary */
@@ -355,14 +388,16 @@ const CV = (() => {
       h("button", { type: "button", class: S.doll === k ? "on" : "", onclick: () => { S.doll = k; render(); } }, label)));
     const out = [h("div", { class: "cv-bar" }, seg)];
     if (S.doll === "merc") {
-      if (!m.present) out.push(h("div", { class: "hint", text: m.note || "No mercenary hired. Hire one in the game first." }));
+      if (!m.present) out.push(h("div", { class: "hint", text: m.note || "No mercenary hired." }));
       else {
         out.push(h("div", { class: "merc-head" }, h("b", { text: m.name || "Mercenary" }),
           h("span", { class: "hint", text: ` ${m.hireling} · ${m.variant} · level ${m.level}${m.dead ? " · dead" : ""}` })));
         if (m.panel && m.panel.slots) out.push(doll("merc", m.panel, m.items || [], true));
-        out.push(h("div", { class: "hint", text: m.dead ? "Dead: say \"revive my mercenary\" in the chat to change its gear."
+        out.push(h("div", { class: "hint", text: m.dead ? "Dead: revive it below to change its gear."
           : "Drop an item here to give it; drag one out to take it off." }));
       }
+      const mc = mercCard(v, m);
+      if (mc) out.push(mc);
     } else {
       if (v.equip_layout && v.equip_layout.slots) out.push(doll(v.name, v.equip_layout, v.items, false));
       else out.push(h("div", { class: "hint", text: "The game's tables give no layout for the worn items." }));
@@ -371,6 +406,34 @@ const CV = (() => {
         belt.length ? h("div", { class: "belt" }, belt.map((it) => tile(v.name, it, 1, 1))) : h("span", { class: "hint", text: "none" })));
     }
     return h("div", { class: "cv-col" }, out);
+  }
+
+  function mercCard(v, m) {
+    const types = m.types || [];
+    if (!types.length) return null;
+    const cur = m.present ? m.type : null;
+    const sel = h("select", { "aria-label": "Mercenary type" }, m.present ? null : h("option", { value: "", text: "Choose one to hire" }));
+    const groups = new Map();
+    for (const t of types) {
+      const k = `Act ${t.act} · ${t.hireling}`;
+      if (!groups.has(k)) groups.set(k, sel.appendChild(h("optgroup", { label: k })));
+      groups.get(k).append(h("option", { value: String(t.id), text: `${t.variant} · ${t.difficulty}` }));
+    }
+    sel.value = cur === null || cur === undefined ? "" : String(cur);
+    const lvl = h("input", { type: "number", min: 1, max: m.max_level || 98, value: m.present ? m.level : "" , "aria-label": "Mercenary level" });
+    if (!m.present) lvl.placeholder = "its own";
+    const go = () => {
+      const args = { name: v.name }, t = sel.value === "" ? null : Number(sel.value), L = lvl.value === "" ? null : Number(lvl.value);
+      if (t !== null && t !== cur) args.type = t;
+      if (L !== null && Number.isInteger(L) && L !== m.level) args.level = Math.max(1, Math.min(Number(lvl.max), L));
+      if (Object.keys(args).length < 2) { S.note = { text: m.present ? "Nothing changed on the mercenary." : "Choose a mercenary to hire.", cls: "warn" }; render(); return; }
+      push({ op: "set_mercenary", args });
+    };
+    return h("form", { class: "merc-edit", onsubmit: (e) => { e.preventDefault(); go(); } },
+      h("label", { class: "f" }, h("span", { text: m.present ? "Type" : "Hire" }), sel),
+      h("label", { class: "f lv" }, h("span", { text: `Level (1 to ${m.max_level || 98})` }), lvl),
+      h("div", { class: "acts-r" }, h("button", { type: "submit" }, m.present ? "Try it" : "Hire"),
+        m.present && m.dead ? h("button", { type: "button", onclick: () => push({ op: "set_mercenary", args: { name: v.name, revive: true } }) }, "Revive") : null));
   }
 
   /* ---- the selected item: what it is, and where it can go */
@@ -398,9 +461,109 @@ const CV = (() => {
       const wear = it.mode === 0 && (it.kind === "armor" || it.kind === "weapon" || /^(ring|amul)/.test(it.type || ""));
       if (wear) row("Wear", btn(`Put on ${v.name}`, { op: "equip_item", args: { name: v.name, owner, key: it.key } }, "What is in that slot comes back to where this item was"),
         m.present && !m.dead && it.kind ? btn("Give to mercenary", { op: "merc_equip", args: { name: v.name, owner, key: it.key } }) : null);
-      row("", btn("Delete item", { op: "item_remove", args: { owner, key: it.key } }, "Removes it for good (the backup keeps it until then)", "danger"));
+      const copy = (where) => ({ op: "item_copy", args: { owner, key: it.key, where } });
+      row("Copy into", btn("Inventory", copy("inventory"), "A second one, this one stays"), btn("Stash", copy("stash")), btn("Cube", copy("cube")));
+      const others = ((st && st.characters) || []).map((c) => c.name).filter((n) => n && n !== v.name);
+      if (others.length) {
+        const who = h("select", { "aria-label": "Another character" }, others.map((n) => h("option", { value: n, text: n })));
+        if (others.includes(S.other)) who.value = S.other;
+        who.addEventListener("change", () => { S.other = who.value; });
+        const send = (where) => h("button", { type: "button", title: "Moves it to that character", onclick: () => push(go(where, who.value)) }, where === "inventory" ? "Inventory" : "Stash");
+        row("Give to", who, send("inventory"), send("stash"));
+      }
     }
-    return h("div", { class: "cv-col cv-insp" }, tipBox(it), h("div", { class: "acts" }, rows));
+    const merc = owner === "merc";
+    row("", h("button", { type: "button", onclick: () => openEdit(v, it, merc) }, "Edit item"),
+      merc ? null : btn("Delete item", { op: "item_remove", args: { owner, key: it.key } }, "Removes it for good (the backup keeps it until then)", "danger"));
+    const ed = S.edit && S.edit.key === it.key && S.edit.merc === merc ? editor(v, it) : null;
+    return h("div", { class: "cv-col cv-insp" }, tipBox(it), ed || h("div", { class: "acts" }, rows));
+  }
+
+  /* ---- the item editor: rolls, sockets, ethereal, corruption (only what the game's tables allow for it) */
+  async function openEdit(v, it, merc) {
+    S.edit = { key: it.key, merc, owner: merc ? v.name : S.sel.owner, opts: null };
+    render();
+    let r;
+    try { r = await api("/api/item", { steps: S.pending, owner: S.edit.owner, key: it.key, merc }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    if (!S.edit || S.edit.key !== it.key) return;
+    if (r.error) { S.edit = null; S.note = { text: r.error, cls: "err" }; } else S.edit.opts = r.item;
+    render();
+  }
+  function editor(v, it) {
+    const o = S.edit.opts;
+    if (!o) return h("div", { class: "card ed" }, h("div", { class: "hint", text: "Reading what this item can be…" }));
+    const num = (val, min, max) => h("input", { type: "number", min, max, value: val });
+    const whole = (inp) => { const n = Number(inp.value); return inp.value !== "" && Number.isInteger(n) ? Math.max(Number(inp.min), Math.min(Number(inp.max), n)) : null; };
+    const rolls = o.rolls.map((r) => ({ r, inp: num(r.value, r.min, r.max) }));
+    const body = [];
+    if (rolls.length) {
+      body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
+        h("span", { class: "ed-line", text: clean(r.line) }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` })))),
+        h("div", { class: "act-row" }, h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => { inp.value = r.perfect_value; }) }, "All perfect"),
+          h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => { inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1)); }) }, "Random")));
+    } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
+    const so = o.sockets || {}, eo = o.ethereal || {};
+    const sock = so.changeable ? num(so.current, 0, so.max) : null;
+    const empty = so.changeable && o.fillers ? h("input", { type: "checkbox" }) : null;
+    const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
+    if (eth) eth.checked = !!eo.current;
+    const more = h("div", { class: "fgrid" });
+    if (sock) more.append(h("label", { class: "f" }, h("span", { text: `Sockets (0 to ${so.max})` }), sock));
+    if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
+    if (empty) more.append(h("label", { class: "chk", title: "The gems, runes and jewels go to the inventory" }, empty, "Take out what is socketed"));
+    if (more.childNodes.length) body.push(more);
+    if (!sock && so.why) body.push(h("div", { class: "hint", text: `Sockets: ${so.why}.` }));
+    if (!eth && eo.why) body.push(h("div", { class: "hint", text: `Ethereal: ${eo.why}.` }));
+    const cor = o.corruptions || [];
+    let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
+    if (cor.length) {
+      csel = h("select", { "aria-label": "Corruption" }, h("option", { value: "", text: "Not corrupted" }),
+        cor.map((c) => h("option", { value: String(c.id), text: `${c.lines.map(clean).join("; ") || "nothing extra"}${c.chance ? ` (${c.chance}%)` : ""}` })));
+      csel.addEventListener("change", () => {
+        const c = cor.find((x) => String(x.id) === csel.value);
+        cin = c ? c.rolls.map((r) => ({ r, inp: num(r.max, r.min, r.max) })) : [];
+        cbox.replaceChildren(...cin.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
+          h("span", { class: "ed-line", text: cin.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
+      });
+      body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox);
+    } else if (o.corruption_why) body.push(h("div", { class: "hint", text: `Corruption: ${o.corruption_why}.` }));
+    const go = () => {
+      const ch = {}, rr = {};
+      for (const { r, inp } of rolls) { const n = whole(inp); if (n !== null && n !== r.value) rr[r.key] = n; }
+      if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
+      if (Object.keys(rr).length) ch.rolls = rr;
+      const sn = sock ? whole(sock) : null;
+      if (sn !== null && sn !== so.current) ch.sockets = sn;
+      if (eth && eth.checked !== !!eo.current) ch.ethereal = eth.checked;
+      if (empty && empty.checked) { ch.fillers = []; ch.unsocket_to = "inventory"; }
+      if (!Object.keys(ch).length) { S.note = { text: "Nothing changed on the item.", cls: "warn" }; render(); return; }
+      const args = { owner: S.edit.owner, key: it.key, changes: ch };
+      if (S.edit.merc) args.merc = true;
+      push({ op: "item_edit", args });
+    };
+    return h("form", { class: "card ed", onsubmit: (e) => { e.preventDefault(); go(); } }, h("h3", { text: "Edit this item" }), body,
+      h("div", { class: "card-foot" }, h("button", { type: "button", onclick: () => { S.edit = null; render(); } }, "Back"),
+        h("button", { type: "submit", class: "primary" }, "Try this")));
+  }
+
+  /* ---- quests and waypoints, per difficulty */
+  function progressCard(v) {
+    const p = v.progress;
+    if (!p) return null;
+    const btn = (label, step, off) => { const b = h("button", { type: "button", onclick: () => push(step) }, label); b.disabled = !!off; return b; };
+    const rows = DIFFS3.map((d) => {
+      const x = p[d] || {};
+      const q = (done) => ({ op: "set_quests", args: { name: v.name, difficulty: d, done } }), w = (on) => ({ op: "set_waypoints", args: { name: v.name, difficulty: d, on } });
+      return h("div", { class: "prog-row" }, h("b", { text: d[0].toUpperCase() + d.slice(1) }),
+        h("span", { class: "prog-k" }, "Quests ", h("b", { text: `${x.quests ?? "–"}/${x.quests_of ?? "–"}` })),
+        btn("All done", q(true), x.quests === x.quests_of), btn("None", q(false), x.quests === 0),
+        h("span", { class: "prog-k" }, "Waypoints ", h("b", { text: `${x.waypoints ?? "–"}/${x.waypoints_of ?? "–"}` })),
+        btn("All on", w(true), x.waypoints === x.waypoints_of), btn("All off", w(false), x.waypoints === 0));
+    });
+    const un = (label, difficulty, title) => h("button", { type: "button", title, onclick: () => push({ op: "set_progress", args: { name: v.name, difficulty } }) }, label);
+    return h("div", { class: "card" }, h("h3", { text: "Quests and waypoints" }), rows,
+      h("div", { class: "prog-row" }, h("b", { text: "Unlock" }), un("Nightmare", "nightmare", "As after beating Normal"), un("Hell", "hell", "As after beating Nightmare"),
+        un("Every difficulty finished", "done", "As after beating Hell")));
   }
 
   /* ---- level, attributes, gold */
@@ -724,7 +887,7 @@ const CV = (() => {
     }
     const v = S.view;
     r.replaceChildren(head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }),
-      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), statsCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
+      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), statsCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
     r.scrollTop = top;
   }
 

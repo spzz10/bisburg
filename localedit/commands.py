@@ -17,6 +17,8 @@ CLASSES = ["Amazon", "Sorceress", "Necromancer", "Paladin", "Barbarian", "Druid"
 _CHAR = {"type": "string", "maxLength": 40}
 _STAT = {"type": "integer", "minimum": 0, "maximum": 1023}
 _NAME = {"type": "string", "minLength": 1, "maxLength": 60}
+_WORDS = {"type": "string", "minLength": 1, "maxLength": 60}   # a stat or a corruption in the player's words
+ROLLS = ["perfect", "random", "low"]
 
 
 def _cmd(do: str, props: dict, required: tuple = ()) -> dict:
@@ -44,10 +46,17 @@ COMMANDS: dict[str, dict] = {
                       ("difficulty", "on")),
     "give": _cmd("give", {"item": _NAME, "base": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": 40},
                           "where": {"enum": WHERE}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
-                          "ethereal": {"type": "boolean"}}, ("item",)),
+                          "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
     "equip": _cmd("equip", {"item": _NAME, "base": _NAME, "merc": {"type": "boolean"}, "slot": {"enum": SLOTS},
-                            "ethereal": {"type": "boolean"}}, ("item",)),
+                            "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
     "remove": _cmd("remove", {"item": _NAME}, ("item",)),
+    # an item the character already has: corrupt it (a slam), or change what it rolled
+    "corrupt": _cmd("corrupt", {"item": _NAME, "outcome": _WORDS}, ("item",)),
+    "edit": _cmd("edit", {"item": _NAME, "set": {"type": "array", "maxItems": 8, "items": {
+        "type": "object", "properties": {"stat": _WORDS, "value": {"type": "integer", "minimum": -999, "maximum": 99999}},
+        "required": ["stat", "value"], "additionalProperties": False}},
+        "rolls": {"enum": ROLLS}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
+        "ethereal": {"type": "boolean"}}, ("item",)),
     "merc": _cmd("merc", {"level": {"type": "integer", "minimum": 1, "maximum": 98}, "revive": {"type": "boolean"}}),
     "minmax": _cmd("minmax", {"merc": {"type": "boolean"}}),
     "new_character": {"type": "object", "properties": {

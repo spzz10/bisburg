@@ -13,6 +13,9 @@ the same path as a chat request (backup, re-parse, refused while the game runs, 
 
 from __future__ import annotations
 
+import json
+import re
+
 from pd2save import tooltip
 from pd2save.ops import HC_SHARED, Refused, SaveManager
 
@@ -33,11 +36,27 @@ ALLOWED: dict[str, dict[str, tuple]] = {
                   "newskills": (int, False)},
     "set_skills": {"name": (str, True), "skills": (dict, True)},
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
+    # an item changed in place (pd2save's item editor checks every part against the game's tables)
+    "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
+    "item_copy": {"owner": (str, True), "key": (str, True), "where": (str, True), "to_owner": (str, False),
+                  "x": (int, False), "y": (int, False)},
+    # a new item: the spec comes from the app (make), the forge checks it
+    "forge_item": {"owner": (str, True), "spec": (dict, True), "where": (str, True)},
+    "item_add": {"owner": (str, True), "code": (str, True), "where": (str, True), "count": (int, False)},
+    "set_mercenary": {"name": (str, True), "type": (int, False), "level": (int, False), "revive": (bool, False)},
+    "set_quests": {"name": (str, True), "difficulty": (str, True), "done": (bool, True)},
+    "set_waypoints": {"name": (str, True), "difficulty": (str, True), "on": (bool, True)},
+    "set_progress": {"name": (str, True), "difficulty": (str, True)},
 }
+DIFFS = ("normal", "nightmare", "hell")
+_CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair"}
+_SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "corruption", "rolls", "superior",
+              "automagic", "gfx", "prefixes", "suffixes", "rare_name", "desecration"}
+_PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
 _STAT_WORDS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
                "statpts": "stat points to spend", "newskills": "skill points to spend"}
 _MERC_KEYS = ("present", "dead", "act", "hireling", "variant", "difficulty", "level", "name", "items", "panel",
-              "note")
+              "note", "types", "max_level", "type")
 
 
 def check(raw) -> list[tuple[str, dict]] | str:
@@ -65,10 +84,58 @@ def check(raw) -> list[tuple[str, dict]] | str:
                     isinstance(k, str) and k.isdigit() and len(k) <= 4 and isinstance(v, int)
                     and not isinstance(v, bool) and 0 <= v <= 99 for k, v in sk.items()):
                 return "set_skills: skill ids with 0-99 points"
-        if op in ("set_stats", "set_gold") and len(args) < 2:
+        if op in ("set_stats", "set_gold", "set_mercenary") and len(args) < 2:
             return f"{op}: nothing to set"
+        bad = (_changes_bad(args["changes"]) if op == "item_edit" else _spec_bad(args["spec"]) if op == "forge_item"
+               else None)
+        if bad:
+            return f"{op}: {bad}"
+        if op in ("set_quests", "set_waypoints") and args["difficulty"] not in DIFFS:
+            return f"{op}: which difficulty?"
+        if op == "set_progress" and args["difficulty"] not in ("nightmare", "hell", "done"):
+            return f"{op}: which difficulty?"
+        if op in ("forge_item", "item_add") and not _PLACES.match(args["where"]):
+            return f"{op}: where?"
         out.append((op, dict(args)))
     return out
+
+
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _changes_bad(ch: dict) -> str | None:
+    """An item edit's changes: only the kinds the tab makes, in their shapes. What is legal for the item itself
+    (a roll's range, the base's sockets, a corruption it can get) is pd2save's to refuse."""
+    if not ch or set(ch) - _CHANGE_KEYS:
+        return "unknown change"
+    r = ch.get("rolls", {})
+    if not isinstance(r, dict) or len(r) > 40 or not all(isinstance(k, str) and len(k) <= 8 and _int(v)
+                                                         for k, v in r.items()):
+        return "rolls are numbers by roll"
+    if "perfect" in ch and ch["perfect"] is not True or "repair" in ch and ch["repair"] is not True:
+        return "perfect and repair are yes or left out"
+    if "sockets" in ch and not (_int(ch["sockets"]) and 0 <= ch["sockets"] <= 6):
+        return "0 to 6 sockets"
+    if "ethereal" in ch and not isinstance(ch["ethereal"], bool):
+        return "ethereal is yes or no"
+    if "corrupt" in ch and not _int(ch["corrupt"]):
+        return "which corruption?"
+    f = ch.get("fillers", [])
+    if not isinstance(f, list) or len(f) > 6 or not all(
+            (isinstance(x, str) and 0 < len(x) <= 4) or (isinstance(x, dict) and len(x) == 1 and (
+                _int(x.get("from")) or (isinstance(x.get("key"), str) and len(x["key"]) <= 40))) for x in f):
+        return "what goes in the sockets?"
+    if "unsocket_to" in ch and ch["unsocket_to"] not in ("inventory", "stash", "cube"):
+        return "where do the gems go?"
+    return None
+
+
+def _spec_bad(spec: dict) -> str | None:
+    if not spec or set(spec) - _SPEC_KEYS or not isinstance(spec.get("quality"), str) \
+            or len(json.dumps(spec)) > 3000:
+        return "not an item the forge makes"
+    return None
 
 
 def _name(d: dict) -> str:
@@ -118,6 +185,40 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         if it is None:
             raise Refused(f"the mercenary wears nothing in the {a['slot']}")
         return f"{a['name']}'s mercenary: take off {_name(it)} into {_to(a['where'], a.get('x'), a.get('y'))}"
+    if op == "item_copy":
+        it = _item(mgr, a["owner"], a["key"])
+        to = a.get("to_owner") or a["owner"]
+        return (f"Copy {_name(it)} ({it.get('where', '?')}) into "
+                + ("" if to.lower() == a["owner"].lower() else f"{_of(to)}'s ") + _to(a["where"], a.get("x"), a.get("y")))
+    if op == "item_edit":
+        return _edit_words(mgr, a)
+    if op == "forge_item":
+        name = _name(mgr.run("forge_preview", {"spec": a["spec"]})["item"])
+        return f"Make {name} in {_of(a['owner'])}'s {_to(a['where'], None, None)}"
+    if op == "item_add":
+        n = a.get("count", 1)
+        return (f"Add {n} x {tooltip.clean(mgr.tables.item_name(a['code']) or a['code'])} to "
+                f"{_of(a['owner'])}'s {_to(a['where'], None, None)}")
+    if op == "set_mercenary":
+        merc = mgr.run("show", {"name": a["name"], "section": "mercenary"}).get("mercenary") or {}
+        said = []
+        if "type" in a:
+            ty = next((t for t in merc.get("types") or [] if t.get("id") == a["type"]), None)
+            if ty is None:
+                raise Refused("that mercenary is not in the game's tables")
+            said.append(f"hire a {ty['hireling']}, {ty['variant']} ({ty['difficulty']})")
+        if "level" in a:
+            said.append(f"level {merc.get('level', '-')} -> {a['level']}")
+        if a.get("revive"):
+            said.append("revived")
+        return f"{a['name']}'s mercenary: " + ", ".join(said)
+    if op == "set_quests":
+        return f"{a['name']}: every {a['difficulty']} quest {'done' if a['done'] else 'not done'}"
+    if op == "set_waypoints":
+        return f"{a['name']}: every {a['difficulty']} waypoint {'on' if a['on'] else 'off'}"
+    if op == "set_progress":
+        return (f"{a['name']}: every difficulty finished" if a["difficulty"] == "done"
+                else f"{a['name']}: {a['difficulty']} unlocked")
     s = mgr.run("show", {"name": a["name"], "section": "skills" if op == "set_skills" else "stats"})
     if op == "set_level":
         return (f"{a['name']}: level {s['summary'].get('level')} -> {a['level']}"
@@ -136,6 +237,65 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     said = ([f"gold {sm.get('gold', 0):,} -> {a['gold']:,}"] if "gold" in a else []) + (
         [f"stash gold {sm.get('stash_gold') or 0:,} -> {a['stash_gold']:,}"] if "stash_gold" in a else [])
     return f"{a['name']}: " + ", ".join(said)
+
+
+def _edit_words(mgr: SaveManager, a: dict) -> str:
+    """An item edit in words: the item as pd2save's editor would make it, against how it is."""
+    merc = bool(a.get("merc"))
+    pv = mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"], "changes": a["changes"], "merc": merc})
+    ch = pv.get("changes") or {}
+    if not ch:
+        raise Refused("nothing to change: the item already is like that")
+    before, after = pv.get("before") or {}, pv.get("after") or {}
+    said = []
+    if ch.get("corrupt") is not None:   # the outcome's own lines, as the item's choices list them
+        was = mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"], "merc": merc})
+        c = next((c for c in (was.get("options") or {}).get("corruptions") or [] if c.get("id") == ch["corrupt"]), {})
+        own = [tooltip.clean(x) for x in c.get("lines") or []]
+        said.append("corrupted" + (": " + "; ".join(own[:3]) if own else ""))
+    rolls = {r["key"]: r for r in pv.get("rolls") or []}
+    named = [rolls[k]["line"] for k in ch.get("rolls") or {}
+             if k in rolls and not (ch.get("corrupt") is not None and rolls[k].get("source") == "corruption")]
+    if ch.get("perfect") is True and not named:
+        said.append("every roll perfect")
+    elif named:
+        said.append(", ".join(named[:4]) + (f" and {len(named) - 4} more rolls" if len(named) > 4 else ""))
+    if "sockets" in ch:
+        said.append(f"{ch['sockets']} socket{'' if ch['sockets'] == 1 else 's'}")
+    if "ethereal" in ch:
+        said.append("ethereal" if ch["ethereal"] else "not ethereal")
+    if "fillers" in ch:
+        said.append("sockets emptied" if not ch["fillers"] else "sockets filled again")
+    if ch.get("repair"):
+        said.append("repaired")
+    where = "the mercenary" if merc else before.get("where") or "?"
+    return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
+
+
+def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> dict:
+    """What the tab's item editor offers for one item: its rolls with their ranges, sockets, ethereal and the
+    corruption outcomes it can get (only those that keep the item), all from pd2save's item editor."""
+    pv = mgr.run("item_edit_preview", {"owner": owner, "key": key, "merc": bool(merc)})
+    o = pv.get("options") or {}
+    outs = [{"id": c["id"], "chance": c.get("chance"), "lines": c.get("lines") or [],
+             "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in c.get("rolls") or []]}
+            for c in o.get("corruptions") or [] if c.get("forgeable")]
+    return {"key": key, "owner": owner, "merc": bool(merc),
+            "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
+                      for r in pv.get("rolls") or [] if r.get("editable")],
+            "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
+            "repair": bool(o.get("repair")), "corruptions": outs, "corruption_why": o.get("corruption_why")}
+
+
+def _progress(s: dict) -> dict:
+    """Quests done and waypoints on, per difficulty (the tab's Progress card)."""
+    out = {}
+    for d in DIFFS:
+        q = [x for act in (s.get("quests") or {}).get(d) or [] for x in act.get("quests") or []]
+        w = (s.get("waypoints") or {}).get(d) or []
+        out[d] = {"quests": sum(1 for x in q if x.get("done")), "quests_of": len(q),
+                  "waypoints": sum(1 for x in w if x.get("on")), "waypoints_of": len(w)}
+    return out
 
 
 _SHEET_KEYS = ("name", "level", "class", "resistances", "advanced", "attack_rating", "defense")
@@ -171,7 +331,7 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
            "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],
            "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
-           "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash}
+           "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s)}
     if stats:
         out["sheet"] = sheet(mgr, sm["name"])
     return out

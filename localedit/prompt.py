@@ -20,11 +20,13 @@ Commands (fields in [] are optional):
 - unlock: {"do":"unlock","difficulty":"nightmare"|"hell"|"all"}  open a difficulty / finish the game
 - quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false}  "done":false resets quests
 - waypoints: {"do":"waypoints","difficulty":"normal"|"nightmare"|"hell"|"all","on":true|false}
-- give: {"do":"give","item":NAME,[base],[count],[where],[sockets],[ethereal]}  put a NEW item in a container; where = inventory|stash|cube|shared stash
-- equip: {"do":"equip","item":NAME,[base],[merc],[slot],[ethereal]}  put a NEW item ON the character (or on the mercenary with "merc":true)
+- give: {"do":"give","item":NAME,[base],[count],[where],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item in a container; where = inventory|stash|cube|shared stash
+- equip: {"do":"equip","item":NAME,[base],[merc],[slot],[ethereal],[rolls],[corrupt]}  put a NEW item ON the character (or on the mercenary with "merc":true)
 - remove: {"do":"remove","item":NAME}  delete an item the character has
+- corrupt: {"do":"corrupt","item":NAME,[outcome]}  slam / corrupt an item the character already HAS; outcome = the result the player names, in their words ("+1 skills", "all res", "2 sockets"); leave it out for a random slam
+- edit: {"do":"edit","item":NAME,["set":[{"stat":WORDS,"value":N}]],[rolls],[sockets],[ethereal]}  change an item the character already HAS: set stats it rolled, re-roll it, sockets, ethereal
 - merc: {"do":"merc",[level],[revive]}
-- minmax: {"do":"minmax",[merc]}  make every worn item perfect (perfect rolls, best corruptions, sockets); "merc":false leaves the mercenary out
+- minmax: {"do":"minmax",[merc]}  make ALL worn items perfect at once ("min max my gear"); "merc":false leaves the mercenary out. One named item ("make my shako perfect") is edit, not minmax
 - new_character: {"do":"new_character","name":NAME,"class":CLASS,[level]}
 - ask: {"do":"ask","question":TEXT}  when the request is unclear, is a question, or is not one of the edits above
 
@@ -34,6 +36,8 @@ Rules:
 - Add "character" only when the player names one, with the player's word ("Wolfy", "my sorc" -> "sorc"); otherwise leave it out.
 - Leave out every optional field the player did not ask for. No ethereal, sockets, add, where, slot or merc unless the player said so.
 - "give me"/"add"/"spawn" an item = give. "put on"/"wear"/"equip" = equip. "give me X and put it on" = one equip.
+- "slam my X"/"corrupt my X" = corrupt. "make the mf on my X 40", "reroll my X", "make my X perfect" = edit. Both are only for an ITEM the player already has ("my shako"), never give. A skill name with a number is skills, an attribute is stats.
+- rolls: "perfect"|"random"|"low", only when the player says so ("random rolls", "bad rolls"). On give/equip, "corrupt" is the corruption of the NEW item in the player's words, or "random" ("a slammed shako").
 - Mercenary words (merc, hireling, act 2 guy) on an equip = "merc":true.
 - After a new_character, the commands about that new character carry its name as "character".
 - Numbers like 5k = 5000, 1m = 1000000, "max level" = 99, "max a skill" = 20 points.
@@ -55,6 +59,14 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("put a 4 socket eth thresher in my stash", [{"do": "give", "item": "thresher", "sockets": 4, "ethereal": True,
                                                   "where": "stash"}]),
     ("min max my gear", [{"do": "minmax"}]),
+    ("slam my shako", [{"do": "corrupt", "item": "shako"}]),
+    ("corrupt my maras for all res", [{"do": "corrupt", "item": "maras", "outcome": "all res"}]),
+    ("my shako should have 40 mf, and reroll my arach", [
+        {"do": "edit", "item": "shako", "set": [{"stat": "mf", "value": 40}]},
+        {"do": "edit", "item": "arach", "rolls": "random"}]),
+    ("make my gore riders perfect", [{"do": "edit", "item": "gore riders", "rolls": "perfect"}]),
+    ("give me a griffons with random rolls corrupted with +1 skills", [
+        {"do": "give", "item": "griffons", "rolls": "random", "corrupt": "+1 skills"}]),
     ("give me a shako and wear it", [{"do": "equip", "item": "shako"}]),
     ("make a necromancer named Bones and unlock hell for him", [
         {"do": "new_character", "name": "Bones", "class": "Necromancer"},

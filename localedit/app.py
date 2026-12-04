@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import secrets
 import shutil
 import socket
@@ -34,11 +35,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pd2save.ops import Refused, SaveManager
+from pd2save.ops import HC_SHARED, Refused, SaveManager
 
-from . import __version__, charview, commands, engine, rehearse, winsys
+from . import __version__, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer
-from .resolve import Resolver
+from .resolve import Ask, Resolver
 from .update import Updates
 
 PORT = 18572
@@ -250,6 +251,62 @@ class App:
         out["view"] = pl.view
         return out
 
+    def item(self, steps, owner, key, merc=False) -> dict:
+        """What the tab's item editor can change on one item, as it is with the unsaved changes on it."""
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        checked = charview.check(steps or [])
+        if isinstance(checked, str):
+            return {"error": checked}
+        if not (isinstance(owner, str) and isinstance(key, str) and 0 < len(owner) <= 60 and 0 < len(key) <= 60):
+            return {"error": "which item?"}
+        with self.work:
+            try:
+                return {"item": rehearse.peek(self.mgr, checked,
+                                              lambda sb: charview.item_options(sb, owner, key, merc is True))}
+            except Refused as e:
+                return {"error": str(e)}
+
+    def find_items(self, q) -> dict:
+        """The game's items whose name has every word of `q`: uniques, set items, runewords, then plain ones."""
+        if not self.rv:
+            return {"items": []}
+        f = catalog.fold(str(q or ""))[:40]
+        ws = f.split()
+        if not ws or len(f) < 2:
+            return {"items": []}
+        order = {"unique": 0, "set": 1, "runeword": 2, "item": 3}
+        hits = []
+        for i, e in enumerate(self.rv.cat.entries):
+            n = catalog.fold(f"{e.name} {e.note if e.kind != 'item' else ''}")
+            if all(w in n for w in ws):
+                hits.append((not catalog.fold(e.name).startswith(f), order.get(e.kind, 9), len(e.name), i, e))
+        hits.sort(key=lambda h: h[:4])
+        return {"items": [{"n": h[3], "kind": h[4].kind, "label": h[4].label()} for h in hits[:14]]}
+
+    def make(self, name, n, where) -> dict:
+        """The step that makes catalog entry `n` for `name` in `where`: a unique or set item, a runeword in the
+        best base the character can use (as the chat picks it), or a plain item. The tab tries and shows it."""
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        es = self.rv.cat.entries
+        if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < len(es) or not isinstance(where, str) \
+                or not charview._PLACES.match(where):
+            return {"error": "which item, and where?"}
+        with self.work:
+            try:
+                s = self.mgr.run("show", {"name": str(name or ""), "section": "stats"})
+                made = self.rv._spec(es[n], {}, s["summary"]["class"], (s.get("stats") or {}).get("strength"))
+            except Refused as e:
+                return {"error": str(e)}
+        if isinstance(made, Ask):
+            return {"error": made.question}
+        kind, what, label = made
+        owner = (HC_SHARED if s["summary"].get("hardcore") else "shared") if where.startswith("shared:") else s["summary"]["name"]
+        step = ({"op": "forge_item", "args": {"owner": owner, "spec": what, "where": where}} if kind == "forge"
+                else {"op": "item_add", "args": {"owner": owner, "code": what, "where": where}})
+        return {"steps": [step], "label": label}
+
     def images(self, names) -> dict:
         """Item pictures from the install (base64 PNG by name); none when there is no install to read."""
         if not self.mgr:
@@ -290,10 +347,13 @@ class App:
                                                  "Nothing was written; ask again."}
             for s in p["steps"]:
                 try:
+                    random.seed(s.seed)   # None: from the system, as ever
                     r = self.mgr.run(s.op, s.args)
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {e}"}
+                finally:
+                    random.seed()
                 for f in r.get("files", []):
                     first_backup.setdefault(f, r.get("backup"))
                 done.append(s.line)
@@ -434,6 +494,9 @@ def make_handler(app: App):
                      "/api/undo": app.undo,
                      "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
+                     "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
+                     "/api/find_items": lambda: app.find_items(body.get("q")),
+                     "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where")),
                      "/api/images": lambda: app.images(body.get("names")),
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),

@@ -2,11 +2,11 @@
 
 Edit your **Project Diablo 2 single-player** characters by typing what you want:
 
-> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear
+> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear · slam my shako · set the mf on my shako to 40 · give me a griffons with random rolls corrupted with +1 skills
 
 A small AI model runs **offline on your own PC** (downloaded once, about 3 GB) and turns your words into a short list of edits. You see exactly what will change, from what to what, before anything is saved. Nothing is written until you press **Do it**, every change is backed up, and **Undo** puts it back.
 
-The **Character** tab shows the character the way the game does: what it wears, belt, inventory, stash, cube, the shared stash's tabs, the mercenary and the skill tree, with the item pictures read from your own Project Diablo 2 install. Drag items between the grids, onto a slot to put them on or onto the mercenary; click an item for its stats and where it can go; click skills to add points; type new levels, attributes and gold. Press **8** for the game's advanced stats page (resistances, breakpoints, leech, added damage and the rest) in a window you can move around; it follows the changes you have not saved yet. These changes are collected, shown as they would be, and saved together when you press **Do it**.
+The **Character** tab shows the character the way the game does: what it wears, belt, inventory, stash, cube, the shared stash's tabs, the mercenary and the skill tree, with the item pictures read from your own Project Diablo 2 install. Drag items between the grids, onto a slot to put them on or onto the mercenary; click an item for its stats and where it can go; click skills to add points; type new levels, attributes and gold. **Edit item** on a selected item changes its rolls, sockets, ethereal and corruption, only to what the game's tables allow for that item; the search box under a grid makes a new item there; items can be copied or given to another character; the mercenary can be hired, levelled and revived; quests and waypoints are set per difficulty. Press **8** for the game's advanced stats page (resistances, breakpoints, leech, added damage and the rest) in a window you can move around; it follows the changes you have not saved yet. These changes are collected, shown as they would be, and saved together when you press **Do it**.
 
 **Early version.** Expect rough edges and please report them in [Issues](https://github.com/spzz10/bisburg/issues).
 
@@ -20,7 +20,7 @@ Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of
 
 ## How it works
 
-- The model only fills in commands from a fixed list (level, stats, skills, gold, quests, waypoints, give, equip, remove, mercenary, min-max, new character). Code matches item, skill and character names against your game's own tables, and asks when a name is unclear instead of guessing.
+- The model only fills in commands from a fixed list (level, stats, skills, gold, quests, waypoints, give, equip, remove, corrupt, edit an item, mercenary, min-max, new character). A new item has perfect rolls unless you ask for random or low ones; "slam" or "corrupt" without an outcome rolls one with the game's own chances, and with an outcome ("for +1 skills") gives that one. Code matches item, skill and character names against your game's own tables, and asks when a name is unclear instead of guessing.
 - Every request, typed or made by hand in the Character tab, is first tried on a copy of your save folder, so problems (for example "needs strength 50") show up before you confirm.
 - No game art is in this repository or the installer: item pictures and skill icons are drawn from your own install and kept in the app's data folder.
 - Saving is refused while the game is running. Close the game, save, start it again.

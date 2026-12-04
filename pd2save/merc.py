@@ -351,7 +351,7 @@ def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: l
     `others`: the merc's other worn items (their plain strength/dexterity count, as the game checks
     the unit's current stats; set bonuses and auras are not counted)."""
     d = t.item(it.code)
-    if it.flag(FLAG_QUEST) or (d and d.quest):
+    if d and d.quest:   # the tables decide: flag bit 0 is also set on ordinary items a hireling already wears
         raise MercError("quest items cannot be given to a mercenary")
     loc = slot_for(t, act, it)
     cls = _type_class(t, it)

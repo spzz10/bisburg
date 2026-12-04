@@ -12,6 +12,8 @@ The real files are only read (`show`, `stash`); `stamp()` lets the app refuse a 
 
 from __future__ import annotations
 
+import hashlib
+import random
 import re
 import shutil
 import tempfile
@@ -117,12 +119,14 @@ def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, a
     `after(copy)` is kept as `view`: the page draws the copy, so the next change is made on what these made."""
     plan = Plan()
     before = stamp(real.save_dir)
+    base = _seed(before)
     with tempfile.TemporaryDirectory(prefix="bisburg-try-") as d:
         sb = _copy(real, Path(d))
         for i, (op, args) in enumerate(steps):
             try:
-                s = Step(op, args, describe(sb, op, args))
+                s = Step(op, args, describe(sb, op, args), f"{base}:{i}")
                 try:
+                    random.seed(s.seed)
                     sb.run(op, args)
                 except Refused as e:
                     fix = _with_points(sb, s, e)
@@ -134,10 +138,32 @@ def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, a
                 plan.asks.append(Ask(_plain(e)))
                 break
             plan.steps.append(s)
+        random.seed()
         if after and plan.failed is None:
             plan.view = after(sb)
         _finish(plan, real, sb, before)
     return plan
+
+
+def _seed(stamps: dict) -> str:
+    """One value per state of the Save folder: the same in every trial of a growing list of changes and when
+    that list is written, another once anything was written."""
+    return hashlib.sha1(repr(sorted(stamps.items())).encode()).hexdigest()[:16]
+
+
+def peek(real: SaveManager, steps: list[tuple[str, dict]], read):
+    """`read(copy)` after `steps` ran on a copy of the Save folder: a question about the unsaved state (what can
+    this item be changed to?). Nothing is planned and nothing is kept; a refused step is the caller's Refused."""
+    base = _seed(stamp(real.save_dir))
+    with tempfile.TemporaryDirectory(prefix="bisburg-try-") as d:
+        sb = _copy(real, Path(d))
+        try:
+            for i, (op, args) in enumerate(steps):
+                random.seed(f"{base}:{i}")
+                sb.run(op, args)
+        finally:
+            random.seed()
+        return read(sb)
 
 
 def _plain(e: Exception) -> str:

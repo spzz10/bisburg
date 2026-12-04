@@ -2027,7 +2027,7 @@ class _DefenseProp:
 
 def build(t: Tables, spec: dict, rnd: random.Random | None = None) -> tuple[Item, dict]:
     """(Item, plan) for a spec. The item is in the current format and reads back to its own bytes."""
-    rnd = rnd or random.Random()
+    rnd = rnd or random.Random(random.getrandbits(64))   # from the module's generator: a seeded run repeats
     p = plan(t, spec)
     return _encode(t, p["fields"], rnd), p
 

@@ -32,6 +32,12 @@ SLOT_WORDS = {
 # "an amulet with +3 to all skills", "a ring with 20 fcr": an item with stats the player picks (not a forge spec
 # the chat can build) -> ask
 CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d|perfect\s+\w+\s+and|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
+# a corruption on a new item ("a slammed shako", "corrupted with +1 skills") or of one the character has
+CORRUPT_WORDS = ("slam", "slams", "slammed", "slamming", "corrupt", "corrupts", "corrupted", "corrupting", "corruption",
+                 "wss", "brick", "bricked")
+ROLL_WORDS = {"perfect": ("perfect", "perfectly", "max", "maxed", "best", "highest"),
+              "random": ("random", "randomly", "randomize", "randomise", "reroll", "rerolled", "rerolls", "roll", "rolled"),
+              "low": ("low", "lowest", "worst", "bad", "minimum", "min", "trash", "terrible")}
 WHERE_WORDS = {"inventory": ("inventory", "inv", "bag", "bags", "backpack"), "stash": ("stash",),
                "cube": ("cube",), "shared stash": ("shared",)}
 
@@ -134,6 +140,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if cmd.get("do") == "ask":
             out.append(cmd)
             continue
+        if "base" in cmd and set(fold(cmd["base"]).split()) <= set(fold(cmd["item"]).split()):
+            drop("base", "the item's own name again")
         if "item" in cmd:   # "6 ohm runes", "eth insight", "a shako": count and ethereal belong in their fields
             words = cmd["item"].split()
             while len(words) > 1 and (words[0].isdigit() or words[0].lower() in ("eth", "ethereal", "a", "an", "the")):
@@ -145,7 +153,43 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if " ".join(words) != cmd["item"]:
                 notes.append(f"{do}: item {cmd['item']!r} -> {' '.join(words)!r}")
                 cmd["item"] = " ".join(words)
-        if do in ("give", "equip") and CUSTOM_STATS.search(raw):
+        corrupt_said = _any(toks, CORRUPT_WORDS)
+        if do in ("give", "equip"):
+            # "slam my shako" answered as a new item: the verb is about one the character has
+            if re.search(r"\b(slam|corrupt)\s+(?!me\b)", raw) and not _any(
+                    toks, ("give", "gimme", "make", "new", "another", "spawn", "create", "need", "want")):
+                cmd = {"do": "corrupt", "item": cmd["item"], **{k: cmd[k] for k in ("character",) if k in cmd},
+                       **({"outcome": cmd["corrupt"]} if cmd.get("corrupt") else {})}
+                do = "corrupt"
+                notes.append("give/equip -> corrupt (the request slams an item the character has)")
+            elif "corrupt" in cmd and not corrupt_said:
+                drop("corrupt", "no corruption in the request")
+            elif corrupt_said and "corrupt" not in cmd:
+                cmd["corrupt"] = "random"
+                notes.append(f"{do}: corrupt from the request")
+        for k in ("corrupt", "outcome"):   # the corruption named must be the player's words
+            if k in cmd and fold(cmd[k]) not in ("random", "any") and not said(str(cmd[k]), toks):
+                notes.append(f"{do}: {k}={cmd[k]!r} is not in the request")
+                if k == "outcome":
+                    del cmd[k]
+                else:
+                    cmd[k] = "random"
+        if "rolls" in cmd and not _any(toks, ROLL_WORDS.get(cmd["rolls"], ())):
+            drop("rolls", "the request does not say how it should roll")
+        if do == "edit":
+            keep = [s for s in cmd.get("set", []) if said(s["stat"], toks)]
+            if len(keep) != len(cmd.get("set", [])):
+                notes.append("edit: dropped stats not in the request")
+                cmd["set"] = keep
+            if not keep:
+                cmd.pop("set", None)
+            if cmd.get("ethereal") is False and not any(t.startswith("eth") for t in toks):
+                drop("ethereal", "no 'eth' in the request")
+            m = re.search(r"\b([0-6])\s*(?:os|soc|sox|sockets?|socketed)\b", raw)
+            if m and "sockets" not in cmd:
+                cmd["sockets"] = int(m.group(1))
+                notes.append("edit: sockets from the request")
+        if do in ("give", "equip") and CUSTOM_STATS.search(raw) and not corrupt_said:
             out.append({"do": "ask", "question": "I can't make items with stats you choose. I can make uniques, "
                                                  "set items and runewords (with perfect rolls) and plain items."})
             notes.append(f"{do}: an item with chosen stats -> ask")

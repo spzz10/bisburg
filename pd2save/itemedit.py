@@ -1041,7 +1041,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     bad = set(changes) - set(CHANGE_KEYS)
     if bad:
         raise EditError(f"unknown change(s): {', '.join(sorted(bad))}")
-    rnd = rnd or random.Random()
+    rnd = rnd or random.Random(random.getrandbits(64))   # from the module's generator: a seeded run repeats
     dec = decode(it, t)
     bdef = t.item(dec.code)
     weapon = t.is_type(dec.code, "weap")

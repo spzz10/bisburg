@@ -140,3 +140,29 @@
 .cv .g-gold { color:#c7b377; } .cv .g-grey { color:#8a8a8a; } .cv .g-tan { color:#d0c27d; } .cv .g-orange { color:#ffa800; }
 .cv .g-yellow { color:#ffff64; } .cv .g-dkgreen { color:#00a000; } .cv .g-purple { color:#c64bff; }
 .cv button.ghost.on { border-color:var(--gold); color:var(--gold); }
+
+/* socket marks, the item editor, a new item, the mercenary's own controls, quests and waypoints */
+:is(.cv, #cv-tip) .it .socks { position:absolute; left:3px; top:3px; display:flex; gap:2px; pointer-events:none; }
+:is(.cv, #cv-tip) .it .socks i { width:5px; height:5px; border-radius:50%; border:1px solid #c9ced6; background:#0e1114; box-sizing:border-box; }
+:is(.cv, #cv-tip) .it .socks i.on { background:#c9ced6; }
+.cv .ed { padding:12px 14px; } .cv .ed h3 { margin:0 0 8px; }
+.cv .ed-rolls { display:flex; flex-direction:column; gap:5px; margin-bottom:8px; }
+.cv .ed-roll { display:grid; grid-template-columns:1fr 76px 64px; gap:8px; align-items:center; font-size:12.5px; }
+.cv .ed-roll .ed-line { color:#8fa0ff; } .cv .ed-roll input { width:100%; }
+.cv .ed select, .cv .merc-edit select, .cv .act-row select { max-width:100%; background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; font-size:13px; }
+.cv .ed .fgrid { margin:8px 0; align-items:end; } .cv .ed .card-foot { margin-top:10px; }
+.cv .cv-add { position:relative; margin-top:10px; display:flex; flex-direction:column; gap:4px; }
+.cv .cv-add input { width:100%; box-sizing:border-box; background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:6px; padding:6px 9px; font:inherit; font-size:13px; }
+.cv .cv-add-list { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:8px; background:var(--panel); max-height:260px; overflow:auto; }
+.cv .cv-add-list button { text-align:left; border:0; border-radius:0; background:none; padding:6px 10px; font-size:13px; cursor:pointer; color:inherit; }
+.cv .cv-add-list button:hover, .cv .cv-add-list button:focus-visible { background:color-mix(in srgb, var(--accent) 16%, transparent); }
+.cv .cv-add-list .k-unique, .cv .cv-add-list .k-runeword { color:#c7a76b; } .cv .cv-add-list .k-set { color:#3fbf5a; }
+.cv .cv-add-list .hint { padding:6px 10px; }
+.cv .merc-edit { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.cv .merc-edit .f { flex:1 1 150px; } .cv .merc-edit .f.lv { flex:0 0 110px; } .cv .merc-edit input { width:100%; box-sizing:border-box; }
+.cv .prog-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 0; font-size:13px; }
+.cv .prog-row > b:first-child { min-width:88px; } .cv .prog-row .prog-k { min-width:112px; color:var(--dim); } .cv .prog-row .prog-k b { color:var(--text, inherit); }
+.cv .prog-row button { font-size:13px; padding:4px 10px; } .cv .prog-row button:disabled { opacity:.45; cursor:default; }
+.cv .ed-roll input, .cv .cv-add input { font:inherit; font-size:13px; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:5px 8px; font-variant-numeric:tabular-nums; }
+.cv .ed select, .cv .merc-edit select, .cv .act-row select { color:var(--text); background:#12161c; border-color:#2a313c; }
+.cv .ed-roll input:focus, .cv .cv-add input:focus, .cv .ed select:focus, .cv .merc-edit select:focus { outline:none; border-color:#3b5578; }
