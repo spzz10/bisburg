@@ -102,7 +102,7 @@ GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monst
                  "drop_chance", "breakpoints")
 # For the bot's online item-find watch list (DECISIONS 54): tables only, like the game-data ops.
 WATCH_OPS = ("rune_list", "watch_resolve")
-READ_OPS = {"status", "list", "show", "items", "stash", "backups", "staged", "item_codes", "item_images",
+READ_OPS = {"status", "list", "show", "quest_reward_preview", "items", "stash", "backups", "staged", "item_codes", "item_images",
             "skill_icons", "find", "skill_info", "export",
             "import_preview", "import_file_preview", "link_card", "forge_options", "forge_preview", "item_edit_preview", "sheet", "whatif",
             "merc_sheet", "merc_whatif", "merc_rank", "simulate", "damage_targets", "minmax_options", "minmax_plan", "review", "upgrades", "fight_card", *GAME_DATA_OPS, *WATCH_OPS,
@@ -1736,8 +1736,20 @@ class SaveManager:
         if acts != "all" and not (isinstance(acts, list) and all(isinstance(x, int) for x in acts)):
             raise Refused('acts must be "all" or a list of act numbers 1-5')
         a = list(range(5)) if acts == "all" else [x - 1 for x in acts]
-        ch.set_quests(self._diff(difficulty), a, _bool(done, "done"))
-        return self._save_char(p, ch, "set_quests", {"name": name})
+        got = ch.set_quests(self._diff(difficulty), a, _bool(done, "done"))
+        return {**self._save_char(p, ch, "set_quests", {"name": name}), "rewards": got}
+
+    def op_quest_reward_preview(self, name: str, op: str, difficulty: str, done: bool = True) -> dict:
+        """What a set_quests (every act of `difficulty`) or set_progress would add to or take from the character
+        in quest rewards, worked out on the loaded character and never written: {"rewards": {kind: amount}}."""
+        _, ch = self.load_char(name)
+        if op == "set_progress":
+            if difficulty not in ("normal", "nightmare", "hell", "done"):
+                raise Refused("difficulty must be normal, nightmare, hell or done")
+            return {"rewards": ch.set_progress(difficulty)}
+        if op == "set_quests":
+            return {"rewards": ch.set_quests(self._diff(difficulty), list(range(5)), _bool(done, "done"))}
+        raise Refused("op must be set_quests or set_progress")
 
     def op_set_quest_states(self, name: str, difficulty: str, quests: list[dict]) -> dict:
         """Per-quest edit, like ticking quests in the quest log: each entry is
@@ -1775,8 +1787,8 @@ class SaveManager:
         if difficulty not in ("normal", "nightmare", "hell", "done"):
             raise Refused("difficulty must be normal, nightmare, hell or done")
         p, ch = self.load_char(name)
-        ch.set_progress(difficulty)
-        return self._save_char(p, ch, "set_progress", {"name": name, "difficulty": difficulty})
+        got = ch.set_progress(difficulty)
+        return {**self._save_char(p, ch, "set_progress", {"name": name, "difficulty": difficulty}), "rewards": got}
 
     def op_clone(self, name: str, new_name: str) -> dict:
         _, ch = self.load_char(name)

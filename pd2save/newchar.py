@@ -7,8 +7,9 @@ act boss's area in that difficulty (Levels.txt MonLvl1Ex-3Ex, the expansion's co
 difficulty is reached only once every act of the one before it is done. So the numbers move with the tables:
 on S14 Nightmare opens at 43 (Normal's Worldstone Chamber), Hell at 66, and Hell is finished at 85.
 
-It is a guess about how people play, not a game rule: the page says so, and Progress changes it. Quest
-rewards (skill and stat points, resistances, life) are not added, as Progress's own quest switches add none.
+It is a guess about how people play, not a game rule: the page says so, and Progress changes it. The done
+quests' rewards (skill and stat points, the Golden Bird's life, Anya's resistances) are added as the game leaves
+them, by d2s.set_quests, the same path as Progress's own quest switches.
 """
 
 from __future__ import annotations

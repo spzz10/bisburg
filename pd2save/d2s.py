@@ -136,6 +136,25 @@ QUEST_EXTRAS = {
 }
 QUEST_STATES = ("not_started", "pending", "done")
 
+# The rewards the game adds to the character when a quest is finished (Den of Evil, Radament, Lam Esen,
+# the Golden Bird, Izual, Prison of Ice): (act, quest) -> (kind, amount), the amounts from the PD2 brain
+# values the quest rewards page uses (gamedata/quests.py POINTS). Read once, on first use.
+_REWARDS: dict | None = None
+
+
+def quest_rewards() -> dict:
+    global _REWARDS
+    if _REWARDS is None:
+        from .gamedata.brain_values import VALUES
+        from .gamedata.quests import POINTS
+        _REWARDS = {}
+        for _key, act, quest, _who, entry, unit, _how in POINTS:
+            _REWARDS[(act - 1, QUEST_NAMES[act - 1].index(quest))] = (unit, int(VALUES[entry][unit]))
+    return _REWARDS
+
+
+SCROLL_READ = QF_CUSTOM4 | QF_CUSTOM3   # Prison of Ice: Malah's Scroll of Resistance read (QUEST_EXTRAS)
+
 NAME_RE = re.compile(r"^[A-Za-z]+([-_][A-Za-z]+)?$")
 
 
@@ -569,19 +588,60 @@ class Character:
         if not isinstance(diff, int) or isinstance(diff, bool) or not 0 <= diff <= 2:
             raise ValueError("difficulty must be normal, nightmare or hell")
 
-    def set_quests(self, diff: int, acts: list[int], done: bool) -> None:
+    def _quest_reward(self, ai: int, qi: int, word: int, sign: int, tally: dict) -> None:
+        """Add (sign 1) or take back (sign -1) what finishing quest (ai, qi) gave the character, as the game
+        leaves it: skill and stat points to spend, the Potion of Life drunk (+20 base life), Malah's scroll
+        read (the resistances follow from the quest word itself). `word` is the quest word with the reward:
+        an unread book or undrunk potion gave nothing yet. Points taken back stop at 0 (spent ones stay)."""
+        r = quest_rewards().get((ai, qi))
+        if r is None:
+            return
+        kind, amount = r
+        if kind in ("skill_points", "stat_points"):
+            if (ai, qi) == (1, 0) and word & QF_CUSTOM1:
+                return   # Radament's book not read yet
+            stat = "newskills" if kind == "skill_points" else "statpts"
+            have = self.get_stat(stat)
+            got = amount if sign > 0 else -min(amount, have)
+            self.set_stat(stat, have + got)
+        elif kind == "life":
+            if word & QF_CUSTOM1:
+                return   # the potion not drunk
+            mx = self._raw("maxhp")
+            got = amount if sign > 0 else -min(amount, max((mx >> 8) - 1, 0))
+            self._set_raw("maxhp", mx + (got << 8))
+            self._set_raw("hitpoints", max(min(self._raw("hitpoints") + (got << 8), mx + (got << 8)), 0))
+        else:
+            if word & SCROLL_READ != SCROLL_READ:
+                return
+            got = amount * sign
+        tally[kind] = tally.get(kind, 0) + got
+
+    def set_quests(self, diff: int, acts: list[int], done: bool) -> dict:
+        """Every quest of `acts` done or not done in difficulty `diff`. A quest this finishes gets its reward
+        as the game leaves it (points to spend, the Potion of Life drunk, Malah's scroll read); a finished
+        quest this clears loses it again, so clearing and finishing never pays twice. A quest the game
+        already finished keeps its word and adds nothing. Returns what changed: {kind: amount}, the kinds
+        of gamedata/quests.py (skill_points, stat_points, life, resistance)."""
         self._check_diff(diff)
         if any(not isinstance(a, int) or not 0 <= a <= 4 for a in acts):
             raise ValueError("acts are 1-5")
+        tally: dict = {}
         for ai in acts:
             a = ACTS[ai]
-            for word in a["quests"]:
+            for qi, word in enumerate(a["quests"]):
                 off = self._qword(diff, word)
                 cur = struct.unpack_from("<H", self.prefix, off)[0]
                 if done:
-                    new = cur if cur & 1 else QUEST_DONE  # keep what the game already wrote
+                    if cur & QF_GRANTED:
+                        new = cur  # keep what the game already wrote
+                    else:
+                        new = QUEST_DONE | (SCROLL_READ if (ai, qi) == (4, 2) else 0)
+                        self._quest_reward(ai, qi, new, 1, tally)
                 else:
                     new = 0
+                    if cur & QF_GRANTED:
+                        self._quest_reward(ai, qi, cur, -1, tally)
                 struct.pack_into("<H", self.prefix, off, new)
             if done:
                 for key in ("intro", "done"):
@@ -593,6 +653,7 @@ class Character:
                     off = self._qword(diff, ACTS[ai - 1]["done"])
                     cur = struct.unpack_from("<H", self.prefix, off)[0]
                     struct.pack_into("<H", self.prefix, off, cur | 1)
+        return {k: v for k, v in tally.items() if v}
 
     # ---------------------------------------------------------- waypoints
     # Layout from the game code (D2MOO D2Common/src/D2Waypoints.cpp): per difficulty a
@@ -622,17 +683,21 @@ class Character:
                 continue  # the game always keeps the town waypoint
             set_bits(self.prefix, self._wp_bit(diff, no), 1, 1 if on else 0)
 
-    def set_progress(self, difficulty: str) -> None:
-        """Unlock a difficulty: finish every quest and waypoint below it, set the title byte."""
+    def set_progress(self, difficulty: str) -> dict:
+        """Unlock a difficulty: finish every quest and waypoint below it, set the title byte. Returns the
+        quest rewards it added, as set_quests."""
         order = DIFFICULTIES + ["done"]
         target = order.index(difficulty)
+        tally: dict = {}
         for d in range(min(target, 3)):
-            self.set_quests(d, list(range(5)), True)
+            for k, v in self.set_quests(d, list(range(5)), True).items():
+                tally[k] = tally.get(k, 0) + v
             self.set_waypoints(d, self.waypoint_numbers(), True)
         if self.expansion:
             self.progression = max(self.progression, [0, 5, 10, 15][target]) if target else self.progression
         else:
             self.progression = max(self.progression, [0, 4, 8, 12][target]) if target else self.progression
+        return {k: v for k, v in tally.items() if v}
 
     # -------------------------------------------------------------- views
     def summary(self) -> dict:

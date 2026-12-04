@@ -213,12 +213,13 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
             said.append("revived")
         return f"{a['name']}'s mercenary: " + ", ".join(said)
     if op == "set_quests":
-        return f"{a['name']}: every {a['difficulty']} quest {'done' if a['done'] else 'not done'}"
+        return (f"{a['name']}: every {a['difficulty']} quest {'done' if a['done'] else 'not done'}"
+                + _reward_words(mgr, op, a))
     if op == "set_waypoints":
         return f"{a['name']}: every {a['difficulty']} waypoint {'on' if a['on'] else 'off'}"
     if op == "set_progress":
         return (f"{a['name']}: every difficulty finished" if a["difficulty"] == "done"
-                else f"{a['name']}: {a['difficulty']} unlocked")
+                else f"{a['name']}: {a['difficulty']} unlocked") + _reward_words(mgr, op, a)
     s = mgr.run("show", {"name": a["name"], "section": "skills" if op == "set_skills" else "stats"})
     if op == "set_level":
         return (f"{a['name']}: level {s['summary'].get('level')} -> {a['level']}"
@@ -237,6 +238,21 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     said = ([f"gold {sm.get('gold', 0):,} -> {a['gold']:,}"] if "gold" in a else []) + (
         [f"stash gold {sm.get('stash_gold') or 0:,} -> {a['stash_gold']:,}"] if "stash_gold" in a else [])
     return f"{a['name']}: " + ", ".join(said)
+
+
+_REWARD_WORDS = (("skill_points", "skill points"), ("stat_points", "stat points"),
+                 ("resistance", "% all resistances"), ("life", " life"))
+
+
+def _reward_words(mgr: SaveManager, op: str, a: dict) -> str:
+    """The quest rewards the step adds (or takes back), as the game would have given them."""
+    got = mgr.run("quest_reward_preview", {"name": a["name"], "op": op, "difficulty": a["difficulty"],
+                                           "done": a.get("done", True)})["rewards"]
+    said = [f"{got[k]:+d}{w if k == 'resistance' else ' ' + w.strip()}" for k, w in _REWARD_WORDS if got.get(k)]
+    if not said:
+        return ""
+    gain = all(got[k] > 0 for k, _ in _REWARD_WORDS if got.get(k))
+    return (" (quest rewards: " if gain else " (quest rewards taken back: ") + ", ".join(said) + ")"
 
 
 def _edit_words(mgr: SaveManager, a: dict) -> str:
