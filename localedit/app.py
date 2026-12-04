@@ -66,29 +66,20 @@ class App:
         self.data = Path(data_dir) if data_dir else winsys.data_dir()
         self.data.mkdir(parents=True, exist_ok=True)
         self.cfg_path = self.data / "config.json"
+        self.cfg_error = ""                  # config.json is there but unreadable: said, never overwritten
         cfg = self._read_cfg()
+        self.tables_dir = tables_dir
         game = Path(game_dir or cfg.get("game_dir") or "") if (game_dir or cfg.get("game_dir")) else winsys.find_game()
         save = Path(save_dir or cfg.get("save_dir") or "") if (save_dir or cfg.get("save_dir")) else (
             winsys.save_dir_for(game) if game else None)
-        self.game, self.save = game, save
-        self.problem = ""
-        if not save or not save.is_dir():
-            self.problem = ("Project Diablo 2 was not found. Put its folder in " + str(self.cfg_path) +
-                            ' as {"game_dir": "C:\\\\path\\\\to\\\\Diablo II"} and start again.')
         tpl = _template_source()
         if tpl:
             (self.data / "templates").mkdir(exist_ok=True)
             dst = self.data / "templates" / tpl.name
             if not dst.exists():
                 shutil.copy2(tpl, dst)
-        tables = None
-        if tables_dir:   # development: a fixed table set instead of the install's
-            from pd2save.tables import load_tables
-            tables = load_tables(tables_dir)
-        self.mgr = (SaveManager(save, game, self.data, tables=tables, game_running=winsys.game_running)
-                    if not self.problem else None)
         self.rv: Resolver | None = None
-        self.tables_state = "loading" if self.mgr else "none"
+        self._open(game, save)
         self.model_url = model_url
         llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
         self.model = ModelServer(self.data, llama if llama.exists() else None, cfg.get("model"))
@@ -109,30 +100,107 @@ class App:
 
     # ------------------------------------------------------------ config
     def _read_cfg(self) -> dict:
-        try:
-            return json.loads(self.cfg_path.read_text()) if self.cfg_path.exists() else {}
-        except (OSError, ValueError):
+        """The saved settings. A file that is there but cannot be read is reported (cfg_error) and treated as
+        empty for this run; save_cfg then leaves it alone, so the player's hand edits are never lost."""
+        if not self.cfg_path.exists():
+            self.cfg_error = ""
             return {}
+        try:
+            cfg = json.loads(self.cfg_path.read_text(encoding="utf-8-sig"))
+            if not isinstance(cfg, dict):
+                raise ValueError("it is not a {...} object")
+        except (OSError, ValueError) as e:
+            self.cfg_error = (f"The settings file {self.cfg_path} could not be read ({e}). BISburg does not change "
+                              "it while it is broken: fix it in a text editor or delete it, then start BISburg again.")
+            return {}
+        self.cfg_error = ""
+        return cfg
 
-    def save_cfg(self, **kw) -> None:
+    def save_cfg(self, **kw) -> bool:
         cfg = self._read_cfg()
+        if self.cfg_error:
+            return False
         cfg.update(kw)
         self.cfg_path.write_text(json.dumps(cfg, indent=1))
+        return True
+
+    # ------------------------------------------------------------ the game and its Save folder
+    def _open(self, game: Path | None, save: Path | None) -> None:
+        """Use this game folder and Save folder: set the problem the page shows when they are not usable."""
+        self.game, self.save = game, save
+        self.problem, self.problem_kind = "", ""
+        if save and save.is_dir():
+            pass
+        elif not game or not winsys.is_pd2(game):
+            self.problem_kind = "no_game"
+            self.problem = ((f"The game folder in the settings, {game}, is not a Project Diablo 2 folder. " if game
+                             else "Project Diablo 2 was not found. ") +
+                            "Paste the folder it is installed in (the one with Game.exe and the ProjectD2 folder), "
+                            "for example D:\\Games\\Diablo II.")
+        else:
+            self.problem_kind = "no_save"
+            self.problem = (f"Project Diablo 2 is in {game}, but it has no Save folder yet ({save}). Start PD2 "
+                            "once and make a character, then press Try again.")
+        tables = None
+        if self.tables_dir and not self.problem:   # development: a fixed table set instead of the install's
+            from pd2save.tables import load_tables
+            tables = load_tables(self.tables_dir)
+        self.mgr = (SaveManager(save, game, self.data, tables=tables, game_running=winsys.game_running)
+                    if not self.problem else None)
+        self.rv = None
+        self.tables_state = "loading" if self.mgr else "none"
+
+    def _load_tables(self) -> None:
+        if not self.mgr:
+            return
+        try:
+            with self.work:
+                self.rv = Resolver(self.mgr)
+                self.rv.characters()
+            self.tables_state = "ready"
+        except Exception as e:
+            self.tables_state = "error"
+            self.problem_kind = "tables"
+            self.problem = f"The game's tables could not be read: {e}"
+
+    def use_game_dir(self, path) -> dict:
+        """The player pasted the game folder into the problem card: check it, keep it, load its characters."""
+        raw = str(path or "").strip().strip('"').strip("'").strip()
+        if not raw:
+            return {"error": "Paste the Project Diablo 2 folder first."}
+        game = Path(raw).expanduser()
+        if game.is_file():                       # Game.exe or a shortcut target was pasted
+            game = game.parent
+        if not winsys.is_pd2(game) and game.name.lower() in ("save", "projectd2") and winsys.is_pd2(game.parent):
+            game = game.parent                   # its Save or ProjectD2 folder was pasted
+        if not game.is_dir():
+            return {"error": f"There is no folder {game} on this PC."}
+        if not winsys.is_pd2(game):
+            return {"error": f"{game} is not a Project Diablo 2 folder: it has no ProjectD2\\ProjectDiablo.dll. "
+                             "Pick the folder with Game.exe and the ProjectD2 folder in it."}
+        save = winsys.save_dir_for(game)
+        if self.rv and self.game and str(self.game) == str(game) and self.save == save:
+            return {"ok": True}
+        with self.work:
+            self._open(game, save)
+        if not save.is_dir():
+            return {"error": self.problem}
+        if self.cfg_error:
+            saved = False
+        else:
+            keep = {"game_dir": str(game)}
+            if "save_dir" in self._read_cfg():   # an old Save folder of another install would win next start
+                keep["save_dir"] = str(save)
+            saved = self.save_cfg(**keep)
+        threading.Thread(target=self._load_tables, daemon=True).start()
+        return {"ok": True, "saved": saved}
 
     # ------------------------------------------------------------ start-up
     def warm(self) -> None:
         """Load (on first run: extract) the game's tables, find the graphics card, start the model if it is
         there, ask GitHub for a newer release (when allowed)."""
         self.updates.check()
-        if self.mgr:
-            try:
-                with self.work:
-                    self.rv = Resolver(self.mgr)
-                    self.rv.characters()
-                self.tables_state = "ready"
-            except Exception as e:
-                self.tables_state = "error"
-                self.problem = f"The game's tables could not be read: {e}"
+        self._load_tables()
         if not self.model_url:
             self.model.detect_gpus()
             self.model.start()
@@ -188,7 +256,8 @@ class App:
                 "save_dir": str(self.save or ""), "data_dir": str(self.data),
                 "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
                 "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
-                "problem": self.problem, "can_undo": bool(self.last), "updates": self.updates.status(),
+                "problem": self.problem, "problem_kind": self.problem_kind, "game_dir": str(self.game or ""),
+                "config_error": self.cfg_error, "can_undo": bool(self.last), "updates": self.updates.status(),
                 "idle_minutes": self.idle_minutes, "classes": commands.CLASSES}
 
     def plan(self, text: str | None, selected: str | None, cmds: list | None = None) -> dict:
@@ -500,6 +569,7 @@ def make_handler(app: App):
                      "/api/images": lambda: app.images(body.get("names")),
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),
+                     "/api/game_dir": lambda: app.use_game_dir(body.get("path")),
                      "/api/bye": lambda: app.bye(body.get("tab")),
                      "/api/update/check": lambda: (app.updates.check(force=True), {"ok": True})[1],
                      "/api/update/install": lambda: app.updates.install(app.data, app._shutdown),

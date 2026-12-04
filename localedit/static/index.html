@@ -287,13 +287,41 @@ function modelChoice(m) {
   return box;
 }
 
+// The game folder, pasted by the player when it was not found (or has no Save folder yet).
+let folderMsg = null, folderTyped = null;
+function gameFolder() {
+  if (!["no_game", "no_save"].includes(st.problem_kind)) return;
+  const row = el("div"); row.style.cssText = "display:flex; gap:8px; margin-top:10px";
+  const f = el("input"); f.id = "gamedir"; f.style.cssText = "flex:1; font:inherit; color:var(--text); " +
+    "background:#12161c; border:1px solid #2a313c; border-radius:8px; padding:8px 10px";
+  f.placeholder = "D:\\Games\\Diablo II"; f.value = folderTyped ?? (st.game_dir || ""); f.spellcheck = false;
+  const b = el("button", "primary", st.problem_kind === "no_save" ? "Try again" : "Use this folder");
+  const go = async () => {
+    b.disabled = true; folderMsg = null; folderTyped = f.value;
+    const r = await api("/api/game_dir", { path: f.value });
+    if (r.error) folderMsg = r.error;
+    else if (r.saved === false) folderMsg = "Using this folder now; it is not kept for next time while the settings file is broken.";
+    b.disabled = false; f.blur(); poll();
+  };
+  b.onclick = go; f.onkeydown = (e) => { if (e.key === "Enter") go(); };
+  f.oninput = () => { b.textContent = "Use this folder"; };
+  row.append(f, b);
+  setupEl.append(row);
+  if (folderMsg && folderMsg !== st.problem) setupEl.append(el("div", "err", folderMsg));
+  setupEl.append(el("div", "hint", "The folder with Game.exe and the ProjectD2 folder in it. In Windows Explorer: " +
+    "open it, click the address bar, copy, and paste it here."));
+}
+
 function setupCard() {
   const m = st.model;
-  const need = st.problem || (!m.external && !["running", "asleep"].includes(m.state));
+  const need = st.problem || st.config_error || (!m.external && !["running", "asleep"].includes(m.state));
   if (!need) { if (setupEl) { setupEl.remove(); setupEl = null; } return; }
+  if (setupEl && setupEl.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
   if (!setupEl) { setupEl = el("div", "msg bot"); $("#log").prepend(setupEl); }
   setupEl.replaceChildren();
-  if (st.problem) { setupEl.append(el("div", "err", st.problem)); return; }
+  if (st.config_error) setupEl.append(el("div", "err", st.config_error));
+  if (st.problem) { setupEl.append(el("div", "err", st.problem)); gameFolder(); return; }
+  if (st.config_error && (m.external || ["running", "asleep"].includes(m.state))) return;
   if (m.state === "missing" || (m.state === "error" && !m.done_bytes)) {
     setupEl.append(el("div", "", "First start: BISburg needs its language model. It is downloaded once; after that " +
       "everything runs on your PC, offline."));
