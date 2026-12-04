@@ -484,6 +484,18 @@ def _named_characters(toks: list[str], chars: list[dict]) -> list[str]:
     return out
 
 
+def _item_word_only(cmd: dict, who: str, toks: list[str], chars: list[dict]) -> bool:
+    """True when the request names `who` only by the start of the name, and that word is part of the item this
+    command makes ("dream in a bone visage" is not for Bonelord)."""
+    ch = next((c for c in chars if c["name"] == who), {})
+    n = fold(who)
+    if any(t in (n, n + "s") for t in toks) or any(t in CLASS_WORDS.get(ch.get("class"), ()) for t in toks):
+        return False
+    part = [t for t in toks if len(t) >= 4 and n.startswith(t)]
+    own = set(fold(f"{cmd.get('item', '')} {cmd.get('base', '')}").split())
+    return bool(part) and all(t in own for t in part)
+
+
 def _char_one(value: str, toks: list[str], chars: list[dict]) -> str | None:
     """The one character `value` stands for (its name, a word for its class, the class's start) when the
     request names that character, by name or class."""
@@ -1453,7 +1465,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 rest = [n for n in named if n != c["to"]]
                 if len(rest) == 1:
                     c["character"] = rest[0]
-            elif len(named) == 1:
+            elif len(named) == 1 and not _item_word_only(c, named[0], toks, chars):
                 c["character"] = named[0]
                 notes.append(f"{c['do']}: character {named[0]} from the request")
 

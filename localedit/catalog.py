@@ -27,6 +27,7 @@ from pd2save.tooltip import clean
 ALIASES: dict[str, str] = {
     # uniques
     "shako": "Harlequin Crest", "harlequin": "Harlequin Crest", "soj": "The Stone of Jordan",
+    "facet": "Rainbow Facet", "leoric": "Arm of King Leoric", "leorics": "Arm of King Leoric",
     "stone of jordan": "The Stone of Jordan", "bk": "Bul-Kathos' Wedding Band", "bk ring": "Bul-Kathos' Wedding Band",
     "bul kathos ring": "Bul-Kathos' Wedding Band", "mara": "Mara's Kaleidoscope", "maras": "Mara's Kaleidoscope",
     "griffs": "Griffon's Eye", "griffon": "Griffon's Eye", "arach": "Arachnid Mesh", "arachs": "Arachnid Mesh",
@@ -303,6 +304,11 @@ class Catalog:
         q = fold(text)
         if not q:
             return Match(how="none")
+        row = re.fullmatch(r"(.+?)\s*#(\d+)", str(text).strip())
+        if row:   # a choice the app offered among rows of one name ("Rainbow Facet #393")
+            hit = [e for e in self.by_name.get(fold(row.group(1)), []) if e.id == int(row.group(2)) and e.kind != "item"]
+            if len(hit) == 1:
+                return Match(hit[0], [], "exact")
 
         def keep(es: list[Entry]) -> list[Entry]:
             return [e for e in es if kinds is None or e.kind in kinds]

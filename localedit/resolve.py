@@ -67,6 +67,19 @@ class Step:
         return self.op, json.dumps(self.args, sort_keys=True)
 
 
+# a player's word for the word a variant's tooltip line has ("light die facet", "lvl up facet")
+_VARIANT_WORDS = {"light": "lightning", "lite": "lightning", "ltng": "lightning", "lightn": "lightning",
+                  "psn": "poison", "pois": "poison", "death": "die", "dies": "die", "dying": "die", "dead": "die",
+                  "lvl": "up", "level": "up", "levelup": "up", "lvlup": "up", "leveling": "up", "levelling": "up",
+                  "warrior": "warriors", "archer": "archers", "melee": "warriors", "strike": "striking",
+                  "hit": "striking", "attack": "striking", "cast": "casting"}
+
+
+def _one_name(es: list) -> bool:
+    """Rows of one kind under one name with one base: the game's variants of an item."""
+    return len({(e.kind, catalog.fold(e.name), e.code) for e in es}) == 1 and es[0].kind != "item"
+
+
 @dataclass
 class Ask:
     question: str
@@ -141,10 +154,62 @@ class Resolver:
         picks = [{"label": e.label(), "commands": [dict(cmd, **{key: e.name})]} for e in es] if cmd else []
         return Ask(question, [e.label() for e in es], picks)
 
+    def _variant_lines(self, es: list) -> dict[int, list[str]]:
+        """For the rows the game keeps under one name (Rainbow Facet's eight, Arm of King Leoric's two): the
+        tooltip lines of each that the others do not all have, read off an item the save tool builds."""
+        lines: dict[int, list[str]] = {}
+        for e in es:
+            try:
+                it, _ = forge.build(self.t, {"quality": e.kind, "id": e.id})
+                lines[e.id] = [str(x) for x in it.describe(self.t, rolls=False).get("lines") or []]
+            except Exception:  # noqa: BLE001 - a row that cannot be built has nothing to tell it by
+                lines[e.id] = []
+        shared = set.intersection(*(set(v) for v in lines.values())) if lines else set()
+        return {i: [x for x in v if x not in shared] for i, v in lines.items()}
+
+    def _variant(self, text: str, es: list, cmd: dict | None) -> catalog.Entry | Ask:
+        """One of the rows of one name: the one the request's words beside the name tell ("cold die facet",
+        "leoric with archers"), else a question whose choices say what each row has."""
+        own = self._variant_lines(es)
+        words = {i: set(catalog.fold(" ".join(v)).split()) for i, v in own.items()}
+        common = set.intersection(*words.values()) if words else set()
+        words = {i: w - common for i, w in words.items()}
+        name = set(catalog.fold(es[0].name).split()) | {"facet", "facets"}
+        said = self._said.split()
+        near = set(catalog.fold(text).split())
+        for k, w in enumerate(said):
+            if w in name:   # up to three words before the name and two after it, not past an "and"
+                near |= set(said[max(0, k - 3):k])
+                for x in said[k + 1:k + 3]:
+                    if x in ("and", "plus", "then", "also"):
+                        break
+                    near.add(x)
+        left = list(es)
+        for w in sorted(near - name):
+            w = _VARIANT_WORDS.get(w, w)
+            fits = [e for e in left if any(x == w or (len(w) >= 4 and x.startswith(w)) for x in words[e.id])]
+            if fits and len(fits) < len(left):
+                left = fits
+        if len(left) == 1:
+            return left[0]
+        labels = [f"{e.name}: {(own[e.id] or [e.note])[0]}" for e in left]
+        picks = [{"label": lab, "commands": [dict(cmd, item=f"{e.name} #{e.id}")]}
+                 for e, lab in zip(left, labels)] if cmd else []
+        return Ask(f"Which {es[0].name}? The game has {len(es)} of that name.", labels, picks)
+
     def _item(self, text: str, cmd: dict | None = None) -> catalog.Entry | Ask:
         m = self.cat.find(text)
         if m.ok:
             return m.entry
+        if not m.choices:   # "cold facet": a name with several rows, and a word that tells them apart
+            ws = catalog.fold(text).split()
+            for n in range(len(ws) - 1, 0, -1):
+                for i in range(len(ws) - n + 1):
+                    m2 = self.cat.find(" ".join(ws[i:i + n]))
+                    if m2.choices and m2.how in ("exact", "alias") and _one_name(m2.choices):
+                        return self._variant(text, m2.choices, cmd)
+        if len(m.choices) > 1 and _one_name(m.choices):
+            return self._variant(text, m.choices, cmd)
         hit = self._spelled(m.choices) or self._in_request(text, ("unique", "set", "runeword", "item"))
         if len({e.name for e in hit}) == 1:
             m2 = self.cat.find(hit[0].name)
@@ -220,7 +285,9 @@ class Resolver:
             spec = {"quality": e.kind, "id": e.id}
             if eth:
                 spec["ethereal"] = True
-            return "forge", spec, f"{e.name}{' (ethereal)' if eth else ''}"
+            rows = [x for x in self.cat.by_name.get(catalog.fold(e.name), []) if (x.kind, x.code) == (e.kind, e.code)]
+            tell = (self._variant_lines(rows).get(e.id) or [""])[0] if len(rows) > 1 else ""   # which of its rows
+            return "forge", spec, f"{e.name}{' [' + tell + ']' if tell else ''}{' (ethereal)' if eth else ''}"
         return "code", e.code, e.name
 
     # ------------------------------------------------------------ commands
@@ -252,6 +319,20 @@ class Resolver:
         self._raised: set = set()
         out: list[dict] = []
         cmds = [c for c in commands if isinstance(c, dict)]
+        # "skullders ire" written by the model as "skulldirs": the item the request names in full, not the
+        # nearest guess at the model's spelling (a Skull)
+        makes = [c for c in cmds if c.get("do") in ("give", "equip") and c.get("item")]
+        found = {id(c): self.cat.find(str(c["item"])) for c in makes}
+        weak = [c for c in makes if found[id(c)].how not in ("exact", "alias")]
+        if request and len(weak) == 1:
+            claimed = {f.entry.name for f in found.values() if f.ok and f.how in ("exact", "alias")}
+            names = [n for n in self.named_items(request) if self.cat.find(n).entry.name not in claimed]
+            starts = {w[:3] for w in catalog.fold(str(weak[0]["item"])).split() if len(w) >= 3}
+            said_n, wrote_n = len(names[0].split()) if names else 0, len(catalog.fold(str(weak[0]["item"])).split())
+            # never a shorter name than the model wrote ("stone of jordon" is not the runeword Stone)
+            if len(names) == 1 and starts & {w[:3] for w in names[0].split()} and said_n >= wrote_n \
+                    and (said_n >= 2 or not found[id(weak[0])].ok):
+                cmds = [dict(c, item=names[0]) if c is weak[0] else c for c in cmds]
         m = _RUNES_FOR.search(request.lower())
         rw = None
         if m:
@@ -411,8 +492,12 @@ class Resolver:
                 and catalog.fold(m.entry.name).split()[0] == catalog._singular(catalog.fold(c["item"]))
             return m.entry.name if m.how in ("exact", "alias") or first else None
 
-        have = {entry(c) for c in commands if c.get("do") in ("give", "equip", "edit", "remove", "corrupt", "move")
-                and "item" in c} | {catalog.fold(c.get("base", "")) for c in commands}
+        def any_way(cmd):   # what a command's item is, however it was found (a misspelt name too)
+            m = self.cat.find(self._mend(dict(cmd))["item"])
+            return m.entry.name if m.ok else None
+
+        have = {f(c) for c in commands if c.get("do") in ("give", "equip", "edit", "remove", "corrupt", "move")
+                and "item" in c for f in (entry, any_way)} | {catalog.fold(c.get("base", "")) for c in commands}
         out = []
         for p in parts:
             p = re.sub(r"^.*:\s*", "", p)
@@ -660,6 +745,9 @@ class Resolver:
         names: dict[tuple, str] = {}
         for _, n in self.t.class_skills(cid):
             names[tuple(catalog.fold(n).split())] = catalog.clean(n)
+        for ws, n in list(names.items()):   # "fireball", "frozenorb": a name's words written as one
+            if len(ws) > 1:
+                names.setdefault(("".join(ws),), n)
         for k, v in catalog.SKILL_ALIASES.get(catalog.CLASS_CODES[cid], {}).items():
             names.setdefault(tuple(k.split()), v)
         hits, used = [], set()
