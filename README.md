@@ -2,7 +2,7 @@
 
 Edit your **Project Diablo 2 single-player** characters by typing what you want:
 
-> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear · slam my shako · set the mf on my shako to 40 · give me a griffons with random rolls corrupted with +1 skills
+> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear · corrupt my shako with +1 skills · set the mf on my shako to 40 · give me a griffons with random rolls corrupted with +1 skills
 
 A small AI model runs **offline on your own PC** (downloaded once, about 3 GB) and turns your words into a short list of edits. You see exactly what will change, from what to what, before anything is saved. Nothing is written until you press **Do it**, every change is backed up, and **Undo** puts it back.
 
@@ -20,7 +20,7 @@ Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of
 
 ## How it works
 
-- The model only fills in commands from a fixed list (level, stats, skills, gold, quests, waypoints, give, equip, remove, corrupt, edit an item, mercenary, min-max, new character). A new item has perfect rolls unless you ask for random or low ones; "slam" or "corrupt" without an outcome rolls one with the game's own chances, and with an outcome ("for +1 skills") gives that one. Code matches item, skill and character names against your game's own tables, and asks when a name is unclear instead of guessing.
+- The model only fills in commands from a fixed list (level, stats, skills, gold, quests, waypoints, give, equip, remove, corrupt, edit an item, mercenary, min-max, new character). A new item has perfect rolls unless you ask for random or low ones; "corrupt my shako with +1 skills" puts that corruption on it. The app does not roll a slam: in the game a slam can also replace the item with a random rare, which the app cannot make, so it asks which corruption you want instead. Code matches item, skill and character names against your game's own tables, and asks when a name is unclear instead of guessing.
 - Every request, typed or made by hand in the Character tab, is first tried on a copy of your save folder, so problems (for example "needs strength 50") show up before you confirm.
 - No game art is in this repository or the installer: item pictures and skill icons are drawn from your own install and kept in the app's data folder.
 - Saving is refused while the game is running. Close the game, save, start it again.

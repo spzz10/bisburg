@@ -24,7 +24,7 @@ Commands (fields in [] are optional):
 - give: {"do":"give","item":NAME,[base],[count],[where],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item in a container; where = inventory|stash|cube|shared stash
 - equip: {"do":"equip","item":NAME,[base],[merc],[slot],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item ON the character (or on the mercenary with "merc":true)
 - remove: {"do":"remove","item":NAME}  delete an item the character has
-- corrupt: {"do":"corrupt","item":NAME,[outcome]}  slam / corrupt an item the character already HAS; outcome = the result the player names, in their words ("+1 skills", "all res", "2 sockets"); leave it out for a random slam
+- corrupt: {"do":"corrupt","item":NAME,[outcome]}  slam / corrupt an item the character already HAS; outcome = the result the player names, in their words ("+1 skills", "all res", "2 sockets"); leave it out when they name none (the app asks which one: it never rolls a slam)
 - edit: {"do":"edit","item":NAME,["set":[{"stat":WORDS,"value":N}]],[rolls],[sockets],[ethereal],["fill":[NAME,...]]}  change an item the character already HAS: set stats it rolled, re-roll it, sockets, ethereal; "fill" = the gems, runes or jewels to put in its empty sockets, one name per socket
 - merc: {"do":"merc",[level],[revive]}
 - minmax: {"do":"minmax",[merc]}  make ALL worn items perfect at once ("min max my gear"); "merc":false leaves the mercenary out. One named item ("make my shako perfect") is edit, not minmax
@@ -39,7 +39,7 @@ Rules:
 - "give me"/"add"/"spawn" an item = give. "put on"/"wear"/"equip" = equip. "give me X and put it on" = one equip.
 - "put/insert a rune, gem or jewel in my X" = edit with "fill" (in a place like the stash or cube it is a give).
 - "slam my X"/"corrupt my X" = corrupt. "make the mf on my X 40", "reroll my X", "make my X perfect" = edit. Both are only for an ITEM the player already has ("my shako"), never give. A skill name with a number is skills, an attribute is stats.
-- rolls: "perfect"|"random"|"low", only when the player says so ("random rolls", "bad rolls"). On give/equip, "corrupt" is the corruption of the NEW item in the player's words, or "random" ("a slammed shako").
+- rolls: "perfect"|"random"|"low", only when the player says so ("random rolls", "bad rolls"). On give/equip, "corrupt" is the corruption of the NEW item in the player's words, or "random" when they name none ("a slammed shako": the app then asks which one).
 - Mercenary words (merc, hireling, act 2 guy) on an equip = "merc":true.
 - "4os", "4 socket", "with 4 sockets" = "sockets":4 on a give or equip. Sockets are not stats the player chooses.
 - After a new_character, the commands about that new character carry its name as "character".

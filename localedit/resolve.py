@@ -544,13 +544,15 @@ class Resolver:
                     + "; what was there goes to the inventory")
 
     # ------------------------------------------------------------ rolls and corruptions
-    def _outcome(self, text: str | None, item_text: str, outs: list[dict], name: str, every: list | None = None):
-        """(outcome, its roll values, how it was chosen) for a corruption: the one the player named (`text`, or
-        the request's own words when it has one slam), else a slam as the game rolls it, by its own odds among
-        the outcomes that keep the item. Roll values: a number the player gave when it is in the roll's range,
-        else perfect for a named outcome and the game's random roll for a slam. `every`: all the outcomes the
-        game has for the item, with the ones that replace it (not made here): the plan's line says what was left
-        out, so a plain item that can only get sockets does not look like a slam that did nothing."""
+    def _outcome(self, text: str | None, item_text: str, outs: list[dict], name: str, every: list | None = None,
+                 own: bool = True):
+        """(outcome, its roll values) for a corruption: the one the player named (`text`, or the request's own
+        words when it has one corruption). None named: asked back, never rolled. The game's slam can also replace
+        the item with a random rare, which is not made here, so a roll from the outcomes that keep the item would
+        not be the game's, and the owner (2026-12-04) wants no slam that is not. Roll values: a number the player
+        gave when it is in the roll's range, else perfect. `every`: all the outcomes the game has for the item,
+        with the ones that replace it: the question says what they do. `own`: an item the character has, so each
+        outcome can be offered as a request of its own."""
         t = (text or "").strip()
         named = bool(itemwords.words(t)) and catalog.fold(t) not in ("random", "any")
         if named:
@@ -572,10 +574,21 @@ class Resolver:
         if len(ids) > 1:
             return Ask(f"Which corruption for {name}?",
                        [f"corrupt my {short} with {'; '.join(by[i].get('lines') or [])}" for i in ids[:8]])
-        if ids:
-            c, slam = by[ids[0]], False
-        else:
-            c, slam = random.choices(outs, weights=[max(float(o.get("chance") or 0), 0.01) for o in outs])[0], True
+        if not ids:
+            can = []
+            for c in sorted(outs, key=lambda c: -float(c.get("chance") or 0)):
+                line = "; ".join(c.get("lines") or [])
+                if line and line not in can:
+                    can.append(line)
+            gone, what = left_out(every)
+            why = "I do not roll a slam" + (
+                f": in the game {gone:g}% of them {what}, which I cannot make, so my roll would not be the game's. "
+                if gone else ". ")
+            if own:
+                return Ask(why + f"Pick the corruption for {name}:", [f"corrupt my {short} with {line}" for line in can[:8]])
+            return Ask(why + f"Name the corruption you want. {name} can get: {', '.join(can[:14])}"
+                       + (f" and {len(can) - 14} more." if len(can) > 14 else "."))
+        c = by[ids[0]]
         want = itemwords.numbers(src)
         rolls = {}
         for r in c.get("rolls") or []:
@@ -583,9 +596,7 @@ class Resolver:
             hit = [v for v in want if lo <= v <= hi]
             if hit:
                 rolls[r["key"]] = hit[0]
-            elif slam:
-                rolls[r["key"]] = random.randint(lo, hi)
-        return c, rolls, _slam_words(c, outs, every) if slam else ""
+        return c, rolls
 
     def _dress(self, spec: dict, cmd: dict, label: str):
         """A new item's rolls and corruption as the player asked: (spec, words for the plan's line). Left to
@@ -601,13 +612,13 @@ class Resolver:
             outs = [c for c in pv.get("corruptions") or [] if c.get("forgeable")]
             if not outs:
                 return Ask(f"{label} cannot be corrupted.")
-            o = self._outcome(want, cmd["item"], outs, label, pv.get("corruptions"))
+            o = self._outcome(want, cmd["item"], outs, label, pv.get("corruptions"), own=False)
             if isinstance(o, Ask):
                 return o
-            c, fixed, how = o
+            c, fixed = o
             spec["corruption"] = c["id"]
             pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
-            said += ", corrupted: " + _outcome_lines(c, fixed) + how
+            said += ", corrupted: " + _outcome_lines(c, fixed)
         rolls = dict(fixed)
         for r in pv.get("rolls") or []:
             if r["key"] in rolls:
@@ -696,11 +707,11 @@ class Resolver:
         o = self._outcome(cmd.get("outcome"), cmd["item"], outs, it["name"], pv["options"].get("corruptions"))
         if isinstance(o, Ask):
             return o
-        c, rolls, how = o
+        c, rolls = o
         changes = {"corrupt": c["id"], **({"rolls": rolls} if rolls else {})}
         p2 = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "changes": changes, "merc": it["merc"]})
         return self._edit_step(who, it, p2["changes"], f"Corrupt {it['name']} ({who}, {it['place']}): "
-                               + _outcome_lines(c, rolls) + how)
+                               + _outcome_lines(c, rolls))
 
     def _c_edit(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -921,16 +932,6 @@ def left_out(every: list | None) -> tuple[float, str]:
     what = "turn it into a random rare" if any("random rare" in (o.get("result") or "") for o in gone) \
         else "turn it into another item"
     return round(sum(float(o.get("chance") or 0) for o in gone), 2), what
-
-
-def _slam_words(c: dict, outs: list[dict], every: list | None) -> str:
-    """How a random slam's outcome was come by, for the plan's line."""
-    gone, what = left_out(every)
-    if all(o.get("mods") == ["sock"] for o in outs):   # a plain item: the game has sockets for it, or a new rare
-        return (" (the game has no corruption stat for this item as it is: a slam gives it sockets"
-                + (f", or, the other {gone:g}% of the time, {what.replace('turn it', 'turns it')}, which I do not make" if gone else "") + ")")
-    return (f" (a random slam: {c.get('chance')}% in the game"
-            + (f"; left out: the {gone:g}% of slams that {what}" if gone else "") + ")")
 
 
 def _outcome_lines(c: dict, rolls: dict) -> str:
