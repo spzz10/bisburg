@@ -95,14 +95,14 @@ WRITE_OPS = {
     "set_waypoints", "set_progress", "item_add", "item_remove", "item_move", "item_copy", "clone", "restore",
     "stash_gold", "stash_currency", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
-    "fix_socketed_gems",
+    "fix_socketed_gems", "respec",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
                  "drop_chance", "breakpoints")
 # For the bot's online item-find watch list (DECISIONS 54): tables only, like the game-data ops.
 WATCH_OPS = ("rune_list", "watch_resolve")
-READ_OPS = {"status", "list", "show", "quest_reward_preview", "items", "stash", "backups", "staged", "item_codes", "item_images",
+READ_OPS = {"status", "list", "show", "quest_reward_preview", "respec_preview", "items", "stash", "backups", "staged", "item_codes", "item_images",
             "skill_icons", "find", "skill_info", "export",
             "import_preview", "import_file_preview", "link_card", "forge_options", "forge_preview", "item_edit_preview", "sheet", "whatif",
             "merc_sheet", "merc_whatif", "merc_rank", "simulate", "damage_targets", "minmax_options", "minmax_plan", "review", "upgrades", "fight_card", *GAME_DATA_OPS, *WATCH_OPS,
@@ -1691,6 +1691,64 @@ class SaveManager:
         for k, v in (skills or {}).items():
             ch.set_skill(int(k) if str(k).isdigit() else k, int(v))
         return self._save_char(p, ch, "set_skills", {"name": name})
+
+    _RESPEC_BASE = (("strength", "str"), ("dexterity", "dex"), ("vitality", "vit"), ("energy", "int"))
+
+    def _respec(self, ch: Character, skills: bool, stats: bool, lower: dict | None) -> dict:
+        """What the game's respec does, on the loaded character: `skills` zeroes every hard skill point and adds
+        them to newskills; `stats` sets the four attributes to the class's CharStats base and adds the difference
+        to statpts; `lower` ({stat: n}) takes n off a stat, never below its base, and adds what came off to statpts.
+        Life, mana and stamina lose what the removed vitality and energy gave (CharStats LifePerVitality,
+        StaminaPerVitality, ManaPerMagic, as in the armory import). Returns {"skill_points", "stat_points",
+        "stats": {stat: (old, new)}}."""
+        lower = lower or {}
+        names = {s for s, _ in self._RESPEC_BASE}
+        bad = set(lower) - names
+        if bad or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in lower.values()):
+            raise Refused("lower takes strength, dexterity, vitality or energy, each by a whole number above 0")
+        if not (skills or stats or lower):
+            raise Refused("say skills, stats or what to lower")
+        out: dict = {"skill_points": 0, "stat_points": 0, "stats": {}}
+        if skills:
+            got = sum(int(s["points"]) for s in ch.skills_view())
+            for s in ch.skills_view():
+                if s["points"]:
+                    ch.set_skill(s["id"], 0)
+            ch.set_stat("newskills", ch.get_stat("newskills") + got)
+            out["skill_points"] = got
+        cs = ch.tables.charstat(ch.class_id)
+        per = {"vitality": (("maxhp", "hitpoints", "LifePerVitality"), ("maxstamina", "stamina", "StaminaPerVitality")),
+               "energy": (("maxmana", "mana", "ManaPerMagic"),)}
+        for stat, col in self._RESPEC_BASE:
+            if not stats and stat not in lower:
+                continue
+            base, cur = int(cs[col]), ch.get_stat(stat)
+            new = base if stats else max(base, cur - lower[stat])
+            off = max(cur - new, 0)
+            if not off:
+                continue
+            ch.set_stat(stat, new)
+            out["stat_points"] += off
+            out["stats"][stat] = (cur, new)
+            for mx, now, pcol in per.get(stat, ()):
+                raw = max(ch._raw(mx) - ((off * int(cs.get(pcol, "0") or 0)) << 6), 1 << 6)
+                ch._set_raw(mx, raw)
+                ch._set_raw(now, min(ch._raw(now), raw))
+        if out["stat_points"]:
+            ch.set_stat("statpts", ch.get_stat("statpts") + out["stat_points"])
+        return out
+
+    def op_respec(self, name: str, skills: bool = False, stats: bool = False, lower: dict | None = None) -> dict:
+        """The game's respec, or part of it: see _respec. The points taken off come back as points to spend."""
+        p, ch = self.load_char(name)
+        got = self._respec(ch, _bool(skills, "skills"), _bool(stats, "stats"), lower)
+        return {**self._save_char(p, ch, "respec", {"name": name}), "refund": got}
+
+    def op_respec_preview(self, name: str, skills: bool = False, stats: bool = False,
+                          lower: dict | None = None) -> dict:
+        """What op_respec would give back, worked out on the loaded character and never written."""
+        _, ch = self.load_char(name)
+        return {"refund": self._respec(ch, _bool(skills, "skills"), _bool(stats, "stats"), lower)}
 
     def op_set_gold(self, name: str, gold: int | None = None, stash_gold: int | None = None) -> dict:
         """Gold carried goes into the character file. Stash gold goes into the shared stash file: PD2's

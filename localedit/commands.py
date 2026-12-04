@@ -31,7 +31,9 @@ COMMANDS: dict[str, dict] = {
     "stats": _cmd("stats", {
         "strength": _STAT, "dexterity": _STAT, "vitality": _STAT, "energy": _STAT,
         "stat_points": _STAT, "skill_points": {"type": "integer", "minimum": 0, "maximum": 255},
-        "add": {"type": "boolean"}}),
+        "add": {"type": "boolean"}, "lower": {"type": "boolean"}}),
+    # the game's respec: spent points come back to spend again
+    "respec": _cmd("respec", {"what": {"enum": ["skills", "stats", "both"]}}, ("what",)),
     "skills": _cmd("skills", {
         "skills": {"type": "array", "maxItems": 30, "items": {
             "type": "object", "properties": {"skill": _NAME, "points": {"type": "integer", "minimum": 0, "maximum": 99}},

@@ -6,7 +6,7 @@
 {"id": "f-06", "q": "give me 25 stat points", "expect": [{"do": "stats", "stat_points": 25}]}
 {"id": "f-07", "q": "max out smite", "expect": [{"do": "skills", "skills": [{"skill": "Smite", "points": 20}]}]}
 {"id": "f-08", "q": "set teleport to 1, blizzard 20, glacial spike 20 and cold mastery 20", "sel": "Phasinghydravid", "expect": [{"do": "skills", "skills": [{"skill": "Teleport", "points": 1}, {"skill": "Blizzard", "points": 20}, {"skill": "Glacial Spike", "points": 20}, {"skill": "Cold Mastery", "points": 20}]}]}
-{"id": "f-09", "q": "reset all my skills to zero", "expect": [{"do": "skills", "all_to": 0}]}
+{"id": "f-09", "q": "reset all my skills to zero", "expect": [{"do": "respec", "what": "skills"}]}
 {"id": "f-10", "q": "my necro wants 20 in raise skeleton and skeleton mastery", "expect": [{"do": "skills", "character": "Bonelord", "skills": [{"skill": "Raise Skeleton Warrior", "points": 20}, {"skill": "Skeleton Mastery", "points": 20}]}]}
 {"id": "f-11", "q": "300k gold pls", "expect": [{"do": "gold", "gold": 300000}]}
 {"id": "f-12", "q": "set the shared stash gold to 5 million", "expect": [{"do": "gold", "stash_gold": 5000000}]}
@@ -50,3 +50,6 @@
 {"id": "f-50", "q": "change my sorc into a druid", "expect": "ask"}
 {"id": "f-51", "q": "lol", "expect": "ask"}
 {"id": "f-52", "q": "which merc is best for a hammerdin", "expect": "ask"}
+{"id": "f-53", "q": "respec my stats", "expect": [{"do": "respec", "what": "stats"}]}
+{"id": "f-54", "q": "lower vit by 50", "expect": [{"do": "stats", "vitality": 50, "lower": true}]}
+{"id": "f-55", "q": "full respec on my barb", "expect": [{"do": "respec", "what": "both", "character": "barb"}]}

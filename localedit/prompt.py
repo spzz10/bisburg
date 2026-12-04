@@ -14,8 +14,9 @@ Reply with JSON only: {"commands": [...]}, one command per change, in the order 
 
 Commands (fields in [] are optional):
 - level: {"do":"level","level":N}
-- stats: {"do":"stats",[strength],[dexterity],[vitality],[energy],[stat_points],[skill_points],[add]}  values are the new totals; "add":true when the player says add/more/+N
+- stats: {"do":"stats",[strength],[dexterity],[vitality],[energy],[stat_points],[skill_points],[add],[lower]}  values are the new totals; "add":true when the player says add/more/+N; "lower":true when the player says lower/reduce/minus/take off N, and the values are what comes off
 - skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N]}
+- respec: {"do":"respec","what":"skills"|"stats"|"both"}  reset / respec / redo skills or stats: the points come back to spend again
 - gold: {"do":"gold",[gold],[stash_gold]}
 - unlock: {"do":"unlock","difficulty":"nightmare"|"hell"|"all"}  open a difficulty / finish the game
 - quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false}  "done":false resets quests
@@ -54,6 +55,9 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("give my merc infinity", [{"do": "equip", "item": "infinity", "merc": True}]),
     ("add 25 to strength and 50 vit", [{"do": "stats", "strength": 25, "vitality": 50, "add": True}]),
     ("set dexterity to 120", [{"do": "stats", "dexterity": 120}]),
+    ("lower vit by 50", [{"do": "stats", "vitality": 50, "lower": True}]),
+    ("reset my skills", [{"do": "respec", "what": "skills"}]),
+    ("respec my stats", [{"do": "respec", "what": "stats"}]),
     ("max blizzard and cold mastery on my sorc", [{"do": "skills", "character": "sorc", "skills": [
         {"skill": "blizzard", "points": 20}, {"skill": "cold mastery", "points": 20}]}]),
     ("unlock hell for Wolfy", [{"do": "unlock", "difficulty": "hell", "character": "Wolfy"}]),

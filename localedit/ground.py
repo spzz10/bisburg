@@ -20,6 +20,10 @@ from .catalog import CLASS_WORDS, fold, skill_nicknames
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
 NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
 ADD_WORDS = ("add", "plus", "more", "increase", "raise", "extra", "another", "bump", "up")
+LOWER_WORDS = ("lower", "reduce", "minus", "decrease", "subtract", "less", "down", "remove", "take", "drop", "cut")
+RESPEC_WORDS = ("respec", "respecs", "respecced", "respeccing", "reset", "redo", "unspend", "refund")
+SKILL_WORDS = ("skill", "skills", "skillpoints", "tree", "trees")
+STAT_WORDS = ("stat", "stats", "statpoints", "attribute", "attributes")
 ALL_WORDS = ("all", "every", "each", "everything", "everyone")
 FINISH_WORDS = ("finish", "finished", "beat", "complete", "completed", "done", "clear", "cleared")
 SLOT_WORDS = {
@@ -108,6 +112,31 @@ def _char_ok(value: str, toks: list[str], chars: list[dict]) -> bool:
     return any(v in words and any(t in words for t in toks) for words in CLASS_WORDS.values())
 
 
+_FIELD_WORDS = {"strength": ("str", "strength", "strenght"), "dexterity": ("dex", "dexterity"),
+                "vitality": ("vit", "vitality", "vita"), "energy": ("ene", "eng", "energy", "nrg")}
+
+
+def _lowered_fields(raw: str) -> set:
+    """The attributes named in the request's lowering clauses ("lower dex by 5 and add 10 str" -> dexterity)."""
+    out = set()
+    for clause in re.split(r"\band\b|,|;|\bthen\b|\balso\b", raw):
+        ws = tokens(clause)
+        if _any(ws, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", clause):
+            out |= {k for k, words in _FIELD_WORDS.items() if _any(ws, words)}
+    return out
+
+
+def _respec_what(toks: list[str]) -> str | None:
+    """"reset my skills" -> skills, "respec my stats" -> stats, "full respec" -> both; None when the request
+    is not a respec ("reset my quests" is the quests command)."""
+    if not _any(toks, RESPEC_WORDS):
+        return None
+    sk, st = _any(toks, SKILL_WORDS), _any(toks, STAT_WORDS)
+    if sk and st or not (sk or st) and _any(toks, ("respec", "respecs", "respecced", "respeccing")):
+        return "both"
+    return "skills" if sk else "stats" if st else None
+
+
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     toks = tokens(request)
@@ -115,6 +144,10 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     notes: list[str] = []
     out: list[dict] = []
     merc_said = _any(toks, MERC_WORDS) or ("act" in toks and any(t in ("guy", "girl", "dude") for t in toks))
+    respec = _respec_what(toks)
+    lower_said = (_any(toks, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", raw) is not None) and not respec
+    if lower_said and re.search(r"\bto\s+\d", raw) and not re.search(r"\bby\s+\d|\d+\s+(?:off|from)\b", raw):
+        lower_said = False   # "lower vit to 200" is a new total: resolve gives back what comes off
     for cmd in commands:
         cmd = dict(cmd)
         do = cmd.get("do")
@@ -200,7 +233,29 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                                                  "set items and runewords (with perfect rolls) and plain items."})
             notes.append(f"{do}: an item with chosen stats -> ask")
             continue
-        if do == "stats" and "add" not in cmd and (_any(toks, ADD_WORDS + ("by",)) or "+" in raw):
+        if do == "stats" and lower_said and _any(toks, ADD_WORDS) and not cmd.get("lower"):
+            # "lower dex by 5 and add 10 str": the attributes a lowering clause names come off, the rest are added
+            down = _lowered_fields(raw)
+            part = {k: cmd.pop(k) for k in list(cmd) if k in down}
+            if part and len(cmd) > 1 + ("character" in cmd) + ("add" in cmd):
+                lo = {"do": "stats", **({"character": cmd["character"]} if "character" in cmd else {}), **part,
+                      "lower": True}
+                cmd["add"] = True
+                out.append(lo)
+                notes.append("stats: split into a lowering and an add")
+                out.append(cmd)
+                continue
+            cmd.update(part)
+        if do == "stats" and lower_said:
+            # "lower vit by 50": the values are what comes off, never an add
+            if not cmd.get("lower"):
+                cmd["lower"] = True
+                notes.append("stats: lower from the request")
+            cmd.pop("add", None)
+        elif cmd.get("lower"):
+            drop("lower", "no lowering by an amount in the request")
+        if do == "stats" and "add" not in cmd and not cmd.get("lower") \
+                and (_any(toks, ADD_WORDS + ("by",)) or "+" in raw):
             cmd["add"] = True
             notes.append("stats: add from the request")
         if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
@@ -232,6 +287,24 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if not keep:
                 cmd.pop("skills", None)
         out.append(cmd)
+
+    # "reset my skills", "respec my stats": the game's respec, not every skill set to 0 or a question back
+    if respec:
+        def replaced(c):
+            d = c.get("do")
+            return (d in ("respec", "ask")
+                    or (d == "skills" and not c.get("skills") and c.get("all_to", 0) == 0)
+                    or (d == "stats" and not any(c.get(k) for k in ("strength", "dexterity", "vitality", "energy",
+                                                                    "stat_points", "skill_points"))))
+        gone = [c for c in out if replaced(c)]
+        r = {"do": "respec", "what": respec}
+        who = next((c["character"] for c in gone if c.get("character")), None)
+        if who:
+            r["character"] = who
+        at = out.index(gone[0]) if gone else 0
+        out = [c for c in out if not replaced(c)]
+        out.insert(at, r)
+        notes.append(f"respec {respec} from the request")
 
     # "give me a shako and put it on": one new item worn, not a second one in the inventory
     worn = {fold(c["item"]) for c in out if c.get("do") == "equip" and "item" in c}

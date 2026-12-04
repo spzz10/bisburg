@@ -25,6 +25,7 @@ from .commands import CLASSES, check
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
 _STAT_KEYS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
               "stat_points": "statpts", "skill_points": "newskills"}
+_ATTRS = ("strength", "dexterity", "vitality", "energy")
 _UNLOCK = {"nightmare": "nightmare", "hell": "hell", "all": "done"}
 
 
@@ -211,12 +212,52 @@ class Resolver:
         want = {_STAT_KEYS[k]: v for k, v in cmd.items() if k in _STAT_KEYS}
         if not want:
             return Ask("Which stats, and to what?")
+        have = self._summary(who)["stats"]
         if cmd.get("add"):
-            have = self._summary(who)["stats"]
             want = {k: have.get(k, 0) + v for k, v in want.items()}
+        elif cmd.get("lower"):
+            want = {k: (have.get(k, 0) - v) if k in _ATTRS else max(have.get(k, 0) - v, 0) for k, v in want.items()}
+        # an attribute brought down is a respec of that attribute: the points come back (never below the base)
+        down = {k: have.get(k, 0) - v for k, v in want.items() if k in _ATTRS and v < have.get(k, 0)}
+        want = {k: v for k, v in want.items() if k not in down and not (k in _ATTRS and v == have.get(k, 0))}
+        out = []
+        if down:
+            out.append(self._respec_step(who, {"lower": down}))
         words = {v: k.replace("_", " ") for k, v in _STAT_KEYS.items()}
-        return Step("set_stats", {"name": who, **want},
-                    f"{who}: " + ", ".join(f"{words[k]} {v}" for k, v in want.items()))
+        if want:
+            out.append(Step("set_stats", {"name": who, **want},
+                            f"{who}: " + ", ".join(f"{words[k]} {v}" for k, v in want.items())))
+        return out or Ask(f"{who}'s stats are already that.")
+
+    def _c_respec(self, cmd, selected):
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        what = cmd["what"]
+        return self._respec_step(who, {"skills": what in ("skills", "both"), "stats": what in ("stats", "both")})
+
+    def _respec_step(self, who: str, how: dict):
+        """A respec step whose line says what comes back, worked out on the character as it is now."""
+        got = self.mgr.run("respec_preview", {"name": who, **how})["refund"]
+        said = []
+        if how.get("skills"):
+            said.append(f"every skill to 0, {got['skill_points']} skill points back")
+        if how.get("stats"):
+            cls = self._summary(who)["summary"]["class"]
+            base = ", ".join(f"{k} {new}" for k, (_, new) in got["stats"].items())
+            said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
+                        + f", {got['stat_points']} stat points back")
+        for k, n in how.get("lower", {}).items():
+            if k in got["stats"]:
+                old, new = got["stats"][k]
+                said.append(f"{k} {old} -> {new}" + (" (the class's base)" if old - new < n else "")
+                            + f", {old - new} stat points back")
+            else:
+                said.append(f"{k} is already at the class's base, nothing to lower")
+        if not got["skill_points"] and not got["stat_points"]:
+            return Ask(f"{who} has no points spent there to give back."
+                       + ("" if not how.get("lower") else " " + "; ".join(said).capitalize() + "."))
+        return Step("respec", {"name": who, **how}, f"{who}: " + "; ".join(said))
 
     def _c_skills(self, cmd, selected):
         who = self._who(cmd, selected)
