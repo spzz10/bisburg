@@ -221,7 +221,8 @@ def _alike(a: str, b: str) -> bool:
 def _typo(a: str, b: str) -> bool:
     """`a` is `b` misspelled: as many words, each alike."""
     aw, bw = a.split(), b.split()
-    return len(aw) == len(bw) and all(_alike(x, y) for x, y in zip(aw, bw))
+    # a slip keeps a word's first letter ("shaco", "infinty"); "bulwark" is not a Tulwar misspelled
+    return len(aw) == len(bw) and all(_alike(x, y) and x[:1] == y[:1] for x, y in zip(aw, bw))
 
 
 @dataclass(frozen=True)
@@ -273,7 +274,7 @@ class Catalog:
             self.entries.append(Entry("runeword", name, ids[0], None, "", tuple(ids)))
         for code, d in t.items.items():
             name = clean(t.item_name(code)).strip()
-            if not name or _SKIP_NAME.search(name):
+            if not name or _SKIP_NAME.search(name) or code.strip() == "gld":   # gold is a number, not an item to add
                 continue
             self.entries.append(Entry("item", name, None, code, d.kind))
         self.by_name: dict[str, list[Entry]] = {}
@@ -310,8 +311,32 @@ class Catalog:
         if hit:
             return self._pick(hit, "exact")
         qs = [_WORDS.get(w, w) for w in _singular(q).split()]
-        m = self._by_words(qs, keep) or self._by_kind(qs, keep) or self._by_typo(" ".join(qs), keep)
+        m = self._by_words(qs, keep) or self._by_kind(qs, keep) or self._by_same(qs, keep) \
+            or self._by_typo(" ".join(qs), keep)
         return m or Match(how="none", near=self.near(" ".join(qs), kinds))
+
+    def _named(self, text: str, keep) -> list[Entry]:
+        """The entries `text` is a short name or the whole name of."""
+        for cand in dict.fromkeys((text, _singular(text))):
+            for n in (fold(ALIASES[cand]) if cand in ALIASES else None, cand):
+                hit = keep(self.by_name.get(n, [])) if n else []
+                if hit:
+                    return hit
+        return []
+
+    def _by_same(self, qs: list[str], keep) -> Match | None:
+        """ "andys visage", "harlequin crest shako", "stormshield monarch": a name, short or whole, with words
+        that say the same item again: words of its name, another name for it, the base it is made on."""
+        for i in range(len(qs) - 1, 0, -1):
+            for head, tail in ((qs[:i], qs[i:]), (qs[i:], qs[:i])):
+                for e in self._named(" ".join(head), keep):
+                    if e.kind == "item":
+                        continue
+                    nw = fold(e.name).split() + (fold(clean(self.t.item_name(e.code))).split() if e.code else [])
+                    again = {fold(o.name) for o in self._named(" ".join(tail), keep)}
+                    if all(any(_fit(x, w) >= 2 for w in nw) for x in tail) or fold(e.name) in again:
+                        return self._pick([e], "alias")
+        return None
 
     def _by_words(self, qs: list[str], keep) -> Match | None:
         """ "ber" -> Ber Rune, "tyrael" -> Tyrael's Might, "full rejuv" -> Full Rejuvenation Potion: every word
@@ -355,6 +380,9 @@ class Catalog:
             if cand in GROUPS:
                 out = [self.by_name[fold(n)][0] for n in GROUPS[cand] if fold(n) in self.by_name]
                 return out if len(out) == len(GROUPS[cand]) else []
+            if cand == "rune":   # "one of each rune": the tables' runes, El to Zod
+                return sorted((e for e in self.entries if e.kind == "item" and e.code and self.t.is_type(e.code, "rune")
+                               and re.fullmatch(r"r\d\d", e.code)), key=lambda e: e.code)
         rest = [x for w in qs for x in OWNER_WORDS.get(w, (w,))]
         groups: dict[str, list[Entry]] = {}
         for e in self.entries:

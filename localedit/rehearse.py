@@ -94,6 +94,12 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
                         if strict:
                             plan.asks.append(Ask(f"I can't do this: {s.line}. {_reason(e)}"))
                             break
+                except (EOFError, ValueError, KeyError, IndexError, TypeError) as e:
+                    # the save tool tripped on the trial copy (nothing of the player's is touched): a question,
+                    # never a dead answer
+                    plan.refused.append((s, f"{type(e).__name__}: {e}"))
+                    plan.asks.append(Ask(f"I can't do this: {s.line}. The save tool could not make it."))
+                    break
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
                     cur = s.args["name"]          # what follows without a name is about the new character

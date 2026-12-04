@@ -2079,10 +2079,40 @@ class SaveManager:
         except armory_mod.ArmoryDataError as e:
             raise Refused(f"armory data not usable: {e}") from e
         if difficulty != "normal":
-            ch.set_progress(difficulty)
+            self._import_progress(ch, report, difficulty)
         report["name_taken"] = wanted.lower() in {n.lower() for n in taken}
         report["suggested_name"] = armory_mod.free_name(wanted, taken)
         return ch, report, chosen
+
+    def _import_progress(self, ch: Character, report: dict, difficulty: str) -> None:
+        """The quests and waypoints an import is given (set_progress), with the quest points paid once: the
+        armory's sheet already holds the skill and stat points of the quests the online character finished
+        (its spent and unspent points above what its level alone gives), so only the points it does not hold
+        are added to spend."""
+        cs = self.tables.charstat(ch.class_id)
+        lvl = max(int(ch.level), 1)
+        spent = sum(int(ch.get_stat(st)) - int(cs[col]) for st, col in
+                    (("strength", "str"), ("dexterity", "dex"), ("vitality", "vit"), ("energy", "int")))
+        held = {"skill_points": sum(ch.skills) + int(ch.get_stat("newskills")) - (lvl - 1),
+                "stat_points": spent + int(ch.get_stat("statpts")) - 5 * (lvl - 1)}
+        got = ch.set_progress(difficulty)
+        added = {}
+        for kind, stat in (("skill_points", "newskills"), ("stat_points", "statpts")):
+            twice = max(min(int(got.get(kind, 0)), held[kind]), 0)
+            if twice:
+                ch.set_stat(stat, int(ch.get_stat(stat)) - twice)
+            added[kind] = int(got.get(kind, 0)) - twice
+        what = {"nightmare": "every Normal quest and waypoint is set done (Nightmare is open)",
+                "hell": "every Normal and Nightmare quest and waypoint is set done (Hell is open)",
+                "done": "every quest and waypoint is set done in all three difficulties"}[difficulty]
+        pts = [f"{n} {w}" for n, w in ((added["skill_points"], "skill"), (added["stat_points"], "stat")) if n]
+        note = (f"Quests and waypoints are not in the armory: {what}. "
+                + (f"The quest points this sheet did not hold yet are added to spend: {' and '.join(pts)} points."
+                   if pts else "The sheet already holds the points those quests give, so none are added."))
+        report["notes"] = [note if str(n).startswith("Quests and waypoints are not in the armory") else n
+                           for n in report.get("notes") or []]
+        if note not in report["notes"]:
+            report["notes"].append(note)
 
     def _import_template(self) -> bytes:
         """The level-1 template: the templates folder, else the first untouched level-1 character in

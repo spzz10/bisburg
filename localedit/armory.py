@@ -46,7 +46,7 @@ CACHE_SIZE = 8
 USER_AGENT = f"bisburg-app/{__version__} (single-player save editor; a lookup only when the player asks)"
 PROGRESS = ("normal", "nightmare", "hell", "done")
 PROGRESS_WORDS = {"normal": "nothing unlocked", "nightmare": "Nightmare unlocked", "hell": "Hell unlocked",
-                  "done": "every difficulty finished"}
+                  "done": "every quest and waypoint done in all three difficulties"}
 
 # PD2 names are 2-15 letters with at most one '-' or '_'; the export endpoint takes up to 16 of A-Za-z0-9_-.
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,16}$")

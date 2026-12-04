@@ -36,6 +36,9 @@ _NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal
                "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
+# words that may stand between a runeword's name and its base ("insight in an eth 4os thresher")
+_BESIDE_SKIP = ("in", "into", "inside", "a", "an", "the", "my", "eth", "ethereal", "made", "socket", "sockets",
+                "socketed", "os", "sox", "soc", "superior", "sup")
 _STAT_KEYS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
               "stat_points": "statpts", "skill_points": "newskills"}
 _ATTRS = ("strength", "dexterity", "vitality", "energy")
@@ -272,6 +275,24 @@ class Resolver:
                     cmds[i] = {k: v for k, v in dict(bases[0], item=" ".join(before[-n:]), base=bases[0]["item"]).items()
                                if k not in ("sockets", "count")}
                     break
+        # "call to arms in a crystal sword" written as the bare sword, "infinity eth thresher" as Infinity with
+        # no base: the runeword and the base the request writes side by side are one item
+        for i, c in enumerate(cmds):
+            if c.get("do") not in ("give", "equip") or "item" not in c or c.get("base"):
+                continue
+            others = {catalog.fold(o.get(k, "")) for o in cmds if o is not c for k in ("item", "base")}
+            m = self.cat.find(c["item"])
+            if not m.ok or (m.how == "close" and m.entry.kind != "runeword"):
+                continue
+            e = m.entry
+            if e.kind == "item" and self.t.items[e.code].kind in ("weapon", "armor"):
+                rw = self._beside(c["item"], lambda t, e=e: self._is_runeword(t, e.code))
+                if rw and "count" not in c:
+                    cmds[i] = {k: v for k, v in dict(c, item=rw, base=c["item"]).items() if k != "sockets"}
+            elif e.kind == "runeword":
+                base = self._beside(c["item"], lambda t, e=e: self._is_base_for(t, e) and catalog.fold(t) not in others)
+                if base:
+                    cmds[i] = dict(c, base=base)
         for c in cmds:
             if c.get("do") in ("give", "equip") and c.get("base") and not self.cat.base(c["base"]).ok \
                     and self._whole(c["base"]) and self.cat.pieces(c["base"]):
@@ -294,6 +315,88 @@ class Resolver:
                             and "base" in o for o in out))
         return [c for c in out if not once(c)]
 
+    def _makes(self, rw: catalog.Entry, code: str) -> bool:
+        """The runeword has a row for that base."""
+        rows = {x["id"] for x in forge.options(self.t, "runeword", "", base=code, limit=500)["results"]}
+        return any(i in rows for i in rw.ids)
+
+    def _is_runeword(self, text: str, base_code: str) -> bool:
+        m = self.cat.find(text, ("runeword",))
+        return m.ok and m.how in ("exact", "alias") and self._makes(m.entry, base_code)
+
+    def _is_base_for(self, text: str, rw: catalog.Entry) -> bool:
+        """`text` is a base by its own or a short name (not a unique's short name: "shako"), and `rw` is made in it."""
+        m = self.cat.find(text)
+        return (m.ok and m.how in ("exact", "alias") and m.entry.kind == "item"
+                and self.t.items[m.entry.code].kind in ("weapon", "armor") and self._makes(rw, m.entry.code))
+
+    def _beside(self, text: str, test) -> str | None:
+        """The words written directly before or after `text` in the request (small words between them skipped)
+        that `test` accepts, the longest first. `text` is found by its words, a letter or two off allowed."""
+        ws, rs = catalog.fold(text).split(), self._said.split()
+
+        def same(a, b):
+            return a == b or catalog._singular(a) == b or (min(len(a), len(b)) >= 5 and catalog._alike(a, b))
+
+        def skip(w):
+            return w in _BESIDE_SKIP or re.fullmatch(r"[0-6](?:os|soc|sox)?", w) is not None
+
+        for i in range(len(rs) - len(ws) + 1):
+            if not all(same(a, b) for a, b in zip(rs[i:i + len(ws)], ws)):
+                continue
+            j = i
+            while j > 0 and skip(rs[j - 1]):
+                j -= 1
+            for n in range(min(4, j), 0, -1):
+                if test(" ".join(rs[j - n:j])):
+                    return " ".join(rs[j - n:j])
+            k = i + len(ws)
+            while k < len(rs) and skip(rs[k]):
+                k += 1
+            for n in range(min(4, len(rs) - k), 0, -1):
+                if test(" ".join(rs[k:k + n])):
+                    return " ".join(rs[k:k + n])
+        return None
+
+    def unclaimed(self, request: str, commands: list[dict]) -> list[dict]:
+        """Items a request of several parts names in a part of their own that no command covers ("whirly: 99,
+        500 str, grief pb" read without the Grief): a give for each. A part counts only when it is nothing but an
+        item's own or short name (with a count, "eth", a runeword's base)."""
+        from . import ground
+        self._said = catalog.fold(request)
+        parts = [p.strip() for p in re.split(r"[,;]|\band\b|\bplus\b|\bthen\b|\balso\b|&|\+", request.lower()) if p.strip()]
+        if len(parts) < 2 or ground.fill_request(request) or _RUNES_FOR.search(request.lower()):
+            return []
+
+        def entry(cmd):
+            c = self._mend(dict(cmd))
+            m = self.cat.find(c["item"])
+            if not m.ok:
+                return None
+            # its own or a short name; a rune or gem also by its first word ("2 ber")
+            first = m.how == "words" and m.entry.kind == "item" and m.entry.code in self.t.gems \
+                and catalog.fold(m.entry.name).split()[0] == catalog._singular(catalog.fold(c["item"]))
+            return m.entry.name if m.how in ("exact", "alias") or first else None
+
+        have = {entry(c) for c in commands if c.get("do") in ("give", "equip", "edit", "remove", "corrupt", "move")
+                and "item" in c} | {catalog.fold(c.get("base", "")) for c in commands}
+        out = []
+        for p in parts:
+            p = re.sub(r"^.*:\s*", "", p)
+            alts = ground.plain_requests(p)
+            if not alts or alts[0][0].get("do") != "give" or re.search(r"\d{3,}|\b(?:my|his|her|level|lvl)\b", p):
+                continue
+            cmd = alts[0][0]
+            ws = catalog._singular(catalog.fold(cmd["item"])).split()
+            if len(ws) > 4 or any(w in fw for w in ws for fw in ground._FIELD_WORDS.values()) \
+                    or all(w in catalog.KIND_WORDS or w in ("gold", "rune", "gem", "charm", "jewel") for w in ws):
+                continue   # "500 str" is an attribute; "amulet and belt" names kinds of one owner's items
+            name = entry(cmd)
+            if name and name not in have and catalog.fold(cmd["item"]) not in have:
+                have.add(name)
+                out.append(cmd)
+        return out
+
     def known(self, text: str, request: str) -> bool:
         """`text` names something the tables have, by more than a spelling that looks alike: an item, a runeword
         with its base ("grief pb"), a set or group asked for whole."""
@@ -314,11 +417,14 @@ class Resolver:
         ws = [w for w in re.split(r"[\s,;/+&]+", text.lower()) if w and w not in ("and", "a", "an", "the", "plus")]
         if any(w in ("eth", "ethereal") for w in ws):
             return []   # a word about an item, not the Eth Rune in a list
+        whole = self.cat.find(" ".join(ws))
+        if whole.ok and whole.how != "close":
+            return []   # "arachnid mesh belt", "harlequin crest shako": one item said with more words
         out, kinds, i = [], [], 0
         while i < len(ws):
             for n in range(min(4, len(ws) - i), 0, -1):
                 m = self.cat.find(" ".join(ws[i:i + n]))
-                if m.ok and (m.how in ("exact", "alias") or (m.how == "words" and m.entry.kind == "item")):
+                if m.ok and (m.how in ("exact", "alias", "kind") or (m.how == "words" and m.entry.kind == "item")):
                     out.append(" ".join(ws[i:i + n]))
                     kinds.append("runeword" if m.entry.kind == "runeword" else "base" if m.entry.kind == "item"
                                  and self.t.items[m.entry.code].kind in ("weapon", "armor") else "")
@@ -431,6 +537,13 @@ class Resolver:
                 return Ask(f"\"{s['skill']}\" could be several skills. Which one?", [n for _, n in hit])
             skills[str(hit[0])] = s["points"]
             said.append(f"{hit[1]} {s['points']}")
+        if skills and not any(w in self._said.split() for w in ("not", "except", "without", "but", "dont")):
+            # "max ww bo and shout" written without the bo: a skill the request names with its points
+            for s in self._skills_said(who):
+                hit = self.cat.skill(s["skill"], cid)
+                if isinstance(hit, tuple) and str(hit[0]) not in skills:
+                    skills[str(hit[0])] = s["points"]
+                    said.append(f"{hit[1]} {s['points']}")
         args = {"name": who}
         if "all_to" in cmd:
             args["all_to"] = cmd["all_to"]
@@ -926,6 +1039,16 @@ class Resolver:
         ws = [w for w in cmd["item"].split() if w.lower() not in ("left", "right")] or cmd["item"].split()
         cmd = dict(cmd, item=" ".join(ws))
         got = []
+        merc_said = any(w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling"))
+        slot1 = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
+        if len(slot1) == 1 and not merc_said:
+            # "my helm", "my boots": what the character wears there, whatever else has that word in its name
+            got = [h for h in self.mgr.run("items", {"owner": who})["items"]
+                   if h.get("where") == f"equipped {slot1[0]}" and h.get("key")]
+            for h in got:
+                h.update(container="equipped", slot=slot1[0])
+            if got:
+                ws = []
         full = self.cat.find(cmd["item"])
         named = full.ok and full.how in ("exact", "alias") and full.entry.kind != "item"
         for n in range(len(ws), 0, -1):   # "gore riders crushing blow": the longest start of it the character has
@@ -939,8 +1062,13 @@ class Resolver:
                     got = mine(m.entry.name)
             if got:
                 break
+        side = [h for h in got if (h.get("container") == "mercenary") == merc_said]
+        if side and len(side) < len(got):
+            got = side   # "my boots" are the character's, "my merc's helm" the mercenary's
         if not got:   # "my helm", "my armor": the item worn in that slot
             slots = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
+            if catalog.fold(cmd["item"]) in SLOT_WORDS:
+                slots = [catalog.fold(cmd["item"])]
             if len(slots) == 1:
                 got = [h for h in self.mgr.run("items", {"owner": who})["items"]
                        if h.get("where") == f"equipped {slots[0]}" and h.get("key")]
@@ -1185,6 +1313,10 @@ class Resolver:
             return who
         hits = self.mgr.run("find", {"query": catalog.fold(cmd["item"])[:60], "limit": 50})["results"]
         mine = [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+        words = self._said.split()
+        merc_said = any(w in words for w in ("merc", "mercs", "mercenary", "hireling"))
+        if not merc_said:   # "my helm" is the character's, not the mercenary's (whose items are not deleted here)
+            mine = [h for h in mine if h.get("container") != "mercenary" and h.get("key")]
         if not mine:   # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
             it = self._own_item(cmd, who)
             if isinstance(it, Ask):
@@ -1193,15 +1325,23 @@ class Resolver:
                 return Ask(f"{it['name']} is on {who}'s mercenary. I can only delete items the character holds.")
             worn = [h for h in self.mgr.run("items", {"owner": who})["items"]
                     if h.get("name") == it["name"] and str(h.get("where", "")).startswith("equipped") and h.get("key")]
+            if len(worn) > 1 and any(w in words for w in ("both", "all", "every", "each")):
+                return [Step("item_remove", {"owner": who, "key": h["key"]},
+                             f"Delete {h['name']} from {who}'s {h['where'].replace('equipped ', 'equipped, ')} "
+                             "(a backup is kept)") for h in worn]   # "delete both sojs"
             if len(worn) > 1 and not any(w in self._said.split() for w in ("left", "right")):
                 # two rings of one name and no side said: which?
                 return Ask(f"{who} wears {len(worn)} of {it['name']}. Which one should go?",
                            [h["where"].replace("equipped ", "the one on the ") for h in worn])
             return Step("item_remove", {"owner": who, "key": it["key"]},
                         f"Delete {it['name']} from {who}'s {it['place']} (a backup is kept)")
-        own = [h for h in mine if h.get("container") != "mercenary"]
-        if own and not any(w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling")):
-            mine = own   # "my boots" are the character's, not the mercenary's
+        if any(not h.get("key") for h in mine):
+            return Ask(f"{mine[0]['name']} is on {who}'s mercenary. I can only delete items the character holds.")
+        if len(mine) > 1 and any(w in words for w in ("both", "all", "every", "each")):
+            # "delete both my rings", "delete all my charms": every one of them, each on its own line
+            return [Step("item_remove", {"owner": who, "key": h["key"]},
+                         f"Delete {h['name']} from {who}'s {h['container']}"
+                         + (f" ({h['slot']})" if h.get("slot") else "") + " (a backup is kept)") for h in mine[:40]]
         if len({h["name"] for h in mine}) == 1:   # "remove a ber rune" with three alike: any one of them
             mine = mine[:1]
         if len(mine) > 1:
@@ -1210,6 +1350,27 @@ class Resolver:
         h = mine[0]
         return Step("item_remove", {"owner": who, "key": h["key"]},
                     f"Delete {h['name']} from {who}'s {h['container']} (a backup is kept)")
+
+    def _c_move(self, cmd, selected):
+        """An item the character has, to its inventory, stash or cube or to the shared stash ("unequip my
+        helm", "move my amulet to my stash"). Nothing is made and nothing is deleted."""
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        it = self._own_item(cmd, who)
+        if isinstance(it, Ask):
+            return it
+        if it["merc"]:
+            return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab; from here I move "
+                       "only what the character holds.")
+        where = cmd["where"]
+        if it["place"].split(",")[0] == where:
+            return Ask(f"{it['name']} is already in {who}'s {where}.")
+        args = {"owner": who, "key": it["key"], "where": _PLACE[where]}
+        if where == "shared stash":
+            args["to_owner"] = "shared"
+        dest = "the shared stash" if where == "shared stash" else f"{who}'s {where}"
+        return Step("item_move", args, f"Move {it['name']} from {who}'s {it['place']} to {dest}")
 
     def _c_merc(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -1263,7 +1424,9 @@ class Resolver:
             data, pt = self.fetch(src)
         except armory.ArmoryError as e:
             return Ask(e.message)
-        diff = cmd.get("difficulty") or "normal"
+        # an import arrives finished: every quest and waypoint done in all three difficulties, unless the
+        # request names less ("import X with nightmare unlocked")
+        diff = cmd.get("difficulty") or "done"
         args = {"armory": data, "difficulty": diff, "pd2tools": pt}
         want = str(cmd.get("name") or "").strip()
         pv = self.mgr.run("import_preview", {**args, **({"name": want} if want else {})})
@@ -1271,7 +1434,7 @@ class Resolver:
         if want and pv.get("name_taken"):
             free = pv.get("suggested_name") or ""
             more = {"nightmare": " with nightmare unlocked", "hell": " with hell unlocked",
-                    "done": " with everything unlocked"}.get(diff, "")
+                    "normal": " with nothing unlocked"}.get(diff, "")
             return Ask(f"There is already a character called {name}." + (f" A free name is {free}." if free else ""),
                        [f"import {src} as {free}{more}"] if free else [])
         ch = data["character"]

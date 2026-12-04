@@ -40,6 +40,12 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
             g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars)
             g = [dict(c, where=where.pop()) for c in g2] if len(where) == 1 else g2
             notes = notes + ["the request is a list of item names: one of each"] + more
+    more = rv.unclaimed(request, rv.expand(g, request)) if g and not any(
+        c.get("do") in ("ask", "import") for c in g) else []
+    if more:   # an item a part of the request names and no command covers
+        who = {c.get("character") for c in g}
+        g = g + [dict(c, **({"character": w} if (w := next(iter(who))) and len(who) == 1 else {})) for c in more]
+        notes = notes + [f"an item the request names and the reading left out: {c['item']!r}" for c in more]
     plan = rehearse(rv, g, selected, request, strict)
     if not plan.steps:
         if rv.skills_named(selected, request):   # "i might max zeal": skills by name with their points
@@ -63,4 +69,7 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
             if p2.steps and not p2.asks:
                 return Understood(p2, cmds, g2, notes + ["the request read as a plain item request"] + more,
                                   info.get("seconds", 0.0))
+    if not plan.steps and not plan.asks:   # nothing left of the reading: say so, never an empty answer
+        plan.asks.append(Ask("I could not read that as a change I can make. Say it another way, or name the item, "
+                             "skill or number you want."))
     return Understood(plan, cmds, g, notes, info.get("seconds", 0.0))

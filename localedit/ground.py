@@ -77,16 +77,68 @@ EQUIP_RE = re.compile(r"\b(?:equip\w*|wear\w*|wield\w*|don|dress\w*|gear\w*|outf
 GOLD_MOST = re.compile(r"\b(?:max(?:ed|imum)?|full|most|cap(?:ped)?|limit)\s+(?:out\s+)?(?:(?:my|the|his|her|on)\s+)?"
                        r"(?:(?:shared\s+)?stash\s+)?(?:gold|gp)\b"
                        r"|\b(?:gold|gp)\s+(?:(?:to|at|up\s+to)\s+)?(?:the\s+|its\s+)?(?:max(?:imum)?|cap|limit)\b"
-                       r"|\bas\s+much\s+gold\b|\bmax\s+out\s+(?:my\s+|the\s+)?(?:(?:shared\s+)?stash\s+)?gold\b")
+                       r"|\bas\s+much\s+gold\b|\bmax\s+out\s+(?:my\s+|the\s+)?(?:(?:shared\s+)?stash\s+)?gold\b"
+                       r"|\b(?:fill|top)\s+(?:up\s+|off\s+)?(?:my\s+|the\s+|his\s+|her\s+)?(?:(?:shared\s+)?stash\s+"
+                       r"(?:with\s+)?)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:is\s+)?full\b")
 # "a soj on each ring finger", "bk rings on both fingers": one for each ring slot
 EACH_RING = re.compile(r"\b(?:on|in|for)\s+(?:each|both|either)\s+(?:of\s+)?(?:my\s+|his\s+|her\s+)?(?:ring\s+)?"
                        r"(?:fingers?|rings?|ring\s+slots?)\b")
+# "everyone", "all my chars": the change is for every character in the Save folder
+EVERYONE = re.compile(r"\b(?:everyone|everybody|all\s+(?:of\s+)?(?:my\s+|the\s+|our\s+)?(?:chars?|characters?|toons?|heroes)"
+                      r"|every\s+(?:single\s+)?(?:char|character|toon)|each\s+(?:char|character|toon)"
+                      r"|each\s+of\s+(?:my|the|our)\s+(?:chars?|characters?|toons?)|(?:whole|entire)\s+(?:account|roster))\b")
+# a new character is made only when the request says so ("necro: level 90" is the necromancer there is)
+CREATE = re.compile(r"\b(?:new|create\w*|make|making|made|build|start\w*|roll|another|fresh|spawn\w*|generate\w*|named"
+                    r"|called|name\s+(?:it|him|her))\b")
+# a quest or waypoint taken back, not given
+UNDO = re.compile(r"\b(?:undo|undone|redo|re-do|reset|uncomplete\w*|incomplete|unfinish\w*|not\s+(?:done|complete\w*|finished)"
+                  r"|again|restart|revert|take\s+back|back)\b")
+QUEST_TALK = ("quest", "quests", "q", "act", "acts", "questline")
+# "replace my metalgrid with a maras", "swap my cta for a hoto": the new one is worn, the old one comes off
+# (to the inventory); nothing is deleted unless the request says so
+REPLACE = re.compile(r"\b(?:replac\w*|swap\w*|switch\w*|exchang\w*|chang\w*|trade\w*)\b.*\b(?:with|for|to|into)\b")
+DELETE_WORDS = ("delete", "deletes", "destroy", "trash", "rid", "away", "erase", "nuke")
+_PLACES = r"(?P<p>shared\s+stash|stash|inventory|inv|bags?|backpack|cube)"
+# an item the character has, moved: "unequip my helm", "take off my boots", "move my amulet to my stash"
+_UNEQUIP = re.compile(r"\b(?:unequip|un-equip|take\s+off|remove\s+and\s+keep)\s+(?:my|his|her|their|the)\s+(?P<x>.+?)"
+                      rf"(?:\s+and\s+(?:put|keep|leave|store|stash)\s+(?:it|them)\s+(?:in|into)\s+(?:my\s+|the\s+)?{_PLACES})?$")
+_TAKE_OFF = re.compile(r"\btake\s+(?:my|his|her|their)\s+(?P<x>.+?)\s+off$")
+_MOVE = re.compile(r"\b(?:move|put|store|stash|place|transfer|send|keep|stick|throw|toss|drop|dump)\s+"
+                   r"(?:my|his|her|their)\s+(?P<x>.+?)\s+(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?"
+                   rf"{_PLACES}$")
+_STASH_IT = re.compile(r"^(?:please\s+|pls\s+)?stash\s+(?:my|his|her|their)\s+(?P<x>.+)$")
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
                 "ten": 10, "twenty": 20, "forty": 40, "couple": 2, "pair": 2, "dozen": 12}
 _COUNT_SKIP = ("eth", "ethereal", "perfect", "flawless", "full", "more", "extra", "x", "of", "the", "each", "every",
                "new", "fresh")
-_AMOUNT = r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand)?\b"
+_AMOUNT = r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand|grand)?\b"
+_UNITS = r"(?:k|m|mil|mill|million|millions|thousand|grand)"
+_WORD_AMOUNT = re.compile(r"\b(half\s+an?|quarter\s+of\s+an?|a\s+quarter|an?|one|two|three|four|five|six|seven|eight|nine|ten"
+                          r"|twenty|thirty|forty|fifty|hundred|(?:one|two|three|four|five|six|seven|eight|nine)\s+hundred"
+                          rf")\s+(?={_UNITS}\b)")
+_WORD_VALUE = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+               "nine": 9, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100}
+
+
+def number_words(text: str) -> str:
+    """ "ten million" -> "10 million", "half a mil" -> "0.5 mil", "a million" -> "1 million": amounts written in
+    words, as digits (only before a word for thousands or millions)."""
+    def digits(m):
+        ws = m.group(1).split()
+        if ws[0] == "half":
+            return "0.5 "
+        if "quarter" in ws:
+            return "0.25 "
+        if len(ws) == 2 and ws[1] == "hundred":
+            return f"{_WORD_VALUE[ws[0]] * 100} "
+        return f"{_WORD_VALUE[ws[0]]} "
+    return _WORD_AMOUNT.sub(digits, text.lower()).replace("millions", "million")
 WAYPOINT_WORDS = ("waypoint", "waypoints", "wp", "wps")
+
+
+# a min-max is asked for by name, or as the whole gear made perfect
+_MINMAX = re.compile(r"\bmin\s*-?\s*max\w*|\b(?:gear|items?|equipment|everything|stuff|kit|loadout|build|all|bis)\b"
+                     r"|\boptimi[sz]e\w*|\bperfect\w*|\bbest\b|\bupgrade\w*")
 
 
 def quests_named(text: str) -> list[tuple[int, int]]:
@@ -155,6 +207,10 @@ _MERC_LEAD = re.compile(r"^(?:(?:my|the|his|her)\s+)?(?:merc|mercenary|hireling)
 _TAIL = re.compile(r"(?:[\s,]+(?:please|pls|plz|thanks|thx|ty|now|asap|too|as\s+well))+[\s.!?]*$|[\s.!?]+$", re.I)
 _PLACE_TAIL = re.compile(r"\s+(?:in|into|to|for)\s+(?:my|the|his|her)\s+(?:shared\s+)?(?:stash|cube|inventory|inv|bag"
                          r"|merc|mercenary|hireling)\s*$", re.I)
+_LOW_ROLL = re.compile(r"\b(?:low(?:est)?|worst|bad|trash|garbage|terrible|min(?:imum)?)(?:\s+possible)?"
+                       r"(?:\s+roll(?:s|ed)?)?\b|\bpoorly\s+rolled\b", re.I)
+_GOOD_ROLL = re.compile(r"\b(?:perfect(?:ly)?|godly|gg|bis|best(?:\s+possible)?|max(?:ed)?)\s+(?:roll(?:s|ed)?\s+)?(?=\S)"
+                        r"(?!(?:amethyst|topaz|sapphire|emerald|ruby|rubies|diamond|skull|gem)s?\b)", re.I)
 _REMOVE = re.compile(r"^(?:please\s+|pls\s+|can\s+you\s+|could\s+you\s+)?(?:delete|remove|destroy|trash|get\s+rid\s+of"
                      r"|throw\s+away|toss\s+out)\s+(?:my|the|that|this|his|her|a|an)?\s*(.+)$", re.I)
 
@@ -179,8 +235,16 @@ def plain_requests(request: str) -> list[list[dict]]:
     merc = _MERC_LEAD.match(text)
     text = _MERC_LEAD.sub("", text) if merc else _LEAD.sub("", text)
     text = _TAIL.sub("", _PLACE_TAIL.sub("", text))
-    ws = bare_item(text).split()
     cmd: dict = {"do": "give"}
+    text = bare_item(text)   # first: "max socket thresher" is about sockets, not rolls
+    low = _LOW_ROLL.search(text)
+    if low:   # "worst possible soj", "low roll shako"
+        cmd["rolls"] = "low"
+        text = (text[:low.start()] + " " + text[low.end():]).strip()
+    ws = _GOOD_ROLL.sub(" ", text).split()
+    if len(ws) > 1 and ws[-1].lower() in ("eth", "ethereal"):   # "4os archon plate eth"
+        ws.pop()
+        cmd["ethereal"] = True
     while len(ws) > 1 and (ws[0].isdigit() or ws[0].lower() in ("a", "an", "the", "some", "one", "eth", "ethereal",
                                                                   "new", "another")):
         w = ws.pop(0).lower()
@@ -216,8 +280,27 @@ def amount(text: str) -> int | None:
 
 def amounts(text: str) -> list[int]:
     """Every amount in the request, in its order."""
-    mult = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6}
-    return [int(float(n.replace(",", ".")) * mult.get(u or "", 1)) for n, u in re.findall(_AMOUNT, text.lower())]
+    mult = {"k": 1e3, "thousand": 1e3, "grand": 1e3, "m": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6}
+    return [int(float(n.replace(",", ".")) * mult.get(u or "", 1)) for n, u in re.findall(_AMOUNT, number_words(text))]
+
+
+def move_request(request: str) -> tuple[str, str] | None:
+    """(the item, the place) when the request moves an item the character has: "unequip my helm" and "take off
+    my boots" (to the inventory), "move my amulet to my stash", "stash my torch". None for a new item ("put a
+    shako in my stash") and for wearing one ("put my shako on")."""
+    text = _TAIL.sub("", " ".join(request.lower().split()))
+    for rx, place in ((_UNEQUIP, "inventory"), (_TAKE_OFF, "inventory"), (_MOVE, None), (_STASH_IT, "stash")):
+        m = rx.search(text)
+        if not m:
+            continue
+        x = m.group("x").strip()
+        where = " ".join((m.groupdict().get("p") or place or "").split())
+        where = {"inv": "inventory", "bag": "inventory", "bags": "inventory", "backpack": "inventory"}.get(where, where)
+        if not x or len(x.split()) > 5 or where not in ("inventory", "stash", "cube", "shared stash") \
+                or re.search(r"\b(?:gold|points?|skills?|stats?|and|then)\b", x):
+            return None
+        return x, where
+    return None
 
 
 def name_tokens(toks: list[str]) -> list[str]:
@@ -450,10 +533,30 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             # monarch" is not a necromancer called Spirit Monarch)
             cmd = {"do": "ask", "question": f"Which class should the new character be? ({', '.join(CLASS_WORDS)})"}
             notes.append("new_character: no class in the request")
+        if cmd.get("do") == "new_character" and not CREATE.search(raw):
+            # "necro: level 90, 2m gold": no word makes a new character, and the folder has one of that class
+            cs1 = classes_said(toks)
+            of = [c["name"] for c in chars if len(cs1) == 1 and c.get("class") == cs1[0]]
+            if len(of) == 1:
+                notes.append(f"new_character -> {of[0]} (nothing in the request makes a new character)")
+                if "level" in cmd:
+                    out.append({"do": "level", "level": cmd["level"], "character": of[0]})
+                continue
         if cmd.get("do") in ("ask", "new_character"):
             out.append(cmd)
             continue
         if do == "respec" and not respec:
+            qn = quests_named(request)
+            if len(qn) == 1 and not _any(toks, SKILL_WORDS + STAT_WORDS):
+                # "reset larzuk on all difficulties": the one quest the request names, not a respec
+                a, q = qn[0]
+                d = "all" if _any(toks, ALL_WORDS) or "difficulties" in toks else diff_said(toks) or "normal"
+                out.append({"do": "quests", "difficulty": d, "done": UNDO.search(raw) is None,
+                            "quest": QUEST_NAMES[a - 1][q - 1],
+                            **({"character": cmd["character"]} if "character" in cmd and _char_ok(
+                                str(cmd["character"]), toks, chars) else {})})
+                notes.append("respec -> the quest the request names")
+                continue
             m = re.search(r"\b(?:all|every|each)\s+(?:of\s+)?(?:my\s+|the\s+)?skills?\s+(?:to|at|=)?\s*(\d{1,2})\b", raw)
             if m:   # "set every skill to 0": what was asked, not the respec that gives the same points back
                 cmd = {"do": "skills", "all_to": int(m.group(1)),
@@ -521,6 +624,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 cmd["count"] = n
                 notes.append(f"give: count {n} from the request")
         corrupt_said = _any(toks, CORRUPT_WORDS)
+        if "item" in cmd and fold(_singular(fold(cmd["item"]))) in ("wss", "worldstone shard"):
+            corrupt_said = False   # the shard asked for as an item
         if do in ("give", "equip"):
             # "slam my shako" answered as a new item: the verb is about one the character has
             if re.search(r"\b(slam|corrupt)\s+(?!me\b)", raw) and not _any(
@@ -642,6 +747,22 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             drop("merc", "no mercenary in the request")
         if cmd.get("merc") is False and not (merc_said and _any(toks, NEG_WORDS)):
             drop("merc", "the mercenary was not left out")
+        if do == "minmax" and not _MINMAX.search(raw):
+            notes.append("minmax: dropped (the request does not ask for it)")
+            continue
+        if do == "quests" and len(commands) > 1 and not (
+                _any(toks, QUEST_TALK + FINISH_WORDS + DIFF_WORDS) or quests_named(request) or act_said(raw)
+                or UNDO.search(raw)):
+            notes.append("quests: dropped (no quest, act or difficulty in the request)")
+            continue
+        if do == "waypoints" and len(commands) > 1 and not (
+                _any(toks, WAYPOINT_WORDS) or "way" in toks or ("waypoint" in cmd and said(str(cmd["waypoint"]), toks))):
+            notes.append("waypoints: dropped (no waypoint in the request)")
+            continue
+        if do == "quests" and cmd.get("done") is True and UNDO.search(raw) and not _any(
+                tokens(UNDO.sub(" ", raw)), FINISH_WORDS):
+            cmd["done"] = False   # "redo izual", "reset the den": the quest is taken back
+            notes.append("quests: not done (the request takes it back)")
         if do == "skills":
             every = [x for x in cmd.get("skills", []) if set(fold(x["skill"]).split()) <= {
                 "skill", "skills", "all", "every", "each", "everything", "my", "the", "of"}]
@@ -728,6 +849,40 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         elif edit is not None and "fill" not in edit:
             edit["fill"] = names
             notes.append(f"edit: fill {names!r} from the request")
+
+    # "unequip my helm", "take off my boots", "move my amulet to my stash": an item the character has is moved.
+    # The model can only write "remove" (which deletes) or a new item for these.
+    deleting = _any(toks, DELETE_WORDS) or re.search(r"\b(?:delete|destroy|trash)\w*\b", raw) is not None
+    if not deleting and re.search(r"\b(?:unequip\w*|un-equip\w*|tak(?:e|ing)\s+off)\b|\btake\s+(?:my|his|her)\s+.+\s+off\b",
+                                  raw):
+        for i, c in enumerate(out):
+            if c.get("do") == "remove":
+                out[i] = {"do": "move", "item": c["item"], "where": "inventory",
+                          **({"character": c["character"]} if "character" in c else {})}
+                notes.append("remove -> move to the inventory (the request takes it off, it does not delete it)")
+    mv = None if fr or deleting else move_request(request)
+    if mv and not any(c.get("do") == "move" for c in out):
+        x, where = mv
+        xt = tokens(x)
+        hit = [c for c in out if c.get("do") in ("remove", "give", "equip") and said(str(c.get("item", "")), xt)]
+        if hit or all(c.get("do") == "ask" for c in out):
+            who = next((c["character"] for c in hit if c.get("character")), None)
+            at = out.index(hit[0]) if hit else 0
+            out = [c for c in out if not any(c is h for h in hit) and (hit or c.get("do") != "ask")]
+            out.insert(at, {"do": "move", "item": x, "where": where, **({"character": who} if who else {})})
+            notes.append(f"move {x!r} to the {where} (an item the character has, not a new one)")
+    # "replace my metalgrid with a maras", "swap my cta for a hoto": the one new item is worn; the old one comes
+    # off to the inventory (wearing does that), it is not deleted
+    if REPLACE.search(raw) and not deleting:
+        new = [c for c in out if c.get("do") in ("give", "equip") and "item" in c]
+        if len(new) == 1 and "count" not in new[0] and "where" not in new[0] and all(
+                c.get("do") in ("give", "equip", "remove") for c in out):
+            if any(c.get("do") == "remove" for c in out):
+                out = [c for c in out if c.get("do") != "remove"]
+                notes.append("replace: the old item is not deleted (it goes to the inventory when the new one is worn)")
+            if new[0]["do"] == "give":
+                new[0]["do"] = "equip"
+                notes.append("give -> equip (the request replaces a worn item)")
 
     # "give me a shako and put it on": one new item worn, not a second one in the inventory
     worn = {fold(c["item"]) for c in out if c.get("do") == "equip" and "item" in c}
@@ -854,8 +1009,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     # gold: the request's own amount; one amount "in the stash" is the stash's alone
     amts = amounts(request)
+    rawn = number_words(raw)
     most = GOLD_MOST.search(raw) is not None and not re.search(
-        rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*\d", raw)
+        rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*\d", rawn)
     if most and not any(c.get("do") == "gold" for c in out) and all(c.get("do") == "ask" for c in out):
         out = [{"do": "gold", "gold": 0}]   # the model asked back: the request is plain enough
     for i, c in enumerate(out):
@@ -878,7 +1034,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             notes.append("gold: no amount in the request")
         else:   # the one amount written beside the word gold ("level 90 and 50k gold")
             beside = amounts(" ".join(m.group(0) for m in re.finditer(
-                rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*{_AMOUNT}", raw)))
+                rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*{_AMOUNT}", rawn)))
             if len(beside) == 1 and len(fields) == 1 and c[fields[0]] != beside[0] and beside[0] <= 2_000_000_000:
                 notes.append(f"gold: {c[fields[0]]} -> {beside[0]} (the request's amount)")
                 c[fields[0]] = beside[0]
@@ -931,6 +1087,24 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 out = [{"do": "ask", "question": f"There is no {cls} in your Save folder. Which character do you mean?"}]
                 notes.append(f"no {cls} among the characters")
                 break
+
+    # "give everyone 1m gold", "all my chars to 99": one of the command for every character in the Save folder
+    if EVERYONE.search(raw) and len(chars) > 1:
+        uniq: list[dict] = []
+        for c in out:
+            if c not in uniq:
+                uniq.append(c)
+        spread: list[dict] = []
+        for c in uniq:
+            own = c.get("do") in ("level", "stats", "gold", "unlock", "quests", "waypoints", "skills", "give", "respec",
+                                  "minmax", "merc") and "character" not in c
+            if own and not (c.get("do") == "gold" and "gold" not in c) and c.get("where") != "shared stash":
+                spread += [dict(c, character=ch["name"]) for ch in chars]
+            else:
+                spread.append(c)
+        if len(spread) != len(out):
+            notes.append("everyone: one for each character")
+        out = spread
 
     # the character the request names, for commands the model left without one; after a new_character, the
     # character the request makes ("a new paladin called Hammy ... put an enigma on him": not the folder's

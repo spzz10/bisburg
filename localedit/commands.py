@@ -83,7 +83,13 @@ COMMANDS: dict[str, dict] = {
 
 # Built only by the app's own code (the import box, and the chat's own reading of "import <name or link>"), never
 # by the model: a character name or a link is not for it to spell. Not in SCHEMA, so the grammar cannot write it.
+# "move": an item the character has, taken off or put in another of its places ("unequip my helm", "move my
+# amulet to the stash"). The model knows only "remove", which deletes: the app's own reading of the request
+# writes this one.
 PAGE_COMMANDS: dict[str, dict] = {
+    "move": {"type": "object", "properties": {
+        "do": {"const": "move"}, "character": _CHAR, "item": _NAME, "where": {"enum": WHERE}},
+        "required": ["do", "item", "where"], "additionalProperties": False},
     "import": {"type": "object", "properties": {
         "do": {"const": "import"}, "from": {"type": "string", "minLength": 2, "maxLength": 300},
         "name": {"type": "string", "minLength": 2, "maxLength": 15},

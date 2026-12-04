@@ -36,6 +36,7 @@
   #imp input, #imp select { font:inherit; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px;
                             padding:5px 8px; min-width:0; width:100%; box-sizing:border-box; }
   aside h2.imp-h { margin-top:18px; }
+  #imp .imp-note { color:var(--dim); font-size:12px; margin:0; }
   .info .tag { margin-top:8px; } .info .tag.bad { color:var(--bad); } .info ul { margin:4px 0 0; padding-left:18px; }
   section.stage { display:grid; grid-template-rows:auto 1fr; min-height:0; min-width:0; }
   .tabs { display:flex; gap:4px; padding:8px 18px 0; border-bottom:1px solid var(--line); }
@@ -113,13 +114,8 @@
       <input id="imp-src" maxlength="300" spellcheck="false" aria-label="Character name or armory link"
              placeholder="Name or armory link" title="An online character's name, or its projectdiablo2.com or pd2.tools link">
       <input id="imp-name" maxlength="15" spellcheck="false" aria-label="Save as" placeholder="Save as (optional)">
-      <select id="imp-diff" aria-label="Progress">
-        <option value="normal">Nothing unlocked</option>
-        <option value="nightmare">Up to Nightmare</option>
-        <option value="hell">Up to Hell</option>
-        <option value="done">All (Hell finished)</option>
-      </select>
       <button id="imp-go">Preview import</button>
+      <p class="imp-note">Comes in with every quest and waypoint done.</p>
     </form>
     <div class="folder" id="folder"></div>
   </aside>
@@ -525,11 +521,10 @@ async function pick(p) {   // a "did you mean" button: its commands go back as t
 }
 $("#imp").onsubmit = async (ev) => {   // the same plan card as a chat request: nothing is saved before Do it
   ev.preventDefault();
-  const from = $("#imp-src").value.trim(), name = $("#imp-name").value.trim(), diff = $("#imp-diff").value;
+  const from = $("#imp-src").value.trim(), name = $("#imp-name").value.trim();
   if (!from || busy) return;
-  const cmd = { do: "import", from };
+  const cmd = { do: "import", from };   // arrives with every quest and waypoint done (the resolver's default)
   if (name) cmd.name = name;
-  if (diff !== "normal") cmd.difficulty = diff;
   if (tab !== "chat") showTab("chat");
   busy = true; $("#send").disabled = $("#imp-go").disabled = true;
   say("me", "Import " + from + (name ? " as " + name : ""));
