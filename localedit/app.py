@@ -5,6 +5,9 @@ a request; the request is tried on a copy of the Save folder and the page shows 
 what (rehearse.py); "Do it" writes through pd2save (backup, re-parse, gamecheck, refused while Game.exe runs, and
 refused when the files changed since the plan); "Undo" puts the files back from the backups the last change made.
 
+The Character tab (charview.py) draws the selected character with the item pictures of the player's own install;
+its controls go the same way: tried on a copy, shown, written by "Do it".
+
 The page is the app's window: when its last tab is closed the app stops, and the model with it (a tab polls at
 least once a minute even hidden; a reload comes back within the grace). The model also sleeps after a while
 without requests (frees the graphics card) and wakes on the next one.
@@ -33,14 +36,15 @@ from pathlib import Path
 
 from pd2save.ops import Refused, SaveManager
 
-from . import __version__, commands, engine, rehearse, winsys
+from . import __version__, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer
 from .resolve import Resolver
 from .update import Updates
 
 PORT = 18572
 HERE = Path(__file__).resolve().parent
-MAX_BODY = 16 * 1024
+MAX_BODY = 64 * 1024
+STATIC = {"character.js": "text/javascript; charset=utf-8", "character.css": "text/css; charset=utf-8"}
 TAB_STALE = 150      # seconds without a poll: the tab is gone (a hidden tab still polls once a minute)
 GRACE = 8            # seconds after the last tab left before the app stops (a reload is back by then)
 FIRST_TAB = 300      # seconds to wait for the first tab (the browser did not open the page): then stop
@@ -94,6 +98,7 @@ class App:
         self.selected: str | None = cfg.get("selected")
         self.token = secrets.token_urlsafe(24)
         self.work = threading.Lock()         # one request at a time against the Save folder
+        self.pics = threading.Lock()         # one reader of the install's pictures at a time
         self.server: ThreadingHTTPServer | None = None
         self.tabs: dict[str, float] = {}
         self.ever_tab = False
@@ -214,6 +219,56 @@ class App:
             self.model.last_used = time.time()
         return self._plan_out(u.result, u.seconds, u.notes)
 
+    # ------------------------------------------------------------ the Character tab
+    def character(self, name: str | None) -> dict:
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        with self.work:
+            try:
+                return {"view": charview.view(self.mgr, str(name or ""))}
+            except Refused as e:
+                return {"error": str(e)}
+
+    def change(self, name: str | None, steps) -> dict:
+        """The tab's changes so far, tried on a copy: the plan "Do it" applies, and the copy to draw."""
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        checked = charview.check(steps)
+        if isinstance(checked, str):
+            return {"error": checked}
+        name = str(name or "")
+        with self.work:
+            t0 = time.time()
+            try:
+                pl = rehearse.rehearse_steps(self.mgr, checked, charview.describe,
+                                             lambda sb: charview.view(sb, name))
+            except Refused as e:
+                return {"error": str(e)}
+        if pl.failed is not None:
+            return {"error": pl.asks[0].question, "failed": pl.failed}
+        out = self._plan_out(pl, round(time.time() - t0, 2), [])
+        out["view"] = pl.view
+        return out
+
+    def images(self, names) -> dict:
+        """Item pictures from the install (base64 PNG by name); none when there is no install to read."""
+        if not self.mgr:
+            return {"images": {}, "missing": []}
+        with self.pics:
+            try:
+                return self.mgr.run("item_images", {"names": names})
+            except Refused as e:
+                return {"images": {}, "missing": [], "note": str(e)}
+
+    def skill_icons(self, cls) -> dict:
+        if not self.mgr:
+            return {"icons": {}}
+        with self.pics:
+            try:
+                return self.mgr.run("skill_icons", {"class_name": cls})
+            except Refused as e:
+                return {"icons": {}, "note": str(e)}
+
     def _plan_out(self, pl, seconds: float, notes: list) -> dict:
         pid = uuid.uuid4().hex[:12]
         if pl.steps:   # only the newest plan can be applied
@@ -314,6 +369,7 @@ class App:
 
 def make_handler(app: App):
     page = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+    files = {n: (HERE / "static" / n).read_bytes() for n in STATIC}
 
     class H(BaseHTTPRequestHandler):
         server_version = "bisburg-app"
@@ -350,6 +406,8 @@ def make_handler(app: App):
             if u.path in ("/", "/index.html"):
                 return self._send(200, page.replace("__TOKEN__", app.token).replace("__VERSION__", __version__)
                                   .encode(), "text/html; charset=utf-8")
+            if u.path.startswith("/static/") and u.path[8:] in files:   # the page's own script and styles
+                return self._send(200, files[u.path[8:]], STATIC[u.path[8:]])
             if u.path == "/api/version":     # no token: an updating page asks it until the new app answers
                 return self._json({"version": __version__})
             if u.path == "/api/state":
@@ -374,6 +432,10 @@ def make_handler(app: App):
             route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
                      "/api/apply": lambda: app.apply(body.get("id")),
                      "/api/undo": app.undo,
+                     "/api/character": lambda: app.character(body.get("name")),
+                     "/api/change": lambda: app.change(body.get("name"), body.get("steps")),
+                     "/api/images": lambda: app.images(body.get("names")),
+                     "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),
                      "/api/bye": lambda: app.bye(body.get("tab")),
                      "/api/update/check": lambda: (app.updates.check(force=True), {"ok": True})[1],

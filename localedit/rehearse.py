@@ -36,6 +36,8 @@ class Plan:
     created: list = field(default_factory=list)     # names of the characters the plan makes
     refused: list = field(default_factory=list)     # (step, reason): kept as steps only when strict is False
     stamp: dict = field(default_factory=dict)       # the touched files as they were: {file: (size, mtime_ns)}
+    view: object = None                             # rehearse_steps: what `after` made of the copy
+    failed: int | None = None                       # rehearse_steps: the step the copy refused
 
 
 def stamp(save_dir: Path, names=None) -> dict:
@@ -92,15 +94,55 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
                 if s.op == "new_character" and s.args.get("name"):
                     cur = s.args["name"]          # what follows without a name is about the new character
                     plan.created.append(cur)
-        after = stamp(sb.save_dir)
-        touched = sorted(n for n in after if before.get(n, (None,))[0] is None or _differs(real, sb, n))
-        plan.stamp = {n: before.get(n) for n in touched}
-        for n in touched:
-            try:
-                plan.details.append(_diff(n, _snap(real, n) if n in before else None, _snap(sb, n)))
-            except (Refused, ValueError, KeyError):
-                plan.details.append({"who": n, "rows": [], "note": "changed"})
+        _finish(plan, real, sb, before)
     return plan
+
+
+def _finish(plan: Plan, real: SaveManager, sb: SaveManager, before: dict) -> None:
+    """The files the copy changed: their stamps as they were, and the from-to details."""
+    after = stamp(sb.save_dir)
+    touched = sorted(n for n in after if before.get(n, (None,))[0] is None or _differs(real, sb, n))
+    plan.stamp = {n: before.get(n) for n in touched}
+    for n in touched:
+        try:
+            plan.details.append(_diff(n, _snap(real, n) if n in before else None, _snap(sb, n)))
+        except (Refused, ValueError, KeyError):
+            plan.details.append({"who": n, "rows": [], "note": "changed"})
+
+
+def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, after=None) -> Plan:
+    """The Character tab's changes (charview.check made them (operation, arguments)), tried in order on a copy.
+    `describe(copy, op, args)` words a step from the copy just before it runs. The first step the copy refuses
+    ends the run: `failed` is its index and the reason is the plan's question, nothing after it is tried.
+    `after(copy)` is kept as `view`: the page draws the copy, so the next change is made on what these made."""
+    plan = Plan()
+    before = stamp(real.save_dir)
+    with tempfile.TemporaryDirectory(prefix="bisburg-try-") as d:
+        sb = _copy(real, Path(d))
+        for i, (op, args) in enumerate(steps):
+            try:
+                s = Step(op, args, describe(sb, op, args))
+                try:
+                    sb.run(op, args)
+                except Refused as e:
+                    fix = _with_points(sb, s, e)
+                    if not fix:
+                        raise
+                    plan.steps += fix
+            except Refused as e:
+                plan.failed = i
+                plan.asks.append(Ask(_plain(e)))
+                break
+            plan.steps.append(s)
+        if after and plan.failed is None:
+            plan.view = after(sb)
+        _finish(plan, real, sb, before)
+    return plan
+
+
+def _plain(e: Exception) -> str:
+    s = str(e).rstrip(".")
+    return s[:1].upper() + s[1:] + "."
 
 
 def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:

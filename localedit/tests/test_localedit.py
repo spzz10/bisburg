@@ -272,6 +272,140 @@ class LocalPage(Sandbox):
         self.assertEqual(out["done"], [])
 
 
+class CharacterTab(LocalPage):
+    """The Character tab (issue #8): what it draws, and its changes: tried on a copy, shown, then written."""
+
+    who = "PaladinHammerdi"
+
+    def post(self, path, body):
+        st, raw = self.req(path, body)
+        self.assertEqual(st, 200, raw)
+        return json.loads(raw)
+
+    def change(self, *steps):
+        return self.post("/api/change", {"name": self.who, "steps": list(steps)})
+
+    def setUp(self):
+        super().setUp()
+        self.view = self.post("/api/character", {"name": self.who})["view"]
+        self.file = self.save / f"{self.who}.d2s"
+        self.before = self.file.read_bytes()
+
+    def stored(self, view, place):
+        return [i for i in view["items"] if i["mode"] == 0 and i["where"].startswith(place + " (")]
+
+    def test_the_view_holds_what_the_tab_draws(self):
+        v = self.view
+        self.assertEqual(v["name"], self.who)
+        self.assertEqual(sorted(v["grids"]), ["cube", "inventory", "stash"])
+        self.assertIn("head", v["equip_layout"]["slots"])
+        self.assertTrue(any(i["mode"] == 1 for i in v["items"]))
+        self.assertTrue(all(i["key"] and i["w"] and i["h"] for i in v["items"]))
+        self.assertEqual(v["stash"]["owner"], "shared")
+        self.assertTrue(v["stash"]["grid"] and v["stash"]["tabs"])
+        self.assertTrue(v["tabs"] and v["skills"])
+        self.assertEqual(self.req("/api/character", {"name": self.who}, token=False)[0], 403)
+        self.assertIn("error", self.post("/api/character", {"name": "nobody"}))
+
+    def test_the_page_serves_its_script_and_styles(self):
+        st, body = self.req("/static/character.js", token=False)
+        self.assertEqual(st, 200)
+        self.assertIn(b"const CV", body)
+        self.assertEqual(self.req("/static/character.css", token=False)[0], 200)
+        self.assertEqual(self.req("/static/index.html", token=False)[0], 404)
+        self.assertEqual(self.req("/static/../app.py", token=False)[0], 404)
+        self.assertIn(b"/static/character.js", self.req("/", token=False)[1])
+        self.assertEqual(self.post("/api/images", {"names": ["invamu1"]})["images"], {})   # no install here
+
+    def test_a_move_is_tried_on_a_copy_then_written_and_undone(self):
+        it = self.stored(self.view, "inventory")[0]
+        out = self.change({"op": "item_move", "args": {"owner": self.who, "key": it["key"], "where": "stash"}})
+        self.assertEqual(self.file.read_bytes(), self.before)          # nothing is written by looking
+        self.assertEqual(len(out["lines"]), 1)
+        self.assertIn("-> stash", out["lines"][0])
+        self.assertEqual(len(self.stored(out["view"], "stash")), len(self.stored(self.view, "stash")) + 1)
+        self.assertEqual([m["name"] for d in out["details"] for m in d["moved"]], [it["name"]])
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+        self.char(self.who)                                            # the written file parses back to itself
+        now = self.post("/api/character", {"name": self.who})["view"]
+        self.assertEqual(len(self.stored(now, "stash")), len(self.stored(self.view, "stash")) + 1)
+        self.post("/api/undo", {})
+        self.assertEqual(self.file.read_bytes(), self.before)
+
+    def test_a_later_step_works_on_what_an_earlier_one_made(self):
+        it = self.stored(self.view, "inventory")[0]
+        out_to = {"op": "item_move", "args": {"owner": self.who, "key": it["key"], "where": "shared:2",
+                                              "to_owner": "shared", "x": 0, "y": 0}}
+        out = self.change(out_to)
+        there = [i for i in out["view"]["stash"]["items"] if i["location"] == 2]
+        self.assertEqual([(i["name"], i["x"], i["y"]) for i in there], [(it["name"], 0, 0)])
+        back = {"op": "item_move", "args": {"owner": "shared", "key": there[0]["key"], "where": "inventory",
+                                            "to_owner": self.who, "x": it["x"], "y": it["y"]}}
+        out = self.change(out_to, back)
+        self.assertEqual(len(out["lines"]), 2)
+        self.assertEqual(out["view"]["stash"]["items"], [])
+        for d in out["details"]:                                       # there and back: nothing to show
+            self.assertEqual((d["rows"], d["added"], d["removed"], d["moved"]), ([], [], [], []))
+
+    def test_a_refused_step_names_itself(self):
+        gold = {"op": "set_gold", "args": {"name": self.who, "gold": 5}}
+        gone = {"op": "item_remove", "args": {"owner": self.who, "key": "000000000000"}}
+        out = self.change(gold, gone)
+        self.assertEqual(out["failed"], 1)
+        self.assertIn("not there", out["error"])
+        self.assertNotIn("view", out)
+        for bad in ([{"op": "forge_item", "args": {}}],
+                    [{"op": "item_remove", "args": {"owner": self.who, "key": "k", "copy": True}}],
+                    [{"op": "set_level", "args": {"name": self.who, "level": "9"}}],
+                    [{"op": "set_level", "args": {"name": self.who, "level": True}}],
+                    [{"op": "set_stats", "args": {"name": self.who}}],
+                    [{"op": "set_skills", "args": {"name": self.who, "skills": {"Blessed Hammer": 20}}}],
+                    "x", [gold] * 41):
+            out = self.post("/api/change", {"name": self.who, "steps": bad})
+            self.assertIn("error", out, bad)
+            self.assertNotIn("failed", out, bad)                       # refused before any copy is made
+        self.assertEqual(self.file.read_bytes(), self.before)
+
+    def test_numbers_and_skills(self):
+        sk = self.view["skills"][0]
+        out = self.change({"op": "set_level", "args": {"name": self.who, "level": 80, "grant_points": True}},
+                          {"op": "set_stats", "args": {"name": self.who, "strength": 200}},
+                          {"op": "set_skills", "args": {"name": self.who, "skills": {str(sk["id"]): 20}}},
+                          {"op": "set_gold", "args": {"name": self.who, "gold": 4321}})
+        v = out["view"]
+        self.assertEqual((v["summary"]["level"], v["stats"]["strength"], v["summary"]["gold"]), (80, 200, 4321))
+        self.assertEqual(next(s for s in v["skills"] if s["id"] == sk["id"])["points"], 20)
+        self.assertIn("level 75 -> 80", out["lines"][0])
+        self.assertIn(f"{sk['name']} {sk['points']} -> 20", out["lines"][2])
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 4)
+        self.assertEqual(self.char(self.who).level, 80)
+
+    def test_take_off_and_put_on(self):
+        worn = next(i for i in self.view["items"] if i["where"] == "equipped head")
+        off = {"op": "item_move", "args": {"owner": self.who, "key": worn["key"], "where": "stash"}}
+        out = self.change(off)
+        self.assertFalse([i for i in out["view"]["items"] if i["where"] == "equipped head"])
+        held = next(i for i in self.stored(out["view"], "stash") if i["name"] == worn["name"])
+        out = self.change(off, {"op": "equip_item", "args": {"name": self.who, "owner": self.who,
+                                                             "key": held["key"], "slot": "head"}})
+        self.assertEqual([i["name"] for i in out["view"]["items"] if i["where"] == "equipped head"], [worn["name"]])
+        self.assertIn("put on", out["lines"][1])
+
+    def test_mercenary_gear_goes_off_and_back(self):
+        merc = self.view["mercenary"]
+        if not merc.get("present") or merc.get("dead") or not merc.get("items"):
+            self.skipTest("the test character's mercenary wears nothing")
+        it = merc["items"][0]
+        off = {"op": "merc_unequip", "args": {"name": self.who, "slot": it["where"].replace("equipped ", ""),
+                                              "where": "stash"}}
+        out = self.change(off)
+        self.assertNotIn(it["name"], [i["name"] for i in out["view"]["mercenary"]["items"]])
+        held = next(i for i in self.stored(out["view"], "stash") if i["name"] == it["name"])
+        out = self.change(off, {"op": "merc_equip", "args": {"name": self.who, "owner": self.who, "key": held["key"]}})
+        self.assertIn(it["name"], [i["name"] for i in out["view"]["mercenary"]["items"]])
+        self.assertIn("mercenary: put on", out["lines"][1])
+
+
 class Updating(unittest.TestCase):
     """localedit/update.py (D-owner-2026-12-04-localedit.17): only the release's own installer, only when its
     checksum matches."""
