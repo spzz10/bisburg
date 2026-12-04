@@ -321,7 +321,7 @@ class App:
             with self.work:
                 t0 = time.time()
                 pl = rehearse.rehearse(self.rv, cmds, self.selected)
-            return self._plan_out(pl, round(time.time() - t0, 2), [])
+            return self._plan_out(pl, round(time.time() - t0, 2), [], {"cmds": cmds, "selected": self.selected})
         text = " ".join(str(text or "").split())[:500]
         if not text:
             return {"error": "Type what you want to change."}
@@ -335,7 +335,8 @@ class App:
             u = engine.understand(self.rv, text, self.selected, self.url())
         if not self.model_url:
             self.model.last_used = time.time()
-        return self._plan_out(u.result, u.seconds, u.notes)
+        return self._plan_out(u.result, u.seconds, u.notes,
+                              {"cmds": u.grounded, "selected": self.selected, "request": text})
 
     # ------------------------------------------------------------ the Character tab
     def character(self, name: str | None, stats=False) -> dict:
@@ -443,10 +444,13 @@ class App:
             except Refused as e:
                 return {"icons": {}, "note": str(e)}
 
-    def _plan_out(self, pl, seconds: float, notes: list) -> dict:
+    def _plan_out(self, pl, seconds: float, notes: list, replay: dict | None = None) -> dict:
+        """`replay` (chat plans): the grounded commands and who was selected, so a plan the game outdated by saving
+        is worked out again on the new files without asking the model again."""
         pid = uuid.uuid4().hex[:12]
         if pl.steps:   # only the newest plan can be applied
-            self.plans = {pid: {"steps": pl.steps, "stamp": pl.stamp, "created": pl.created, "time": time.time()}}
+            self.plans = {pid: {"steps": pl.steps, "stamp": pl.stamp, "created": pl.created, "time": time.time(),
+                                "replay": replay}}
         return {"id": pid if pl.steps else None, "lines": [s.line for s in pl.steps],
                 "asks": [{"question": a.question, "choices": a.choices} for a in pl.asks],
                 "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes}
@@ -461,10 +465,10 @@ class App:
         done, first_backup = [], {}
         with self.work:
             now = rehearse.stamp(self.mgr.save_dir, set(p.get("stamp", {})))
-            for n, st in p.get("stamp", {}).items():
-                if (st is None and n in now) or (st is not None and now.get(n) != tuple(st)):
-                    return {"done": [], "error": f"{n} changed since I worked out this plan (did the game save?). "
-                                                 "Nothing was written; ask again."}
+            moved = [n for n, st in p.get("stamp", {}).items()
+                     if (st is None and n in now) or (st is not None and now.get(n) != tuple(st))]
+            if moved:   # the game saved since: work the plan out again on what it saved, write nothing
+                return self._stale(p, moved)
             for s in p["steps"]:
                 try:
                     random.seed(s.seed)   # None: from the system, as ever
@@ -492,6 +496,22 @@ class App:
             self.selected = p["created"][-1]
             self.save_cfg(selected=self.selected)
             out["select"] = self.selected
+        return out
+
+    def _stale(self, p: dict, moved: list) -> dict:
+        """Called holding self.work. The Character tab works its own unsaved edits out again (it keeps them); a chat
+        plan's commands are tried again here on the files as they are now, and the new plan comes back to be checked."""
+        who = ", ".join(sorted("the shared stash" if n.endswith(".stash") else n[:-4] for n in moved))
+        said = f"Diablo II saved {who} since this plan was worked out. Nothing was written"
+        out = {"done": [], "stale": True, "error": said + "."}
+        r = p.get("replay")
+        if not r or not r.get("cmds"):
+            return out
+        t0 = time.time()
+        pl = rehearse.rehearse(self.rv, r["cmds"], r.get("selected"), r.get("request", ""))
+        out["plan"] = self._plan_out(pl, round(time.time() - t0, 2), [], r)
+        out["plan"]["note"] = (said + "; here is your change worked out again on what the game saved. "
+                               + ("Check it and press Do it once more." if pl.steps else "It no longer fits:"))
         return out
 
     def _remember(self, first_backup: dict, done: list, created: list) -> None:

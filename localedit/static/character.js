@@ -138,9 +138,11 @@ const CV = (() => {
       S.note = { text: res.error, cls: "err" }; render(); poll(); return;
     }
     const n = (res.done || []).length;
-    if (!n && /no longer waiting/.test(res.error || "")) {   // a chat request took the plan's place: try again
+    if (!n && (res.stale || /no longer waiting/.test(res.error || ""))) {   // the game saved, or a chat request took the plan's place
+      const said = res.stale ? res.error + " " : "", old = S.plan.id;
       await replan(S.pending, S.pending.length);
-      S.note = { text: "The plan was worked out again. Check it and press Do it once more.", cls: "warn" }; render(); return;
+      if (S.plan && S.plan.id && S.plan.id !== old) S.note = { text: said + "The plan was worked out again on the files as they are now. Check it and press Do it once more.", cls: "warn" };
+      render(); return;
     }
     S.note = res.error ? { text: (n ? `${n} saved, then: ` : "") + res.error, cls: "err" }
       : { text: `Saved ${n} change${n === 1 ? "" : "s"}. A backup was kept: "Undo last change" puts it back.`, cls: "done" };

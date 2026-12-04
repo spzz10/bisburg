@@ -45,7 +45,7 @@
   .bot { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
   .bot ul { margin:6px 0 10px; padding-left:20px; } .bot li { margin:3px 0; }
   .bot .head { color:var(--dim); font-size:13px; margin-bottom:2px; }
-  .bot .acts { display:flex; gap:8px; } .done { color:var(--ok); } .err { color:var(--bad); }
+  .bot .acts { display:flex; gap:8px; } .done { color:var(--ok); } .err { color:var(--bad); } .msg .warn { color:var(--warn); }
   .choices { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
   .choices button { font-size:13px; padding:4px 10px; }
   #f { display:flex; gap:10px; padding:12px 18px; border-top:1px solid var(--line); }
@@ -426,6 +426,7 @@ function detailsBlock(details) {
 function planCard(r) {
   const card = el("div", "msg bot");
   if (r.error) { card.append(el("div", "err", r.error)); $("#log").append(card); scroll(); return; }
+  if (r.note) card.append(el("div", "warn", r.note));
   if (r.lines.length) {
     card.append(el("div", "head", "I'll do this:"));
     const ul = el("ul"); r.lines.forEach((l) => ul.append(el("li", "", l))); card.append(ul);
@@ -454,6 +455,7 @@ function planCard(r) {
       if (res.done && res.done.length) acts.append(el("div", "done", "Done: " + res.done.length + " change" + (res.done.length > 1 ? "s" : "") + " saved (a backup was kept)."));
       if (res.error) acts.append(el("div", "err", res.error));
       if (res.select && st) st.selected = res.select;
+      if (res.plan) planCard(res.plan);   // the game saved since: the same change, worked out again on its files
       CV.stale(); poll();
     };
     no.onclick = () => { acts.replaceChildren(el("div", "hint", "Cancelled, nothing changed.")); };
