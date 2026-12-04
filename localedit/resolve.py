@@ -314,6 +314,33 @@ class Resolver:
         first = {k: v for k, v in cmd.items() if k != "base"}
         return [first, dict(first, item=b)]
 
+    def _sockets(self, kind: str, what, cmd: dict, label: str):
+        """The sockets the player asked for on a new item: (what, words for the plan's line) or an Ask. A
+        plain base gets them up to its table maximum (ItemTypes MaxSock, gemsockets); a unique or set item
+        where the forge allows that count; a runeword has the sockets of its runes. Sockets the forge cannot
+        add are left off, and the line says so."""
+        n = cmd.get("sockets")
+        if not n:
+            return what, ""
+        words = f"{n} socket{'s' if n > 1 else ''}"
+        if kind == "code":
+            mx = forge.max_sockets(self.t, what, forge.MAX_LEVEL)
+            if n > mx:
+                return Ask(f"{label} can have at most {mx} sockets." if mx else f"{label} cannot have sockets.")
+            return what, words
+        if what.get("quality") == "runeword":
+            got = self.mgr.run("forge_preview", {"spec": what})["spec"].get("sockets")
+            if got == n:
+                return what, words
+            return what, f"its runes give it {got} sockets, not {n}"
+        if cmd.get("corrupt") is not None:   # the count after the slam: the forge checks it with the corruption
+            return dict(what, sockets=n), words
+        try:
+            self.mgr.run("forge_preview", {"spec": dict(what, sockets=n)})
+        except Refused as e:
+            return what, f"{words} not added: {str(e).split(';')[0]}"
+        return dict(what, sockets=n), words
+
     def _c_give(self, cmd, selected):
         two = self._two_items(cmd)
         if two:
@@ -332,6 +359,10 @@ class Resolver:
         if isinstance(s, Ask):
             return s
         kind, what, label = s
+        sk = self._sockets(kind, what, cmd, label)
+        if isinstance(sk, Ask):
+            return sk
+        what, sock = sk
         n = cmd.get("count", 1)
         place = "the shared stash" if owner == "shared" else f"{who}'s {where}"
         if kind == "forge":
@@ -340,8 +371,9 @@ class Resolver:
                 d = self._dress(what, cmd, label)
                 if isinstance(d, Ask):
                     return d
+                words = d[1] + (f"; {sock}" if sock else "")
                 out.append(Step("forge_item", {"owner": owner, "spec": d[0], "where": _PLACE[where]},
-                                f"Make {label} ({d[1]}) in {place}" + (f" ({i + 1} of {n})" if n > 1 else "")))
+                                f"Make {label} ({words}) in {place}" + (f" ({i + 1} of {n})" if n > 1 else "")))
             return out if n > 1 else out[0]
         if cmd.get("corrupt") or cmd.get("rolls") in ("random", "low"):
             return Ask(f"{label} is a plain item: it has no rolls, and I can only corrupt uniques, set items and "
@@ -351,7 +383,7 @@ class Resolver:
             args["sockets"] = cmd["sockets"]
         if cmd.get("ethereal"):
             args["ethereal"] = True
-        extra = (f", {cmd['sockets']} sockets" if cmd.get("sockets") else "") + (", ethereal" if cmd.get("ethereal") else "")
+        extra = (f", {sock}" if sock else "") + (", ethereal" if cmd.get("ethereal") else "")
         return Step("item_add", args, f"Add {n} x {label}{extra} to {place}")
 
     def _c_equip(self, cmd, selected):
@@ -382,13 +414,19 @@ class Resolver:
         if isinstance(s, Ask):
             return s
         kind, what, label = s
-        made = " (new)"
+        sk = self._sockets(kind, what, cmd, label)
+        if isinstance(sk, Ask):
+            return sk
+        what, sock = sk
+        made = f" (new, {sock})" if sock else " (new)"
         if kind == "forge":
             d = self._dress(what, cmd, label)
             if isinstance(d, Ask):
                 return d
-            what, made = d[0], f" (new, {d[1]})"
+            what, made = d[0], f" (new, {d[1]}" + (f"; {sock})" if sock else ")")
         args = {"name": who, ("forge" if kind == "forge" else "code"): what}
+        if kind == "code" and cmd.get("sockets"):
+            args["sockets"] = cmd["sockets"]
         if kind == "code" and cmd.get("ethereal"):
             args["ethereal"] = True
         if cmd.get("slot") and not merc:

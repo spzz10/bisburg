@@ -44,6 +44,9 @@
 {"id": "gi-monarch", "q": "i need a 4 socket monarch", "expect": [{"do": "give", "item": "Monarch", "sockets": 4}]}
 {"id": "gi-cv", "q": "give me an eth 4os colossus voulge", "expect": [{"do": "give", "item": "Colossus Voulge", "sockets": 4, "ethereal": true}]}
 {"id": "gi-ap-stash", "q": "a 3 socket archon plate in my stash pls", "expect": [{"do": "give", "item": "Archon Plate", "sockets": 3, "where": "stash"}]}
+{"id": "gi-monarch-with", "q": "give me a monarch with 4 sockets", "expect": [{"do": "give", "item": "Monarch", "sockets": 4}]}
+{"id": "gi-ap-with-os", "q": "archon plate with 3os", "expect": [{"do": "give", "item": "Archon Plate", "sockets": 3}]}
+{"id": "gi-monarch-6os", "q": "6 socket monarch", "expect": "ask"}
 {"id": "gu-shako", "q": "give me a shako", "expect": [{"do": "give", "item": "Harlequin Crest"}]}
 {"id": "gu-soj2", "q": "give me 2 soj", "expect": [{"do": "give", "item": "The Stone of Jordan", "count": 2}]}
 {"id": "gu-torch-anni", "q": "spawn a torch and an anni", "expect": [{"do": "give", "item": "Hellfire Torch"}, {"do": "give", "item": "Annihilus"}]}
@@ -75,6 +78,7 @@
 {"id": "m-forti", "q": "my act 2 guy should wear a fortitude", "expect": [{"do": "equip", "item": "Fortitude", "merc": true}]}
 {"id": "m-andy", "q": "put andariel's visage on my merc", "expect": [{"do": "equip", "item": "Andariel's Visage", "merc": true}]}
 {"id": "m-inf-thresher", "q": "infinity in a thresher on the merc", "expect": [{"do": "equip", "item": "Infinity", "base": "Thresher", "merc": true}]}
+{"id": "m-thresher-4os", "q": "put a 4os eth thresher on my merc", "expect": [{"do": "equip", "item": "Thresher", "merc": true, "sockets": 4, "ethereal": true}]}
 {"id": "m-sorc-insight", "q": "gear my sorc's merc with insight in a cryptic axe", "expect": [{"do": "equip", "item": "Insight", "base": "Cryptic Axe", "merc": true, "character": "Phasinghydravid"}]}
 {"id": "m-typo", "q": "infinty for merc", "expect": [{"do": "equip", "item": "Infinity", "merc": true}]}
 {"id": "mc-70", "q": "set my merc to level 70", "expect": [{"do": "merc", "level": 70}]}

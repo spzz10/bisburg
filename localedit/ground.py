@@ -31,7 +31,7 @@ SLOT_WORDS = {
 }
 # "an amulet with +3 to all skills", "a ring with 20 fcr": an item with stats the player picks (not a forge spec
 # the chat can build) -> ask
-CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d|perfect\s+\w+\s+and|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
+CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d+(?!\s*(?:os|soc|sox|sockets?|socketed)\b)|perfect\s+\w+\s+and|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
 # a corruption on a new item ("a slammed shako", "corrupted with +1 skills") or of one the character has
 CORRUPT_WORDS = ("slam", "slams", "slammed", "slamming", "corrupt", "corrupts", "corrupted", "corrupting", "corruption",
                  "wss", "brick", "bricked")
@@ -189,6 +189,12 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if m and "sockets" not in cmd:
                 cmd["sockets"] = int(m.group(1))
                 notes.append("edit: sockets from the request")
+        if do in ("give", "equip") and "sockets" not in cmd and "corrupt" not in cmd and not corrupt_said:
+            # "a monarch with 4 sockets": the count the request says, when the model left it out
+            m = re.search(r"\b([0-6])\s*(?:os|soc|sox|sockets?|socketed)\b", raw)
+            if m:
+                cmd["sockets"] = int(m.group(1))
+                notes.append(f"{do}: sockets from the request")
         if do in ("give", "equip") and CUSTOM_STATS.search(raw) and not corrupt_said:
             out.append({"do": "ask", "question": "I can't make items with stats you choose. I can make uniques, "
                                                  "set items and runewords (with perfect rolls) and plain items."})
@@ -229,6 +235,11 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     # "give me a shako and put it on": one new item worn, not a second one in the inventory
     worn = {fold(c["item"]) for c in out if c.get("do") == "equip" and "item" in c}
+    for c in out:   # "give me a 4os monarch and put it on": the give's sockets go to the one worn
+        if c.get("do") == "give" and "sockets" in c and fold(c.get("item", "")) in worn:
+            for e in out:
+                if e.get("do") == "equip" and fold(e.get("item", "")) == fold(c["item"]):
+                    e.setdefault("sockets", c["sockets"])
     kept = [c for c in out if not (c.get("do") == "give" and fold(c.get("item", "")) in worn)]
     if len(kept) != len(out):
         notes.append("give + equip of one item: kept the equip")
@@ -252,7 +263,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         g = items[0]
         g["do"] = "equip"
         g["merc"] = True
-        for k in ("count", "sockets", "where"):
+        for k in ("count", "where"):
             g.pop(k, None)
         notes.append("give -> equip on the mercenary (the request is about the mercenary)")
 
@@ -298,7 +309,6 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         for c in out:
             if c.get("do") == "give" and "where" not in c and "count" not in c:
                 c["do"] = "equip"
-                c.pop("sockets", None)
                 notes.append("give -> equip ('put ... on')")
 
     # "every skill at 20" written as a list of skills the request does not name

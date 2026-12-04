@@ -21,7 +21,7 @@ Commands (fields in [] are optional):
 - quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false}  "done":false resets quests
 - waypoints: {"do":"waypoints","difficulty":"normal"|"nightmare"|"hell"|"all","on":true|false}
 - give: {"do":"give","item":NAME,[base],[count],[where],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item in a container; where = inventory|stash|cube|shared stash
-- equip: {"do":"equip","item":NAME,[base],[merc],[slot],[ethereal],[rolls],[corrupt]}  put a NEW item ON the character (or on the mercenary with "merc":true)
+- equip: {"do":"equip","item":NAME,[base],[merc],[slot],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item ON the character (or on the mercenary with "merc":true)
 - remove: {"do":"remove","item":NAME}  delete an item the character has
 - corrupt: {"do":"corrupt","item":NAME,[outcome]}  slam / corrupt an item the character already HAS; outcome = the result the player names, in their words ("+1 skills", "all res", "2 sockets"); leave it out for a random slam
 - edit: {"do":"edit","item":NAME,["set":[{"stat":WORDS,"value":N}]],[rolls],[sockets],[ethereal]}  change an item the character already HAS: set stats it rolled, re-roll it, sockets, ethereal
@@ -39,6 +39,7 @@ Rules:
 - "slam my X"/"corrupt my X" = corrupt. "make the mf on my X 40", "reroll my X", "make my X perfect" = edit. Both are only for an ITEM the player already has ("my shako"), never give. A skill name with a number is skills, an attribute is stats.
 - rolls: "perfect"|"random"|"low", only when the player says so ("random rolls", "bad rolls"). On give/equip, "corrupt" is the corruption of the NEW item in the player's words, or "random" ("a slammed shako").
 - Mercenary words (merc, hireling, act 2 guy) on an equip = "merc":true.
+- "4os", "4 socket", "with 4 sockets" = "sockets":4 on a give or equip. Sockets are not stats the player chooses.
 - After a new_character, the commands about that new character carry its name as "character".
 - Numbers like 5k = 5000, 1m = 1000000, "max level" = 99, "max a skill" = 20 points.
 - These are NOT edits you can make, answer with ask: renaming, changing class, copying or duplicating items, deleting a character, rare/magic/crafted items with chosen stats, and any question about the game.
@@ -68,6 +69,8 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("give me a griffons with random rolls corrupted with +1 skills", [
         {"do": "give", "item": "griffons", "rolls": "random", "corrupt": "+1 skills"}]),
     ("give me a shako and wear it", [{"do": "equip", "item": "shako"}]),
+    ("my merc should wear a 4os eth giant thresher", [{"do": "equip", "item": "giant thresher", "merc": True,
+                                                       "sockets": 4, "ethereal": True}]),
     ("make a necromancer named Bones and unlock hell for him", [
         {"do": "new_character", "name": "Bones", "class": "Necromancer"},
         {"do": "unlock", "difficulty": "hell", "character": "Bones"}]),

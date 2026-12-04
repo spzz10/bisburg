@@ -48,6 +48,7 @@ COMMANDS: dict[str, dict] = {
                           "where": {"enum": WHERE}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
                           "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
     "equip": _cmd("equip", {"item": _NAME, "base": _NAME, "merc": {"type": "boolean"}, "slot": {"enum": SLOTS},
+                            "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
                             "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
     "remove": _cmd("remove", {"item": _NAME}, ("item",)),
     # an item the character already has: corrupt it (a slam), or change what it rolled
