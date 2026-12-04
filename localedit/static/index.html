@@ -282,7 +282,7 @@ function fillPanel() {
   const p = panelEl; p.replaceChildren(el("div", "head", "Settings"));
   const upd = el("label"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!(st.updates || {}).enabled;
   cb.onchange = async () => { await api("/api/settings", { updates: cb.checked }); poll(); };
-  upd.append(cb, el("span", "", "Check GitHub for new versions (the only network use besides the model download)"));
+  upd.append(cb, el("span", "", "Check GitHub for new versions (the other network use: the model download, and the armory lookup when you ask for an import)"));
   const idle = el("label"), sel = el("select");
   for (const [v, t] of [[5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "never"]]) {
     const o = el("option", "", t); o.value = v; if (v === st.idle_minutes) o.selected = true; sel.append(o); }
