@@ -466,7 +466,7 @@ const CV = (() => {
         m.present && !m.dead && it.kind ? btn("Give to mercenary", { op: "merc_equip", args: { name: v.name, owner, key: it.key } }) : null);
       const copy = (where) => ({ op: "item_copy", args: { owner, key: it.key, where } });
       row("Copy into", btn("Inventory", copy("inventory"), "A second one, this one stays"), btn("Stash", copy("stash")), btn("Cube", copy("cube")));
-      const others = ((st && st.characters) || []).map((c) => c.name).filter((n) => n && n !== v.name);
+      const others = ((st && st.characters) || []).filter((c) => c.editable !== false).map((c) => c.name).filter((n) => n && n !== v.name);
       if (others.length) {
         const who = h("select", { "aria-label": "Another character" }, others.map((n) => h("option", { value: n, text: n })));
         if (others.includes(S.other)) who.value = S.other;

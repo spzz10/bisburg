@@ -58,6 +58,20 @@ def _template_source() -> Path | None:
     return None
 
 
+def _why_not(c: dict) -> dict:
+    """A character that does not open: the reason in plain words for the list (never level null)."""
+    if c.get("editable") is not False:
+        return {}
+    err = str(c.get("error") or "")
+    if err.startswith("name inside the file"):
+        why = ("The name inside this save is not its file name (was the file renamed?). "
+               "Give it back its old name to open it.")
+    else:
+        why = ("This save could not be read: it is damaged or cut short, or it is from a game version "
+               "the app does not know.")
+    return {"error": why, "detail": err[:300]}
+
+
 class App:
     def __init__(self, port: int = PORT, save_dir: str | None = None, game_dir: str | None = None,
                  llama_dir: str | None = None, model_url: str | None = None, data_dir: str | None = None,
@@ -149,12 +163,38 @@ class App:
                     if not self.problem else None)
         self.rv = None
         self.tables_state = "loading" if self.mgr else "none"
+        self.tables_note = ""
+
+    def _follow_patch(self) -> None:
+        """A PD2 patch or new season since the last start: read the install's new tables and use them.
+        The pinned set stays until then, so without this check the app kept reading the old build's
+        tables and the new items, skills and stats (and characters saved with them) did not open."""
+        if self.tables_dir or not self.mgr or not self.mgr.game_dir:
+            return
+        from pd2save import tablesets
+        from pd2save.tables import extract_tables, install_mpqs, tables_fingerprint
+        root = self.mgr.data_dir / "tables"
+        sets = tablesets.TableSets(root)
+        old = sets.active()
+        if not old:                 # first start: loading the tables pins the install's own set
+            return
+        try:
+            fp = tables_fingerprint(install_mpqs(self.mgr.game_dir))
+        except FileNotFoundError:
+            return
+        if fp == old:
+            return
+        extract_tables(self.mgr.game_dir, root)
+        sets.pin(fp, "game updated")
+        self.mgr._tables = None
+        self.tables_note = "Project Diablo 2 was updated: the app read the game's new tables."
 
     def _load_tables(self) -> None:
         if not self.mgr:
             return
         try:
             with self.work:
+                self._follow_patch()
                 self.rv = Resolver(self.mgr)
                 self.rv.characters()
             self.tables_state = "ready"
@@ -248,13 +288,15 @@ class App:
         chars = []
         if self.rv:
             with self.work:
-                chars = [{k: c.get(k) for k in ("name", "class", "level", "hardcore", "mercenary")}
+                chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "mercenary")},
+                          "editable": c.get("editable") is not False, **_why_not(c)}
                          for c in self.rv.characters()]
-        if self.selected not in [c["name"] for c in chars]:
-            self.selected = chars[0]["name"] if chars else None
+        if self.selected not in [c["name"] for c in chars if c["editable"]]:
+            self.selected = next((c["name"] for c in chars if c["editable"]), None)
         return {"version": __version__, "characters": chars, "selected": self.selected,
                 "save_dir": str(self.save or ""), "data_dir": str(self.data),
                 "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
+                "tables_note": self.tables_note,
                 "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
                 "problem": self.problem, "problem_kind": self.problem_kind, "game_dir": str(self.game or ""),
                 "config_error": self.cfg_error, "can_undo": bool(self.last), "updates": self.updates.status(),
