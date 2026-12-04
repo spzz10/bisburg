@@ -17,12 +17,15 @@ import re
 
 from pd2save.d2s import QUEST_NAMES
 
-from .catalog import CLASS_WORDS, fold, skill_nicknames
+from .catalog import ALIASES, CLASS_WORDS, SKILL_ALIASES, _WORDS as NAME_WORDS, _singular, fold, skill_nicknames
 from .commands import MAX_SOCKETS
 
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
 NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
-ADD_WORDS = ("add", "plus", "more", "increase", "raise", "extra", "another", "bump", "up")
+ADD_WORDS = ("add", "plus", "more", "increase", "raise", "extra", "another", "bump", "up", "pump", "boost",
+             "additional")
+# "put 100 points into vit": points put in are added to what is there
+POINTS_INTO = re.compile(r"\d+\s+(?:more\s+|extra\s+)?(?:points?|pts)\s+(?:in|into|to)\b")
 LOWER_WORDS = ("lower", "reduce", "minus", "decrease", "subtract", "less", "down", "remove", "take", "drop", "cut")
 RESPEC_WORDS = ("respec", "respecs", "respecced", "respeccing", "reset", "redo", "unspend", "refund")
 SKILL_WORDS = ("skill", "skills", "skillpoints", "tree", "trees")
@@ -65,6 +68,16 @@ QUEST_WORDS = {(a, q): tuple(dict.fromkeys(
     [fold(QUEST_NAMES[a - 1][q - 1]), fold(QUEST_NAMES[a - 1][q - 1]).removeprefix("the "), *nicks]))
     for (a, q), nicks in QUEST_NICKNAMES.items()}
 DIFF_WORDS = ("normal", "norm", "nightmare", "nm", "hell", "difficulty", "difficulties")
+# wearing, as against having: without one of these a new item goes to the inventory
+EQUIP_RE = re.compile(r"\b(?:equip\w*|wear\w*|wield\w*|don|dress\w*|gear\w*|outfit\w*|kit\s+out|swap\w*|replac\w*"
+                      r"|switch\w*|upgrad\w*"
+                      r"|(?:put|throw|slap|stick|toss|chuck)\b.*\bon"
+                      r"|on\s+(?:me|him|her|them|it|my|his|their|our|the)\b|\bwearing)\b")
+NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10, "twenty": 20, "forty": 40, "couple": 2, "pair": 2, "dozen": 12}
+_COUNT_SKIP = ("eth", "ethereal", "perfect", "flawless", "full", "more", "extra", "x", "of", "the", "each", "every",
+               "new", "fresh")
+_AMOUNT = r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand)?\b"
 WAYPOINT_WORDS = ("waypoint", "waypoints", "wp", "wps")
 
 
@@ -121,6 +134,52 @@ def bare_item(text: str) -> str:
     return out if out and out != " ".join(text.lower().split()) else text
 
 
+_LEAD = re.compile(
+    r"^(?:(?:hey|hi|yo|ok|okay|please|pls|plz)[,\s]+)*"
+    r"(?:(?:can|could|may|would|will)\s+(?:i|you|u|we)\s+(?:please\s+|pls\s+)?(?:get|have|give|make|spawn|add|hook)"
+    r"(?:\s+(?:me|him|her|us))?(?:\s+up\s+with)?"
+    r"|i\s+(?:want|need|would\s+like|wanna\s+(?:get|have)|could\s+use)|i'?d\s+like|gimme|gib|give\s+(?:me|him|her|us)"
+    r"|get\s+(?:me|him|her|us)|make\s+(?:me|him|her|us)|spawn(?:\s+(?:me|him|her|us))?|drop\s+(?:me|him|her|us)"
+    r"|hook\s+(?:me|him|her|us)\s+up\s+with|lemme\s+(?:get|have)|let\s+me\s+(?:get|have)|need|want|add|create)\s+",
+    re.I)
+_MERC_LEAD = re.compile(r"^(?:(?:my|the|his|her)\s+)?(?:merc|mercenary|hireling)\s+(?:needs?|wants?|gets?|should\s+"
+                        r"(?:have|get|wear|use))\s+", re.I)
+_TAIL = re.compile(r"(?:[\s,]+(?:please|pls|plz|thanks|thx|ty|now|asap|too|as\s+well))+[\s.!?]*$|[\s.!?]+$", re.I)
+_PLACE_TAIL = re.compile(r"\s+(?:in|into|to|for)\s+(?:my|the|his|her)\s+(?:shared\s+)?(?:stash|cube|inventory|inv|bag"
+                         r"|merc|mercenary|hireling)\s*$", re.I)
+_REMOVE = re.compile(r"^(?:please\s+|pls\s+|can\s+you\s+|could\s+you\s+)?(?:delete|remove|destroy|trash|get\s+rid\s+of"
+                     r"|throw\s+away|toss\s+out)\s+(?:my|the|that|this|his|her|a|an)?\s*(.+)$", re.I)
+
+
+def plain_requests(request: str) -> list[list[dict]]:
+    """The request read without the model, as the one plain thing it may be: an item's name with a count
+    ("20 full rejuvs", "i want hoto", "ik armor pls", "make me a grief pb"), or an item to delete ("delete the
+    anni"). The engine tries these when the model's reading gives no step; whether the name is an item, or the
+    character has it, is the resolver's to say."""
+    text = _TAIL.sub("", request.strip())
+    m = _REMOVE.match(text)
+    if m:
+        return [[{"do": "remove", "item": m.group(1).strip()}]]
+    if CUSTOM_STATS.search(text.lower()):
+        return []
+    merc = _MERC_LEAD.match(text)
+    text = _MERC_LEAD.sub("", text) if merc else _LEAD.sub("", text)
+    text = _TAIL.sub("", _PLACE_TAIL.sub("", text))
+    ws = bare_item(text).split()
+    cmd: dict = {"do": "give"}
+    while len(ws) > 1 and (ws[0].isdigit() or ws[0].lower() in ("a", "an", "the", "some", "one", "eth", "ethereal",
+                                                                  "new", "another")):
+        w = ws.pop(0).lower()
+        if w.isdigit() and 1 <= int(w) <= 40:
+            cmd["count"] = int(w)
+        elif w in ("eth", "ethereal"):
+            cmd["ethereal"] = True
+    if not ws or len(ws) > 6:
+        return []
+    cmd["item"] = " ".join(ws)
+    return [[cmd]]
+
+
 def _nearest(cmds: list[dict], raw: str, at: int) -> list[dict]:
     """The one command whose item is written closest to position `at` of the request."""
     if len(cmds) < 2:
@@ -137,12 +196,91 @@ WHERE_WORDS = {"inventory": ("inventory", "inv", "bag", "bags", "backpack"), "st
 
 def amount(text: str) -> int | None:
     """The first amount in the request: "1m" 1000000, "2.5 million" 2500000, "300k" 300000, "990000"."""
-    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand)?\b", text.lower())
-    if not m:
-        return None
-    n = float(m.group(1).replace(",", "."))
-    mult = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6}.get(m.group(2) or "", 1)
-    return int(n * mult)
+    a = amounts(text)
+    return a[0] if a else None
+
+
+def amounts(text: str) -> list[int]:
+    """Every amount in the request, in its order."""
+    mult = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6}
+    return [int(float(n.replace(",", ".")) * mult.get(u or "", 1)) for n, u in re.findall(_AMOUNT, text.lower())]
+
+
+def name_tokens(toks: list[str]) -> list[str]:
+    """The request's words and those its short names stand for ("ptopaz" is perfect topaz, "amys" amethyst):
+    a name the model wrote out in full is still the player's."""
+    out = list(toks)
+    for t in toks:
+        for cand in (t, _singular(t)):
+            for w in fold(ALIASES.get(cand) or NAME_WORDS.get(cand) or "").split():
+                if w not in out:
+                    out.append(w)
+    return out
+
+
+def count_said(n: int, toks: list[str]) -> bool:
+    """The count the model wrote is the player's: the number itself, or a word for some ("a few bers")."""
+    return str(n) in toks or any(NUMBER_WORDS.get(t) == n for t in toks) or any(
+        re.fullmatch(rf"{n}x|x{n}", t) for t in toks) or _any(
+        toks, ("few", "some", "several", "bunch", "stack", "lots", "many", "handful", "both"))
+
+
+def _attr_said(field: str, toks: list[str]) -> bool:
+    """The request names the attribute: one of its short forms, or its name a letter or two off ("strenth")."""
+    return _any(toks, _FIELD_WORDS[field]) or any(
+        len(t) >= 5 and difflib.SequenceMatcher(None, t, field).ratio() >= 0.8 for t in toks)
+
+
+def count_before(item: str, request: str) -> int | None:
+    """ "3 perfect skulls" for the item "skulls": the number written before the item's words."""
+    ws, rs = fold(item).split(), fold(request).split()
+    for i in range(len(rs) - len(ws) + 1):
+        if rs[i:i + len(ws)] == ws:
+            j = i - 1
+            while j >= 0 and rs[j] in _COUNT_SKIP:
+                j -= 1
+            if j >= 0 and rs[j].isdigit() and 2 <= int(rs[j]) <= 40:
+                return int(rs[j])
+            return None
+    return None
+
+
+def points_said(raw: str) -> dict:
+    """ "10 skill points", "set unspent stat points to 50": the points to spend the request gives a number.
+    Not "20 skill points in whirlwind": those are spent on a skill."""
+    out = {}
+    for f, w in (("skill_points", "skill"), ("stat_points", "(?:stat|attribute)")):
+        m = (re.search(rf"(\d+)\s+(?:(?:more|extra|additional|free|unspent|unused|spare)\s+)*{w}\s*(?:points?|pts)\b"
+                       rf"(?!\s+(?:in|into|on)\b)", raw)
+             or re.search(rf"\b{w}\s*(?:points?|pts)\s+(?:to|at|of|=|:)?\s*(\d+)", raw))
+        if m:
+            out[f] = int(m.group(1))
+    return out
+
+
+def stats_said(raw: str) -> dict:
+    """The number the request gives each attribute it names ("500 str", "vitality by 100"), where it gives
+    exactly one."""
+    out = {}
+    for f, words in _FIELD_WORDS.items():
+        w = "|".join(words)
+        nums = set(re.findall(rf"(\d+)\s*(?:(?:more|extra)\s+|(?:points?|pts)\s+(?:of|in|into|to)\s+|in\s+|into\s+"
+                              rf"|to\s+|of\s+)?(?:{w})\b", raw))
+        nums |= set(re.findall(rf"\b(?:{w})\s*(?:to|at|by|of|=|:)?\s*(\d+)", raw))
+        if len(nums) == 1:
+            out[f] = int(nums.pop())
+    return out
+
+
+def diffs_said(toks: list[str]) -> list[str]:
+    """The difficulties the request names, in the game's order."""
+    found = {"nightmare" if t == "nm" else "normal" if t == "norm" else t
+             for t in toks if t in ("normal", "norm", "nightmare", "nm", "hell")}
+    return [d for d in ("normal", "nightmare", "hell") if d in found]
+
+
+def classes_said(toks: list[str]) -> list[str]:
+    return [cls for cls, words in CLASS_WORDS.items() if any(t in words for t in toks)]
 
 
 def tokens(text: str) -> list[str]:
@@ -181,7 +319,7 @@ def _named_characters(toks: list[str], chars: list[dict]) -> list[str]:
     out = []
     for c in chars:
         n = fold(c["name"])
-        if any(t == n or (len(t) >= 4 and n.startswith(t)) for t in toks):
+        if any(t == n or t == n + "s" or (len(t) >= 4 and n.startswith(t)) for t in toks):
             out.append(c["name"])
     for cls, words in CLASS_WORDS.items():
         if any(t in words for t in toks):
@@ -261,6 +399,9 @@ def fill_request(request: str) -> tuple[str, list[str]] | None:
     ytoks = tokens(y)
     if not y or any(_any(ytoks, w) for w in WHERE_WORDS.values()) or _any(ytoks, ("inv", "inventory", "bag", "belt")):
         return None
+    if _any(ytoks, ("hand", "hands", "head", "finger", "fingers", "neck", "feet", "foot", "waist", "offhand",
+                    "mainhand", "slot", "slots")):
+        return None   # "put the oculus in my sorc's hand" is wearing it
     if re.search(r"\b(?:os|soc|sox|sockets?|holes?|points?|pts|skills?|stats?|gold)\b", x, re.I):
         return None
     names = _fill_names(x)
@@ -270,9 +411,18 @@ def fill_request(request: str) -> tuple[str, list[str]] | None:
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     toks = tokens(request)
+    itoks = name_tokens(toks)
     raw = request.lower()
+    folded = f" {fold(request)} "
     notes: list[str] = []
     out: list[dict] = []
+    add_said = _any(toks, ADD_WORDS) or "+" in raw or POINTS_INTO.search(raw) is not None
+    points, attrs = points_said(raw), stats_said(raw)
+    words_on = fold(request).split()
+    equip_said = EQUIP_RE.search(raw) is not None or any(
+        a == "on" and (b in MERC_WORDS or _named_characters([b], chars)) for a, b in zip(words_on, words_on[1:])
+    ) or re.search(r"\b(?:in|on)\s+(?:my|his|her|the|\w+s)\s+(?:[\w'’]+\s+)?(?:hands?|head|fingers?|neck|feet|offhand"
+                   r"|mainhand)\b", raw) is not None
     merc_said = _any(toks, MERC_WORDS) or ("act" in toks and any(t in ("guy", "girl", "dude") for t in toks))
     respec = _respec_what(toks)
     lower_said = (_any(toks, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", raw) is not None) and not respec
@@ -281,8 +431,16 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     for cmd in commands:
         cmd = dict(cmd)
         do = cmd.get("do")
-        if do in ("ask", "new_character"):
+        if do == "new_character" and not classes_said(toks):
+            # the grammar makes the model name a class; one the player did not is a guess ("make me a spirit
+            # monarch" is not a necromancer called Spirit Monarch)
+            cmd = {"do": "ask", "question": f"Which class should the new character be? ({', '.join(CLASS_WORDS)})"}
+            notes.append("new_character: no class in the request")
+        if cmd.get("do") in ("ask", "new_character"):
             out.append(cmd)
+            continue
+        if do == "respec" and not respec and len(commands) > 1:
+            notes.append("respec: dropped (the request asks for none)")
             continue
 
         def drop(k, why):
@@ -293,7 +451,14 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if "character" in cmd and not _char_ok(str(cmd["character"]), toks, chars):
             drop("character", "not in the request")
         for k in ("item", "base"):
-            if k in cmd and not said(str(cmd[k]), toks):
+            if k in cmd and not said(str(cmd[k]), itoks):
+                # "giant thresher" written for "thresher": the words of it the player did write, if they
+                # stand together in the request
+                kept = " ".join(w for w in str(cmd[k]).split() if said(w, itoks))
+                if kept and f" {fold(kept)} " in folded:
+                    notes.append(f"{do}: {k} {cmd[k]!r} -> {kept!r} (the player's words)")
+                    cmd[k] = kept
+                    continue
                 if k == "item":
                     cmd = {"do": "ask", "question": f"Which item do you mean? I read \"{cmd['item']}\", which is "
                                                     "not in your message."}
@@ -318,6 +483,21 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if " ".join(words) != cmd["item"]:
                 notes.append(f"{do}: item {cmd['item']!r} -> {' '.join(words)!r}")
                 cmd["item"] = " ".join(words)
+        if "base" in cmd:   # "infinity in an eth thresher": the base is the thresher, ethereal is its own field
+            words = bare_item(cmd["base"]).split()
+            while len(words) > 1 and (words[0].isdigit() or words[0].lower() in ("eth", "ethereal", "a", "an", "the")):
+                if words.pop(0).lower() in ("eth", "ethereal"):
+                    cmd["ethereal"] = True
+            if " ".join(words) != cmd["base"]:
+                notes.append(f"{do}: base {cmd['base']!r} -> {' '.join(words)!r}")
+                cmd["base"] = " ".join(words)
+        if do == "give" and "item" in cmd:
+            if "count" in cmd and cmd["count"] > 1 and not count_said(cmd["count"], toks):
+                drop("count", "that number is not in the request")
+            n = count_before(cmd["item"], request)
+            if n and cmd.get("count", 1) != n and "count" not in cmd:
+                cmd["count"] = n
+                notes.append(f"give: count {n} from the request")
         corrupt_said = _any(toks, CORRUPT_WORDS)
         if do in ("give", "equip"):
             # "slam my shako" answered as a new item: the verb is about one the character has
@@ -373,6 +553,30 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                                                  "set items and runewords (with perfect rolls) and plain items."})
             notes.append(f"{do}: an item with chosen stats -> ask")
             continue
+        if do == "stats":
+            every = _any(toks, STAT_WORDS + ("everything",))   # "50 to all my stats": the model's four stand
+            for f in _FIELD_WORDS:
+                if f in cmd and not every and not _attr_said(f, toks):
+                    drop(f, "that attribute is not in the request")
+                elif f in cmd and f in attrs and attrs[f] != cmd[f] and attrs[f] <= 1023:
+                    notes.append(f"stats: {f} {cmd[f]} -> {attrs[f]} (the request's number)")
+                    cmd[f] = attrs[f]
+            for f, other in (("skill_points", "stat_points"), ("stat_points", "skill_points")):
+                if f in cmd and f not in points:   # "10 skill points" written as stat points, or not asked for
+                    v = cmd.pop(f)
+                    if other in points and other not in cmd:
+                        cmd[other] = points[other]
+                    notes.append(f"stats: dropped {f}={v} (the request has no number for it)")
+            for f, v in points.items():
+                if v <= (255 if f == "skill_points" else 1023) and cmd.get(f) != v:
+                    cmd[f] = v
+                    notes.append(f"stats: {f} {v} from the request")
+            if cmd.get("lower") is False:
+                del cmd["lower"]
+            had = [k for k in cmd if k in _FIELD_WORDS or k in ("stat_points", "skill_points")]
+            if not had and len(commands) > 1 and not any(_attr_said(f, toks) for f in _FIELD_WORDS):
+                notes.append("stats: dropped (the request names no attribute)")
+                continue
         if do == "stats" and lower_said and _any(toks, ADD_WORDS) and not cmd.get("lower"):
             # "lower dex by 5 and add 10 str": the attributes a lowering clause names come off, the rest are added
             down = _lowered_fields(raw)
@@ -394,8 +598,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             cmd.pop("add", None)
         elif cmd.get("lower"):
             drop("lower", "no lowering by an amount in the request")
-        if do == "stats" and "add" not in cmd and not cmd.get("lower") \
-                and (_any(toks, ADD_WORDS + ("by",)) or "+" in raw):
+        if do == "stats" and not cmd.get("add") and not cmd.get("lower") and (add_said or "by" in toks):
             cmd["add"] = True
             notes.append("stats: add from the request")
         if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
@@ -403,7 +606,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if "sockets" in cmd and not (any(t.startswith("sock") or t.startswith("soc") or re.fullmatch(r"\d+os", t)
                                          or t in ("os", "sox") for t in toks)):
             drop("sockets", "no sockets in the request")
-        if cmd.get("add") and not (_any(toks, ADD_WORDS) or "+" in raw):
+        if "add" in cmd and not (cmd["add"] and (add_said or "by" in toks)):
             drop("add", "no 'add' in the request")
         if "stash_gold" in cmd and not _any(toks, ("stash", "bank", "shared")):
             drop("stash_gold", "no stash in the request")
@@ -418,11 +621,26 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if cmd.get("merc") is False and not (merc_said and _any(toks, NEG_WORDS)):
             drop("merc", "the mercenary was not left out")
         if do == "skills":
+            every = [x for x in cmd.get("skills", []) if set(fold(x["skill"]).split()) <= {
+                "skill", "skills", "all", "every", "each", "everything", "my", "the", "of"}]
+            if every and _any(toks, ALL_WORDS):
+                cmd["all_to"] = every[0]["points"]
+                cmd["skills"] = [x for x in cmd["skills"] if x not in every]
+                notes.append(f"skills: every skill to {cmd['all_to']} (the request says all)")
             # "max bo": the model may write the full name, Battle Orders, which is the nickname the player said
             keep = [s for s in cmd.get("skills", []) if said(s["skill"], toks)
                     or any(n in toks for n in skill_nicknames(s["skill"]))]
             if len(keep) != len(cmd.get("skills", [])):
                 notes.append("skills: dropped skills not in the request")
+                # "20 into bo" written as a skill the player did not name: the short name they did write, with
+                # the points the model gave the one dropped (the resolver says which skill it is, for the class)
+                gone = [x for x in cmd["skills"] if x not in keep]
+                covered = {n for x in keep for n in skill_nicknames(x["skill"])} | {fold(x["skill"]) for x in keep}
+                free = [t for t in dict.fromkeys(fold(request).split())
+                        if t not in covered and any(t in nicks for nicks in SKILL_ALIASES.values())]
+                for t, x in zip(free, gone):
+                    keep.append({"skill": t, "points": x["points"]})
+                    notes.append(f"skills: {t!r} from the request")
                 cmd["skills"] = keep
             if not keep:
                 cmd.pop("skills", None)
@@ -445,6 +663,16 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         out = [c for c in out if not replaced(c)]
         out.insert(at, r)
         notes.append(f"respec {respec} from the request")
+
+    # "10 skill points to spend" answered with a question, or as skills without a skill: the request's number
+    def _no_skill(c):
+        return c.get("do") == "skills" and not c.get("skills") and "all_to" not in c
+    if points and not respec:
+        if not any(c.get("do") == "stats" for c in out) and all(c.get("do") == "ask" or _no_skill(c) for c in out):
+            out = [{"do": "stats", **points, **({"add": True} if add_said else {})}]
+            notes.append("stats: points to spend from the request")
+        elif any(c.get("do") == "stats" for c in out):
+            out = [c for c in out if not _no_skill(c)]
 
     # "max sockets", "fully socketed": as many as the item can have (the resolver asks the tables how many), on
     # the item the model gave a socket count, else the one the words stand next to
@@ -560,7 +788,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 notes.append(f"quests: dropped quest={c.pop('quest')!r} (every quest)")
             if "quest" in c and not said(str(c["quest"]), toks) and not named_q:
                 notes.append(f"quests: dropped quest={c.pop('quest')!r} (no quest named in the request)")
-            if "quest" not in c and len(named_q) == 1 and not _any(toks, ALL_WORDS):
+            if len(named_q) == 1 and (("quest" not in c and not _any(toks, ALL_WORDS)) or (
+                    "quest" in c and fold(str(c["quest"])) not in QUEST_WORDS[named_q[0]])):
+                # the one quest the request names, by its name or what players call it ("socket quest")
                 a, q = named_q[0]
                 c["quest"] = QUEST_NAMES[a - 1][q - 1]
                 notes.append(f"quests: quest {c['quest']!r} from the request")
@@ -600,6 +830,75 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 c["all_to"] = max(set(pts), key=pts.count)
                 notes.append(f"skills: every skill to {c['all_to']} (the request says all)")
 
+    # gold: the request's own amount; one amount "in the stash" is the stash's alone
+    amts = amounts(request)
+    for i, c in enumerate(out):
+        if c.get("do") != "gold":
+            continue
+        if "gold" in c and "stash_gold" in c and c["gold"] == c["stash_gold"] and amts.count(c["gold"]) < 2 \
+                and not _any(toks, ("both", "each") + WHERE_WORDS["inventory"]):
+            notes.append("gold: one amount, for the stash")
+            del c["gold"]
+        fields = [k for k in ("gold", "stash_gold") if k in c]
+        if not amts and not _any(toks, ("max", "maximum", "full", "cap", "capped")):
+            out[i] = {"do": "ask", "question": "How much gold?"}
+            notes.append("gold: no amount in the request")
+        else:   # the one amount written beside the word gold ("level 90 and 50k gold")
+            beside = amounts(" ".join(m.group(0) for m in re.finditer(
+                rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*{_AMOUNT}", raw)))
+            if len(beside) == 1 and len(fields) == 1 and c[fields[0]] != beside[0] and beside[0] <= 2_000_000_000:
+                notes.append(f"gold: {c[fields[0]]} -> {beside[0]} (the request's amount)")
+                c[fields[0]] = beside[0]
+
+    # "finish the game": every difficulty done; several unlocks for one character: the highest
+    game_done = re.search(r"\b(?:finish|beat|complete|clear|win)\w*\s+(?:the\s+)?(?:whole\s+|entire\s+)?game\b", raw)
+    order = {"nightmare": 1, "hell": 2, "all": 3}
+    top: dict = {}
+    for c in out:
+        if c.get("do") == "unlock":
+            if game_done and c["difficulty"] != "all":
+                c["difficulty"] = "all"
+                notes.append("unlock: all (the request finishes the game)")
+            who = fold(str(c.get("character", "")))
+            if who not in top or order[c["difficulty"]] > order[top[who]["difficulty"]]:
+                top[who] = c
+    if sum(1 for c in out if c.get("do") == "unlock") > len(top):
+        out = [c for c in out if c.get("do") != "unlock" or any(c is t for t in top.values())]
+        notes.append("unlock: one per character, the highest")
+
+    # "all quests in nightmare and hell" written as every difficulty: the two the request names
+    ds = diffs_said(toks)
+    if len(ds) == 2 and any(c.get("do") in ("quests", "waypoints") and c.get("difficulty") == "all" for c in out):
+        out = [d2 for c in out for d2 in ([dict(c, difficulty=d) for d in ds]
+                                          if c.get("do") in ("quests", "waypoints") and c.get("difficulty") == "all"
+                                          else [c])]
+        notes.append(f"quests/waypoints: all -> {' and '.join(ds)} (the difficulties the request names)")
+
+    # a new character's class is the one class the request names ("a new zon")
+    cs = classes_said(toks)
+    for c in out:
+        if c.get("do") == "new_character" and len(cs) == 1 and c.get("class") != cs[0]:
+            notes.append(f"new_character: class {c.get('class')} -> {cs[0]} (the request's word)")
+            c["class"] = cs[0]
+
+    # the same command twice ("all hell quests" written once per act) is one
+    seen: list[dict] = []
+    for c in out:
+        if c.get("do") in ("give", "equip") or c not in seen:
+            seen.append(c)
+    if len(seen) != len(out):
+        notes.append("repeats of one command dropped")
+    out = seen
+
+    # "for my zon" with no Amazon in the Save folder: not the selected character's
+    if not any(c.get("do") in ("new_character", "quests", "waypoints") for c in out):
+        for cls, words in CLASS_WORDS.items():
+            if not any(c.get("class") == cls for c in chars) and any(
+                    re.search(rf"\b(?:my|our)\s+{re.escape(w)}\b", raw) for w in words):
+                out = [{"do": "ask", "question": f"There is no {cls} in your Save folder. Which character do you mean?"}]
+                notes.append(f"no {cls} among the characters")
+                break
+
     # the character the request names, for commands the model left without one; after a new_character, the
     # character the request makes ("a new paladin called Hammy ... put an enigma on him": not the folder's
     # paladin, whom the class word would name)
@@ -625,4 +924,12 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     if merc_said and len(equips) == 1 and "merc" not in equips[0] and not any(c.get("do") == "merc" for c in out):
         equips[0]["merc"] = True
         notes.append("equip: merc from the request")
+    # a new item is worn only when the request says so ("wear", "put on", "on my sorc", the mercenary's, a new
+    # character's "with ..."); "give my sorc a shako", "enigma in a dusk shroud please" go to the inventory
+    if not equip_said and not any(c.get("do") == "new_character" for c in out):
+        for c in out:
+            if c.get("do") == "equip" and not c.get("merc"):
+                c["do"] = "give"
+                c.pop("slot", None)
+                notes.append("equip -> give (nothing in the request says to wear it)")
     return out, notes

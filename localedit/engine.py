@@ -29,12 +29,38 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
     except llm.ModelError as e:
         return Understood(Plan(asks=[Ask(f"The model did not answer: {e}")]), error=str(e))
     g, notes = ground.ground(request, cmds, chars)
-    if g and all(c.get("do") == "ask" for c in g):
-        # A request that is nothing but an item ("max roll max sockets trang armor", "shako"): the model has no
-        # verb to go by and asks back. A name the tables know is asked for: a new one, shown before it is made.
-        name = ground.bare_item(request)
-        m = rv.cat.find(name)
-        if m.ok and m.how != "close":
-            g, more = ground.ground(request, [{"do": "give", "item": name}], chars)
-            notes = notes + ["the request is an item's name: give"] + more
-    return Understood(rehearse(rv, g, selected, request, strict), cmds, g, notes, info.get("seconds", 0.0))
+    # A request that is nothing but names the tables know ("jah ith ber", "shako arach soj") needs no reading:
+    # one of each, whatever the model made of it (it drops a name of three, or asks which to edit).
+    plain = ground.plain_requests(request)
+    if plain and plain[0][0]["do"] == "give" and set(plain[0][0]) == {"do", "item"} \
+            and all(c.get("do") in ("give", "ask") for c in g):
+        names = rv.listed(plain[0][0]["item"])
+        if len(names) > sum(1 for c in g if c.get("do") == "give"):   # the model left a name out
+            where = {c["where"] for c in g if "where" in c}
+            g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars)
+            g = [dict(c, where=where.pop()) for c in g2] if len(where) == 1 else g2
+            notes = notes + ["the request is a list of item names: one of each"] + more
+    plan = rehearse(rv, g, selected, request, strict)
+    if not plan.steps:
+        if rv.skills_named(selected, request):   # "i might max zeal": skills by name with their points
+            p2 = rehearse(rv, [{"do": "skills"}], selected, request, strict)
+            if p2.steps and not p2.asks:
+                return Understood(p2, cmds, [{"do": "skills"}], notes + ["skills read from the request"],
+                                  info.get("seconds", 0.0))
+        # The model's reading gives nothing to do: it asked back, or wrote a command that came to nothing. A
+        # request that is nothing but an item ("max roll max sockets trang armor", "20 full rejuvs", "i want
+        # hoto") has no verb for the model to go by, and "delete the anni" it takes for a character. Read it
+        # as that plain thing; it stands only when the tables know the name and the trial gives steps and no
+        # question. The plan is shown before anything is made, as always.
+        for alt in plain:
+            if alt[0]["do"] == "give" and not rv.known(alt[0]["item"], request):
+                names = rv.listed(alt[0]["item"])   # "shako arach soj": several names and nothing else
+                if not names:
+                    continue
+                alt = [{"do": "give", "item": n} for n in names]
+            g2, more = ground.ground(request, alt, chars)
+            p2 = rehearse(rv, g2, selected, request, strict)
+            if p2.steps and not p2.asks:
+                return Understood(p2, cmds, g2, notes + ["the request read as a plain item request"] + more,
+                                  info.get("seconds", 0.0))
+    return Understood(plan, cmds, g, notes, info.get("seconds", 0.0))

@@ -45,7 +45,7 @@ ALIASES: dict[str, str] = {
     "duriels": "Duriel's Shell", "andys": "Andariel's Visage", "andariels": "Andariel's Visage",
     "nightwings": "Nightwing's Veil", "kiras": "Kira's Guardian", "crown of ages": "Crown of Ages", "coa": "Crown of Ages",
     "jmod": "Jalal's Mane", "jalals": "Jalal's Mane", "hoz": "Herald of Zakarum", "stormshield": "Stormshield",
-    "homunculus": "Homunculus", "eschutas": "Eschuta's Temper", "eschuta": "Eschuta's Temper",
+    "homunculus": "Homunculus", "ss": "Stormshield", "storm": "Stormshield", "fathom": "Death's Fathom", "eschutas": "Eschuta's Temper", "eschuta": "Eschuta's Temper",
     "deaths web": "Death's Web", "dweb": "Death's Web", "buriza": "Buriza-Do Kyanon", "eaglehorn": "Eaglehorn",
     "doombringer": "Doombringer", "grandfather": "The Grandfather", "gf": "The Grandfather",
     "reapers": "The Reaper's Toll", "highlords": "Highlord's Wrath",
@@ -57,7 +57,8 @@ ALIASES: dict[str, str] = {
     # runewords
     "cta": "Call to Arms", "hoto": "Heart of the Oak", "coh": "Chains of Honor", "botd": "Breath of the Dying",
     "insight": "Insight", "infinity": "Infinity", "enigma": "Enigma", "spirit": "Spirit", "grief": "Grief",
-    "fortitude": "Fortitude", "forti": "Fortitude", "last wish": "Last Wish", "doom": "Doom", "beast": "Beast",
+    "fortitude": "Fortitude", "forti": "Fortitude", "fort": "Fortitude", "enig": "Enigma", "nigma": "Enigma",
+    "infi": "Infinity", "last wish": "Last Wish", "doom": "Doom", "beast": "Beast",
     "faith": "Faith", "phoenix": "Phoenix", "dream": "Dream", "exile": "Exile", "fury": "Fury",
     "treachery": "Treachery", "smoke": "Smoke", "stealth": "Stealth", "lore": "Lore", "rhyme": "Rhyme",
     "white": "White", "memory": "Memory", "obedience": "Obedience", "pride": "Pride", "bramble": "Bramble",
@@ -67,6 +68,9 @@ ALIASES: dict[str, str] = {
     # plain items
     "gc": "Grand Charm", "lc": "Large Charm", "sc": "Small Charm", "pb": "Phase Blade", "gt": "Giant Thresher",
     "ap": "Archon Plate", "mp": "Mage Plate", "wss": "Worldstone Shard",
+    "cv": "Colossus Voulge", "cb": "Colossus Blade", "ca": "Cryptic Axe", "gpa": "Great Poleaxe",
+    "ba": "Berserker Axe", "zerker": "Berserker Axe", "zerk": "Berserker Axe", "zerker axe": "Berserker Axe",
+    "full rejuv": "Full Rejuvenation Potion", "rejuv": "Rejuvenation Potion", "token": "Token of Absolution",
     "pskull": "Perfect Skull", "pruby": "Perfect Ruby", "ptopaz": "Perfect Topaz", "pamy": "Perfect Amethyst",
     "pamethyst": "Perfect Amethyst", "pdiamond": "Perfect Diamond", "psapphire": "Perfect Sapphire",
     "pemerald": "Perfect Emerald",
@@ -103,6 +107,23 @@ OWNER_WORDS: dict[str, tuple[str, ...]] = {
     "trangs": ("trang", "oul"), "nats": ("natalya",), "mavs": ("mavina",), "gris": ("griswold",),
 }
 _SMALL = ("the", "of", "a", "an", "s")
+# Several items players ask for under one word ("3 of each key", "a set of keys", "all the perfect gems").
+# Lower case, singular; the names are the tables'. A set's pieces are not listed here: they come from the
+# tables' own set names (`Catalog.pieces`).
+GROUPS: dict[str, tuple[str, ...]] = {
+    "key": ("Key of Terror", "Key of Hate", "Key of Destruction"),
+    "uber key": ("Key of Terror", "Key of Hate", "Key of Destruction"),
+    "pandemonium key": ("Key of Terror", "Key of Hate", "Key of Destruction"),
+    "organ": ("Diablo's Horn", "Baal's Eye", "Mephisto's Brain"),
+    "essence": ("Twisted Essence of Suffering", "Charged Essence of Hatred", "Burning Essence of Terror",
+                "Festering Essence of Destruction"),
+    "perfect gem": ("Perfect Amethyst", "Perfect Diamond", "Perfect Emerald", "Perfect Ruby", "Perfect Sapphire",
+                    "Perfect Topaz", "Perfect Skull"),
+    "pgem": ("Perfect Amethyst", "Perfect Diamond", "Perfect Emerald", "Perfect Ruby", "Perfect Sapphire",
+             "Perfect Topaz", "Perfect Skull"),
+}
+# words that say "all of them" beside a group's or a set's name
+WHOLE_WORDS = ("each", "every", "all", "full", "whole", "entire", "complete", "set", "sets", "kind")
 # One word players write for one word of a name, where it is not that word's start.
 _WORDS = {"amy": "amethyst", "amys": "amethyst", "emmy": "emerald", "emmys": "emerald", "saph": "sapphire",
           "saphs": "sapphire", "rejuvs": "rejuvenation", "pot": "potion", "pots": "potion"}
@@ -118,7 +139,11 @@ def fold(s: str) -> str:
 def _singular(s: str) -> str:
     """'ber runes' -> 'ber rune', 'perfect amethysts' -> 'perfect amethyst' (a plural is only ever a count)."""
     w = s.split()
-    if w and len(w[-1]) > 3 and w[-1].endswith("s") and not w[-1].endswith("ss"):
+    if w and len(w[-1]) > 4 and w[-1].endswith("ies"):      # rubies
+        w[-1] = w[-1][:-3] + "y"
+    elif w and len(w[-1]) > 4 and w[-1].endswith("zes"):    # topazes
+        w[-1] = w[-1][:-2]
+    elif w and len(w[-1]) > 3 and w[-1].endswith("s") and not w[-1].endswith("ss"):
         w[-1] = w[-1][:-1]
     return " ".join(w)
 
@@ -137,7 +162,8 @@ SKILL_ALIASES: dict[str, dict[str, str]] = {
             "cb": "Charged Bolt", "ib": "Ice Bolt"},
     "nec": {"ce": "Corpse Explosion", "bs": "Bone Spear", "amp": "Amplify Damage", "lr": "Lower Resist",
             "pn": "Poison Nova", "bp": "Bone Prison", "ig": "Iron Golem", "sm": "Skeleton Mastery",
-            "skeles": "Raise Skeleton Warrior", "skellies": "Raise Skeleton Warrior",
+            "skeles": "Raise Skeleton Warrior", "raise skeleton": "Raise Skeleton Warrior",
+            "raise skeletons": "Raise Skeleton Warrior", "skeleton": "Raise Skeleton Warrior", "skellies": "Raise Skeleton Warrior",
             "skeletons": "Raise Skeleton Warrior", "mages": "Raise Skeletal Mage", "decrep": "Decrepify"},
     "pal": {"hammer": "Blessed Hammer", "hammers": "Blessed Hammer", "bh": "Blessed Hammer",
             "foh": "Fist of the Heavens", "fana": "Fanaticism", "hs": "Holy Shield", "hf": "Holy Freeze",
@@ -238,9 +264,11 @@ class Catalog:
                 self.entries.append(Entry(kind, clean(r["name"]), r["id"], code, clean(t.item_name(code)),
                                           group=clean(r.get("set") or "")))
         rows: dict[str, list[int]] = {}
+        self._runes: dict[str, list[str]] = {}
         for r in forge.options(t, "runeword", "", limit=500)["results"]:
             if not r.get("unavailable"):
                 rows.setdefault(clean(r["name"]), []).append(r["id"])
+                self._runes.setdefault(clean(r["name"]), [clean(n) for n in r.get("rune_names") or []])
         for name, ids in rows.items():
             self.entries.append(Entry("runeword", name, ids[0], None, "", tuple(ids)))
         for code, d in t.items.items():
@@ -310,6 +338,36 @@ class Catalog:
         if len({fold(e.name) for e in lone}) == 1:
             return self._pick(lone, "words")
         return self._pick(list(hits), "words")
+
+    def runes_of(self, e: Entry) -> list[str]:
+        """The runes of a runeword, in its order, by their names in the tables."""
+        return list(self._runes.get(e.name, []))
+
+    def pieces(self, text: str) -> list[Entry]:
+        """The items one name stands for when the player asks for all of them: a set's pieces ("tal rasha
+        set", "ik set", "sigons"), by the set's name or its owner in the tables, or a group of plain items
+        ("keys"). Empty when `text` names no one set or group."""
+        qs = [w for w in _singular(fold(text)).split() if w not in WHOLE_WORDS and w not in _SMALL]
+        if not qs:
+            return []
+        q = " ".join(qs)
+        for cand in dict.fromkeys((q, _singular(q))):
+            if cand in GROUPS:
+                out = [self.by_name[fold(n)][0] for n in GROUPS[cand] if fold(n) in self.by_name]
+                return out if len(out) == len(GROUPS[cand]) else []
+        rest = [x for w in qs for x in OWNER_WORDS.get(w, (w,))]
+        groups: dict[str, list[Entry]] = {}
+        for e in self.entries:
+            if e.kind == "set" and e.group:
+                groups.setdefault(e.group, []).append(e)
+        best, sets = 0, []
+        for g, es in groups.items():   # the set's own name, or the owner every piece is named after
+            fit = max(_fits(rest, fold(g).split()), min(_fits(rest, fold(e.name).split()) for e in es))
+            if fit > best:
+                best, sets = fit, []
+            if fit and fit == best:
+                sets.append(g)
+        return groups[sets[0]] if len(sets) == 1 else []
 
     def kinds_in(self, text: str) -> list[tuple[str, ...]]:
         """The kinds of item `text` names ("spirit shield" -> the shield types), as item type codes."""

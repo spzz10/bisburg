@@ -25,6 +25,12 @@ from . import armory, catalog, charview, itemwords
 from .commands import CLASSES, MAX_SOCKETS, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
+# "the runes for enigma", "runes to make infinity": the runeword's own runes, from the tables
+_RUNES_FOR = re.compile(r"\brunes?\s+(?:for|of|to\s+make|to\s+build|needed\s+for|i\s+need\s+for)\s+(?:an?\s+|the\s+|my\s+)?"
+                        r"([a-z' ]+)")
+_NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal", "with", "in", "on", "for", "to",
+               "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
+
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
 _STAT_KEYS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
               "stat_points": "statpts", "skill_points": "newskills"}
@@ -223,6 +229,103 @@ class Resolver:
                 (out.asks if isinstance(x, Ask) else out.steps).append(x)
         return out
 
+    def expand(self, commands: list[dict], request: str = "") -> list[dict]:
+        """The commands, one for each thing asked for: a set's name asked for whole ("the full tal rasha set",
+        "3 of each key") is one command per piece, "the runes for enigma" one per rune, and an item with a base
+        that is an item of its own is two items. Each is then resolved and tried in its turn."""
+        self._said = catalog.fold(request)
+        out: list[dict] = []
+        cmds = [c for c in commands if isinstance(c, dict)]
+        m = _RUNES_FOR.search(request.lower())
+        rw = None
+        if m:
+            ws = m.group(1).split()
+            for n in range(min(len(ws), 4), 0, -1):
+                hit = self.cat.find(" ".join(ws[:n]), ("runeword",))
+                if hit.ok and hit.how in ("exact", "alias"):
+                    rw = hit.entry
+                    break
+        if rw and self.cat.runes_of(rw):
+            first = next((c for c in cmds if c.get("do") == "give"), {})
+            keep = {k: first[k] for k in ("character", "where") if k in first}
+            runes: dict[str, int] = {}
+            for r in self.cat.runes_of(rw):
+                runes[r] = runes.get(r, 0) + 1
+            gives = [{"do": "give", "item": r, **({"count": n} if n > 1 else {}), **keep} for r, n in runes.items()]
+            at = next((i for i, c in enumerate(cmds) if c.get("do") in ("give", "ask")), len(cmds))
+            cmds = [c for c in cmds if c.get("do") not in ("give", "ask")]
+            cmds[at:at] = gives
+        for c in cmds:
+            if c.get("do") in ("give", "equip") and c.get("base") and not self.cat.base(c["base"]).ok \
+                    and self._whole(c["base"]) and self.cat.pieces(c["base"]):
+                c = {k: v for k, v in dict(c, item=c["base"]).items() if k != "base"}   # item "griswold", base "griswold set"
+            if c.get("do") in ("give", "equip") and "item" in c and not c.get("base") and self._whole(c["item"]):
+                es = self.cat.pieces(c["item"])
+                if es:
+                    one = {k: v for k, v in c.items() if k not in ("slot",) and (k != "count" or es[0].kind == "item")}
+                    out += [dict(one, item=e.name) for e in es]
+                    continue
+            two = self._two_items(c) if c.get("do") in ("give", "equip") and "item" in c else None
+            out += two or [c]
+        # "a cta in a crystal sword and a spirit shield" written as two Call to Arms: an item the request names
+        # once is made once (the one with a base)
+        def once(c):
+            name = catalog.fold(c.get("item", ""))
+            return (c.get("do") in ("give", "equip") and name and "base" not in c and "count" not in c
+                    and f" {self._said} ".count(f" {name} ") == 1
+                    and any(o is not c and o.get("do") == c["do"] and catalog.fold(o.get("item", "")) == name
+                            and "base" in o for o in out))
+        return [c for c in out if not once(c)]
+
+    def known(self, text: str, request: str) -> bool:
+        """`text` names something the tables have, by more than a spelling that looks alike: an item, a runeword
+        with its base ("grief pb"), a set or group asked for whole."""
+        self._said = catalog.fold(request)
+        cmd = self._mend({"do": "give", "item": text})
+        m = self.cat.find(cmd["item"])
+        return (m.ok and m.how != "close") or bool(m.choices) or (self._whole(text) and bool(self.cat.pieces(text)))
+
+    def skills_named(self, selected: str | None, request: str) -> bool:
+        """The request names a skill of the selected character with points for it."""
+        self._said = catalog.fold(request)
+        who = self._who({}, selected)
+        return not isinstance(who, Ask) and bool(self._skills_said(who))
+
+    def listed(self, text: str) -> list[str]:
+        """ "shako arach soj", "enigma, hoto and a spirit": the names in a request that is nothing but names,
+        each one the tables know by its own or a short name. Empty unless every word belongs to one."""
+        ws = [w for w in re.split(r"[\s,;/+&]+", text.lower()) if w and w not in ("and", "a", "an", "the", "plus")]
+        if any(w in ("eth", "ethereal") for w in ws):
+            return []   # a word about an item, not the Eth Rune in a list
+        out, kinds, i = [], [], 0
+        while i < len(ws):
+            for n in range(min(4, len(ws) - i), 0, -1):
+                m = self.cat.find(" ".join(ws[i:i + n]))
+                if m.ok and (m.how in ("exact", "alias") or (m.how == "words" and m.entry.kind == "item")):
+                    out.append(" ".join(ws[i:i + n]))
+                    kinds.append("runeword" if m.entry.kind == "runeword" else "base" if m.entry.kind == "item"
+                                 and self.t.items[m.entry.code].kind in ("weapon", "armor") else "")
+                    i += n
+                    break
+            else:
+                return []
+        if any({a, b} == {"runeword", "base"} for a, b in zip(kinds, kinds[1:])):
+            return []   # "grief pb", "spirit monarch": a runeword in its base is one item, the model's to read
+        return out if len(out) > 1 else []
+
+    def _whole(self, text: str) -> bool:
+        """The player asks for all of what `text` names: the words stand in the request beside "full", "whole",
+        "each", "every", "all", "set" ("sigons full set", "3 of each key"), or have such a word in them."""
+        ws, rs = catalog.fold(text).split(), self._said.split()
+        if any(w in catalog.WHOLE_WORDS for w in ws):
+            return True
+        for i in range(len(rs) - len(ws) + 1):
+            if rs[i:i + len(ws)] == ws or [catalog._singular(w) for w in rs[i:i + len(ws)]] == ws:
+                near = rs[max(0, i - 2):i] + rs[i + len(ws):i + len(ws) + 2]
+                if any(w in catalog.WHOLE_WORDS for w in near):
+                    return True
+        return False
+
     def _c_ask(self, cmd, selected):
         return Ask(cmd["question"])
 
@@ -239,6 +342,9 @@ class Resolver:
             return who
         want = {_STAT_KEYS[k]: v for k, v in cmd.items() if k in _STAT_KEYS}
         if not want:
+            read = self._skills_said(who)   # "20 in whirlwind" read as an attribute: a skill's name is a skill
+            if read:
+                return self._c_skills({"do": "skills", "skills": read, "character": who}, selected)
             return Ask("Which stats, and to what?")
         have = self._summary(who)["stats"]
         if cmd.get("add"):
@@ -315,8 +421,56 @@ class Resolver:
         if skills:
             args["skills"] = skills
         if len(args) == 1:
+            read = self._skills_said(who) if not cmd.get("skills") else None
+            if read:
+                return self._c_skills(dict(cmd, skills=read), selected)
             return Ask("Which skills, and how many points?")
         return Step("set_skills", args, f"{who}: " + ", ".join(said))
+
+    def _skills_said(self, who: str) -> list[dict]:
+        """The skills of `who`'s class the request names, by name or short name, each with the points the
+        request gives it: a number beside it ("battle orders to 20", "10 in amplify damage"), "max" before it
+        (20), else what the skill named before or after it gets ("max bo and ww"). Read only when the model's
+        command names no skill of its own."""
+        cid = self._class_id(who)
+        rs = self._said.split()
+        names: dict[tuple, str] = {}
+        for _, n in self.t.class_skills(cid):
+            names[tuple(catalog.fold(n).split())] = catalog.clean(n)
+        for k, v in catalog.SKILL_ALIASES.get(catalog.CLASS_CODES[cid], {}).items():
+            names.setdefault(tuple(k.split()), v)
+        hits, used = [], set()
+        for ws in sorted(names, key=len, reverse=True):
+            for i in range(len(rs) - len(ws) + 1):
+                span = set(range(i, i + len(ws)))
+                if tuple(rs[i:i + len(ws)]) == ws and not used & span:
+                    hits.append([i, i + len(ws), names[ws], None])
+                    used |= span
+        hits.sort()
+        for h in hits:
+            j = h[1]
+            while j < len(rs) and rs[j] in ("to", "at", "up", "be", "is"):
+                j += 1
+            if j < len(rs) and rs[j].isdigit() and int(rs[j]) <= 99:
+                h[3] = int(rs[j])
+                continue
+            k = h[0] - 1
+            while k >= 0 and rs[k] in ("in", "into", "to", "on", "points", "point", "pts", "of", "my", "the", "for",
+                                       "hard"):
+                k -= 1
+            if k >= 0 and rs[k].isdigit() and int(rs[k]) <= 99:
+                h[3] = int(rs[k])
+            elif any(w in ("max", "maxed", "maxing", "maxes") for w in rs[:h[0]]):
+                h[3] = 20
+        def joined(a, b, words):
+            return all(w in words for w in rs[a[1]:b[0]])
+        for a, b in zip(hits, hits[1:]):            # "max bo and ww": the points of the skill named before it
+            if b[3] is None and joined(a, b, ("and", "plus", "then", "also", "my", "the", "max", "maxed")):
+                b[3] = a[3]
+        for a, b in zip(hits[-2::-1], hits[:0:-1]):  # "blizzard and cold mastery to 20": or of the one after it
+            if a[3] is None and joined(a, b, ("and", "plus")):
+                a[3] = b[3]
+        return [{"skill": h[2], "points": h[3]} for h in hits if h[3] is not None]
 
     def _c_gold(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -426,6 +580,15 @@ class Resolver:
                 return nxt
         return None
 
+    def _word_before(self, text: str) -> str | None:
+        """The word written before `text` in the request, when it may be part of a name."""
+        ws, said = catalog.fold(text).split(), self._said.split()
+        for i in range(1, len(said) - len(ws) + 1):
+            if said[i:i + len(ws)] == ws:
+                w = said[i - 1]
+                return None if w in _NOT_BEFORE or w.isdigit() or re.fullmatch(r"\d+\w{0,3}", w) else w
+        return None
+
     def _mend(self, cmd: dict) -> dict:
         """Names the model split or joined wrongly: item "colossus" + base "voulge" is the Colossus Voulge;
         item "grief phase blade" is Grief in a Phase Blade. Only when the name as written matches nothing.
@@ -435,6 +598,11 @@ class Resolver:
             m = self.cat.find(f"{cmd['item']} {kind}")
             if (m.ok and m.how != "close") or m.choices:   # the one it names, or fewer to choose among
                 cmd = dict(cmd, item=f"{cmd['item']} {kind}")
+        before = self._word_before(cmd["item"])
+        if before:   # "perfect skulls" written as "skulls", "giant thresher" as "thresher": the name's first word
+            m = self.cat.find(f"{before} {cmd['item']}")
+            if m.ok and m.how in ("exact", "alias", "words", "kind"):
+                cmd = dict(cmd, item=f"{before} {cmd['item']}")
         item = cmd["item"]
         if self.cat.find(item).how not in ("none", "close"):
             return cmd
@@ -454,6 +622,9 @@ class Resolver:
             m = self.cat.find(head, ("runeword",))
             if m.ok and m.how in ("exact", "alias") and self.cat.base(tail).ok and not cmd.get("base"):
                 return dict(cmd, item=head, base=tail)
+            m = self.cat.find(tail, ("runeword",))   # "cv insight": the base first
+            if m.ok and m.how in ("exact", "alias") and self.cat.base(head).ok and not cmd.get("base"):
+                return dict(cmd, item=tail, base=head)
         return cmd
 
     def _two_items(self, cmd: dict):
@@ -465,6 +636,9 @@ class Resolver:
         m = self.cat.find(b)
         if not (m.ok and m.entry.kind in ("unique", "set", "runeword")):
             return None
+        if m.entry.kind == "runeword" and m.how in ("exact", "alias") and self.cat.base(cmd["item"]).ok:
+            # "insight in a cryptic axe" written as item "cryptic axe", base "insight": one runeword in its base
+            return [dict(cmd, item=b, base=cmd["item"])]
         first = {k: v for k, v in cmd.items() if k != "base"}
         return [first, dict(first, item=b)]
 
@@ -726,8 +900,15 @@ class Resolver:
         whether the mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
         def mine(q: str) -> list[dict]:
             return self._mine(who, q)
-        got, ws = [], cmd["item"].split()
+        sides = [w for w in ("left", "right") if w in self._said.split()]
+        ws = [w for w in cmd["item"].split() if w.lower() not in ("left", "right")] or cmd["item"].split()
+        cmd = dict(cmd, item=" ".join(ws))
+        got = []
+        full = self.cat.find(cmd["item"])
+        named = full.ok and full.how in ("exact", "alias") and full.entry.kind != "item"
         for n in range(len(ws), 0, -1):   # "gore riders crushing blow": the longest start of it the character has
+            if named and n < len(ws):
+                break   # "deaths fathom" is Death's Fathom: not having one is not having a Death Suit
             text = " ".join(ws[:n])
             got = mine(text)
             if not got:
@@ -753,6 +934,8 @@ class Resolver:
                 return Ask(f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?",
                            sorted({h["name"] for h in got})[:8])
         got.sort(key=lambda h: h.get("container") not in ("equipped", "mercenary"))
+        if len(sides) == 1:   # "my left soj": the one on that side
+            got.sort(key=lambda h: sides[0] not in str(h.get("slot") or ""))
         h = got[0]
         merc = h.get("container") == "mercenary"
         key = h.get("key")
@@ -810,7 +993,7 @@ class Resolver:
                                        **({"character": cmd["character"]} if "character" in cmd else {})}, selected)
         it = self._own_item(cmd, who)
         if isinstance(it, Ask):
-            return it
+            return self._as_new(cmd, selected) or it
         pv = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "merc": it["merc"]})
         rolls = [r for r in pv.get("rolls") or [] if r.get("editable")]
         opt = pv.get("options") or {}
@@ -878,6 +1061,36 @@ class Resolver:
         if not p2.get("changes"):
             return Ask(f"{it['name']} already is like that.")
         return self._edit_step(who, it, p2["changes"], f"Change {it['name']} ({who}, {it['place']}): " + ", ".join(said))
+
+    def _as_new(self, cmd: dict, selected):
+        """An edit of an item the character does not have, in a request that does not say "my": the new item
+        the words describe. "max roll shako" is a new Harlequin Crest, "insight in a giant thresher" the
+        runeword made in that base, "put cta on phasing" a Call to Arms worn by Phasinghydravid. None when the
+        request is about an item the player says is theirs: then the answer is that they do not have it."""
+        who_cmd = {k: cmd[k] for k in ("character",) if k in cmd}
+        names = [x["stat"] for x in cmd.get("set", [])] + list(cmd.get("fill", []))
+        wearer = catalog.character(cmd["item"], self.characters())
+        if isinstance(wearer, str) and len(names) == 1:
+            m = self.cat.find(names[0])
+            if m.ok and m.how in ("exact", "alias"):
+                return self._c_equip({"do": "equip", "item": names[0], "character": wearer}, selected)
+        if re.search(r"\b(?:my|his|her|their)\b", self._said) or "set" in cmd:
+            return None
+        more = {k: cmd[k] for k in ("ethereal", "sockets") if k in cmd and cmd[k] is not False}
+        if re.search(r"\beth(?:ereal)?\b", self._said):
+            more["ethereal"] = True
+        if len(names) == 1:
+            m = self.cat.find(names[0], ("runeword",))
+            if m.ok and m.how in ("exact", "alias") and self.cat.base(cmd["item"]).ok:
+                more.pop("sockets", None)
+                return self._c_give({"do": "give", "item": names[0], "base": cmd["item"], **who_cmd, **more}, selected)
+        if names:
+            return None
+        m = self.cat.find(self._mend({"do": "give", "item": cmd["item"]})["item"])
+        if m.ok and m.how != "close":
+            rolls = {"rolls": cmd["rolls"]} if cmd.get("rolls") in ("random", "low") else {}
+            return self._c_give({"do": "give", "item": cmd["item"], **who_cmd, **more, **rolls}, selected)
+        return None
 
     def _fill(self, who: str, it: dict, names: list[str], opt: dict, sockets: int | None, in_now: list | None):
         """The fillers for "put a ber in my shako": what is in the sockets now stays, and each name goes in the
@@ -950,8 +1163,23 @@ class Resolver:
             return who
         hits = self.mgr.run("find", {"query": catalog.fold(cmd["item"])[:60], "limit": 50})["results"]
         mine = [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
-        if not mine:
-            return Ask(f"{who} has no item matching \"{cmd['item']}\".")
+        if not mine:   # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
+            it = self._own_item(cmd, who)
+            if isinstance(it, Ask):
+                return it
+            if it["merc"]:
+                return Ask(f"{it['name']} is on {who}'s mercenary. I can only delete items the character holds.")
+            worn = [h for h in self.mgr.run("items", {"owner": who})["items"]
+                    if h.get("name") == it["name"] and str(h.get("where", "")).startswith("equipped") and h.get("key")]
+            if len(worn) > 1 and not any(w in self._said.split() for w in ("left", "right")):
+                # two rings of one name and no side said: which?
+                return Ask(f"{who} wears {len(worn)} of {it['name']}. Which one should go?",
+                           [h["where"].replace("equipped ", "the one on the ") for h in worn])
+            return Step("item_remove", {"owner": who, "key": it["key"]},
+                        f"Delete {it['name']} from {who}'s {it['place']} (a backup is kept)")
+        own = [h for h in mine if h.get("container") != "mercenary"]
+        if own and not any(w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling")):
+            mine = own   # "my boots" are the character's, not the mercenary's
         if len({h["name"] for h in mine}) == 1:   # "remove a ber rune" with three alike: any one of them
             mine = mine[:1]
         if len(mine) > 1:

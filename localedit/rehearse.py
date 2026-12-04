@@ -78,7 +78,7 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
         sb = _copy(real, Path(d))
         srv = Resolver(sb, rv.cat)
         cur = selected
-        for cmd in commands:
+        for cmd in srv.expand(commands, request):
             res = srv.resolve([cmd], cur, request)
             plan.asks += res.asks
             plan.info += res.info
