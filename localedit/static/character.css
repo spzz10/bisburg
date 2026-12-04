@@ -176,3 +176,10 @@
 .cv .ed-roll input, .cv .cv-add input { font:inherit; font-size:13px; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:5px 8px; font-variant-numeric:tabular-nums; }
 .cv .ed select, .cv .merc-edit select, .cv .act-row select { color:var(--text); background:#12161c; border-color:#2a313c; }
 .cv .ed-roll input:focus, .cv .cv-add input:focus, .cv .ed select:focus, .cv .merc-edit select:focus { outline:none; border-color:#3b5578; }
+.cv .bk h3 { margin:0; font-size:15px; } .cv .bk > .hint { margin:6px 0; }
+.cv .bk-list { list-style:none; margin:8px 0 0; padding:0; max-height:320px; overflow:auto; }
+.cv .bk-list li { border-top:1px solid var(--line); padding:6px 0; }
+.cv .bk-row { display:flex; align-items:center; gap:14px; font-size:14px; }
+.cv .bk-t { color:var(--dim); font-variant-numeric:tabular-nums; min-width:120px; }
+.cv .bk-l { flex:1; min-width:0; } .cv .bk-row button { margin-left:auto; }
+.cv .bk-warn { margin:6px 0 2px; display:flex; flex-direction:column; gap:6px; }

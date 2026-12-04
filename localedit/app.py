@@ -20,7 +20,9 @@ player's browser call it). Standard library only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import random
 import secrets
 import shutil
@@ -478,6 +480,7 @@ class App:
                     random.seed()
                 for f in r.get("files", []):
                     first_backup.setdefault(f, r.get("backup"))
+                self._note_writes([(r, s.line)])
                 done.append(s.line)
         self._remember(first_backup, done, p.get("created", []))
         out = {"done": done}
@@ -516,22 +519,144 @@ class App:
                 return {"warn": (f"{', '.join(moved)} changed since this change was saved (did you play?). "
                                  "Undo puts back the files from before the change, so that play would be lost too."),
                         "lines": last["lines"]}
-        self.last = None
-        out, errs = [], []
+        out, errs, left, wrote = [], [], [], []
         with self.work:
             for name, b in last["restore"]:
                 try:
-                    self.mgr.run("restore", {"name": name, "backup": b})
+                    wrote.append((self.mgr.run("restore", {"name": name, "backup": b}), "Undo: " + "; ".join(last["lines"])))
                     out.append(name)
-                except Refused as e:
+                except (Refused, GameRunning) as e:   # keep it: pressing Undo again tries the rest
                     errs.append(f"{name}: {e}")
+                    left.append((name, b))
+            self._note_writes(wrote)
+            if left:   # Undo stays until every file is back; the warning compares only the files still to put back
+                keep = {n for n, _ in left}
+                lf = [f for f in last.get("files", []) if ("shared" if f.endswith(".stash") else f[:-4]) in keep]
+                self.last = {**last, "restore": left, "files": lf, "stamp": rehearse.stamp(self.mgr.save_dir, set(lf))}
+            else:
+                self.last = None
+        if left:
+            back = f"Put back: {', '.join(out)}. " if out else ""
+            return {"files": out, "error": back + "Not put back yet: " + "; ".join(errs) + ". Press Undo again to try the rest."}
         res = {"undone": last["lines"], "files": out}
         if last.get("created"):
             res["note"] = (f"New characters are not removed by Undo ({', '.join(last['created'])}): delete them on "
                            "the game's character screen if you don't want them.")
-        if errs:
-            res["error"] = "Some files were not put back: " + "; ".join(errs)
         return res
+
+    # ------------------------------------------------------------ backups of one character, kept across restarts
+    _OP_WORDS = {"set_level": "Level changed", "set_stats": "Stats changed", "set_skills": "Skills changed",
+                 "set_gold": "Gold changed", "set_quests": "Quests changed", "set_waypoints": "Waypoints changed",
+                 "set_progress": "Progress changed", "item_add": "Item added", "item_remove": "Item removed",
+                 "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",
+                 "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied"}
+
+    def _log(self) -> dict:
+        """changes.json in the app's data folder: a plain label per backup id (the line the player saw), and
+        the hash of each save file as BISburg last wrote it (so a restore can tell when the game wrote it since)."""
+        try:
+            d = json.loads((self.data / "changes.json").read_text())
+        except (OSError, ValueError):
+            d = {}
+        return {"labels": dict(d.get("labels") or {}), "written": dict(d.get("written") or {})}
+
+    def _note_writes(self, results: list) -> None:
+        if not results or not self.mgr:
+            return
+        log = self._log()
+        for r, label in results:
+            if r.get("backup"):
+                log["labels"][r["backup"]] = label
+            for f in r.get("files", []):
+                p = self.mgr.save_dir / f
+                if p.exists():
+                    log["written"][f] = hashlib.sha256(p.read_bytes()).hexdigest()
+        log["labels"] = dict(sorted(log["labels"].items())[-1000:])
+        tmp = self.data / ".changes.json.tmp"
+        try:
+            tmp.write_text(json.dumps(log, indent=1))
+            os.replace(tmp, self.data / "changes.json")
+        except OSError:
+            pass   # the labels are a nicety: a write that failed is still made and backed up
+
+    def _char_file(self, name) -> Path | None:
+        name = str(name or "")
+        for f in self.mgr.save_dir.glob("*.d2s"):
+            if f.stem.lower() == name.lower():
+                return f
+        return None
+
+    def _label(self, bid: str, log: dict) -> str:
+        if bid in log["labels"]:
+            return log["labels"][bid]
+        try:
+            m = json.loads((self.mgr.backup_dir / bid / "meta.json").read_text())
+        except (OSError, ValueError):
+            return "A change"
+        op, a = m.get("op") or "", m.get("args") or {}
+        if op == "set_level" and "level" in a:
+            return f"Level set to {a['level']}"
+        return self._OP_WORDS.get(op) or (op.replace("_", " ").capitalize() or "A change")
+
+    def backups(self, name) -> dict:
+        if not self.mgr:
+            return {"error": self.problem or "No Save folder yet."}
+        f = self._char_file(name)
+        if not f:
+            return {"error": f"No character named {name!r} in the Save folder."}
+        with self.work:
+            try:
+                rows = self.mgr.run("backups", {"name": f.stem})["backups"]
+            except Refused as e:
+                return {"error": str(e)}
+            log, cur = self._log(), hashlib.sha256(f.read_bytes()).hexdigest()
+            out = []
+            for b in rows:
+                try:
+                    sha = (json.loads((self.mgr.backup_dir / b["id"] / "meta.json").read_text()).get("files") or {}).get(f.name)
+                except (OSError, ValueError):
+                    sha = None
+                out.append({"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log), "same": sha == cur})
+        return {"name": f.stem, "backups": out, "played": self._played(f, rows, log)}
+
+    def _played(self, f: Path, rows: list, log: dict) -> bool:
+        """True when the file is not as BISburg last wrote it: the game (or something else) wrote it since."""
+        w = log["written"].get(f.name)
+        if w:
+            return hashlib.sha256(f.read_bytes()).hexdigest() != w
+        newest = max((b.get("time") or 0 for b in rows), default=0)   # written before this log was kept
+        return bool(newest) and f.stat().st_mtime > newest + 5
+
+    def restore(self, name, backup, force: bool = False) -> dict:
+        if not self.mgr:
+            return {"error": self.problem or "No Save folder yet."}
+        f = self._char_file(name)
+        if not f or not isinstance(backup, str):
+            return {"error": "Which character, and which copy?"}
+        if self.mgr.game_running():
+            return {"game_running": True, "error": "Diablo II is running: close it, then press Put back again. Nothing was put back."}
+        with self.work:
+            try:
+                rows = self.mgr.run("backups", {"name": f.stem})["backups"]
+            except Refused as e:
+                return {"error": str(e)}
+            row = next((b for b in rows if b["id"] == backup), None)
+            if not row:
+                return {"error": "That copy is no longer in the backups."}
+            log = self._log()
+            if not force and self._played(f, rows, log):
+                return {"warn": (f"{f.stem} changed since BISburg last saved it (did you play?). Putting back this copy "
+                                 "loses that play too. A copy of the file as it is now is kept first, so Undo can bring it back.")}
+            label = self._label(backup, log)
+            when = time.strftime("%H:%M", time.localtime(row.get("time") or 0))
+            line = f"{f.stem} put back as it was before \"{label}\" ({when})"
+            try:
+                r = self.mgr.run("restore", {"name": f.stem, "backup": backup})   # makes its own backup first
+            except (Refused, GameRunning) as e:
+                return {"error": f"Nothing was put back: {e}"}
+            self._note_writes([(r, line)])
+            self._remember({x: r.get("backup") for x in r.get("files", [])}, [line], [])
+        return {"done": line}
 
     def settings(self, body: dict) -> dict:
         if "updates" in body:
@@ -628,6 +753,8 @@ def make_handler(app: App):
             route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
                      "/api/apply": lambda: app.apply(body.get("id")),
                      "/api/undo": lambda: app.undo(bool(body.get("force"))),
+                     "/api/backups": lambda: app.backups(body.get("name")),
+                     "/api/restore": lambda: app.restore(body.get("name"), body.get("id"), bool(body.get("force"))),
                      "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
