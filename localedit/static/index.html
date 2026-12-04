@@ -322,13 +322,15 @@ function setupCard() {
   if (st.config_error) setupEl.append(el("div", "err", st.config_error));
   if (st.problem) { setupEl.append(el("div", "err", st.problem)); gameFolder(); return; }
   if (st.config_error && (m.external || ["running", "asleep"].includes(m.state))) return;
-  if (m.state === "missing" || (m.state === "error" && !m.done_bytes)) {
+  if (m.state === "missing" || (m.state === "error" && !m.have)) {   // no model file yet: Download, never Start
     setupEl.append(el("div", "", "First start: BISburg needs its language model. It is downloaded once; after that " +
       "everything runs on your PC, offline."));
     if ((m.models || []).length > 1) setupEl.append(modelChoice(m));
     setupEl.append(modelInfo(m));
     if (m.error) setupEl.append(el("div", "err", m.error));
-    const b = el("button", "primary", `Download the model (${(m.model || {}).size_gb} GB)`); b.style.marginTop = "10px";
+    const b = el("button", "primary", m.done_bytes ?
+      `Download the rest (${gb(m.done_bytes)} of ${gb((m.model || {}).bytes || 0)} done)` :
+      `Download the model (${(m.model || {}).size_gb} GB)`); b.style.marginTop = "10px";
     b.onclick = async () => { b.disabled = true; await api("/api/model/download", {}); poll(); };
     setupEl.append(b);
   } else if (m.state === "downloading" || m.state === "checking") {

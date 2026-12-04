@@ -13,13 +13,17 @@ context. The smallest is the default (owner 2026-12-04: it does fine and downloa
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import http.client
 import json
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -29,6 +33,32 @@ from . import winsys
 PORT = 18571
 CTX = 8192
 LLAMA_BUILD = "b12977"
+
+
+def download_advice(e: BaseException, kept: int) -> str:
+    """Plain words for why the model download stopped, and what to do about it."""
+    reason = getattr(e, "reason", None)   # URLError wraps the socket error
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 404:
+            why = "The model is no longer at its download address; a BISburg update may fix this."
+        elif e.code in (401, 403, 429):
+            why = "The download site refused the download for now; wait a few minutes."
+        else:
+            why = f"The download site had a problem (HTTP {e.code}); wait a minute."
+    elif isinstance(e, socket.gaierror) or isinstance(reason, socket.gaierror):
+        why = "Your PC could not reach the download site; check that you are online."
+    elif isinstance(e, TimeoutError) or isinstance(reason, TimeoutError):
+        why = "The download stopped answering (a slow or dropped connection, or the PC went to sleep)."
+    elif isinstance(e, OSError) and e.errno == errno.ENOSPC:
+        why = "The disk is full; free up some space."
+    elif isinstance(e, (ConnectionError, http.client.HTTPException, urllib.error.URLError)) \
+            or isinstance(reason, ConnectionError):
+        why = "The connection dropped during the download."
+    else:
+        why = f"The download stopped ({e})."
+    then = (f" Press Download to pick up from the {kept / 1e9:.2f} GB already here." if kept
+            else " Press Download to try again.")
+    return why + then
 
 
 @dataclass(frozen=True)
@@ -104,7 +134,7 @@ class ModelServer:
         speed = self._rate()
         left = (total - self.done_bytes) / speed if speed > 0 and self.state == "downloading" else None
         return {"state": self.state, "error": self.error, "progress": round(self.done_bytes / total, 4) if total else 0,
-                "done_bytes": self.done_bytes, "speed": round(speed), "seconds_left": round(left) if left else None,
+                "done_bytes": self.done_bytes, "have": self.have(m), "speed": round(speed), "seconds_left": round(left) if left else None,
                 "model": {**asdict(m), "url": m.url, "page": m.page, "size_gb": round(m.bytes / 1e9, 2),
                           "stored_at": str(self.path(m)), "runtime": f"llama.cpp {LLAMA_BUILD} (Vulkan)"},
                 "models": [{"id": x.id, "name": f"{x.name} {x.quant}", "size_gb": round(x.bytes / 1e9, 2),
@@ -168,22 +198,10 @@ class ModelServer:
             self.dir.mkdir(parents=True, exist_ok=True)
             part = self.path(m).with_suffix(".part")
             have = part.stat().st_size if part.exists() else 0
-            req = urllib.request.Request(m.url, headers={"User-Agent": "bisburg-chat-editor",
-                                                         **({"Range": f"bytes={have}-"} if have else {})})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                if have and r.status != 206:   # the server ignored the range: start over
-                    have = 0
-                with open(part, "ab" if have else "wb") as f:
-                    self.done_bytes = have
-                    self._speed = [(time.time(), have)]
-                    while self.model is m:
-                        buf = r.read(1 << 20)
-                        if not buf:
-                            break
-                        f.write(buf)
-                        self.done_bytes += len(buf)
-                        now = time.time()
-                        self._speed = [x for x in self._speed if now - x[0] < 8] + [(now, self.done_bytes)]
+            if have >= m.bytes:   # the whole file is already here (stopped while checking): check it
+                self.done_bytes = have
+            else:
+                self._fetch(m, part, have)
             if self.model is not m:      # another model was chosen meanwhile; the part file is resumed later
                 return
             self.state = "checking"
@@ -193,13 +211,44 @@ class ModelServer:
                     h.update(buf)
             if h.hexdigest() != m.sha256:
                 part.unlink(missing_ok=True)
-                raise RuntimeError("the downloaded model is damaged (checksum mismatch); try again")
+                self.done_bytes = 0
+                self.state, self.error = "error", ("The downloaded model was damaged on the way, so it was thrown away. "
+                                                   "Press Download to fetch it again.")
+                return
             os.replace(part, self.path(m))
             (self.dir / (m.file + ".ok")).write_text(m.sha256)
             self.state, self.done_bytes = "ready", m.bytes
             self.start()
-        except Exception as e:   # shown on the page; the player can retry
-            self.state, self.error = "error", str(e)
+        except Exception as e:   # shown on the page; Download resumes from the .part file
+            if self.model is not m:   # another model was chosen meanwhile; its card is not this one's
+                return
+            try:
+                part = self.path(m).with_suffix(".part")
+                self.done_bytes = part.stat().st_size if part.exists() else 0
+            except OSError:
+                self.done_bytes = 0
+            self.state, self.error = "error", download_advice(e, self.done_bytes)
+
+    def _fetch(self, m: Model, part: Path, have: int) -> None:
+        """Download the rest of the weights into the .part file, from byte `have` on."""
+        req = urllib.request.Request(m.url, headers={"User-Agent": "bisburg-chat-editor",
+                                                     **({"Range": f"bytes={have}-"} if have else {})})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            if have and r.status != 206:   # the server ignored the range: start over
+                have = 0
+            with open(part, "ab" if have else "wb") as f:
+                self.done_bytes = have
+                self._speed = [(time.time(), have)]
+                while self.model is m:
+                    buf = r.read(1 << 20)
+                    if not buf:
+                        break
+                    f.write(buf)
+                    self.done_bytes += len(buf)
+                    now = time.time()
+                    self._speed = [x for x in self._speed if now - x[0] < 8] + [(now, self.done_bytes)]
+        if self.model is m and part.stat().st_size < m.bytes:   # the stream ended early without an error
+            raise http.client.IncompleteRead(b"", m.bytes - part.stat().st_size)
 
     # ------------------------------------------------------------ server
     def exe(self) -> Path | None:
