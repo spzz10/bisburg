@@ -71,6 +71,11 @@
   .model-info { font-size:13px; color:var(--dim); margin-top:6px; } .model-info b { color:var(--text); font-weight:600; }
   .model-info a { color:var(--accent); }
   footer { color:var(--dim); font-size:12px; padding:0 18px 10px; }
+  .banner button { margin-left:10px; padding:3px 10px; font-size:13px; }
+  .panel label { display:flex; align-items:center; gap:8px; margin:8px 0; font-size:14px; }
+  .panel select { font:inherit; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:3px 6px; }
+  .panel h3 { font-size:13px; text-transform:uppercase; letter-spacing:.7px; color:var(--dim); margin:14px 0 4px; font-weight:600; }
+  .mrow { display:flex; align-items:center; gap:10px; margin:6px 0; font-size:14px; } .mrow .s { color:var(--dim); font-size:12.5px; }
 </style>
 </head>
 <body>
@@ -81,6 +86,7 @@
   <span id="game" class="chip">game …</span>
   <span class="spacer"></span>
   <button id="undo" class="ghost" disabled title="Put back the files the last change wrote">Undo last change</button>
+  <button id="gear" class="ghost" title="Settings and model">Settings</button>
   <button id="quit" class="ghost" title="Stop the editor and its model">Quit</button>
 </header>
 <main>
@@ -139,13 +145,7 @@ function renderState() {
   g.textContent = st.game_running ? "game running: close it to save" : "game closed";
   g.className = "chip " + (st.game_running ? "warn" : "ok");
   $("#undo").disabled = !st.can_undo;
-  const u = st.updates || {}, ub = $("#upd");
-  if (u.available) {
-    ub.replaceChildren(el("span", "", `BISburg ${u.latest} is out (you have ${u.current}). `));
-    const a = el("a", "", "Download it from GitHub"); a.href = u.url; a.target = "_blank"; a.rel = "noopener";
-    ub.append(a, el("span", "", " and run it: it installs over this one and keeps your model, settings and backups."));
-    ub.style.display = "block";
-  } else ub.style.display = "none";
+  renderUpdate();
   const box = $("#chars"); box.replaceChildren();
   for (const c of st.characters) {
     const d = el("div", "char" + (c.name === st.selected ? " sel" : ""));
@@ -157,6 +157,7 @@ function renderState() {
   if (st.tables === "loading") box.append(el("div", "hint", "Reading the game's tables (first start: about a minute)…"));
   $("#folder").textContent = st.save_dir ? "Save folder: " + st.save_dir : "";
   setupCard();
+  if (panelEl && !panelEl.contains(document.activeElement)) fillPanel();
 }
 
 function modelInfo(m) {
@@ -173,7 +174,92 @@ function modelInfo(m) {
   return box;
 }
 
+
+let updating = false;
+function renderUpdate() {
+  const u = st.updates || {}, ub = $("#upd");
+  if (!u.available || updating) { if (!updating) ub.style.display = "none"; return; }
+  ub.style.display = "block"; ub.replaceChildren();
+  if (u.state === "downloading") {
+    ub.append(el("span", "", `Downloading BISburg ${u.latest}… ${Math.round((u.progress || 0) * 100)}%`)); return;
+  }
+  if (u.state === "installing") { startReload(u.latest); return; }
+  ub.append(el("span", "", `BISburg ${u.latest} is out (you have ${u.current}).`));
+  if (u.error) ub.append(el("span", "err", " " + u.error));
+  if (u.can_install) {
+    const b = el("button", "primary", "Update now");
+    b.onclick = async () => { b.disabled = true; const r = await api("/api/update/install", {});
+      if (r.error) { b.disabled = false; ub.append(el("span", "err", " " + r.error)); } else poll(); };
+    ub.append(b);
+  }
+  const a = el("a", "", "What's new"); a.href = u.url; a.target = "_blank"; a.rel = "noopener"; a.style.marginLeft = "10px";
+  ub.append(a);
+}
+
+// The installer replaces the app and starts the new one: wait for it, then reload into it.
+function startReload(version) {
+  if (updating) return; updating = true; clearTimeout(poll.t);
+  const ub = $("#upd"); ub.style.display = "block";
+  ub.replaceChildren(el("span", "", `Installing BISburg ${version}… this page reloads by itself when it is back (about a minute).`));
+  const t0 = Date.now();
+  const tick = async () => {
+    try { const r = await fetch("/api/version", { cache: "no-store" }); const v = await r.json();
+          if (v.version === version) { location.reload(); return; } } catch (e) {}
+    if (Date.now() - t0 < 300000) setTimeout(tick, 2000);
+    else ub.replaceChildren(el("span", "err", "The update did not come back. Start BISburg from the Start menu."));
+  };
+  setTimeout(tick, 4000);
+}
+
+let panelEl = null;
+function settingsPanel() {
+  if (panelEl) { panelEl.remove(); panelEl = null; return; }
+  panelEl = el("div", "msg bot panel"); $("#log").append(panelEl); fillPanel(); scroll();
+}
+function fillPanel() {
+  if (!panelEl || !st) return;
+  const p = panelEl; p.replaceChildren(el("div", "head", "Settings"));
+  const upd = el("label"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!(st.updates || {}).enabled;
+  cb.onchange = async () => { await api("/api/settings", { updates: cb.checked }); poll(); };
+  upd.append(cb, el("span", "", "Check GitHub for new versions (the only network use besides the model download)"));
+  const idle = el("label"), sel = el("select");
+  for (const [v, t] of [[5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "never"]]) {
+    const o = el("option", "", t); o.value = v; if (v === st.idle_minutes) o.selected = true; sel.append(o); }
+  sel.onchange = async () => { await api("/api/settings", { idle_minutes: Number(sel.value) }); poll(); };
+  idle.append(el("span", "", "Unload the model from the graphics card after"), sel, el("span", "", "without a request"));
+  p.append(upd, idle);
+  const m = st.model || {};
+  if (m.models) {
+    p.append(el("h3", "", "Model"));
+    for (const x of m.models) {
+      const r = el("div", "mrow");
+      r.append(el("span", "", (x.selected ? "● " : "○ ") + x.name),
+               el("span", "s", `${x.size_gb} GB download · ${x.vram_gb} GB graphics memory · ${x.score}` +
+                 (x.fits === false ? " · too big for your card" : "")));
+      if (!x.selected) { const b = el("button", "", x.downloaded ? "Use" : "Use (downloads it)");
+        b.onclick = async () => { b.disabled = true; await api("/api/settings", { model: x.id }); poll(); };
+        r.append(b); }
+      p.append(r);
+    }
+    p.append(modelInfo(m));
+  }
+  const v = el("div", "hint", `BISburg ${st.version} · data in ${st.data_dir}`); v.style.marginTop = "10px"; p.append(v);
+}
+
 let setupEl = null;
+// Which model to download: the smallest is chosen; a bigger one is the player's pick.
+function modelChoice(m) {
+  const box = el("div", "panel");
+  for (const x of m.models) {
+    const r = el("label"), rb = el("input"); rb.type = "radio"; rb.name = "model"; rb.checked = x.selected;
+    rb.onchange = async () => { await api("/api/settings", { model: x.id }); poll(); };
+    r.append(rb, el("span", "", x.name),
+             el("span", "hint", `${x.size_gb} GB · ${x.score}` + (x.fits === false ? " · too big for your card" : "")));
+    box.append(r);
+  }
+  return box;
+}
+
 function setupCard() {
   const m = st.model;
   const need = st.problem || (!m.external && !["running", "asleep"].includes(m.state));
@@ -184,6 +270,7 @@ function setupCard() {
   if (m.state === "missing" || (m.state === "error" && !m.done_bytes)) {
     setupEl.append(el("div", "", "First start: BISburg needs its language model. It is downloaded once; after that " +
       "everything runs on your PC, offline."));
+    if ((m.models || []).length > 1) setupEl.append(modelChoice(m));
     setupEl.append(modelInfo(m));
     if (m.error) setupEl.append(el("div", "err", m.error));
     const b = el("button", "primary", `Download the model (${(m.model || {}).size_gb} GB)`); b.style.marginTop = "10px";
@@ -212,7 +299,8 @@ async function poll() {
   try { st = await api("/api/state?tab=" + TAB); renderState(); }
   catch (e) { $("#model").textContent = "BISburg stopped"; $("#model").className = "chip bad"; return; }
   const m = st.model;
-  const fast = st.tables === "loading" || ["downloading", "checking", "starting"].includes(m.state);
+  const fast = st.tables === "loading" || ["downloading", "checking", "starting"].includes(m.state) ||
+               ["downloading", "installing"].includes((st.updates || {}).state);
   clearTimeout(poll.t); poll.t = setTimeout(poll, fast ? 1000 : 5000);
 }
 window.addEventListener("pagehide", () => {
@@ -308,6 +396,7 @@ $("#undo").onclick = async () => {
   if (r.error) c.append(el("div", "err", r.error));
   $("#log").append(c); scroll(); poll();
 };
+$("#gear").onclick = settingsPanel;
 $("#quit").onclick = async () => {
   await api("/api/quit", {});
   document.body.replaceChildren(el("div", "msg bot", "BISburg has stopped and the model is unloaded. You can close this tab."));

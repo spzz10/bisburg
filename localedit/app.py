@@ -1,4 +1,4 @@
-"""BISburg, the app: its local web page (D-owner-2026-12-04-localedit.10, .12, .14, .15).
+"""BISburg, the app: its local web page (D-owner-2026-12-04-localedit.10, .12, .14, .15, .17).
 
 `python -m localedit.app` starts a page on http://127.0.0.1:18572 and opens it in the browser. The player types
 a request; the request is tried on a copy of the Save folder and the page shows what would change, from what to
@@ -376,6 +376,8 @@ def make_handler(app: App):
                      "/api/undo": app.undo,
                      "/api/settings": lambda: app.settings(body),
                      "/api/bye": lambda: app.bye(body.get("tab")),
+                     "/api/update/check": lambda: (app.updates.check(force=True), {"ok": True})[1],
+                     "/api/update/install": lambda: app.updates.install(app.data, app._shutdown),
                      "/api/model/download": lambda: (app.model.download(), {"ok": True})[1],
                      "/api/model/start": lambda: (app.model.start(), {"ok": True})[1],
                      "/api/quit": app.quit}.get(self.path)

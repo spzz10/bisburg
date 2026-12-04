@@ -14,12 +14,15 @@ Get the installer from [Releases](https://github.com/spzz10/bisburg/releases) an
 
 Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of memory or more is recommended (NVIDIA or AMD, through Vulkan); without one it runs on the processor, slowly.
 
+**Updates:** when a new version is out, the app shows **Update now**. It downloads the new installer from this repository's Releases, checks its SHA-256 and installs it over the old one; your model, settings and backups stay. (0.2.0 only shows a notice: install 0.3.0 by hand once.)
+
 ## How it works
 
 - The model only fills in commands from a fixed list (level, stats, skills, gold, quests, waypoints, give, equip, remove, mercenary, min-max, new character). Code matches item, skill and character names against your game's own tables, and asks when a name is unclear instead of guessing.
 - Every request is first tried on a copy of your save folder, so problems (for example "needs strength 50") show up before you confirm.
 - Saving is refused while the game is running. Close the game, save, start it again.
 - The app is a page on `127.0.0.1` that only your own browser can use. Closing the tab stops the app and unloads the model from your graphics card.
+- Models: **Qwen3.5 4B** (3 GB download) is the default and works well. With a graphics card of 8 GB or more you can pick **Qwen3.5 9B** instead (5.7 GB) on the first-start screen or later in Settings; on our tests it was about as good, so it is optional.
 - Network use: the one-time model download from Hugging Face and a check for new versions on GitHub (can be turned off).
 
 On the tests behind it, the small model understood about 9 in 10 requests it had never seen; the rest it asked about or got wrong, which is why you always confirm the change first.
@@ -30,4 +33,4 @@ It edits the save files on your PC. It cannot touch online characters, which liv
 
 ## Credits and licenses
 
-BISburg is GPL-3.0 (see `LICENSE`). It uses the [Qwen3.5](https://huggingface.co/Qwen) model (Apache-2.0), [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and an embedded Python (PSF license).
+BISburg is GPL-3.0 (see `LICENSE`). It uses the [Qwen3.5](https://huggingface.co/Qwen) models (Apache-2.0), [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and an embedded Python (PSF license).

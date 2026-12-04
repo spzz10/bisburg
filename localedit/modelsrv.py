@@ -7,8 +7,8 @@ stopped when the app stops; on Windows it sits in a job object that closes with 
 even when the app is killed. Standard library only.
 
 `MODELS` are the models the app offers. A model is offered only when it scored at least as well as the default on
-the eval (localedit/evals, the table in D-owner-2026-12-04-localedit.6); `vram_gb` is what it measured with the
-app's 8k context.
+the eval (localedit/evals, D-owner-2026-12-04-localedit.6, .18); `vram_gb` is what it measured with the app's 8k
+context. The smallest is the default (owner 2026-12-04: it does fine and downloads fastest); Settings switches.
 """
 
 from __future__ import annotations
@@ -60,7 +60,11 @@ MODELS: dict[str, Model] = {m.id: m for m in (
     Model("qwen3.5-4b", "Qwen3.5 4B", "Q4_K_M", "Qwen team (Alibaba Cloud)", "Apache-2.0",
           "ggml-org/Qwen3.5-4B-GGUF", "8d43d974efc48399cb58957ad49c8b26bf5a109c", "Qwen3.5-4B-Q4_K_M.gguf",
           "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14", 3032091584, 3.5,
-          "the default: the best small model measured", default=True),
+          "the default: 88% right on 50 requests it had never seen", default=True),
+    Model("qwen3.5-9b", "Qwen3.5 9B", "Q4_K_M", "Qwen team (Alibaba Cloud)", "Apache-2.0",
+          "unsloth/Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5", "Qwen3.5-9B-Q4_K_M.gguf",
+          "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", 5680522464, 5.5,
+          "optional: 92% on those 50 but lower on older tests, twice the download; needs an 8 GB card"),
 )}
 DEFAULT = next(m.id for m in MODELS.values() if m.default)
 
@@ -111,7 +115,8 @@ class ModelServer:
     def _fits(self, m: Model) -> bool | None:
         if not self.gpus:
             return None
-        return max(g["total_mb"] for g in self.gpus) / 1024 >= m.vram_gb + 0.5
+        return max(g["total_mb"] for g in self.gpus) / 1024 >= m.vram_gb + 1.0   # room for the desktop and the game
+
 
     def _rate(self) -> float:
         s = self._speed
