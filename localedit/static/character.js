@@ -16,7 +16,7 @@ const CV = (() => {
     unique: "Unique", crafted: "Crafted", runeword: "Runeword", tempered: "Tempered" };
   const S = { name: null, view: null, pending: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
     skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
-    stats: false, statsPos: null, diff: null, sheetRetry: false };
+    stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null };
   const PICS = new Map(), WAIT = new Map(), ICONS = new Map();
   let picTimer = null;
   const root = () => $("#view-character");
@@ -619,16 +619,44 @@ const CV = (() => {
     const rows = DIFFS3.map((d) => {
       const x = p[d] || {};
       const q = (done) => ({ op: "set_quests", args: { name: v.name, difficulty: d, done } }), w = (on) => ({ op: "set_waypoints", args: { name: v.name, difficulty: d, on } });
-      return h("div", { class: "prog-row" }, h("b", { text: d[0].toUpperCase() + d.slice(1) }),
+      const open = S.progOpen === d;
+      const more = h("button", { type: "button", class: "prog-more", "aria-expanded": String(open),
+        onclick: () => { S.progOpen = open ? null : d; render(); } }, open ? "Hide quests and waypoints" : "Each quest and waypoint");
+      return [h("div", { class: "prog-row" }, h("b", { text: d[0].toUpperCase() + d.slice(1) }),
         h("span", { class: "prog-k" }, "Quests ", h("b", { text: `${x.quests ?? "–"}/${x.quests_of ?? "–"}` })),
         btn("All done", q(true), x.quests === x.quests_of), btn("None", q(false), x.quests === 0),
         h("span", { class: "prog-k" }, "Waypoints ", h("b", { text: `${x.waypoints ?? "–"}/${x.waypoints_of ?? "–"}` })),
-        btn("All on", w(true), x.waypoints === x.waypoints_of), btn("All off", w(false), x.waypoints === 0));
+        btn("All on", w(true), x.waypoints === x.waypoints_of), btn("All off", w(false), x.waypoints === 0), more),
+        open ? progActs(v, d, x.acts || []) : null];
     });
     const un = (label, difficulty, title) => h("button", { type: "button", title, onclick: () => push({ op: "set_progress", args: { name: v.name, difficulty } }) }, label);
     return h("div", { class: "card" }, h("h3", { text: "Quests and waypoints" }), rows,
       h("div", { class: "prog-row" }, h("b", { text: "Unlock" }), un("Nightmare", "nightmare", "As after beating Normal"), un("Hell", "hell", "As after beating Nightmare"),
         un("Every difficulty finished", "done", "As after beating Hell")));
+  }
+
+  /* one difficulty's acts: a toggle per act (all its quests), per quest (with its reward) and per waypoint */
+  function progActs(v, d, acts) {
+    const ROMAN = ["I", "II", "III", "IV", "V"];
+    const tick = (label, checked, onchange, title, mixed, off) => {
+      const c = h("input", { type: "checkbox" });
+      c.checked = checked; c.indeterminate = !!mixed; c.disabled = !!off;
+      c.addEventListener("change", () => onchange(c.checked));
+      return h("label", { class: "prog-tick", title }, c, h("span", { text: label }));
+    };
+    const quests = (args) => push({ op: "set_quests", args: { name: v.name, difficulty: d, ...args } });
+    return h("div", { class: "prog-acts" }, acts.map((a) => {
+      const n = a.quests.filter((x) => x.done).length, all = n === a.quests.length;
+      return h("div", { class: "prog-act" },
+        tick(`Act ${ROMAN[a.act - 1]}`, all, () => quests({ acts: [a.act], done: !all }),
+          all ? "Every quest of this act not done (their rewards taken back)" : "Every quest of this act done, with their rewards", n > 0 && !all),
+        h("div", { class: "prog-list" }, a.quests.map((x) => tick(x.name, x.done, (on) => quests({ quests: [{ act: a.act, quest: x.quest }], done: on }),
+          x.state === "pending" ? `Done, its reward still waits in the game (${x.waiting || "reward waiting"}): ticking it marks the reward as taken`
+            : x.done ? "Done: unticking it takes its reward back" : "Not done: ticking it gives its reward", x.state === "pending"))),
+        a.waypoints.length ? h("div", { class: "prog-list wps" }, h("span", { class: "prog-sub", text: "Waypoints" }),
+          a.waypoints.map((x) => tick(x.name, x.on, (on) => push({ op: "set_waypoints", args: { name: v.name, difficulty: d, waypoints: [x.no], on } }),
+            x.no === 0 ? "The game always keeps this waypoint" : null, false, x.no === 0 && x.on))) : null);
+    }));
   }
 
   /* ---- level, attributes, gold */

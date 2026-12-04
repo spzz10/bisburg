@@ -1788,17 +1788,48 @@ class SaveManager:
         except ValueError as e:
             raise Refused("difficulty must be normal, nightmare or hell") from e
 
-    def op_set_quests(self, name: str, difficulty: str, acts: list[int] | str = "all",
-                      done: bool = True) -> dict:
-        p, ch = self.load_char(name)
-        if acts != "all" and not (isinstance(acts, list) and all(isinstance(x, int) for x in acts)):
+    @staticmethod
+    def _quest_list(quests) -> list[tuple[int, int]] | None:
+        """[{"act": 1-5, "quest": 1-6}, ...] -> [(act index, quest index)]; None when not given."""
+        if quests is None:
+            return None
+        if not isinstance(quests, list) or not quests or len(quests) > 27:
+            raise Refused("quests must be a list of 1-27 quests")
+        out = []
+        for q in quests:
+            if not isinstance(q, dict) or set(q) != {"act", "quest"} or not all(
+                    isinstance(q[k], int) and not isinstance(q[k], bool) for k in q):
+                raise Refused('each quest is {"act": 1-5, "quest": 1-6}')
+            if not 1 <= q["act"] <= 5 or not 1 <= q["quest"] <= 6:
+                raise Refused("act 1-5, quest 1-6")
+            if (q["act"] - 1, q["quest"] - 1) not in out:
+                out.append((q["act"] - 1, q["quest"] - 1))
+        return out
+
+    @staticmethod
+    def _act_list(acts) -> list[int]:
+        if acts == "all":
+            return list(range(5))
+        if not (isinstance(acts, list) and acts and all(isinstance(x, int) and not isinstance(x, bool)
+                                                        and 1 <= x <= 5 for x in acts)):
             raise Refused('acts must be "all" or a list of act numbers 1-5')
-        a = list(range(5)) if acts == "all" else [x - 1 for x in acts]
-        got = ch.set_quests(self._diff(difficulty), a, _bool(done, "done"))
+        return sorted({x - 1 for x in acts})
+
+    def op_set_quests(self, name: str, difficulty: str, acts: list[int] | str = "all",
+                      done: bool = True, quests: list[dict] | None = None) -> dict:
+        """Every quest of `difficulty` (or of `acts`, or just `quests`: [{"act": 1-5, "quest": 1-6}]) done or
+        not done, with the quest rewards the game gives (Den of Evil's skill point, Radament's book read...)."""
+        p, ch = self.load_char(name)
+        a, only = self._act_list(acts), self._quest_list(quests)
+        try:
+            got = ch.set_quests(self._diff(difficulty), a, _bool(done, "done"), only)
+        except ValueError as e:
+            raise Refused(str(e)) from e
         return {**self._save_char(p, ch, "set_quests", {"name": name}), "rewards": got}
 
-    def op_quest_reward_preview(self, name: str, op: str, difficulty: str, done: bool = True) -> dict:
-        """What a set_quests (every act of `difficulty`) or set_progress would add to or take from the character
+    def op_quest_reward_preview(self, name: str, op: str, difficulty: str, done: bool = True,
+                                acts: list[int] | str = "all", quests: list[dict] | None = None) -> dict:
+        """What a set_quests (as op_set_quests takes it) or set_progress would add to or take from the character
         in quest rewards, worked out on the loaded character and never written: {"rewards": {kind: amount}}."""
         _, ch = self.load_char(name)
         if op == "set_progress":
@@ -1806,7 +1837,11 @@ class SaveManager:
                 raise Refused("difficulty must be normal, nightmare, hell or done")
             return {"rewards": ch.set_progress(difficulty)}
         if op == "set_quests":
-            return {"rewards": ch.set_quests(self._diff(difficulty), list(range(5)), _bool(done, "done"))}
+            try:
+                return {"rewards": ch.set_quests(self._diff(difficulty), self._act_list(acts), _bool(done, "done"),
+                                                 self._quest_list(quests))}
+            except ValueError as e:
+                raise Refused(str(e)) from e
         raise Refused("op must be set_quests or set_progress")
 
     def op_set_quest_states(self, name: str, difficulty: str, quests: list[dict]) -> dict:
@@ -1838,7 +1873,10 @@ class SaveManager:
                                        and all(isinstance(x, int) for x in waypoints)):
             raise Refused('waypoints must be "all" or a list of waypoint numbers')
         nums = ch.waypoint_numbers() if waypoints == "all" else waypoints
-        ch.set_waypoints(self._diff(difficulty), nums, _bool(on, "on"))
+        try:
+            ch.set_waypoints(self._diff(difficulty), nums, _bool(on, "on"))
+        except ValueError as e:
+            raise Refused(str(e)) from e
         return self._save_char(p, ch, "set_waypoints", {"name": name})
 
     def op_set_progress(self, name: str, difficulty: str) -> dict:

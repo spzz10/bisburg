@@ -617,19 +617,30 @@ class Character:
             got = amount * sign
         tally[kind] = tally.get(kind, 0) + got
 
-    def set_quests(self, diff: int, acts: list[int], done: bool) -> dict:
-        """Every quest of `acts` done or not done in difficulty `diff`. A quest this finishes gets its reward
-        as the game leaves it (points to spend, the Potion of Life drunk, Malah's scroll read); a finished
-        quest this clears loses it again, so clearing and finishing never pays twice. A quest the game
-        already finished keeps its word and adds nothing. Returns what changed: {kind: amount}, the kinds
-        of gamedata/quests.py (skill_points, stat_points, life, resistance)."""
+    def set_quests(self, diff: int, acts: list[int], done: bool,
+                   only: list[tuple[int, int]] | None = None) -> dict:
+        """Every quest of `acts` done or not done in difficulty `diff`; with `only` ((act 0-4, quest index)
+        pairs), just those quests, and the act's intro and completed words are left as they are. A quest this
+        finishes gets its reward as the game leaves it (points to spend, the Potion of Life drunk, Malah's
+        scroll read); a finished quest this clears loses it again, so clearing and finishing never pays twice.
+        A quest the game already finished keeps its word and adds nothing. Returns what changed:
+        {kind: amount}, the kinds of gamedata/quests.py (skill_points, stat_points, life, resistance)."""
         self._check_diff(diff)
+        if only is not None:
+            for ai, qi in only:
+                if not isinstance(ai, int) or isinstance(ai, bool) or not 0 <= ai <= 4:
+                    raise ValueError("acts are 1-5")
+                if not isinstance(qi, int) or isinstance(qi, bool) or not 0 <= qi < len(ACTS[ai]["quests"]):
+                    raise ValueError(f"act {ai + 1} has quests 1-{len(ACTS[ai]['quests'])}")
+            acts = sorted({ai for ai, _ in only})
         if any(not isinstance(a, int) or not 0 <= a <= 4 for a in acts):
             raise ValueError("acts are 1-5")
         tally: dict = {}
         for ai in acts:
             a = ACTS[ai]
             for qi, word in enumerate(a["quests"]):
+                if only is not None and (ai, qi) not in only:
+                    continue
                 off = self._qword(diff, word)
                 cur = struct.unpack_from("<H", self.prefix, off)[0]
                 if done:
@@ -643,7 +654,7 @@ class Character:
                     if cur & QF_GRANTED:
                         self._quest_reward(ai, qi, cur, -1, tally)
                 struct.pack_into("<H", self.prefix, off, new)
-            if done:
+            if done and only is None:
                 for key in ("intro", "done"):
                     if a[key] is not None:
                         off = self._qword(diff, a[key])
@@ -665,7 +676,7 @@ class Character:
     def waypoints_view(self) -> dict:
         out = {}
         for d, dname in enumerate(DIFFICULTIES):
-            out[dname] = [{"no": no, "act": act + 1, "name": name,
+            out[dname] = [{"no": no, "act": act + 1, "name": self.tables.strings.get(name) or name,
                            "on": bool(get_bits(self.prefix, self._wp_bit(d, no), 1))}
                           for no, act, name in self.tables.waypoints]
         return out

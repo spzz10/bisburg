@@ -42,10 +42,13 @@ COMMANDS: dict[str, dict] = {
     "gold": _cmd("gold", {"gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000},
                           "stash_gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000}}),
     "unlock": _cmd("unlock", {"difficulty": {"enum": UNLOCK}}, ("difficulty",)),
-    "quests": _cmd("quests", {"difficulty": {"enum": DIFFS + ["all"]}, "done": {"type": "boolean"}},
+    # one act's quests, or one quest by its name in the player's words ("den of evil", "radament")
+    "quests": _cmd("quests", {"difficulty": {"enum": DIFFS + ["all"]}, "done": {"type": "boolean"},
+                              "act": {"type": "integer", "minimum": 1, "maximum": 5}, "quest": _NAME},
                    ("difficulty", "done")),
-    "waypoints": _cmd("waypoints", {"difficulty": {"enum": DIFFS + ["all"]}, "on": {"type": "boolean"}},
-                      ("difficulty", "on")),
+    # one waypoint by its area's name in the player's words ("durance", "arcane sanctuary")
+    "waypoints": _cmd("waypoints", {"difficulty": {"enum": DIFFS + ["all"]}, "on": {"type": "boolean"},
+                                    "waypoint": _NAME}, ("difficulty", "on")),
     "give": _cmd("give", {"item": _NAME, "base": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": 40},
                           "where": {"enum": WHERE}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
                           "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),

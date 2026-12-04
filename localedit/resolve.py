@@ -16,12 +16,13 @@ from dataclasses import dataclass, field
 
 from pd2save import forge
 from pd2save.gamedata import baserank
+from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
-from . import catalog, itemwords
+from . import catalog, charview, itemwords
 from .commands import CLASSES, check
-from .ground import SLOT_WORDS
+from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
 _STAT_KEYS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
@@ -310,20 +311,84 @@ class Resolver:
         what = "every difficulty finished" if d == "done" else f"{d} unlocked"
         return Step("set_progress", {"name": who, "difficulty": d}, f"{who}: {what}")
 
-    def _per_diff(self, cmd, selected, op, flag, line):
+    def _c_quests(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        diffs = ["normal", "nightmare", "hell"] if cmd["difficulty"] == "all" else [cmd["difficulty"]]
-        return [Step(op, {"name": who, "difficulty": d, flag: cmd[flag]}, f"{who}: {line(d)}") for d in diffs]
-
-    def _c_quests(self, cmd, selected):
-        return self._per_diff(cmd, selected, "set_quests", "done",
-                              lambda d: f"every {d} quest {'done' if cmd['done'] else 'not done'}")
+        some = {}
+        if cmd.get("quest"):
+            hit = self._quest(cmd["quest"], cmd.get("act"))
+            if isinstance(hit, Ask):
+                return hit
+            some["quests"] = [{"act": hit[0], "quest": hit[1]}]
+        elif cmd.get("act"):
+            some["acts"] = [cmd["act"]]
+        return self._steps(who, cmd, "set_quests", {"done": cmd["done"], **some}, bool(some))
 
     def _c_waypoints(self, cmd, selected):
-        return self._per_diff(cmd, selected, "set_waypoints", "on",
-                              lambda d: f"every {d} waypoint {'on' if cmd['on'] else 'off'}")
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        some = {}
+        if cmd.get("waypoint"):
+            hit = self._waypoint(cmd["waypoint"])
+            if isinstance(hit, Ask):
+                return hit
+            some["waypoints"] = [hit]
+        return self._steps(who, cmd, "set_waypoints", {"on": cmd["on"], **some}, bool(some))
+
+    def _steps(self, who: str, cmd: dict, op: str, args: dict, one: bool) -> list:
+        """One step per difficulty, each line worded as the Character tab words it (with the quest rewards).
+        One quest, act or waypoint in a request that names no difficulty is the character's own: the highest
+        difficulty it has opened ("give me the durance waypoint" on a character playing Hell)."""
+        if one and self._said and not any(w in self._said.split() for w in DIFF_WORDS):
+            p = self._summary(who)["summary"].get("difficulty_unlocked") or "normal"
+            diffs = [p if p in ("normal", "nightmare", "hell") else "hell"]
+        else:
+            diffs = ["normal", "nightmare", "hell"] if cmd["difficulty"] == "all" else [cmd["difficulty"]]
+        out = []
+        for d in diffs:
+            a = {"name": who, "difficulty": d, **args}
+            out.append(Step(op, a, charview.describe(self.mgr, op, a)))
+        return out
+
+    def _quest(self, text: str, act: int | None) -> tuple[int, int] | Ask:
+        """(act, quest) 1-based for a quest in the player's words: its name, a nickname ("radament", "anya"), or
+        the start of its name's words ("search cain"); `act` narrows it."""
+        hits = quests_named(text)
+        if not hits:
+            ws = [w for w in catalog.fold(text).split() if w not in ("the", "of", "quest", "quests", "q", "act")]
+            hits = [k for k, names in QUEST_WORDS.items() if ws and all(
+                any(n.startswith(w) for n in names[0].split()) for w in ws)]
+        if act:
+            hits = [k for k in hits if k[0] == act]
+        names = [QUEST_NAMES[a - 1][q - 1] for a, q in hits]
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            return Ask(f"\"{text}\" could be several quests. Which one?", names)
+        return Ask(f"I don't know a quest called \"{text}\"." + (f" Act {act} has: " + ", ".join(QUEST_NAMES[act - 1]) + "."
+                                                                 if act else ""))
+
+    def _waypoint(self, text: str) -> int | Ask:
+        """A waypoint number for an area in the player's words, by the name the game shows (string.tbl) or the
+        one in Levels.txt: the whole name, or the start of its words ("durance", "worldstone", "arcane")."""
+        ws = [w for w in catalog.fold(text).split() if w not in ("the", "of", "a", *WAYPOINT_WORDS)]
+        if not ws:
+            return Ask("Which waypoint?")
+        hits = []
+        for no, _, raw in self.t.waypoints:
+            names = {catalog.fold(raw), catalog.fold(self.t.strings.get(raw) or raw)}
+            if any(all(any(n.startswith(w) for n in nm.split()) for w in ws) for nm in names):
+                hits.append((no, self.t.strings.get(raw) or raw))
+        if len(hits) > 1:   # "lower kurast" is not Kurast Bazaar too: a name the words spell out whole wins
+            whole = [h for h in hits if catalog.fold(h[1]).removeprefix("the ") == " ".join(ws)]
+            hits = whole or hits
+        if len(hits) == 1:
+            return hits[0][0]
+        if hits:
+            return Ask(f"\"{text}\" could be several waypoints. Which one?", [n for _, n in hits])
+        return Ask(f"I don't know a waypoint called \"{text}\".")
 
     def _mend(self, cmd: dict) -> dict:
         """Names the model split or joined wrongly: item "colossus" + base "voulge" is the Colossus Voulge;

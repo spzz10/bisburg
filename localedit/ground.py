@@ -15,6 +15,8 @@ from __future__ import annotations
 import difflib
 import re
 
+from pd2save.d2s import QUEST_NAMES
+
 from .catalog import CLASS_WORDS, fold, skill_nicknames
 
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
@@ -42,6 +44,58 @@ CORRUPT_WORDS = ("slam", "slams", "slammed", "slamming", "corrupt", "corrupts", 
 ROLL_WORDS = {"perfect": ("perfect", "perfectly", "max", "maxed", "best", "highest"),
               "random": ("random", "randomly", "randomize", "randomise", "reroll", "rerolled", "rerolls", "roll", "rolled"),
               "low": ("low", "lowest", "worst", "bad", "minimum", "min", "trash", "terrible")}
+# What players call a quest besides its name: its boss, the NPC who gives or rewards it, its reward. (act, quest)
+# 1-based as the quest log counts; the names themselves come from pd2save (the game's quest names).
+QUEST_NICKNAMES = {
+    (1, 1): ("den",), (1, 2): ("blood raven", "burial grounds"), (1, 3): ("charsi", "imbue", "horadric malus", "malus"),
+    (1, 4): ("cain", "tristram"), (1, 5): ("countess", "forgotten tower"), (1, 6): ("andariel", "andy"),
+    (2, 1): ("radament", "rada", "book of skill", "skill book"), (2, 2): ("horadric staff",),
+    (2, 3): ("claw viper", "tainted sun"), (2, 4): ("arcane sanctuary",), (2, 5): ("summoner",),
+    (2, 6): ("duriel", "tal rasha", "tal rashas tomb"),
+    (3, 1): ("lam esen", "lam essen", "alkor"), (3, 2): ("khalim",), (3, 3): ("gidbinn",),
+    (3, 4): ("golden bird", "jade figurine", "potion of life"), (3, 5): ("council", "blackened temple"),
+    (3, 6): ("mephisto", "meph"),
+    (4, 1): ("izual",), (4, 2): ("diablo", "dia"), (4, 3): ("hellforge", "hell forge"),
+    (5, 1): ("shenk", "larzuk", "socket quest"), (5, 2): ("qual kehk", "rescue the barbarians"),
+    (5, 3): ("anya", "malah", "resistance scroll", "scroll of resistance"), (5, 4): ("nihlathak", "nihl", "nith"),
+    (5, 5): ("ancients", "rite of passage"), (5, 6): ("baal",),
+}
+QUEST_WORDS = {(a, q): tuple(dict.fromkeys(
+    [fold(QUEST_NAMES[a - 1][q - 1]), fold(QUEST_NAMES[a - 1][q - 1]).removeprefix("the "), *nicks]))
+    for (a, q), nicks in QUEST_NICKNAMES.items()}
+DIFF_WORDS = ("normal", "norm", "nightmare", "nm", "hell", "difficulty", "difficulties")
+WAYPOINT_WORDS = ("waypoint", "waypoints", "wp", "wps")
+
+
+def quests_named(text: str) -> list[tuple[int, int]]:
+    """The quests `text` names by name or nickname, whole words ("den of evil", "radaments", "anya"),
+    as (act 1-5, quest 1-6)."""
+    toks = fold(text).split()
+    hits = []
+    for key, phrases in QUEST_WORDS.items():
+        for ph in phrases:
+            ws = ph.split()
+            if any(all(toks[i + j] in (w, w + "s") for j, w in enumerate(ws))
+                   for i in range(len(toks) - len(ws) + 1)):
+                hits.append(key)
+                break
+    return hits
+
+
+def act_said(raw: str) -> int | None:
+    """"act 2", "act ii", "a2": the one act the request names."""
+    found = {int(m) if m.isdigit() else ("i", "ii", "iii", "iv", "v").index(m) + 1
+             for m in re.findall(r"\bact\s*([1-5]|iv|v|i{1,3})\b|\ba([1-5])\b", raw.lower()) for m in m if m}
+    return found.pop() if len(found) == 1 else None
+
+
+def diff_said(toks: list[str]) -> str | None:
+    """The one difficulty the request names ("nm" is nightmare), else None."""
+    found = {"nightmare" if t == "nm" else "normal" if t == "norm" else t
+             for t in toks if t in ("normal", "norm", "nightmare", "nm", "hell")}
+    return found.pop() if len(found) == 1 else None
+
+
 WHERE_WORDS = {"inventory": ("inventory", "inv", "bag", "bags", "backpack"), "stash": ("stash",),
                "cube": ("cube",), "shared stash": ("shared",)}
 
@@ -448,6 +502,40 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                     c["difficulty"] = d
                     notes.append(f"unlock: all -> {d} (nothing in the request finishes the game)")
                     break
+
+    # "do den of evil on normal", "act 2 quests", "give me the durance waypoint": one quest, act or waypoint only
+    # when the request names it; a quest the model translated ("anya" -> Prison of Ice) stays when the request
+    # names a quest at all
+    named_q = quests_named(request)
+    for i, c in enumerate(out):
+        do = c.get("do")
+        if do == "quests":
+            if "quest" in c and set(fold(str(c["quest"])).split()) <= {*ALL_WORDS, "quest", "quests", "the", "of"}:
+                notes.append(f"quests: dropped quest={c.pop('quest')!r} (every quest)")
+            if "quest" in c and not said(str(c["quest"]), toks) and not named_q:
+                notes.append(f"quests: dropped quest={c.pop('quest')!r} (no quest named in the request)")
+            if "quest" not in c and len(named_q) == 1 and not _any(toks, ALL_WORDS):
+                a, q = named_q[0]
+                c["quest"] = QUEST_NAMES[a - 1][q - 1]
+                notes.append(f"quests: quest {c['quest']!r} from the request")
+            if "act" in c and act_said(raw) != c["act"]:
+                if act_said(raw):
+                    c["act"] = act_said(raw)
+                    notes.append(f"quests: act {c['act']} from the request")
+                else:
+                    notes.append(f"quests: dropped act={c.pop('act')!r} (no act in the request)")
+            elif "act" not in c and "quest" not in c and act_said(raw):
+                c["act"] = act_said(raw)
+                notes.append(f"quests: act {c['act']} from the request")
+        elif do == "waypoints" and "waypoint" in c and not said(str(c["waypoint"]), toks):
+            notes.append(f"waypoints: dropped waypoint={c.pop('waypoint')!r} (not in the request)")
+        elif do in ("give", "equip") and _any(toks, WAYPOINT_WORDS) and "item" in c \
+                and not _any(fold(c["item"]).split(), WAYPOINT_WORDS):
+            # "give me the durance waypoint" read as an item called durance
+            w = re.sub(r"\b(?:the|a)\b", " ", str(c["item"])).strip()
+            out[i] = {"do": "waypoints", "difficulty": diff_said(toks) or "normal", "on": True, "waypoint": w,
+                      **({"character": c["character"]} if "character" in c else {})}
+            notes.append(f"{do} {c['item']!r} -> waypoints (the request asks for a waypoint)")
 
     # "throw a hoto on Phasinghydravid": put ... on (not in a container) is wearing it
     if re.search(r"\b(put|throw|slap|stick|toss)\b.*\bon\b", raw) and not any(

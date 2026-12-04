@@ -17,6 +17,7 @@ import json
 import re
 
 from pd2save import forge, tooltip
+from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import HC_SHARED, Refused, SaveManager
 
 MAX_STEPS = 40
@@ -44,8 +45,11 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "forge_item": {"owner": (str, True), "spec": (dict, True), "where": (str, True)},
     "item_add": {"owner": (str, True), "code": (str, True), "where": (str, True), "count": (int, False)},
     "set_mercenary": {"name": (str, True), "type": (int, False), "level": (int, False), "revive": (bool, False)},
-    "set_quests": {"name": (str, True), "difficulty": (str, True), "done": (bool, True)},
-    "set_waypoints": {"name": (str, True), "difficulty": (str, True), "on": (bool, True)},
+    # one act (acts) or chosen quests ([{"act", "quest"}]) instead of the whole difficulty
+    "set_quests": {"name": (str, True), "difficulty": (str, True), "done": (bool, True), "acts": (list, False),
+                   "quests": (list, False)},
+    "set_waypoints": {"name": (str, True), "difficulty": (str, True), "on": (bool, True),
+                      "waypoints": (list, False)},
     "set_progress": {"name": (str, True), "difficulty": (str, True)},
 }
 DIFFS = ("normal", "nightmare", "hell")
@@ -92,6 +96,15 @@ def check(raw) -> list[tuple[str, dict]] | str:
             return f"{op}: {bad}"
         if op in ("set_quests", "set_waypoints") and args["difficulty"] not in DIFFS:
             return f"{op}: which difficulty?"
+        if "acts" in args and not (0 < len(args["acts"]) <= 5 and all(_int(x) and 1 <= x <= 5 for x in args["acts"])):
+            return f"{op}: acts are 1-5"
+        if "quests" in args and not (0 < len(args["quests"]) <= 27 and all(
+                isinstance(q, dict) and set(q) == {"act", "quest"} and _int(q["act"]) and _int(q["quest"])
+                and 1 <= q["act"] <= 5 and 1 <= q["quest"] <= len(QUEST_NAMES[q["act"] - 1]) for q in args["quests"])):
+            return f"{op}: quests are act 1-5, quest 1-6"
+        if "waypoints" in args and not (0 < len(args["waypoints"]) <= 64 and all(
+                _int(x) and 0 <= x < 64 for x in args["waypoints"])):
+            return f"{op}: which waypoints?"
         if op == "set_progress" and args["difficulty"] not in ("nightmare", "hell", "done"):
             return f"{op}: which difficulty?"
         if op in ("forge_item", "item_add") and not _PLACES.match(args["where"]):
@@ -213,9 +226,23 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
             said.append("revived")
         return f"{a['name']}'s mercenary: " + ", ".join(said)
     if op == "set_quests":
-        return (f"{a['name']}: every {a['difficulty']} quest {'done' if a['done'] else 'not done'}"
-                + _reward_words(mgr, op, a))
+        state = "done" if a["done"] else "not done"
+        if a.get("quests"):
+            names = ", ".join(QUEST_NAMES[q["act"] - 1][q["quest"] - 1] for q in a["quests"])
+            return f"{a['name']}: {names} ({a['difficulty']}) {state}" + _reward_words(mgr, op, a, short=True)
+        if a.get("acts"):
+            acts = ", ".join(f"Act {_ROMAN[x - 1]}" for x in sorted(a["acts"]))
+            return f"{a['name']}: every {a['difficulty']} {acts} quest {state}" + _reward_words(mgr, op, a)
+        return f"{a['name']}: every {a['difficulty']} quest {state}" + _reward_words(mgr, op, a)
     if op == "set_waypoints":
+        if a.get("waypoints"):
+            wps = (mgr.run("show", {"name": a["name"], "section": "waypoints"})["waypoints"] or {}).get(a["difficulty"]) or []
+            names = {w["no"]: w["name"] for w in wps}
+            if any(n not in names for n in a["waypoints"]):
+                raise Refused("that waypoint is not in the game's tables")
+            said = ", ".join(names[n] for n in a["waypoints"])
+            return (f"{a['name']}: {said} waypoint{'s' if len(a['waypoints']) > 1 else ''} ({a['difficulty']}) "
+                    + ("on" if a["on"] else "off"))
         return f"{a['name']}: every {a['difficulty']} waypoint {'on' if a['on'] else 'off'}"
     if op == "set_progress":
         return (f"{a['name']}: every difficulty finished" if a["difficulty"] == "done"
@@ -240,17 +267,27 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     return f"{a['name']}: " + ", ".join(said)
 
 
-_REWARD_WORDS = (("skill_points", "skill points"), ("stat_points", "stat points"),
-                 ("resistance", "% all resistances"), ("life", " life"))
+_REWARD_WORDS = (("skill_points", "skill point"), ("stat_points", "stat point"),
+                 ("resistance", "% all resistances"), ("life", "life"))
+_ROMAN = ("I", "II", "III", "IV", "V")
 
 
-def _reward_words(mgr: SaveManager, op: str, a: dict) -> str:
-    """The quest rewards the step adds (or takes back), as the game would have given them."""
+def _reward_words(mgr: SaveManager, op: str, a: dict, short: bool = False) -> str:
+    """The quest rewards the step adds (or takes back), as the game would have given them. `short`: for a few
+    named quests, " (+1 skill point)" without the "quest rewards:" in front."""
     got = mgr.run("quest_reward_preview", {"name": a["name"], "op": op, "difficulty": a["difficulty"],
-                                           "done": a.get("done", True)})["rewards"]
-    said = [f"{got[k]:+d}{w if k == 'resistance' else ' ' + w.strip()}" for k, w in _REWARD_WORDS if got.get(k)]
+                                           "done": a.get("done", True),
+                                           **{k: a[k] for k in ("acts", "quests") if a.get(k)}})["rewards"]
+    said = []
+    for k, w in _REWARD_WORDS:
+        n = got.get(k)
+        if n:
+            said.append(f"{n:+d}% all resistances" if k == "resistance"
+                        else f"{n:+d} {w}{'s' if abs(n) != 1 and k != 'life' else ''}")
     if not said:
         return ""
+    if short:
+        return f" ({', '.join(said)})"
     gain = all(got[k] > 0 for k, _ in _REWARD_WORDS if got.get(k))
     return (" (quest rewards: " if gain else " (quest rewards taken back: ") + ", ".join(said) + ")"
 
@@ -353,13 +390,21 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
 
 
 def _progress(s: dict) -> dict:
-    """Quests done and waypoints on, per difficulty (the tab's Progress card)."""
+    """Quests done and waypoints on, per difficulty (the tab's Progress card), and each act's quests and
+    waypoints for its per-quest and per-waypoint toggles."""
     out = {}
     for d in DIFFS:
-        q = [x for act in (s.get("quests") or {}).get(d) or [] for x in act.get("quests") or []]
+        acts = (s.get("quests") or {}).get(d) or []
+        q = [x for act in acts for x in act.get("quests") or []]
         w = (s.get("waypoints") or {}).get(d) or []
         out[d] = {"quests": sum(1 for x in q if x.get("done")), "quests_of": len(q),
-                  "waypoints": sum(1 for x in w if x.get("on")), "waypoints_of": len(w)}
+                  "waypoints": sum(1 for x in w if x.get("on")), "waypoints_of": len(w),
+                  "acts": [{"act": a["act"],
+                            "quests": [{"quest": x["quest"], "name": x["name"], "done": bool(x.get("done")),
+                                        "state": x.get("state"), "waiting": x.get("pending_reward")}
+                                       for x in a.get("quests") or []],
+                            "waypoints": [{"no": x["no"], "name": x["name"], "on": bool(x.get("on"))}
+                                          for x in w if x.get("act") == a["act"]]} for a in acts]}
     return out
 
 

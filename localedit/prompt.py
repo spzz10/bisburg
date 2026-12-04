@@ -19,8 +19,8 @@ Commands (fields in [] are optional):
 - respec: {"do":"respec","what":"skills"|"stats"|"both"}  reset / respec / redo skills or stats: the points come back to spend again
 - gold: {"do":"gold",[gold],[stash_gold]}
 - unlock: {"do":"unlock","difficulty":"nightmare"|"hell"|"all"}  open a difficulty / finish the game
-- quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false}  "done":false resets quests
-- waypoints: {"do":"waypoints","difficulty":"normal"|"nightmare"|"hell"|"all","on":true|false}
+- quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false,[act],[quest]}  "done":false resets quests; act = 1-5 for one act's quests; quest = ONE quest by the player's words ("den of evil", "radament", "anya")
+- waypoints: {"do":"waypoints","difficulty":"normal"|"nightmare"|"hell"|"all","on":true|false,[waypoint]}  waypoint = ONE waypoint, the area in the player's words ("durance", "arcane sanctuary")
 - give: {"do":"give","item":NAME,[base],[count],[where],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item in a container; where = inventory|stash|cube|shared stash
 - equip: {"do":"equip","item":NAME,[base],[merc],[slot],[sockets],[ethereal],[rolls],[corrupt]}  put a NEW item ON the character (or on the mercenary with "merc":true)
 - remove: {"do":"remove","item":NAME}  delete an item the character has
@@ -61,6 +61,9 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("respec my stats", [{"do": "respec", "what": "stats"}]),
     ("max blizzard and cold mastery on my sorc", [{"do": "skills", "character": "sorc", "skills": [
         {"skill": "blizzard", "points": 20}, {"skill": "cold mastery", "points": 20}]}]),
+    ("do den of evil on normal", [{"do": "quests", "difficulty": "normal", "done": True, "quest": "den of evil"}]),
+    ("give me the durance waypoint in hell", [{"do": "waypoints", "difficulty": "hell", "on": True,
+                                              "waypoint": "durance"}]),
     ("unlock hell for Wolfy", [{"do": "unlock", "difficulty": "hell", "character": "Wolfy"}]),
     ("put a 4 socket eth thresher in my stash", [{"do": "give", "item": "thresher", "sockets": 4, "ethereal": True,
                                                   "where": "stash"}]),

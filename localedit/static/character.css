@@ -165,6 +165,14 @@
 .cv .prog-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 0; font-size:13px; }
 .cv .prog-row > b:first-child { min-width:88px; } .cv .prog-row .prog-k { min-width:112px; color:var(--dim); } .cv .prog-row .prog-k b { color:var(--text, inherit); }
 .cv .prog-row button { font-size:13px; padding:4px 10px; } .cv .prog-row button:disabled { opacity:.45; cursor:default; }
+.cv .prog-row .prog-more { margin-left:auto; }
+.cv .prog-acts { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:12px; padding:6px 0 12px; border-bottom:1px solid #222831; }
+.cv .prog-act { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.cv .prog-act > .prog-tick { font-weight:600; }
+.cv .prog-list { display:flex; flex-direction:column; gap:2px; } .cv .prog-list.wps { margin-top:6px; }
+.cv .prog-sub { font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); }
+.cv .prog-tick { display:flex; align-items:flex-start; gap:6px; font-size:12.5px; line-height:1.35; cursor:pointer; }
+.cv .prog-tick input { margin:2px 0 0; flex:none; } .cv .prog-tick input:disabled + span { color:var(--dim); }
 .cv .ed-roll input, .cv .cv-add input { font:inherit; font-size:13px; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:5px 8px; font-variant-numeric:tabular-nums; }
 .cv .ed select, .cv .merc-edit select, .cv .act-row select { color:var(--text); background:#12161c; border-color:#2a313c; }
 .cv .ed-roll input:focus, .cv .cv-add input:focus, .cv .ed select:focus, .cv .merc-edit select:focus { outline:none; border-color:#3b5578; }
