@@ -227,7 +227,14 @@ class Resolver:
         for s in cmd.get("skills", []):
             hit = self.cat.skill(s["skill"], cid)
             if hit is None:
-                return Ask(f"{who} has no skill called \"{s['skill']}\".")
+                cls = TABLE_CLASSES[cid]
+                cls = ("an " if cls[0] in "AEIOU" else "a ") + cls
+                other = self.cat.skill_elsewhere(s["skill"], cid)
+                if other:
+                    o = TABLE_CLASSES[other[0]]
+                    return Ask(f"\"{s['skill']}\" is {other[1]}, {'an' if o[0] in 'AEIOU' else 'a'} {o} skill. "
+                               f"{who} is {cls} and has no such skill.")
+                return Ask(f"{who} is {cls} and has no skill called \"{s['skill']}\".")
             if isinstance(hit, list):
                 return Ask(f"\"{s['skill']}\" could be several skills. Which one?", [n for _, n in hit])
             skills[str(hit[0])] = s["points"]

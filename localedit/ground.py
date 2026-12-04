@@ -15,7 +15,7 @@ from __future__ import annotations
 import difflib
 import re
 
-from .catalog import CLASS_WORDS, fold
+from .catalog import CLASS_WORDS, fold, skill_nicknames
 
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
 NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
@@ -217,7 +217,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if cmd.get("merc") is False and not (merc_said and _any(toks, NEG_WORDS)):
             drop("merc", "the mercenary was not left out")
         if do == "skills":
-            keep = [s for s in cmd.get("skills", []) if said(s["skill"], toks)]
+            # "max bo": the model may write the full name, Battle Orders, which is the nickname the player said
+            keep = [s for s in cmd.get("skills", []) if said(s["skill"], toks)
+                    or any(n in toks for n in skill_nicknames(s["skill"]))]
             if len(keep) != len(cmd.get("skills", [])):
                 notes.append("skills: dropped skills not in the request")
                 cmd["skills"] = keep

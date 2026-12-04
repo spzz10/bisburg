@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 
 from pd2save import forge
-from pd2save.tables import Tables
+from pd2save.tables import CLASS_CODES, Tables
 from pd2save.tooltip import clean
 
 # Players' short names -> the table's name. Lower case keys; values are names as the tables show them.
@@ -82,6 +82,45 @@ def _singular(s: str) -> str:
     if w and len(w[-1]) > 3 and w[-1].endswith("s") and not w[-1].endswith("ss"):
         w[-1] = w[-1][:-1]
     return " ".join(w)
+
+
+# Players' short names for skills, per class (the class's code in the skill table). Lower case keys; values
+# are names from that class's own skill table. Checked after an exact name and before word starts, so "bo"
+# is Battle Orders on a barbarian, and a nickname of another class's skill is told apart from a typo.
+SKILL_ALIASES: dict[str, dict[str, str]] = {
+    "ama": {"ms": "Multiple Shot", "ls": "Lightning Strike", "lf": "Lightning Fury", "fend": "Fend",
+            "fa": "Freezing Arrow", "ia": "Ice Arrow", "ga": "Guided Arrow", "ca": "Cold Arrow",
+            "ea": "Exploding Arrow", "valk": "Valkyrie", "cs": "Charged Strike", "pj": "Poison Javelin",
+            "lb": "Lightning Bolt"},
+    "sor": {"fo": "Frozen Orb", "fb": "Fire Ball", "ts": "Thunder Storm", "es": "Energy Shield", "tele": "Teleport",
+            "cl": "Chain Lightning", "blizz": "Blizzard", "lm": "Lightning Mastery", "fm": "Fire Mastery",
+            "cm": "Cold Mastery", "gs": "Glacial Spike", "sf": "Static Field", "fw": "Fire Wall",
+            "cb": "Charged Bolt", "ib": "Ice Bolt"},
+    "nec": {"ce": "Corpse Explosion", "bs": "Bone Spear", "amp": "Amplify Damage", "lr": "Lower Resist",
+            "pn": "Poison Nova", "bp": "Bone Prison", "ig": "Iron Golem", "sm": "Skeleton Mastery",
+            "skeles": "Raise Skeleton Warrior", "skellies": "Raise Skeleton Warrior",
+            "skeletons": "Raise Skeleton Warrior", "mages": "Raise Skeletal Mage", "decrep": "Decrepify"},
+    "pal": {"hammer": "Blessed Hammer", "hammers": "Blessed Hammer", "bh": "Blessed Hammer",
+            "foh": "Fist of the Heavens", "fana": "Fanaticism", "hs": "Holy Shield", "hf": "Holy Freeze",
+            "conc": "Concentration", "sanc": "Sanctuary", "medi": "Meditation", "hb": "Holy Bolt",
+            "salv": "Salvation", "convic": "Conviction"},
+    "bar": {"bo": "Battle Orders", "bc": "Battle Command", "ww": "Whirlwind", "zerk": "Berserk",
+            "dt": "Double Throw", "nr": "Natural Resistance", "fi": "Find Item", "wc": "War Cry",
+            "la": "Leap Attack"},
+    "dru": {"arma": "Armageddon", "bear": "Werebear", "fr": "Feral Rage", "fc": "Fire Claws",
+            "cyclone": "Cyclone Armor", "nado": "Tornado", "canes": "Hurricane"},
+    "ass": {"wof": "Wake of Fire", "woi": "Wake of Inferno", "ls": "Lightning Sentry", "ds": "Death Sentry",
+            "mb": "Mind Blast", "bf": "Blade Fury", "bos": "Burst of Speed", "cos": "Cloak of Shadows",
+            "sm": "Shadow Master", "dt": "Dragon Talon", "ts": "Tiger Strike", "cbs": "Charged Bolt Sentry",
+            "cls": "Chain Lightning Sentry", "ps": "Phoenix Strike", "boi": "Blades of Ice",
+            "cot": "Claws of Thunder", "fof": "Fists of Fire"},
+}
+
+
+def skill_nicknames(name: str) -> list[str]:
+    """Every class's nicknames for the skill `name` (any class: the caller may not know it)."""
+    f = fold(name)
+    return [k for nicks in SKILL_ALIASES.values() for k, v in nicks.items() if fold(v) == f]
 
 
 @dataclass(frozen=True)
@@ -204,6 +243,14 @@ class Catalog:
         exact = [s for s in skills if fold(s[1]) == q]
         if exact:
             return exact[0]
+        nick = SKILL_ALIASES.get(CLASS_CODES[class_id], {}).get(q)
+        if nick:
+            hit = [s for s in skills if fold(s[1]) == fold(nick)]
+            if hit:
+                return hit[0]
+        elif len(q) <= 3 and any(q in nicks for nicks in SKILL_ALIASES.values()):
+            # another class's short name ("bo" asked of a paladin): not a guess at "Holy Bolt"
+            return None
         qs = q.split()
         words = [s for s in skills if all(any(w.startswith(x) for w in fold(s[1]).split()) for x in qs)]
         if len(words) == 1:
@@ -213,6 +260,17 @@ class Catalog:
         names = {fold(n): (sid, n) for sid, n in skills}
         close = difflib.get_close_matches(q, list(names), n=1, cutoff=0.75)
         return names[close[0]] if close else None
+
+    def skill_elsewhere(self, text: str, class_id: int) -> tuple[int, str] | None:
+        """(class id, skill name) when `text` is another class's nickname for one skill ("foh" asked of a
+        sorceress) and that skill is in the tables."""
+        q = fold(text)
+        hits = set()
+        for cid, code in enumerate(CLASS_CODES):
+            name = SKILL_ALIASES.get(code, {}).get(q)
+            if cid != class_id and name and any(fold(n) == fold(name) for _, n in self.t.class_skills(cid)):
+                hits.add((cid, name))
+        return hits.pop() if len(hits) == 1 else None
 
 
 # Players' words for a class ("my sorc", "the hammerdin"): a character is found by its class when it is the only
