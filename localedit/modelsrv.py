@@ -100,6 +100,14 @@ DEFAULT = next(m.id for m in MODELS.values() if m.default)
 
 # llama-server --list-devices: "  Vulkan0: NVIDIA GeForce RTX 2080 Ti (11241 MiB, 10425 MiB free)"
 DEVICE = re.compile(r"^\s*(\w+\d+):\s+(.+?)\s+\((\d+) MiB,\s+(\d+) MiB free\)", re.M)
+# llama-server's log once the weights are placed: "load_tensors: offloaded 20/33 layers to GPU"
+OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
+
+# How llama-server places the model, tried in this order until one loads:
+#   gpu = every layer on the graphics card; fit = llama.cpp's --fit puts what fits there and the rest on the
+#   processor; cpu = all on the processor (-ngl 0). A small card starts at "fit"; what worked is remembered.
+OFFLOAD = ("gpu", "fit", "cpu")
+OFFLOAD_ARGS = {"gpu": ["-ngl", "999"], "fit": ["--fit", "on"], "cpu": ["-ngl", "0"]}
 
 
 class ModelServer:
@@ -116,6 +124,8 @@ class ModelServer:
         self._speed: list[tuple[float, int]] = []
         self.last_used = time.time()
         self.gpus: list[dict] | None = None
+        self.offload = ""        # the OFFLOAD step of the server that is starting or running
+        self.slower = False      # running with part or all of the model on the processor
         self._lock = threading.Lock()
         if self.have(self.model):
             self.state = "ready"
@@ -140,7 +150,7 @@ class ModelServer:
                 "models": [{"id": x.id, "name": f"{x.name} {x.quant}", "size_gb": round(x.bytes / 1e9, 2),
                             "vram_gb": x.vram_gb, "score": x.score, "downloaded": self.have(x),
                             "selected": x.id == m.id, "fits": self._fits(x)} for x in MODELS.values()],
-                "gpus": self.gpus}
+                "gpus": self.gpus, "offload": self.offload, "slower": self.slower}
 
     def _fits(self, m: Model) -> bool | None:
         if not self.gpus:
@@ -257,6 +267,35 @@ class ModelServer:
         p = self.llama_dir / ("llama-server.exe" if winsys.WINDOWS else "llama-server")
         return p if p.exists() else None
 
+    # what placement worked last time, per model and graphics card (offload.json next to the weights)
+    def _gpu_key(self) -> str:
+        return ",".join(f"{g['name']}:{g['total_mb']}" for g in self.gpus or [])
+
+    def _remembered(self) -> str | None:
+        try:
+            v = json.loads((self.dir / "offload.json").read_text()).get(self.model.id) or {}
+        except (OSError, ValueError, AttributeError):
+            return None
+        return v.get("offload") if v.get("gpus") == self._gpu_key() and v.get("offload") in OFFLOAD else None
+
+    def _remember(self, how: str) -> None:
+        f = self.dir / "offload.json"
+        try:
+            d = json.loads(f.read_text()) if f.exists() else {}
+            d = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            d = {}
+        d[self.model.id] = {"offload": how, "gpus": self._gpu_key()}
+        try:
+            f.write_text(json.dumps(d))
+        except OSError:
+            pass
+
+    def _first_try(self) -> str:
+        if self.gpus == []:          # no graphics card llama.cpp can use: the processor it is
+            return "cpu"
+        return self._remembered() or ("fit" if self._fits(self.model) is False else "gpu")
+
     def start(self) -> None:
         with self._lock:
             if self.state not in ("ready", "asleep", "error") or not self.have(self.model):
@@ -266,31 +305,53 @@ class ModelServer:
                 self.state, self.error = "error", "llama-server is missing from the app folder"
                 return
             self.state, self.error = "starting", ""
+        self._launch(exe, self._first_try(), first=True)
+
+    def _launch(self, exe: Path, how: str, first: bool) -> None:
+        self.offload, self.slower = how, how == "cpu"
         args = [str(exe), "-m", str(self.path(self.model)), "--host", "127.0.0.1", "--port", str(self.port),
-                "-c", str(CTX), "--parallel", "1", "-ngl", "999", "--jinja", "--no-webui", "-fa", "on"]
-        log = open(self.dir / "llama-server.log", "w")
+                "-c", str(CTX), "--parallel", "1", *OFFLOAD_ARGS[how], "--jinja", "--no-webui", "-fa", "on"]
+        logf = self.dir / "llama-server.log"
+        log = open(logf, "w" if first else "a")
+        log.write(f"--- BISburg: starting with {' '.join(OFFLOAD_ARGS[how])} ---\n")
+        log.flush()
         flags = winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0
         self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      cwd=str(exe.parent), creationflags=flags)
+        log.close()   # the child keeps its own handle
         try:
             winsys.tie_to_app(self.proc)
         except Exception:   # noqa: BLE001 - without the tie, stop() and the page's close still stop it
             pass
         self.last_used = time.time()
-        threading.Thread(target=self._wait_ready, args=(self.proc,), daemon=True).start()
+        threading.Thread(target=self._wait_ready, args=(self.proc, exe, how, logf), daemon=True).start()
 
-    def _wait_ready(self, proc: subprocess.Popen) -> None:
+    def _wait_ready(self, proc: subprocess.Popen, exe: Path, how: str, logf: Path) -> None:
         for _ in range(240):
             if self.proc is not proc:
                 return
-            if proc.poll() is not None:
-                self.state = "error"
-                self.error = "the model server stopped while loading; see llama-server.log in " + str(self.dir)
+            if proc.poll() is not None:   # it died while loading: most often the card's memory ran out
+                rest = OFFLOAD[OFFLOAD.index(how) + 1:]
+                if rest and self.gpus != []:
+                    self._launch(exe, rest[0], first=False)
+                    return
+                self.state, self.offload, self.slower = "error", "", False
+                m = self.model
+                self.error = (f"The model could not start on this PC. It needs about {m.vram_gb:g} GB of graphics memory, "
+                              f"or about {m.bytes / 1e9 + 1.5:.0f} GB of free memory to run on the processor. "
+                              "Close the game and other programs, then press Start the model.")
                 return
             try:
                 with urllib.request.urlopen(self.url + "/health", timeout=2) as r:
                     if json.load(r).get("status") == "ok":
+                        if how != "cpu":
+                            try:
+                                got = OFFLOADED.findall(logf.read_text(errors="replace"))
+                            except OSError:
+                                got = []
+                            self.slower = bool(got) and int(got[-1][0]) < int(got[-1][1])
                         self.state = "running"
+                        self._remember(how)
                         return
             except Exception:
                 pass
@@ -328,3 +389,4 @@ class ModelServer:
                 p.kill()
         if self.state in ("running", "starting"):
             self.state = "ready"
+        self.offload, self.slower = "", False

@@ -14,7 +14,7 @@ The **Character** tab shows the character the way the game does: what it wears, 
 
 Get the installer from [Releases](https://github.com/spzz10/bisburg/releases) and run it. It installs for your Windows user only (no admin prompt). The installer is not code-signed yet, so Windows may say "Unknown publisher": choose *More info → Run anyway*.
 
-Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of memory or more is recommended (NVIDIA or AMD, through Vulkan); without one it runs on the processor, slowly.
+Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of memory or more is recommended (NVIDIA or AMD, through Vulkan); with a smaller card part of the model runs on the processor, and without one all of it: the chat works the same, only slower.
 
 **Updates:** when a new version is out, the app shows **Update now**. It downloads the new installer from this repository's Releases, checks its SHA-256 and installs it over the old one; your model, settings and backups stay. (0.2.0 only shows a notice: install 0.3.0 by hand once.)
 

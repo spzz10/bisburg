@@ -154,9 +154,10 @@ function renderState() {
   const label = { running: "model ready", downloading: `downloading model ${Math.round((m.progress || 0) * 100)}%`,
     checking: "checking model…", starting: "loading model…", ready: "model stopped", asleep: "model asleep",
     missing: "model not downloaded", error: "model error" }[m.state] || m.state;
-  chip.textContent = label;
+  chip.textContent = label + (m.slower && m.state === "running" ? " · slower on this PC" : "");
   chip.className = "chip " + (m.state === "running" || m.state === "asleep" ? "ok" : m.state === "error" ? "bad" : "warn");
-  chip.title = m.state === "asleep" ? "Unloaded to free your graphics card; it wakes on your next message." : (m.error || "");
+  chip.title = m.state === "asleep" ? "Unloaded to free your graphics card; it wakes on your next message." :
+    m.slower && m.state === "running" ? slowerWhy(m) : (m.error || "");
   const g = $("#game");
   g.textContent = st.game_running ? "game running: close it to save" : "game closed";
   g.className = "chip " + (st.game_running ? "warn" : "ok");
@@ -187,6 +188,10 @@ function showTab(t) {
   if (t === "character") CV.show(); else $("#q").focus();
 }
 
+const slowerWhy = (m) => (m.gpus && !m.gpus.length ? "No graphics card was found, so the model runs on the processor. " :
+  "The model is too big for your graphics card's memory, so part or all of it runs on the processor. ") +
+  "The chat works the same, its answers just take longer.";
+
 function modelInfo(m) {
   const mm = m.model || {}, box = el("div", "model-info");
   const line = (k, v) => { const d = el("div"); d.append(el("b", "", k + ": "), typeof v === "string" ? el("span", "", v) : v); box.append(d); };
@@ -197,6 +202,7 @@ function modelInfo(m) {
   line("Needs", `about ${mm.vram_gb} GB of graphics memory; runs offline on ${mm.runtime}`);
   if (m.gpus) line("Your GPU", m.gpus.length ? m.gpus.map((g) => `${g.name} (${(g.total_mb / 1024).toFixed(1)} GB)`).join(", ")
                                              : "none found: the model runs on the processor (much slower)");
+  if (m.state === "running" && m.slower) line("Speed", "slower on this PC. " + slowerWhy(m));
   line("Stored at", mm.stored_at || "");
   return box;
 }
@@ -343,7 +349,9 @@ function setupCard() {
     setupEl.append(modelInfo(m));
   } else if (m.state === "starting") {
     const bar = el("div", "bar live"), i = el("i"); i.style.width = "100%"; bar.append(i);
-    setupEl.append(el("div", "", "Loading the model onto your graphics card (a few seconds)…"), bar);
+    setupEl.append(el("div", "", m.offload === "cpu" ? "Loading the model onto the processor (slower on this PC)…" :
+      m.offload === "fit" ? "Loading the model, with what does not fit your graphics card on the processor (slower on this PC)…" :
+      "Loading the model onto your graphics card (a few seconds)…"), bar);
   } else if (m.state === "ready" || m.state === "error") {
     if (m.error) setupEl.append(el("div", "err", m.error));
     const b = el("button", "primary", "Start the model"); b.style.marginTop = "8px";
