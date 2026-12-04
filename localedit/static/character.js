@@ -507,14 +507,14 @@ const CV = (() => {
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
     const so = o.sockets || {}, eo = o.ethereal || {};
     const sock = so.changeable ? num(so.current, 0, so.max) : null;
-    const empty = so.changeable && o.fillers ? h("input", { type: "checkbox" }) : null;
+    const fill = sock && o.gems ? fillPicker(o, sock) : null;
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) eth.checked = !!eo.current;
     const more = h("div", { class: "fgrid" });
     if (sock) more.append(h("label", { class: "f" }, h("span", { text: `Sockets (0 to ${so.max})` }), sock));
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
-    if (empty) more.append(h("label", { class: "chk", title: "The gems, runes and jewels go to the inventory" }, empty, "Take out what is socketed"));
     if (more.childNodes.length) body.push(more);
+    if (fill) body.push(fill.el);
     if (!sock && so.why) body.push(h("div", { class: "hint", text: `Sockets: ${so.why}.` }));
     if (!eth && eo.why) body.push(h("div", { class: "hint", text: `Ethereal: ${eo.why}.` }));
     const cor = o.corruptions || [];
@@ -538,7 +538,11 @@ const CV = (() => {
       const sn = sock ? whole(sock) : null;
       if (sn !== null && sn !== so.current) ch.sockets = sn;
       if (eth && eth.checked !== !!eo.current) ch.ethereal = eth.checked;
-      if (empty && empty.checked) { ch.fillers = []; ch.unsocket_to = "inventory"; }
+      if (fill) {
+        const f = fill.value();
+        if (f.error) { S.note = { text: f.error, cls: "warn" }; render(); return; }
+        if (f.fillers) { ch.fillers = f.fillers; if (f.out) ch.unsocket_to = "inventory"; }
+      }
       if (!Object.keys(ch).length) { S.note = { text: "Nothing changed on the item.", cls: "warn" }; render(); return; }
       const args = { owner: S.edit.owner, key: it.key, changes: ch };
       if (S.edit.merc) args.merc = true;
@@ -547,6 +551,64 @@ const CV = (() => {
     return h("form", { class: "card ed", onsubmit: (e) => { e.preventDefault(); go(); } }, h("h3", { text: "Edit this item" }), body,
       h("div", { class: "card-foot" }, h("button", { type: "button", onclick: () => { S.edit = null; render(); } }, "Back"),
         h("button", { type: "submit", class: "primary" }, "Try this")));
+  }
+
+  /* one picker per socket: keep what is in it, a new gem or rune by name, or one the owner holds */
+  function fillPicker(o, sock) {
+    const now = o.socketed || [];
+    const box = h("div", { class: "ed-socks" }), hint = h("div", { class: "hint" });
+    let sels = [];
+    const choices = (i) => {
+      const sel = h("select", { "aria-label": `Socket ${i + 1}` });
+      sel.append(i < now.length ? h("option", { value: `from:${i}`, text: `Keep ${clean(now[i])}` }) : h("option", { value: "", text: "Empty" }));
+      if (i < now.length) sel.append(h("option", { value: "", text: "Empty (it goes to the inventory)" }));
+      if (o.owned.length) sel.append(h("optgroup", { label: "Yours (taken from where it is)" },
+        o.owned.map((x) => h("option", { value: `key:${x.key}`, text: `${x.name} (${x.where})` }))));
+      sel.append(h("optgroup", { label: "New gem or rune" }, o.gems.map((g) => h("option", { value: `code:${g.code}`, text: g.name }))));
+      sel.addEventListener("change", spell);
+      return sel;
+    };
+    function spell() {   // the runes, in order, that would spell a runeword in the game: said, not made
+      const n = sels.length, picked = sels.map((s) => s.value);
+      const codes = picked.map((v) => v.startsWith("code:") ? v.slice(5)
+        : v.startsWith("key:") ? (o.gems.find((g) => g.name === (o.owned.find((x) => `key:${x.key}` === v) || {}).name) || {}).code
+        : v.startsWith("from:") ? (o.gems.find((g) => g.name === clean(now[Number(v.slice(5))])) || {}).code : null);
+      const rw = n && codes.every(Boolean) ? (o.runewords || []).find((w) => w.runes.length === n && w.runes.every((c, i) => c === codes[i])) : null;
+      hint.textContent = rw ? `These runes spell ${rw.name}. Put in here they make no runeword: it stays a plain item with the runes' own stats. Ask the chat for ${rw.name} to have the runeword.` : "";
+      hint.className = rw ? "hint warn" : "hint";
+    }
+    const draw = () => {
+      const n = Math.max(0, Math.min(Number(sock.max), Number(sock.value) || 0));
+      const was = sels.map((s) => s.value);
+      sels = Array.from({ length: n }, (_, i) => { const s = choices(i); if (i < was.length) s.value = was[i]; return s; });
+      box.replaceChildren(...sels.map((s, i) => h("label", { class: "f" }, h("span", { text: `Socket ${i + 1}` }), s)));
+      spell();
+    };
+    sock.addEventListener("input", draw);
+    draw();
+    const all = (v) => {   // one of the owner's: the others of that name first, then new ones of it
+      const own = (o.owned.find((x) => `key:${x.key}` === v) || {}).name;
+      const gem = own && o.gems.find((g) => g.name === own);
+      const spare = own ? o.owned.filter((x) => x.name === own && `key:${x.key}` !== v).map((x) => `key:${x.key}`) : [];
+      sels.forEach((s, i) => {
+        const w = i === 0 || !own ? v : spare.shift() || (gem ? `code:${gem.code}` : "");
+        if ([...s.options].some((x) => x.value === w)) s.value = w;
+      });
+      spell();
+    };
+    const el = h("div", { class: "ed-fill" }, h("div", { class: "hint", text: "What goes in each socket" }), box,
+      h("div", { class: "act-row" }, h("button", { type: "button", onclick: () => sels.length && all(sels[0].value) }, "Same as socket 1 in all"),
+        h("button", { type: "button", onclick: () => all("") }, "Empty all")), hint);
+    return { el, value: () => {
+      const picked = sels.map((s) => s.value).filter((v) => v !== "");
+      const keys = picked.filter((v) => v.startsWith("key:"));
+      if (new Set(keys).size !== keys.length) return { error: "One of your gems, runes or jewels is picked for two sockets." };
+      const kept = picked.filter((v) => v.startsWith("from:"));
+      const same = kept.length === now.length && picked.length === now.length && picked.every((v, i) => v === `from:${i}`);
+      if (same) return {};
+      const fillers = picked.map((v) => v.startsWith("from:") ? { from: Number(v.slice(5)) } : v.startsWith("key:") ? { key: v.slice(4) } : v.slice(5));
+      return { fillers, out: kept.length < now.length };
+    } };
   }
 
   /* ---- quests and waypoints, per difficulty */

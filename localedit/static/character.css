@@ -148,6 +148,8 @@
 .cv .ed { padding:12px 14px; } .cv .ed h3 { margin:0 0 8px; }
 .cv .ed-rolls { display:flex; flex-direction:column; gap:5px; margin-bottom:8px; }
 .cv .ed-roll { display:grid; grid-template-columns:1fr 76px 64px; gap:8px; align-items:center; font-size:12.5px; }
+.cv .ed-socks { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:6px 10px; margin:4px 0 6px; }
+.cv .ed-socks select { width:100%; }
 .cv .ed-roll .ed-line { color:#8fa0ff; } .cv .ed-roll input { width:100%; }
 .cv .ed select, .cv .merc-edit select, .cv .act-row select { max-width:100%; background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; font-size:13px; }
 .cv .ed .fgrid { margin:8px 0; align-items:end; } .cv .ed .card-foot { margin-top:10px; }

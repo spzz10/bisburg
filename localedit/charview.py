@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 
-from pd2save import tooltip
+from pd2save import forge, tooltip
 from pd2save.ops import HC_SHARED, Refused, SaveManager
 
 MAX_STEPS = 40
@@ -281,11 +281,42 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
     if "ethereal" in ch:
         said.append("ethereal" if ch["ethereal"] else "not ethereal")
     if "fillers" in ch:
-        said.append("sockets emptied" if not ch["fillers"] else "sockets filled again")
+        put = [tooltip.clean(x) for x in after.get("socketed") or []]
+        said.append("sockets: " + ", ".join(put) if put else "sockets emptied")
+        if pv.get("removed") and ch.get("unsocket_to"):
+            said.append(f"{', '.join(tooltip.clean(x) for x in pv['removed'])} to the {ch['unsocket_to']}")
+        rw = _spelled(mgr.tables, after)
+        if rw:
+            said.append(f"these runes spell {rw}, but put in here they make no runeword: it stays a plain item "
+                        f"with the runes' own stats (ask the chat for {rw} to have the runeword)")
     if ch.get("repair"):
         said.append("repaired")
     where = "the mercenary" if merc else before.get("where") or "?"
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
+
+
+def _runewords(t, code: str) -> list[dict]:
+    """The enabled runewords whose types take base `code`: their names and runes in order."""
+    out, seen = [], set()
+    for r in t.runes:
+        rr = forge.runes_of(r)
+        if r.get("complete", "").strip() == "1" and rr and tuple(rr) not in seen and forge.runeword_bases_ok(t, r, code):
+            seen.add(tuple(rr))   # the game takes the first row with these runes (forge.game_runeword_id)
+            out.append({"name": forge.runeword_label(t, r), "runes": rr})
+    return out
+
+
+def _spelled(t, after: dict) -> str | None:
+    """The runeword the item's fillers would spell in the game: runes that fill a plain (normal or superior)
+    base's every socket in a runeword's order. The editor puts them in as plain runes, so it is said."""
+    if after.get("runeword") or after.get("quality") not in ("normal", "superior"):
+        return None
+    names = [tooltip.clean(x) for x in after.get("socketed") or []]
+    if not names or len(names) != after.get("sockets"):
+        return None
+    by_name = {tooltip.clean(t.item_name(c) or ""): c for c in t.gems}
+    have = [by_name.get(n) for n in names]
+    return next((w["name"] for w in _runewords(t, after.get("code") or "") if w["runes"] == have), None)
 
 
 def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> dict:
@@ -300,7 +331,25 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
-            "repair": bool(o.get("repair")), "corruptions": outs, "corruption_why": o.get("corruption_why")}
+            "repair": bool(o.get("repair")), "corruptions": outs, "corruption_why": o.get("corruption_why"),
+            **_socket_choices(mgr, owner, pv)}
+
+
+def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
+    """What the editor offers for each socket: what is in it now, a new gem or rune of the game's tables, or a
+    gem, rune or jewel the owner holds (inventory, stash, cube), and the runewords the base can spell."""
+    so = (pv.get("options") or {}).get("sockets") or {}
+    if not so.get("changeable"):
+        return {}
+    t, before = mgr.tables, pv.get("before") or {}
+    gems = [{"code": c, "name": tooltip.clean(t.item_name(c))} for c in t.gems if t.item(c) is not None]
+    own = [{"key": i["key"], "name": tooltip.clean(i.get("name") or i["code"]), "where": i.get("where") or ""}
+           for i in mgr.run("items", {"owner": owner})["items"]
+           if i.get("mode") == 0 and not i.get("socketed") and i.get("key")
+           and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))]
+    plain = before.get("quality") in ("normal", "superior") and not before.get("runeword")
+    return {"socketed": [tooltip.clean(x) for x in before.get("socketed") or []], "gems": gems, "owned": own,
+            "runewords": _runewords(t, before.get("code") or "") if plain else []}
 
 
 def _progress(s: dict) -> dict:
