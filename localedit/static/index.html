@@ -79,7 +79,7 @@
   .q-unique, .q-runeword { color:#c7a76b; } .q-set { color:#3fbf5a; } .q-rare { color:#e8e06a; } .q-magic { color:#7f8cff; }
   .q-crafted { color:#e0954a; }
   .model-info { font-size:13px; color:var(--dim); margin-top:6px; } .model-info b { color:var(--text); font-weight:600; }
-  .model-info a { color:var(--accent); }
+  .model-info a, .help-link a { color:var(--accent); }
   footer { color:var(--dim); font-size:12px; padding:0 18px 10px; }
   .banner button { margin-left:10px; padding:3px 10px; font-size:13px; }
   .panel label { display:flex; align-items:center; gap:8px; margin:8px 0; font-size:14px; }
@@ -362,8 +362,15 @@ function setupCard() {
     setupEl.append(el("div", "", m.offload === "cpu" ? "Loading the model onto the processor (slower on this PC)…" :
       m.offload === "fit" ? "Loading the model, with what does not fit your graphics card on the processor (slower on this PC)…" :
       "Loading the model onto your graphics card (a few seconds)…"), bar);
+    if (m.load_seconds >= 30) setupEl.append(el("div", "hint", `Still loading after ${dur(m.load_seconds)}. ` +
+      "On a slow disk, without a graphics card or while an antivirus scans the file this can take up to 10 minutes; " +
+      "it keeps going by itself, and the chat works as soon as it is ready."));
   } else if (m.state === "ready" || m.state === "error") {
     if (m.error) setupEl.append(el("div", "err", m.error));
+    if (m.help_url) {
+      const a = el("a", "", "Open the BISburg Releases page"); a.href = m.help_url; a.target = "_blank"; a.rel = "noopener";
+      const d = el("div", "help-link"); d.style.marginTop = "6px"; d.append(a); setupEl.append(d);
+    }
     const b = el("button", "primary", "Start the model"); b.style.marginTop = "8px";
     b.onclick = async () => { await api("/api/model/start", {}); poll(); };
     setupEl.append(b);

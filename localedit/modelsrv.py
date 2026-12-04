@@ -33,6 +33,9 @@ from . import winsys
 PORT = 18571
 CTX = 8192
 LLAMA_BUILD = "b12977"
+# A first load can take minutes (slow disk, no graphics card, the 9B model, antivirus scanning the file): the
+# server keeps loading while its process is alive, up to this cap, then it is stopped with a plain message.
+LOAD_CAP = 600.0
 
 
 def download_advice(e: BaseException, kept: int) -> str:
@@ -126,6 +129,8 @@ class ModelServer:
         self.gpus: list[dict] | None = None
         self.offload = ""        # the OFFLOAD step of the server that is starting or running
         self.slower = False      # running with part or all of the model on the processor
+        self.load_started = 0.0  # when the server that is starting was launched (the page shows how long)
+        self.help_url = ""       # a page the error's next step points to (the app's Releases when llama-server is gone)
         self._lock = threading.Lock()
         if self.have(self.model):
             self.state = "ready"
@@ -150,7 +155,8 @@ class ModelServer:
                 "models": [{"id": x.id, "name": f"{x.name} {x.quant}", "size_gb": round(x.bytes / 1e9, 2),
                             "vram_gb": x.vram_gb, "score": x.score, "downloaded": self.have(x),
                             "selected": x.id == m.id, "fits": self._fits(x)} for x in MODELS.values()],
-                "gpus": self.gpus, "offload": self.offload, "slower": self.slower}
+                "gpus": self.gpus, "offload": self.offload, "slower": self.slower, "help_url": self.help_url,
+                "load_seconds": round(time.time() - self.load_started) if self.state == "starting" else 0}
 
     def _fits(self, m: Model) -> bool | None:
         if not self.gpus:
@@ -300,15 +306,25 @@ class ModelServer:
         with self._lock:
             if self.state not in ("ready", "asleep", "error") or not self.have(self.model):
                 return
+            if self.proc is not None and self.proc.poll() is None:   # one is still loading: never a second one
+                return
             exe = self.exe()
             if exe is None:
-                self.state, self.error = "error", "llama-server is missing from the app folder"
+                from . import REPO
+                self.help_url = f"https://github.com/{REPO}/releases/latest"
+                self.state, self.error = "error", (
+                    f"{'llama-server.exe' if winsys.WINDOWS else 'llama-server'} is gone from the BISburg folder, so the "
+                    "model cannot start. Most often an antivirus program removed it (a false alarm): restore it from the "
+                    "antivirus quarantine and allow it, or the install is broken: install BISburg again from the "
+                    "Releases page. Your saves and the downloaded model are kept.")
                 return
-            self.state, self.error = "starting", ""
+            self.state, self.error, self.help_url = "starting", "", ""
+            self.load_started = time.time()
         self._launch(exe, self._first_try(), first=True)
 
     def _launch(self, exe: Path, how: str, first: bool) -> None:
         self.offload, self.slower = how, how == "cpu"
+        self.load_started = time.time()   # each placement gets the whole LOAD_CAP
         args = [str(exe), "-m", str(self.path(self.model)), "--host", "127.0.0.1", "--port", str(self.port),
                 "-c", str(CTX), "--parallel", "1", *OFFLOAD_ARGS[how], "--jinja", "--no-webui", "-fa", "on"]
         logf = self.dir / "llama-server.log"
@@ -327,10 +343,10 @@ class ModelServer:
         threading.Thread(target=self._wait_ready, args=(self.proc, exe, how, logf), daemon=True).start()
 
     def _wait_ready(self, proc: subprocess.Popen, exe: Path, how: str, logf: Path) -> None:
-        for _ in range(240):
-            if self.proc is not proc:
+        while True:
+            if self.proc is not proc:   # stopped (or replaced) by the app: nothing to report
                 return
-            if proc.poll() is not None:   # it died while loading: most often the card's memory ran out
+            if proc.poll() is not None:   # it died on its own while loading: most often the memory ran out
                 rest = OFFLOAD[OFFLOAD.index(how) + 1:]
                 if rest and self.gpus != []:
                     self._launch(exe, rest[0], first=False)
@@ -355,11 +371,18 @@ class ModelServer:
                         return
             except Exception:
                 pass
+            if time.time() - self.load_started > LOAD_CAP:   # alive but still not ready: give up, plainly
+                self.stop()
+                self.state = "error"
+                self.error = (f"The model was still loading after {LOAD_CAP / 60:g} minutes, so BISburg stopped it. "
+                              "This PC is too slow for it right now: close the game and other programs, let an antivirus "
+                              "scan finish, then press Start the model. If you picked a bigger model, the default one loads faster.")
+                return
             time.sleep(0.5)
-        self.state, self.error = "error", "the model server did not get ready in 2 minutes"
 
     def wake(self, timeout: float = 150.0) -> bool:
-        """Start the model if it is asleep (or was never started) and wait until it answers."""
+        """Start the model if it is asleep (or was never started) and wait until it answers. False with the state
+        still "starting" = a slow load that goes on by itself (the caller says so; it is not an error)."""
         self.last_used = time.time()
         if self.state == "running":
             return True

@@ -326,6 +326,10 @@ class App:
         if not text:
             return {"error": "Type what you want to change."}
         if not self.model_url and not self.model.wake():
+            if self.model.state == "starting":   # a slow first load: it keeps going, nothing failed
+                return {"error": "The model is still loading on this PC (slow disks, PCs without a graphics card and "
+                                 "antivirus scans can take up to 10 minutes). Send your message again once the top "
+                                 "of the page says model ready."}
             return {"error": "The model is not running" + (f": {self.model.error}" if self.model.error else ".")}
         with self.work:
             u = engine.understand(self.rv, text, self.selected, self.url())
