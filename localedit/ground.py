@@ -18,7 +18,7 @@ import re
 from pd2save.d2s import QUEST_NAMES
 
 from .catalog import ALIASES, CLASS_WORDS, SKILL_ALIASES, _WORDS as NAME_WORDS, _singular, fold, skill_nicknames
-from .commands import MAX_SOCKETS
+from .commands import MAX_GOLD, MAX_SOCKETS
 
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
 NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
@@ -73,6 +73,14 @@ EQUIP_RE = re.compile(r"\b(?:equip\w*|wear\w*|wield\w*|don|dress\w*|gear\w*|outf
                       r"|switch\w*|upgrad\w*"
                       r"|(?:put|throw|slap|stick|toss|chuck)\b.*\bon"
                       r"|on\s+(?:me|him|her|them|it|my|his|their|our|the)\b|\bwearing)\b")
+# "max gold", "fill my stash with gold", "gold to the cap": as much as the game allows
+GOLD_MOST = re.compile(r"\b(?:max(?:ed|imum)?|full|most|cap(?:ped)?|limit)\s+(?:out\s+)?(?:(?:my|the|his|her|on)\s+)?"
+                       r"(?:(?:shared\s+)?stash\s+)?(?:gold|gp)\b"
+                       r"|\b(?:gold|gp)\s+(?:(?:to|at|up\s+to)\s+)?(?:the\s+|its\s+)?(?:max(?:imum)?|cap|limit)\b"
+                       r"|\bas\s+much\s+gold\b|\bmax\s+out\s+(?:my\s+|the\s+)?(?:(?:shared\s+)?stash\s+)?gold\b")
+# "a soj on each ring finger", "bk rings on both fingers": one for each ring slot
+EACH_RING = re.compile(r"\b(?:on|in|for)\s+(?:each|both|either)\s+(?:of\s+)?(?:my\s+|his\s+|her\s+)?(?:ring\s+)?"
+                       r"(?:fingers?|rings?|ring\s+slots?)\b")
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
                 "ten": 10, "twenty": 20, "forty": 40, "couple": 2, "pair": 2, "dozen": 12}
 _COUNT_SKIP = ("eth", "ethereal", "perfect", "flawless", "full", "more", "extra", "x", "of", "the", "each", "every",
@@ -162,6 +170,12 @@ def plain_requests(request: str) -> list[list[dict]]:
         return [[{"do": "remove", "item": m.group(1).strip()}]]
     if CUSTOM_STATS.search(text.lower()):
         return []
+    ring = EACH_RING.search(text.lower())
+    if ring:   # "put a soj on each ring finger": ground() makes it one for each ring slot
+        name = re.sub(r"^(?:(?:please|pls)\s+)?(?:put|wear|equip|stick|slap|throw|give\s+me|i\s+want|i\s+need)\s+", "",
+                      text[:ring.start()].strip(), flags=re.I)
+        ws = [w for w in bare_item(name).split() if w.lower() not in ("a", "an", "the", "one", "two", "2")]
+        return [[{"do": "equip", "item": " ".join(ws)}]] if ws and len(ws) <= 5 else []
     merc = _MERC_LEAD.match(text)
     text = _MERC_LEAD.sub("", text) if merc else _LEAD.sub("", text)
     text = _TAIL.sub("", _PLACE_TAIL.sub("", text))
@@ -419,7 +433,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     add_said = _any(toks, ADD_WORDS) or "+" in raw or POINTS_INTO.search(raw) is not None
     points, attrs = points_said(raw), stats_said(raw)
     words_on = fold(request).split()
-    equip_said = EQUIP_RE.search(raw) is not None or any(
+    equip_said = EQUIP_RE.search(raw) is not None or EACH_RING.search(raw) is not None or any(
         a == "on" and (b in MERC_WORDS or _named_characters([b], chars)) for a, b in zip(words_on, words_on[1:])
     ) or re.search(r"\b(?:in|on)\s+(?:my|his|her|the|\w+s)\s+(?:[\w'’]+\s+)?(?:hands?|head|fingers?|neck|feet|offhand"
                    r"|mainhand)\b", raw) is not None
@@ -439,9 +453,17 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if cmd.get("do") in ("ask", "new_character"):
             out.append(cmd)
             continue
-        if do == "respec" and not respec and len(commands) > 1:
-            notes.append("respec: dropped (the request asks for none)")
-            continue
+        if do == "respec" and not respec:
+            m = re.search(r"\b(?:all|every|each)\s+(?:of\s+)?(?:my\s+|the\s+)?skills?\s+(?:to|at|=)?\s*(\d{1,2})\b", raw)
+            if m:   # "set every skill to 0": what was asked, not the respec that gives the same points back
+                cmd = {"do": "skills", "all_to": int(m.group(1)),
+                       **({"character": cmd["character"]} if "character" in cmd else {})}
+                notes.append(f"respec -> every skill to {cmd['all_to']} (the request's words)")
+                out.append(cmd)
+                continue
+            if len(commands) > 1:
+                notes.append("respec: dropped (the request asks for none)")
+                continue
 
         def drop(k, why):
             if k in cmd:
@@ -832,8 +854,19 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     # gold: the request's own amount; one amount "in the stash" is the stash's alone
     amts = amounts(request)
+    most = GOLD_MOST.search(raw) is not None and not re.search(
+        rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*\d", raw)
+    if most and not any(c.get("do") == "gold" for c in out) and all(c.get("do") == "ask" for c in out):
+        out = [{"do": "gold", "gold": 0}]   # the model asked back: the request is plain enough
     for i, c in enumerate(out):
         if c.get("do") != "gold":
+            continue
+        if most:   # which one: the stash's when the request says stash, else what the character carries
+            keep = {k: v for k, v in c.items() if k not in ("gold", "stash_gold")}
+            stash, both = _any(toks, ("stash", "bank", "shared")), _any(toks, ("both", "everywhere"))
+            out[i] = {**keep, **({"gold": MAX_GOLD} if both or not stash else {}),
+                      **({"stash_gold": MAX_GOLD} if both or stash else {})}
+            notes.append("gold: the most the game allows (the request says max)")
             continue
         if "gold" in c and "stash_gold" in c and c["gold"] == c["stash_gold"] and amts.count(c["gold"]) < 2 \
                 and not _any(toks, ("both", "each") + WHERE_WORDS["inventory"]):
@@ -924,6 +957,20 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     if merc_said and len(equips) == 1 and "merc" not in equips[0] and not any(c.get("do") == "merc" for c in out):
         equips[0]["merc"] = True
         notes.append("equip: merc from the request")
+    # "revive my merc and give him an insight": the one new item is the mercenary's, when no character is named
+    its = [c for c in out if c.get("do") in ("give", "equip") and "item" in c]
+    if merc_said and len(its) == 1 and not its[0].get("merc") and "where" not in its[0] and not named \
+            and any(c.get("do") == "merc" for c in out) \
+            and re.search(r"\b(?:give|get|hand|buy|make)\s+(?:him|her|it)\b|\b(?:him|her|it)\s+(?:an?|the|some)\b", raw):
+        its[0].update(do="equip", merc=True)
+        its[0].pop("count", None)
+        notes.append("give -> equip on the mercenary ('give him' after the mercenary)")
+    # "a soj on each ring finger": two of it, one in each ring slot
+    if EACH_RING.search(raw) and len(its) == 1 and not its[0].get("merc") and "base" not in its[0]:
+        i = next(k for k, c in enumerate(out) if c is its[0])
+        one = {k: v for k, v in its[0].items() if k not in ("count", "where", "slot")}
+        out[i:i + 1] = [dict(one, do="equip", slot="right ring"), dict(one, do="equip", slot="left ring")]
+        notes.append("one for each ring slot")
     # a new item is worn only when the request says so ("wear", "put on", "on my sorc", the mercenary's, a new
     # character's "with ..."); "give my sorc a shako", "enigma in a dusk shroud please" go to the inventory
     if not equip_said and not any(c.get("do") == "new_character" for c in out):

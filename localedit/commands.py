@@ -22,6 +22,9 @@ ROLLS = ["perfect", "random", "low"]
 # "max sockets": as many as the item can have. Set by the app's own reading of the request (ground.py), never by
 # the model: its grammar knows sockets only as a number, and how many an item can have is the tables' to say.
 MAX_SOCKETS = "max"
+# "max gold": as much as the game lets a character carry, or its stash hold. Set by the app's own reading too;
+# the resolver knows the limits.
+MAX_GOLD = "max"
 
 
 def _cmd(do: str, props: dict, required: tuple = ()) -> dict:
@@ -114,7 +117,7 @@ def check(cmd: dict) -> str | None:
         if "enum" in p and v not in p["enum"]:
             return f"{cmd['do']}: {k} must be one of {', '.join(map(str, p['enum']))}"
         t = p.get("type")
-        if k == "sockets" and v == MAX_SOCKETS:
+        if (k == "sockets" and v == MAX_SOCKETS) or (k in ("gold", "stash_gold") and v == MAX_GOLD):
             continue
         if t == "integer" and (isinstance(v, bool) or not isinstance(v, int)
                                or not p.get("minimum", v) <= v <= p.get("maximum", v)):

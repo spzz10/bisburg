@@ -22,9 +22,13 @@ from pd2save.ops import Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import armory, catalog, charview, itemwords
-from .commands import CLASSES, MAX_SOCKETS, check
+from .commands import CLASSES, MAX_GOLD, MAX_SOCKETS, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
+# The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
+# level (the stock game's are the level x 10,000 and 2,500,000; brain inventory-gold-limit-5-million and
+# stash-gold-limit-25-million). Used for "max gold" only: an amount the player names is written as named.
+GOLD_LIMIT = {"gold": 5_000_000, "stash_gold": 25_000_000}
 # "the runes for enigma", "runes to make infinity": the runeword's own runes, from the tables
 _RUNES_FOR = re.compile(r"\brunes?\s+(?:for|of|to\s+make|to\s+build|needed\s+for|i\s+need\s+for)\s+(?:an?\s+|the\s+|my\s+)?"
                         r"([a-z' ]+)")
@@ -255,6 +259,19 @@ class Resolver:
             at = next((i for i, c in enumerate(cmds) if c.get("do") in ("give", "ask")), len(cmds))
             cmds = [c for c in cmds if c.get("do") not in ("give", "ask")]
             cmds[at:at] = gives
+        # "a monarch with 4 sockets and a spirit in it": the runeword made in that base, not the bare base
+        inside = re.search(r"\b(?:in|inside|into)\s+(?:it|that|there)\b", self._said)
+        bases = [c for c in cmds if c.get("do") in ("give", "equip") and "item" in c and not c.get("base")
+                 and self.cat.base(c["item"]).ok and self.cat.find(c["item"]).entry.kind == "item"]
+        if inside and len(bases) == 1:
+            before = self._said[:inside.start()].split()[-4:]
+            for n in range(len(before), 0, -1):
+                hit = self.cat.find(" ".join(before[-n:]), ("runeword",))
+                if hit.ok and hit.how in ("exact", "alias"):
+                    i = next(k for k, c in enumerate(cmds) if c is bases[0])
+                    cmds[i] = {k: v for k, v in dict(bases[0], item=" ".join(before[-n:]), base=bases[0]["item"]).items()
+                               if k not in ("sockets", "count")}
+                    break
         for c in cmds:
             if c.get("do") in ("give", "equip") and c.get("base") and not self.cat.base(c["base"]).ok \
                     and self._whole(c["base"]) and self.cat.pieces(c["base"]):
@@ -476,11 +493,16 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
+        most = {k: cmd.get(k) == MAX_GOLD for k in ("gold", "stash_gold")}
+        cmd = {k: GOLD_LIMIT[k] if v == MAX_GOLD and k in GOLD_LIMIT else v for k, v in cmd.items()}
         args = {"name": who, **{k: cmd[k] for k in ("gold", "stash_gold") if k in cmd}}
         if len(args) == 1:
             return Ask("How much gold?")
-        said = [f"gold {cmd['gold']:,}"] if "gold" in cmd else []
-        said += [f"stash gold {cmd['stash_gold']:,} (shared by every character)"] if "stash_gold" in cmd else []
+        said = [f"gold {cmd['gold']:,}" + (" (the most the game allows)" if most["gold"] else "")] \
+            if "gold" in cmd else []
+        if "stash_gold" in cmd:
+            said.append(f"stash gold {cmd['stash_gold']:,} ("
+                        + ("the most the game allows; " if most["stash_gold"] else "") + "shared by every character)")
         return Step("set_gold", args, f"{who}: " + ", ".join(said))
 
     def _c_unlock(self, cmd, selected):
