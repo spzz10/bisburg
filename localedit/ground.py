@@ -18,6 +18,7 @@ import re
 from pd2save.d2s import QUEST_NAMES
 
 from .catalog import CLASS_WORDS, fold, skill_nicknames
+from .commands import MAX_SOCKETS
 
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
 NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
@@ -94,6 +95,40 @@ def diff_said(toks: list[str]) -> str | None:
     found = {"nightmare" if t == "nm" else "normal" if t == "norm" else t
              for t in toks if t in ("normal", "norm", "nightmare", "nm", "hell")}
     return found.pop() if len(found) == 1 else None
+
+
+_SOCK = r"(?:os|soc|sox|socks?|sockets?|socketed)"
+# "max sockets", "fully socketed", "as many sockets as it can have": the most the item can have
+MAX_SOCK = re.compile(rf"\b(?:max(?:ed|imum)?|most|full|fully|all)\s+(?:(?:out|number|amount|possible|the|open|of)\s+)*{_SOCK}\b"
+                      rf"|\b{_SOCK}\s+max(?:ed)?\b|\bas\s+many\s+{_SOCK}\b|\bmax\s*os\b")
+SOCK_COUNT = re.compile(rf"\b[0-6]\s*{_SOCK}\b")
+# what a player says about an item beside its name: these words are not part of the name
+_ITEM_MODS = re.compile(rf"\b(?:max(?:ed|imum)?|perfect(?:ly)?|best|highest|godly)\s+(?:roll(?:s|ed)?|stats?)\b"
+                        rf"|\b(?:max(?:ed|imum)?|most|full|fully)\s+{_SOCK}\b|\b[0-6]\s*{_SOCK}\b"
+                        rf"|\b{_SOCK}\s+max(?:ed)?\b")
+_EDGE_WORDS = ("with", "and", "a", "an", "the", "that", "has", "having", "plus")
+
+
+def bare_item(text: str) -> str:
+    """An item's name without what the player said about it ("max roll max sockets trang armor" -> "trang
+    armor", "shako with perfect rolls" -> "shako"); `text` itself when nothing of a name would be left."""
+    ws = _ITEM_MODS.sub(" ", text.lower()).split()
+    while ws and ws[0] in ("with", "and", "plus"):
+        ws.pop(0)
+    while ws and ws[-1] in _EDGE_WORDS:
+        ws.pop()
+    out = " ".join(ws)
+    return out if out and out != " ".join(text.lower().split()) else text
+
+
+def _nearest(cmds: list[dict], raw: str, at: int) -> list[dict]:
+    """The one command whose item is written closest to position `at` of the request."""
+    if len(cmds) < 2:
+        return cmds
+    def far(c):
+        i = raw.find(str(c.get("item", "")).lower())
+        return abs(i - at) if i >= 0 else len(raw)
+    return [min(cmds, key=far)]
 
 
 WHERE_WORDS = {"inventory": ("inventory", "inv", "bag", "bags", "backpack"), "stash": ("stash",),
@@ -271,8 +306,10 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if "base" in cmd and set(fold(cmd["base"]).split()) <= set(fold(cmd["item"]).split()):
             drop("base", "the item's own name again")
         if "item" in cmd:   # "6 ohm runes", "eth insight", "a shako": count and ethereal belong in their fields
-            words = cmd["item"].split()
+            words = bare_item(cmd["item"]).split()
             while len(words) > 1 and (words[0].isdigit() or words[0].lower() in ("eth", "ethereal", "a", "an", "the")):
+                if words[0].lower() == "eth" and words[1].lower() in ("rune", "runes"):
+                    break   # the Eth Rune, not an ethereal rune
                 w = words.pop(0)
                 if w.isdigit() and do == "give" and "count" not in cmd and 1 <= int(w) <= 40:
                     cmd["count"] = int(w)
@@ -364,7 +401,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
             drop("ethereal", "no 'eth' in the request")
         if "sockets" in cmd and not (any(t.startswith("sock") or t.startswith("soc") or re.fullmatch(r"\d+os", t)
-                                         or t == "os" for t in toks)):
+                                         or t in ("os", "sox") for t in toks)):
             drop("sockets", "no sockets in the request")
         if cmd.get("add") and not (_any(toks, ADD_WORDS) or "+" in raw):
             drop("add", "no 'add' in the request")
@@ -408,6 +445,15 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         out = [c for c in out if not replaced(c)]
         out.insert(at, r)
         notes.append(f"respec {respec} from the request")
+
+    # "max sockets", "fully socketed": as many as the item can have (the resolver asks the tables how many), on
+    # the item the model gave a socket count, else the one the words stand next to
+    ms = MAX_SOCK.search(raw)
+    if ms and not SOCK_COUNT.search(raw):
+        its = [c for c in out if c.get("do") in ("give", "equip", "edit") and "item" in c and "fill" not in c]
+        for c in [c for c in its if "sockets" in c] or _nearest(its, raw, ms.start()):
+            c["sockets"] = MAX_SOCKETS
+            notes.append(f"{c['do']}: sockets max from the request")
 
     # "put a ber in my shako": the ber goes in the shako's sockets, not in a container as a new rune
     fr = fill_request(request)

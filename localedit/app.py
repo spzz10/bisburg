@@ -467,7 +467,8 @@ class App:
             self.plans = {pid: {"steps": pl.steps, "stamp": pl.stamp, "created": pl.created, "time": time.time(),
                                 "replay": replay}}
         return {"id": pid if pl.steps else None, "lines": [s.line for s in pl.steps],
-                "asks": [{"question": a.question, "choices": a.choices} for a in pl.asks],
+                "asks": [{"question": a.question, "choices": a.choices, "picks": getattr(a, "picks", [])}
+                         for a in pl.asks],
                 "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes,
                 "info": getattr(pl, "info", [])}
 

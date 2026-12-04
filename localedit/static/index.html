@@ -467,7 +467,11 @@ function planCard(r) {
   }
   for (const a of r.asks) {
     card.append(el("div", "", a.question));
-    if (a.choices && a.choices.length) {
+    if (a.picks && a.picks.length) {   // a name to choose: the same request with that name, no second reading
+      const ch = el("div", "choices");
+      a.picks.forEach((p) => { const b = el("button", "", p.label); b.onclick = () => pick(p); ch.append(b); });
+      card.append(ch);
+    } else if (a.choices && a.choices.length) {
       const ch = el("div", "choices");
       a.choices.forEach((c) => { const b = el("button", "", c); b.onclick = () => { $("#q").value = c; $("#q").focus(); }; ch.append(b); });
       card.append(ch);
@@ -510,6 +514,15 @@ $("#f").onsubmit = async (ev) => {
   catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
   busy = false; $("#send").disabled = false; $("#q").focus(); poll();
 };
+async function pick(p) {   // a "did you mean" button: its commands go back as they are, the model is not asked
+  if (busy) return;
+  busy = true; $("#send").disabled = true;
+  say("me", p.label);
+  const w = working("Trying it on a copy of your save…");
+  try { const r = await api("/api/plan", { commands: p.commands, selected: st && st.selected }); w.done(); planCard(r); }
+  catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
+  busy = false; $("#send").disabled = false; $("#q").focus(); poll();
+}
 $("#imp").onsubmit = async (ev) => {   // the same plan card as a chat request: nothing is saved before Do it
   ev.preventDefault();
   const from = $("#imp-src").value.trim(), name = $("#imp-name").value.trim(), diff = $("#imp-diff").value;

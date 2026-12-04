@@ -7,9 +7,10 @@ keys, bases...) from the item table, skills from the character's class. `ALIASES
 names for those (community words, not game facts): each one must name an entry the tables have, which a test
 checks.
 
-A match is exact (after folding case, apostrophes and spaces), then an alias, then the name's word starts,
-then a close spelling (difflib). More than one equally good match is not guessed: `Match.choices` lists them
-and the app asks the player.
+A match is an alias, then exact (after folding case, apostrophes and spaces), then the name's words or word
+starts, then an owner with a kind of item ("trang armor": the Trang-Oul piece whose base is a body armour),
+then a typo of a name. More than one equally good match is not guessed: `Match.choices` lists them and the app
+asks the player. Nothing matched: `Match.near` holds the names that come closest, for the app to offer.
 """
 
 from __future__ import annotations
@@ -63,10 +64,48 @@ ALIASES: dict[str, str] = {
     "dragon": "Dragon", "duress": "Duress", "edge": "Edge", "harmony": "Harmony", "ice": "Ice",
     "silence": "Silence", "wealth": "Wealth", "zephyr": "Zephyr", "kingslayer": "Kingslayer",
     "hand of justice": "Hand of Justice", "hoj": "Hand of Justice", "eternity": "Eternity",
+    # plain items
+    "gc": "Grand Charm", "lc": "Large Charm", "sc": "Small Charm", "pb": "Phase Blade", "gt": "Giant Thresher",
+    "ap": "Archon Plate", "mp": "Mage Plate", "wss": "Worldstone Shard",
+    "pskull": "Perfect Skull", "pruby": "Perfect Ruby", "ptopaz": "Perfect Topaz", "pamy": "Perfect Amethyst",
+    "pamethyst": "Perfect Amethyst", "pdiamond": "Perfect Diamond", "psapphire": "Perfect Sapphire",
+    "pemerald": "Perfect Emerald",
 }
 # What a word in the player's text means as a place ("my stash") is the resolver's; these are plain item kinds
 # the catalog never offers as an answer (quest items, unused rows, the old pre-season copies).
 _SKIP_NAME = re.compile(r"\(old\)|^not used$|^unused|^dummy", re.I)
+
+# Players' words for a kind of item -> the game's item types (ItemTypes.txt codes; a type's children count, so
+# "helm" is a circlet, a pelt and a barbarian helm too). "trang armor", "ik helm", "sigons shield": the word
+# says which of an owner's or a set's items is meant, by its base in the tables. Community words, not game facts.
+KIND_WORDS: dict[str, tuple[str, ...]] = {
+    "armor": ("tors",), "armour": ("tors",), "chest": ("tors",), "chestpiece": ("tors",), "body": ("tors",),
+    "torso": ("tors",), "plate": ("tors",),
+    "helm": ("helm",), "helmet": ("helm",), "hat": ("helm",), "headpiece": ("helm",), "cap": ("helm",),
+    "mask": ("helm",), "crown": ("helm",), "circlet": ("circ",), "diadem": ("circ",), "tiara": ("circ",),
+    "gloves": ("glov",), "glove": ("glov",), "gauntlets": ("glov",), "gauntlet": ("glov",), "gaunts": ("glov",),
+    "gaunt": ("glov",), "mitts": ("glov",), "mitt": ("glov",),
+    "boots": ("boot",), "boot": ("boot",), "shoes": ("boot",), "shoe": ("boot",), "greaves": ("boot",),
+    "greave": ("boot",),
+    "belt": ("belt",), "sash": ("belt",), "girdle": ("belt",),
+    "shield": ("shld",), "ring": ("ring",),
+    "amulet": ("amul",), "ammy": ("amul",), "amu": ("amul",), "necklace": ("amul",),
+    "weapon": ("weap",), "wep": ("weap",), "weap": ("weap",),
+    "sword": ("swor",), "axe": ("axe",), "mace": ("mace", "club"), "hammer": ("hamm",), "maul": ("hamm",),
+    "bow": ("bow",), "crossbow": ("xbow",), "xbow": ("xbow",), "staff": ("staf",), "wand": ("wand",),
+    "scepter": ("scep",), "sceptre": ("scep",), "orb": ("orb",), "dagger": ("knif",), "knife": ("knif",),
+    "spear": ("spea",), "polearm": ("pole",), "javelin": ("jave",), "jav": ("jave",), "javs": ("jave",),
+    "claw": ("h2h",), "claws": ("h2h",), "charm": ("char",), "jewel": ("jewl",),
+}
+# Short words for the owner in an item's or a set's name, written out ("ik armor" = Immortal King's ...).
+OWNER_WORDS: dict[str, tuple[str, ...]] = {
+    "ik": ("immortal", "king"), "bk": ("bul", "kathos"), "ck": ("cow", "king"), "tals": ("tal", "rasha"),
+    "trangs": ("trang", "oul"), "nats": ("natalya",), "mavs": ("mavina",), "gris": ("griswold",),
+}
+_SMALL = ("the", "of", "a", "an", "s")
+# One word players write for one word of a name, where it is not that word's start.
+_WORDS = {"amy": "amethyst", "amys": "amethyst", "emmy": "emerald", "emmys": "emerald", "saph": "sapphire",
+          "saphs": "sapphire", "rejuvs": "rejuvenation", "pot": "potion", "pots": "potion"}
 
 
 def fold(s: str) -> str:
@@ -123,6 +162,42 @@ def skill_nicknames(name: str) -> list[str]:
     return [k for nicks in SKILL_ALIASES.values() for k, v in nicks.items() if fold(v) == f]
 
 
+def _fit(x: str, w: str) -> int:
+    """How well a word the player wrote names a word of a name: 3 the word itself, 2 the word but for a final
+    s ("tyrael" for "tyraels", "nats" for "nat"), 1 its start ("amy" for "amethyst"), 0 not at all."""
+    if x == w:
+        return 3
+    if w == x + "s" or x == w + "s":
+        return 2
+    if w.startswith(x) or (len(x) >= 5 and x.endswith("s") and w.startswith(x[:-1])):
+        return 1
+    return 0
+
+
+def _fits(qs: list[str], nw: list[str]) -> int:
+    """The weakest fit among the player's words in a name's words; 0 when one of them is not in the name."""
+    worst = 3
+    for x in qs:
+        best = max((_fit(x, w) for w in nw), default=0)
+        if not best:
+            return 0
+        worst = min(worst, best)
+    return worst
+
+
+def _alike(a: str, b: str) -> bool:
+    """Two words a letter or two apart ("shaco", "shako"); words of up to three letters only when equal."""
+    if a == b:
+        return True
+    return min(len(a), len(b)) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
+def _typo(a: str, b: str) -> bool:
+    """`a` is `b` misspelled: as many words, each alike."""
+    aw, bw = a.split(), b.split()
+    return len(aw) == len(bw) and all(_alike(x, y) for x, y in zip(aw, bw))
+
+
 @dataclass(frozen=True)
 class Entry:
     kind: str          # "unique" | "set" | "runeword" | "item"
@@ -131,6 +206,7 @@ class Entry:
     code: str | None   # item code: the base of a unique or set item, the plain item itself
     note: str = ""     # what tells two entries of the same name apart (their base)
     ids: tuple = ()    # a runeword: every row of that name (PD2 has one per kind of base, Spirit's sword and shield)
+    group: str = ""    # a set item: its set's name ("Orphan's Call"), which players use for its pieces too
 
     def label(self) -> str:
         what = {"unique": "unique", "set": "set item", "runeword": "runeword"}.get(self.kind, "item")
@@ -141,7 +217,8 @@ class Entry:
 class Match:
     entry: Entry | None = None
     choices: list[Entry] = field(default_factory=list)   # several equally good: ask the player
-    how: str = ""                                        # exact | alias | words | close | none
+    how: str = ""                                        # exact | alias | words | kind | close | none
+    near: list[Entry] = field(default_factory=list)      # nothing matched: the closest names, to offer
 
     @property
     def ok(self) -> bool:
@@ -158,7 +235,8 @@ class Catalog:
         for kind in ("unique", "set"):
             for r in forge.options(t, kind, "", limit=500)["results"]:
                 code = r.get("base")
-                self.entries.append(Entry(kind, clean(r["name"]), r["id"], code, clean(t.item_name(code))))
+                self.entries.append(Entry(kind, clean(r["name"]), r["id"], code, clean(t.item_name(code)),
+                                          group=clean(r.get("set") or "")))
         rows: dict[str, list[int]] = {}
         for r in forge.options(t, "runeword", "", limit=500)["results"]:
             if not r.get("unavailable"):
@@ -176,6 +254,9 @@ class Catalog:
         for f in [f for f in self.by_name if f.startswith("the ")]:   # "reapers toll" = "The Reaper's Toll"
             self.by_name.setdefault(f[4:], self.by_name[f])
         self._names = list(self.by_name)
+        self._joined: dict[str, str] = {}
+        for n in self._names:
+            self._joined.setdefault(n.replace(" ", ""), n)
 
     # ------------------------------------------------------------ items
     def find(self, text: str, kinds: tuple[str, ...] | None = None) -> Match:
@@ -197,42 +278,139 @@ class Catalog:
             hit = keep(self.by_name.get(cand, []))
             if hit:
                 return self._pick(hit, "exact")
-        # "ber" -> "Ber Rune", "perfect amy" -> "Perfect Amethyst": every query word starts a name word, in order
-        qs = _singular(q).split()
-        words = []
+        hit = keep(self.by_name.get(self._joined.get(q.replace(" ", ""), ""), []))   # "wind force", "phaseblade"
+        if hit:
+            return self._pick(hit, "exact")
+        qs = [_WORDS.get(w, w) for w in _singular(q).split()]
+        m = self._by_words(qs, keep) or self._by_kind(qs, keep) or self._by_typo(" ".join(qs), keep)
+        return m or Match(how="none", near=self.near(" ".join(qs), kinds))
+
+    def _by_words(self, qs: list[str], keep) -> Match | None:
+        """ "ber" -> Ber Rune, "tyrael" -> Tyrael's Might, "full rejuv" -> Full Rejuvenation Potion: every word
+        the player wrote is a word of the name, or starts one. The player's own words beat a mere start ("hel"
+        is the Hel Rune, not the Helm). Among those, the one name with a single other word is meant ("tal" is
+        the Tal Rune, "healing" the Healing Potion); otherwise names that fit alike are not guessed among
+        ("trang": five set items, "perfect": seven gems)."""
+        best, hits = 0, {}
         for n in self._names:
             nw = n.split()
-            if len(qs) <= len(nw) and all(any(w.startswith(x) for w in nw) for x in qs):
-                words.extend(keep(self.by_name[n]))
-        if words:
-            # the shortest names first: "ber" is the Ber Rune before "Berserker Axe"
-            best = min(len(fold(e.name)) for e in words)
-            return self._pick([e for e in words if len(fold(e.name)) == best], "words")
-        # a misspelling: of a short name ("shaco") or of a table name ("infinty")
-        close = difflib.get_close_matches(_singular(q), list(ALIASES) + self._names, n=1, cutoff=0.8)
-        for n in close:
+            if len(qs) > len(nw):
+                continue
+            fit = _fits(qs, nw)
+            es = keep(self.by_name[n]) if fit and fit >= best else []
+            if not es:
+                continue
+            if fit > best:
+                best, hits = fit, {}
+            for e in es:
+                hits[e] = min(hits.get(e, 99), len(nw) - len(qs))
+        if not hits:
+            return None
+        lone = [e for e, extra in hits.items() if extra <= 1]
+        if len({fold(e.name) for e in lone}) == 1:
+            return self._pick(lone, "words")
+        return self._pick(list(hits), "words")
+
+    def kinds_in(self, text: str) -> list[tuple[str, ...]]:
+        """The kinds of item `text` names ("spirit shield" -> the shield types), as item type codes."""
+        return [KIND_WORDS[w] for w in _singular(fold(text)).split() if w in KIND_WORDS]
+
+    def is_kind(self, code: str, said: list[tuple[str, ...]]) -> bool:
+        return all(any(self.t.is_type(code, ty) for ty in types) for types in said)
+
+    def _of_kind(self, e: Entry, said: list[tuple[str, ...]]) -> bool:
+        return e.code is not None and all(any(self.t.is_type(e.code, ty) for ty in types) for types in said)
+
+    def _by_kind(self, qs: list[str], keep) -> Match | None:
+        """ "trang armor", "ik helm", "sigons shield", "soj ring": a word for a kind of item chooses among the
+        unique and set items the other words name, by the item's own name, its set's name or a short name. The
+        kind is read from the item's base in the tables."""
+        said = [KIND_WORDS[w] for w in qs if w in KIND_WORDS]
+        rest = [w for w in qs if w not in KIND_WORDS and w not in _SMALL]
+        if not said or not rest:
+            return None
+        short = " ".join(rest)
+        for cand in dict.fromkeys((short, _singular(short))):
+            if cand in ALIASES:   # "shako helm", "enigma armor": a short name with its kind said again
+                hit = [e for e in keep(self.by_name.get(fold(ALIASES[cand]), []))
+                       if e.kind == "runeword" or self._of_kind(e, said)]
+                if hit:
+                    return self._pick(hit, "alias")
+        rest = [x for w in rest for x in OWNER_WORDS.get(w, (w,))]
+        best, hits = 0, []
+        for e in keep(self.entries):
+            if e.kind not in ("unique", "set") or not self._of_kind(e, said):
+                continue
+            fit = max(_fits(rest, fold(e.name).split()), _fits(rest, fold(e.group).split()) if e.group else 0)
+            if fit > best:
+                best, hits = fit, []
+            if fit and fit == best:
+                hits.append(e)
+        return self._pick(hits, "kind") if hits else None
+
+    def _by_typo(self, q: str, keep) -> Match | None:
+        """A misspelling of a short name ("shaco") or of a table name ("infinty"): the same words, each a
+        letter or two off. A name that merely looks alike is not taken ("trang armor" is not "tal armor")."""
+        for n in difflib.get_close_matches(q, list(ALIASES) + self._names, n=5, cutoff=0.75):
+            if not _typo(q, n):
+                continue
             hit = keep(self.by_name.get(fold(ALIASES[n]) if n in ALIASES else n, []))
             if hit:
                 return self._pick(hit, "close")
-        return Match(how="none")
+        return None
+
+    def near(self, text: str, kinds: tuple[str, ...] | None = None, n: int = 6) -> list[Entry]:
+        """The entries a name that matched nothing comes closest to: those that share the most of its words
+        (an owner, a kind of item), else close spellings. For the app to offer, never to choose."""
+        q = _singular(fold(text))
+        qs = [w for w in q.split() if w not in _SMALL]
+        said = [KIND_WORDS[w] for w in qs if w in KIND_WORDS]
+        rest = [x for w in qs if w not in KIND_WORDS for x in OWNER_WORDS.get(w, (w,))]
+        scored = []
+        for e in self.entries:
+            if kinds is not None and e.kind not in kinds:
+                continue
+            nw = fold(e.name).split() + fold(e.group).split()
+            got = sum(1 for x in rest if len(x) >= 3 and any(_fit(x, w) or _alike(x, w) for w in nw))
+            if got:
+                score = got + (1 if said and self._of_kind(e, said) else 0)
+                scored.append((score, difflib.SequenceMatcher(None, q, fold(e.name)).ratio(), e))
+        out: list[Entry] = []
+        if scored:
+            top = max(s[0] for s in scored)
+            for _, _, e in sorted((s for s in scored if s[0] == top), key=lambda s: -s[1]):
+                if all((o.name, o.kind) != (e.name, e.kind) for o in out):
+                    out.append(e)
+        else:
+            for name in difflib.get_close_matches(q, list(ALIASES) + self._names, n=n, cutoff=0.7):
+                for e in self.by_name.get(fold(ALIASES[name]) if name in ALIASES else name, []):
+                    if (kinds is None or e.kind in kinds) and all((o.name, o.kind) != (e.name, e.kind) for o in out):
+                        out.append(e)
+        special = [e for e in out if e.kind != "item"]   # a unique and its plain base of one name: the unique
+        out = [e for e in out if e.kind != "item" or all(fold(o.name) != fold(e.name) for o in special)]
+        return out[:n]
 
     def _pick(self, es: list[Entry], how: str) -> Match:
-        # A unique and a plain base of the same name (a player saying "shako" means the unique, an alias
-        # already took that): prefer the special item over the plain one only when the kinds differ.
-        special = [e for e in es if e.kind != "item"]
-        es = special or es
-        # Two plain items of one name (PD2 keeps a second Phase Blade row): the one the forge makes, then the first.
-        if all(e.kind == "item" for e in es) and len({e.name for e in es}) == 1:
-            es = ([e for e in es if e.code in self._forgeable] or es)[:1]
-        if len(es) == 1:
-            return Match(es[0], [], how)
-        return Match(None, es, how)
+        """One entry, or the several the player must choose among. Entries of one name count once: a unique
+        and a plain base of the same name is the unique (a short name already took "shako"), and two plain
+        items of one name (PD2 keeps a second Phase Blade row) the one the forge makes, then the first."""
+        by: dict[str, list[Entry]] = {}
+        for e in es:
+            by.setdefault(fold(e.name), []).append(e)
+        out: list[Entry] = []
+        for group in by.values():
+            special = [e for e in group if e.kind != "item"]
+            out += special or ([e for e in group if e.code in self._forgeable] or group)[:1]
+        if len(out) == 1:
+            return Match(out[0], [], how)
+        return Match(None, out, how)
 
     def base(self, text: str, runeword: Entry | None = None) -> Match:
         """A base item (a plain weapon or armour) a runeword or an item is made on."""
         m = self.find(text, ("item",))
         if m.ok and self.t.items[m.entry.code].kind not in ("weapon", "armor"):
             return Match(how="none")
+        m.near = [e for e in m.near if self.t.items[e.code].kind in ("weapon", "armor")]
         return m
 
     # ------------------------------------------------------------ skills

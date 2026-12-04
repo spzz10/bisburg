@@ -22,7 +22,7 @@ from pd2save.ops import Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import armory, catalog, charview, itemwords
-from .commands import CLASSES, check
+from .commands import CLASSES, MAX_SOCKETS, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
@@ -50,6 +50,9 @@ class Step:
 class Ask:
     question: str
     choices: list[str] = field(default_factory=list)
+    # for a choice the app can act on without reading the request again: {"label", "commands"}, the command
+    # that raised the question with the chosen name in it
+    picks: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -110,7 +113,14 @@ class Resolver:
         es = [e for e in self.cat.entries if e.kind in kinds and catalog.fold(e.name).startswith(q)]
         return self._spelled(es)
 
-    def _item(self, text: str) -> catalog.Entry | Ask:
+    def _offer(self, question: str, entries: list, cmd: dict | None = None, key: str = "item") -> Ask:
+        """A question with the names to choose from. With `cmd`, each choice is that command with the name in
+        it: the page sends it back as it is, so the choice is not read by the model a second time."""
+        es = entries[:8]
+        picks = [{"label": e.label(), "commands": [dict(cmd, **{key: e.name})]} for e in es] if cmd else []
+        return Ask(question, [e.label() for e in es], picks)
+
+    def _item(self, text: str, cmd: dict | None = None) -> catalog.Entry | Ask:
         m = self.cat.find(text)
         if m.ok:
             return m.entry
@@ -120,12 +130,15 @@ class Resolver:
             if m2.ok:
                 return m2.entry
         if m.choices:
-            return Ask(f"\"{text}\" could be several items. Which one?", [e.label() for e in m.choices[:8]])
-        return Ask(f"I don't know an item called \"{text}\".")
+            return self._offer(f"\"{text}\" could be several items. Which one?", m.choices, cmd)
+        if m.near:
+            return self._offer(f"I don't know an item called \"{text}\". Did you mean one of these?", m.near, cmd)
+        return Ask(f"I don't know an item called \"{text}\". Try its full name, or a part of it.")
 
     def _runeword_spec(self, e: catalog.Entry, base_text: str | None, char_class: str | None,
                        slot: str | None, ethereal: bool | None, max_str: int | None,
-                       merc_act: int | None = None, reach: int | None = None) -> tuple[dict, str] | Ask:
+                       merc_act: int | None = None, reach: int | None = None,
+                       cmd: dict | None = None) -> tuple[dict, str] | Ask:
         """The forge spec of a runeword: the base the player named, else the best base for the class (the
         base ranking the Upgrades page uses, D872.1) that the wearer can use, on the runeword row made for
         that kind of base."""
@@ -136,8 +149,9 @@ class Resolver:
                 if len({e.name for e in hit}) == 1:
                     bm = self.cat.base(hit[0].name)
             if not bm.ok:
-                return Ask(f"I don't know a base called \"{base_text}\" for {e.name}.",
-                           [c.label() for c in bm.choices[:8]])
+                return self._offer(f"I don't know a base called \"{base_text}\" for {e.name}."
+                                   + (" Did you mean one of these?" if bm.choices or bm.near else ""),
+                                   bm.choices or bm.near, cmd, "base")
             code = bm.entry.code
         else:
             # only bases the character can hold (its strength); a shield for the left hand
@@ -154,6 +168,12 @@ class Resolver:
                 groups = [g for g in groups if g["kind"] != "weapons"] or groups
             codes = [b["code"] for g in groups for b in g["ranked"]
                      if merc_act is None or merc_can_use(self.t, merc_act, b["code"])]
+            # "spirit shield", "infinity polearm": the kind of base the player said beside the runeword's name
+            own = set(catalog.fold(e.name).split())
+            said = self.cat.kinds_in(" ".join(w for w in catalog.fold((cmd or {}).get("item", "")).split()
+                                              if w not in own))
+            if said:
+                codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]
@@ -172,7 +192,8 @@ class Resolver:
         """("forge", spec, label) for a unique, set item or runeword; ("code", code, label) for a plain item."""
         eth = cmd.get("ethereal")
         if e.kind == "runeword":
-            r = self._runeword_spec(e, cmd.get("base"), char_class, cmd.get("slot"), eth, max_str, merc_act, reach)
+            r = self._runeword_spec(e, cmd.get("base"), char_class, cmd.get("slot"), eth, max_str, merc_act, reach,
+                                    cmd)
             return r if isinstance(r, Ask) else ("forge", r[0], r[1])
         if e.kind in ("unique", "set"):
             spec = {"quality": e.kind, "id": e.id}
@@ -395,12 +416,33 @@ class Resolver:
             return Ask(f"\"{text}\" could be several waypoints. Which one?", [n for _, n in hits])
         return Ask(f"I don't know a waypoint called \"{text}\".")
 
+    def _kind_after(self, text: str) -> str | None:
+        """The word for a kind of item that follows `text` in the request ("armor" after "trang" in "give me a
+        trang armor"), when the model left it out of the name."""
+        ws, said = catalog.fold(text).split(), self._said.split()
+        for i in range(len(said) - len(ws)):
+            nxt = said[i + len(ws)]
+            if said[i:i + len(ws)] == ws and (nxt in catalog.KIND_WORDS or catalog._singular(nxt) in catalog.KIND_WORDS):
+                return nxt
+        return None
+
     def _mend(self, cmd: dict) -> dict:
         """Names the model split or joined wrongly: item "colossus" + base "voulge" is the Colossus Voulge;
-        item "grief phase blade" is Grief in a Phase Blade. Only when the name as written matches nothing."""
+        item "grief phase blade" is Grief in a Phase Blade. Only when the name as written matches nothing.
+        And the kind of item the model dropped from a name: "trang" written for "trang armor"."""
+        kind = None if cmd.get("base") else self._kind_after(cmd["item"])
+        if kind:
+            m = self.cat.find(f"{cmd['item']} {kind}")
+            if (m.ok and m.how != "close") or m.choices:   # the one it names, or fewer to choose among
+                cmd = dict(cmd, item=f"{cmd['item']} {kind}")
         item = cmd["item"]
         if self.cat.find(item).how not in ("none", "close"):
             return cmd
+        first, _, rest = item.partition(" ")   # "perfect shako", "bis griffons": a word about it, not of its name
+        if rest and catalog.fold(first) in ("perfect", "max", "maxed", "best", "bis", "godly", "gg", "new"):
+            m = self.cat.find(rest)
+            if m.ok and m.how != "close":
+                return dict(cmd, item=rest)
         if cmd.get("base"):
             joined = f"{item} {cmd['base']}"
             m = self.cat.find(joined)
@@ -426,32 +468,69 @@ class Resolver:
         first = {k: v for k, v in cmd.items() if k != "base"}
         return [first, dict(first, item=b)]
 
+    def _plain_sockets(self, spec: dict, top: int) -> list[int]:
+        """The socket counts a unique or set item can have without a corruption (the forge's own check)."""
+        ok = []
+        for n in range(1, top + 1):
+            try:
+                self.mgr.run("forge_preview", {"spec": dict(spec, sockets=n)})
+                ok.append(n)
+            except Refused:
+                pass
+        return ok
+
     def _sockets(self, kind: str, what, cmd: dict, label: str):
-        """The sockets the player asked for on a new item: (what, words for the plan's line) or an Ask. A
-        plain base gets them up to its table maximum (ItemTypes MaxSock, gemsockets); a unique or set item
-        where the forge allows that count; a runeword has the sockets of its runes. Sockets the forge cannot
-        add are left off, and the line says so."""
+        """The sockets the player asked for on a new item, a count or "max": (what, words for the plan's line,
+        the command as it now stands) or an Ask. A plain base gets them up to its table maximum (ItemTypes
+        MaxSock, gemsockets). A runeword has the sockets of its runes. A unique or set item gets a count the
+        game's socket recipes give it; a count only a socket corruption gives is made with that corruption
+        (the item is then corrupted, and the line says so), unless the player named another corruption. Sockets
+        that cannot be had are left off, and the line says so."""
         n = cmd.get("sockets")
         if not n:
-            return what, ""
-        words = f"{n} socket{'s' if n > 1 else ''}"
+            return what, "", cmd
+        most = n == MAX_SOCKETS
+        none = {k: v for k, v in cmd.items() if k != "sockets"}
         if kind == "code":
             mx = forge.max_sockets(self.t, what, forge.MAX_LEVEL)
+            if most:
+                if not mx:
+                    return what, "no sockets: it cannot have any", none
+                return what, f"{_socks(mx)} (the most it can have)", dict(cmd, sockets=mx)
             if n > mx:
                 return Ask(f"{label} can have at most {mx} sockets." if mx else f"{label} cannot have sockets.")
-            return what, words
+            return what, _socks(n), cmd
         if what.get("quality") == "runeword":
             got = self.mgr.run("forge_preview", {"spec": what})["spec"].get("sockets")
-            if got == n:
-                return what, words
-            return what, f"its runes give it {got} sockets, not {n}"
-        if cmd.get("corrupt") is not None:   # the count after the slam: the forge checks it with the corruption
-            return dict(what, sockets=n), words
-        try:
-            self.mgr.run("forge_preview", {"spec": dict(what, sockets=n)})
-        except Refused as e:
-            return what, f"{words} not added: {str(e).split(';')[0]}"
-        return dict(what, sockets=n), words
+            if most or got == n:
+                return what, _socks(got) + (" (those of its runes)" if most else ""), cmd
+            return what, f"its runes give it {got} sockets, not {n}", cmd
+        named = cmd.get("corrupt") is not None and catalog.fold(str(cmd["corrupt"])) not in ("random", "any", "")
+        if named and not most:   # the count after the slam: the forge checks it with the corruption
+            return dict(what, sockets=n), _socks(n), cmd
+        pv = self.mgr.run("forge_preview", {"spec": what})
+        plain = self._plain_sockets(what, pv.get("max_sockets") or 0)
+        slam: dict[int, int] = {}   # sockets -> the corruption outcome that gives them
+        for c in ([] if named else pv.get("corruptions") or []):
+            for line in c.get("lines") or []:
+                m = re.fullmatch(r"Sockets \((\d+)\)", line)
+                if m and c.get("forgeable"):
+                    slam.setdefault(int(m.group(1)), c["id"])
+        if most:
+            n = max([0, *plain, *slam])
+            if not n:
+                return what, "no sockets: it cannot have any", none
+        best = ", the most it can have" if most else ""
+        if n in plain:
+            return dict(what, sockets=n), _socks(n) + best + (" beside that corruption" if most and named else ""), cmd
+        if n in slam:
+            # the socket corruption is the item's one corruption ("a slammed shako with max sockets")
+            without = f"{max(plain)} without a corruption" if plain else "none without a corruption"
+            return (dict(what, corruption=slam[n]), f"{_socks(n)} from a socket corruption{best}; {without}",
+                    {k: v for k, v in cmd.items() if k != "corrupt"})
+        can = [str(c) for c in sorted({*plain, *slam})]
+        return what, (f"{_socks(n)} not added: it can have {', '.join(can[:-1]) + ' or ' if can[1:] else ''}{can[-1]}"
+                      if can else f"{_socks(n)} not added: it cannot have sockets"), none
 
     def _c_give(self, cmd, selected):
         two = self._two_items(cmd)
@@ -461,7 +540,7 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        e = self._item(cmd["item"])
+        e = self._item(cmd["item"], cmd)
         if isinstance(e, Ask):
             return e
         where = cmd.get("where", "inventory")
@@ -474,7 +553,7 @@ class Resolver:
         sk = self._sockets(kind, what, cmd, label)
         if isinstance(sk, Ask):
             return sk
-        what, sock = sk
+        what, sock, cmd = sk
         n = cmd.get("count", 1)
         place = "the shared stash" if owner == "shared" else f"{who}'s {where}"
         if kind == "forge":
@@ -506,7 +585,7 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        e = self._item(cmd["item"])
+        e = self._item(cmd["item"], cmd)
         if isinstance(e, Ask):
             return e
         merc = bool(cmd.get("merc"))
@@ -529,7 +608,7 @@ class Resolver:
         sk = self._sockets(kind, what, cmd, label)
         if isinstance(sk, Ask):
             return sk
-        what, sock = sk
+        what, sock, cmd = sk
         made = f" (new, {sock})" if sock else " (new)"
         if kind == "forge":
             d = self._dress(what, cmd, label)
@@ -768,11 +847,15 @@ class Resolver:
             so = opt.get("sockets") or {}
             if not so.get("changeable"):
                 return Ask(f"The sockets of {it['name']} cannot change: {so.get('why') or 'this item has none'}.")
-            if cmd["sockets"] > so.get("max", 0):
+            most = cmd["sockets"] == MAX_SOCKETS
+            want = so.get("max", 0) if most else cmd["sockets"]
+            if want > so.get("max", 0):
                 return Ask(f"{it['name']} can have at most {so.get('max', 0)} sockets.")
-            if cmd["sockets"] != so.get("current"):
-                changes["sockets"] = cmd["sockets"]
-                said.append(f"sockets {so.get('current', 0)} -> {cmd['sockets']}")
+            if want != so.get("current"):
+                changes["sockets"] = want
+                said.append(f"sockets {so.get('current', 0)} -> {want}" + (", the most it can have" if most else ""))
+            elif most and len(cmd.keys() - {"do", "item", "character", "sockets"}) == 0:
+                return Ask(f"{it['name']} already has the most sockets it can have ({want}).")
         if cmd.get("fill"):
             f = self._fill(who, dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"))
             if isinstance(f, Ask):
@@ -956,6 +1039,10 @@ class Resolver:
 
 def _flat(r):
     return r if isinstance(r, list) else [r]
+
+
+def _socks(n: int) -> str:
+    return f"{n} socket{'s' if n != 1 else ''}"
 
 
 _NOTE_ID = re.compile(r"\s*\(D\d+\.\d+(?:, `[^`]*`)?\)")
