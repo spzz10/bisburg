@@ -472,7 +472,7 @@ def corruption_reference(t: Tables, kind: str | None = None) -> dict:
     """No `kind`: the item kinds a Worldstone Shard corruption takes (names, slugs, bases). A kind's slug: that
     kind with every outcome, its chance and roll range, as forge.corruption_outcomes gives them for each quality
     and with or without sockets; equal answers are one group (D859.4). One kind at a time: the outcomes are the
-    costly part (about 0.1 s a kind on .210), and bisburg.com runs each read in a capped process."""
+    costly part (about 0.1 s a kind on the dev server), and bisburg.com runs each read in a capped process."""
     kinds = _kinds(t)
     rows = _corruption_rows(t)
     eth = any(m.split("=")[0] in ("eth", "noe") for r in rows

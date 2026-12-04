@@ -1,0 +1,52 @@
+{"id": "f-01", "q": "yo set my level to 88 real quick", "expect": [{"do": "level", "level": 88}]}
+{"id": "f-02", "q": "Bonelord needs to be level 90", "expect": [{"do": "level", "level": 90, "character": "Bonelord"}]}
+{"id": "f-03", "q": "could you make my strength 120 and my vitality 300", "expect": [{"do": "stats", "strength": 120, "vitality": 300}]}
+{"id": "f-04", "q": "add 15 dex", "expect": [{"do": "stats", "dexterity": 15, "add": true}]}
+{"id": "f-05", "q": "raise energy by 60", "sel": "Phasinghydravid", "expect": [{"do": "stats", "energy": 60, "add": true}]}
+{"id": "f-06", "q": "give me 25 stat points", "expect": [{"do": "stats", "stat_points": 25}]}
+{"id": "f-07", "q": "max out smite", "expect": [{"do": "skills", "skills": [{"skill": "Smite", "points": 20}]}]}
+{"id": "f-08", "q": "set teleport to 1, blizzard 20, glacial spike 20 and cold mastery 20", "sel": "Phasinghydravid", "expect": [{"do": "skills", "skills": [{"skill": "Teleport", "points": 1}, {"skill": "Blizzard", "points": 20}, {"skill": "Glacial Spike", "points": 20}, {"skill": "Cold Mastery", "points": 20}]}]}
+{"id": "f-09", "q": "reset all my skills to zero", "expect": [{"do": "skills", "all_to": 0}]}
+{"id": "f-10", "q": "my necro wants 20 in raise skeleton and skeleton mastery", "expect": [{"do": "skills", "character": "Bonelord", "skills": [{"skill": "Raise Skeleton Warrior", "points": 20}, {"skill": "Skeleton Mastery", "points": 20}]}]}
+{"id": "f-11", "q": "300k gold pls", "expect": [{"do": "gold", "gold": 300000}]}
+{"id": "f-12", "q": "set the shared stash gold to 5 million", "expect": [{"do": "gold", "stash_gold": 5000000}]}
+{"id": "f-13", "q": "unlock nightmare and hell", "expect": [{"do": "unlock", "difficulty": "hell"}]}
+{"id": "f-14", "q": "complete all quests in every difficulty", "expect": [{"do": "quests", "difficulty": "all", "done": true}]}
+{"id": "f-15", "q": "enable the normal waypoints", "expect": [{"do": "waypoints", "difficulty": "normal", "on": true}]}
+{"id": "f-16", "q": "undo all my nightmare quests", "expect": [{"do": "quests", "difficulty": "nightmare", "done": false}]}
+{"id": "f-17", "q": "gimme a zod rune", "expect": [{"do": "give", "item": "Zod Rune"}]}
+{"id": "f-18", "q": "i want 4 um runes and 2 mal runes", "expect": [{"do": "give", "item": "Um Rune", "count": 4}, {"do": "give", "item": "Mal Rune", "count": 2}]}
+{"id": "f-19", "q": "put 5 perfect rubies in the cube", "expect": [{"do": "give", "item": "Perfect Ruby", "count": 5, "where": "cube"}]}
+{"id": "f-20", "q": "can you add a key of hate to the shared stash", "expect": [{"do": "give", "item": "Key of Hate", "where": "shared stash"}]}
+{"id": "f-21", "q": "i need a 4 os eth thresher for my merc's insight later", "expect": [{"do": "give", "item": "Thresher", "sockets": 4, "ethereal": true}]}
+{"id": "f-22", "q": "spawn an arreats face", "expect": [{"do": "give", "item": "Arreat's Face"}]}
+{"id": "f-23", "q": "give me the windforce", "expect": [{"do": "give", "item": "Windforce"}]}
+{"id": "f-24", "q": "give me a war traveler and a goldwrap in my stash", "expect": [{"do": "give", "item": "War Traveler", "where": "stash"}, {"do": "give", "item": "Goldwrap", "where": "stash"}]}
+{"id": "f-25", "q": "make me a spirit monarch", "expect": [{"do": "give", "item": "Spirit", "base": "Monarch"}]}
+{"id": "f-26", "q": "heart of the oak in a flail please", "expect": [{"do": "give", "item": "Heart of the Oak", "base": "Flail"}]}
+{"id": "f-27", "q": "i'd like an infinity in a giant thresher", "expect": [{"do": "give", "item": "Infinity", "base": "Giant Thresher"}]}
+{"id": "f-28", "q": "equip a magefist", "expect": [{"do": "equip", "item": "Magefist"}]}
+{"id": "f-29", "q": "wear the stone of jordan", "expect": [{"do": "equip", "item": "The Stone of Jordan"}]}
+{"id": "f-30", "q": "put an arachnid mesh on my sorc", "expect": [{"do": "equip", "item": "Arachnid Mesh", "character": "Phasinghydravid"}]}
+{"id": "f-31", "q": "equip enigma in a dusk shroud", "expect": [{"do": "equip", "item": "Enigma", "base": "Dusk Shroud"}]}
+{"id": "f-32", "q": "throw a hoto on Phasinghydravid", "expect": [{"do": "equip", "item": "Heart of the Oak", "character": "Phasinghydravid"}]}
+{"id": "f-33", "q": "my merc wants a vampire gaze", "expect": [{"do": "equip", "item": "Vampire Gaze", "merc": true}]}
+{"id": "f-34", "q": "put fortitude on my mercenary", "expect": [{"do": "equip", "item": "Fortitude", "merc": true}]}
+{"id": "f-35", "q": "give the merc an eth infinity", "expect": [{"do": "equip", "item": "Infinity", "merc": true, "ethereal": true}]}
+{"id": "f-36", "q": "my merc died, revive him", "expect": [{"do": "merc", "revive": true}]}
+{"id": "f-37", "q": "set the merc's level to 75", "expect": [{"do": "merc", "level": 75}]}
+{"id": "f-38", "q": "delete my horadric cube", "expect": [{"do": "remove", "item": "Horadric Cube"}]}
+{"id": "f-39", "q": "remove the black soulstone", "expect": [{"do": "remove", "item": "Black Soulstone"}]}
+{"id": "f-40", "q": "minmax my paladin", "expect": [{"do": "minmax"}]}
+{"id": "f-41", "q": "make Phasinghydravid's gear perfect, merc too", "expect": [{"do": "minmax", "character": "Phasinghydravid"}]}
+{"id": "f-42", "q": "make a level 1 necro called Rathma", "expect": [{"do": "new_character", "name": "Rathma", "class": "Necromancer", "level": 1}]}
+{"id": "f-43", "q": "new barbarian, name it Frenzy", "expect": [{"do": "new_character", "name": "Frenzy", "class": "Barbarian"}]}
+{"id": "f-44", "q": "level 99 and every skill at 20", "expect": [{"do": "level", "level": 99}, {"do": "skills", "all_to": 20}]}
+{"id": "f-45", "q": "give my barb a shako and 1m gold", "expect": [{"do": "give", "item": "Harlequin Crest", "character": "Whirly"}, {"do": "gold", "gold": 1000000, "character": "Whirly"}]}
+{"id": "f-46", "q": "unlock hell, all waypoints on, and level 80", "expect": [{"do": "unlock", "difficulty": "hell"}, {"do": "waypoints", "difficulty": "all", "on": true}, {"do": "level", "level": 80}]}
+{"id": "f-47", "q": "whats the drop rate of a zod", "expect": "ask"}
+{"id": "f-48", "q": "make me a grand charm with +1 skills and 40 life", "expect": "ask"}
+{"id": "f-49", "q": "copy my shako to my sorc", "expect": "ask"}
+{"id": "f-50", "q": "change my sorc into a druid", "expect": "ask"}
+{"id": "f-51", "q": "lol", "expect": "ask"}
+{"id": "f-52", "q": "which merc is best for a hammerdin", "expect": "ask"}

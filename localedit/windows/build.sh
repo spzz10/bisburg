@@ -1,8 +1,8 @@
 #!/bin/sh
-# Build the PD2 Chat Editor installer (D-owner-2026-12-04-localedit.11). Run from the repo root:
+# Build the BISburg installer. Run from the repository's root:
 #   sh localedit/windows/build.sh            -> localedit/windows/out/BISburg-Setup-<version>.exe
 # Downloads two pinned files (checked by SHA-256): the embedded Python and llama.cpp's Windows Vulkan build.
-# Inno Setup runs in a container (rootless podman), as prototypes/helper-287 did.
+# Inno Setup runs in a container (rootless podman).
 set -eu
 VERSION=${VERSION:-$(python3 -c 'import re;print(re.search(r"__version__ = \"([^\"]+)",open("localedit/__init__.py").read()).group(1))')}
 PY=3.13.17
@@ -29,11 +29,9 @@ unzip -q "$CACHE/$PY_ZIP" -d "$B/python"
 # the embedded Python reads only its ._pth: add the app folder
 printf 'python313.zip\n.\n..\\app\n' > "$B/python/python313._pth"
 unzip -q "$CACHE/$LLAMA_ZIP" -d "$B/llama"
-# the editor: pd2save without its tests, localedit without the eval and this folder
-tar -C "$ROOT" --exclude=__pycache__ --exclude='pd2save/tests' --exclude='localedit/evals' \
+# the app: pd2save and localedit, without the tests, the eval and this folder (the template comes along)
+tar -C "$ROOT" --exclude=__pycache__ --exclude='pd2save/tests' --exclude='localedit/tests' --exclude='localedit/evals' \
     --exclude='localedit/windows' -cf - pd2save localedit | tar -C "$B/app" -xf -
-mkdir -p "$B/app/localedit/templates"
-cp "$ROOT/deploy/bisburg/templates/level1.d2s" "$B/app/localedit/templates/"
 git -C "$ROOT" rev-parse --short=12 HEAD > "$B/app/REVISION" 2>/dev/null || true
 du -sh "$B"
 

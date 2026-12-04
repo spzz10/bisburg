@@ -4,7 +4,7 @@ Every item the drop finder knows is ranked as its item page ranks it (`dropfinde
 one player, every source the game spawns), and the ranking's best row is the item's best source. When that row is
 better than the next one and stands in a map (a monster of a map level's list, a super unique a map level places,
 a boss that stands in a map), the map's page lists the item (D918.1). Ranking every item takes minutes (a unique
-or set item costs about 2.5 s on .210), far more than one page read may spend, so it is done ahead of time, once
+or set item costs about 2.5 s on the dev server), far more than one page read may spend, so it is done ahead of time, once
 per table set, by
 
     python3 -m pd2save.gamedata.bestsources build [--tables DIR] [--jobs N]

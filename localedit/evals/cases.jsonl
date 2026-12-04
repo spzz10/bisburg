@@ -1,0 +1,109 @@
+{"id": "lvl-99", "q": "level 99 please", "expect": [{"do": "level", "level": 99}]}
+{"id": "lvl-90", "q": "make me lvl 90", "expect": [{"do": "level", "level": 90}]}
+{"id": "lvl-named", "q": "set Phasinghydravid to level 98", "expect": [{"do": "level", "level": 98, "character": "Phasinghydravid"}]}
+{"id": "lvl-class", "q": "bump my necro to 85", "expect": [{"do": "level", "level": 85, "character": "Bonelord"}]}
+{"id": "lvl-max", "q": "max level", "expect": [{"do": "level", "level": 99}]}
+{"id": "lvl-gold", "q": "i want to be level 80 and have 2 million gold", "expect": [{"do": "level", "level": 80}, {"do": "gold", "gold": 2000000}]}
+{"id": "lvl-typo", "q": "lvl 99 plz", "expect": [{"do": "level", "level": 99}]}
+{"id": "lvl-sel-sorc", "q": "make her level 95", "sel": "Phasinghydravid", "expect": [{"do": "level", "level": 95}]}
+{"id": "st-set", "q": "set strength to 156 and dex to 100", "expect": [{"do": "stats", "strength": 156, "dexterity": 100}]}
+{"id": "st-add-vit", "q": "add 30 points to vitality", "expect": [{"do": "stats", "vitality": 30, "add": true}]}
+{"id": "st-add-str", "q": "+50 str", "expect": [{"do": "stats", "strength": 50, "add": true}]}
+{"id": "st-statpts", "q": "give me 100 unspent stat points", "expect": [{"do": "stats", "stat_points": 100}]}
+{"id": "st-skillpts", "q": "give me 10 skill points to spend", "expect": [{"do": "stats", "skill_points": 10}]}
+{"id": "st-energy", "q": "set energy to 200", "expect": [{"do": "stats", "energy": 200}]}
+{"id": "st-all4", "q": "set my stats to strength 25 dex 20 vit 25 energy 15", "expect": [{"do": "stats", "strength": 25, "dexterity": 20, "vitality": 25, "energy": 15}]}
+{"id": "st-barb", "q": "give Whirly 200 strength", "expect": [{"do": "stats", "strength": 200, "character": "Whirly"}]}
+{"id": "sk-hammer", "q": "max blessed hammer, concentration and vigor", "expect": [{"do": "skills", "skills": [{"skill": "Blessed Hammer", "points": 20}, {"skill": "Concentration", "points": 20}, {"skill": "Vigor", "points": 20}]}]}
+{"id": "sk-foh", "q": "put 20 points in fist of the heavens", "expect": [{"do": "skills", "skills": [{"skill": "Fist of the Heavens", "points": 20}]}]}
+{"id": "sk-zero", "q": "set every skill to 0", "expect": [{"do": "skills", "all_to": 0}]}
+{"id": "sk-sorc", "q": "for my sorc set blizzard to 20 and ice blast 20", "expect": [{"do": "skills", "character": "Phasinghydravid", "skills": [{"skill": "Blizzard", "points": 20}, {"skill": "Ice Blast", "points": 20}]}]}
+{"id": "sk-barb", "q": "give my barb 20 in whirlwind", "expect": [{"do": "skills", "character": "Whirly", "skills": [{"skill": "Whirlwind", "points": 20}]}]}
+{"id": "sk-all1", "q": "all skills 1", "expect": [{"do": "skills", "all_to": 1}]}
+{"id": "sk-holyshield", "q": "max holy shield", "expect": [{"do": "skills", "skills": [{"skill": "Holy Shield", "points": 20}]}]}
+{"id": "sk-sel-necro", "q": "20 in bone spear and 20 bone spirit", "sel": "Bonelord", "expect": [{"do": "skills", "skills": [{"skill": "Bone Spear", "points": 20}, {"skill": "Bone Spirit", "points": 20}]}]}
+{"id": "g-500k", "q": "give me 500k gold", "expect": [{"do": "gold", "gold": 500000}]}
+{"id": "g-stash", "q": "set my stash gold to 2.5 million", "expect": [{"do": "gold", "stash_gold": 2500000}]}
+{"id": "g-named", "q": "i want 1m gold on Phasinghydravid", "expect": [{"do": "gold", "gold": 1000000, "character": "Phasinghydravid"}]}
+{"id": "g-noamount", "q": "give me lots of gold", "expect": "ask"}
+{"id": "p-hell", "q": "unlock hell", "expect": [{"do": "unlock", "difficulty": "hell"}]}
+{"id": "p-nm-necro", "q": "unlock nightmare for my necro", "expect": [{"do": "unlock", "difficulty": "nightmare", "character": "Bonelord"}]}
+{"id": "p-all-barb", "q": "finish all difficulties for Whirly", "expect": [{"do": "unlock", "difficulty": "all", "character": "Whirly"}]}
+{"id": "q-nm-done", "q": "complete every quest in nightmare", "expect": [{"do": "quests", "difficulty": "nightmare", "done": true}]}
+{"id": "q-hell-reset", "q": "reset my hell quests so i can do them again", "expect": [{"do": "quests", "difficulty": "hell", "done": false}]}
+{"id": "wp-all", "q": "turn on all waypoints", "expect": [{"do": "waypoints", "difficulty": "all", "on": true}]}
+{"id": "wp-hell", "q": "give me all hell waypoints", "expect": [{"do": "waypoints", "difficulty": "hell", "on": true}]}
+{"id": "qwp-all", "q": "do all quests everywhere and open every waypoint", "expect": [{"do": "quests", "difficulty": "all", "done": true}, {"do": "waypoints", "difficulty": "all", "on": true}]}
+{"id": "gi-ber", "q": "give me a ber rune", "expect": [{"do": "give", "item": "Ber Rune"}]}
+{"id": "gi-jah5", "q": "spawn 5 jah runes", "expect": [{"do": "give", "item": "Jah Rune", "count": 5}]}
+{"id": "gi-pamy", "q": "give me 3 perfect amethysts", "expect": [{"do": "give", "item": "Perfect Amethyst", "count": 3}]}
+{"id": "gi-rejuv", "q": "put 10 full rejuvs in my inventory", "expect": [{"do": "give", "item": "Full Rejuvenation Potion", "count": 10}]}
+{"id": "gi-keys", "q": "drop a key of terror, key of hate and key of destruction in my stash", "expect": [{"do": "give", "item": "Key of Terror", "where": "stash"}, {"do": "give", "item": "Key of Hate", "where": "stash"}, {"do": "give", "item": "Key of Destruction", "where": "stash"}]}
+{"id": "gi-cube", "q": "add 2 ist runes to the cube", "expect": [{"do": "give", "item": "Ist Rune", "count": 2, "where": "cube"}]}
+{"id": "gi-shared", "q": "put 4 lo runes in the shared stash", "expect": [{"do": "give", "item": "Lo Rune", "count": 4, "where": "shared stash"}]}
+{"id": "gi-monarch", "q": "i need a 4 socket monarch", "expect": [{"do": "give", "item": "Monarch", "sockets": 4}]}
+{"id": "gi-cv", "q": "give me an eth 4os colossus voulge", "expect": [{"do": "give", "item": "Colossus Voulge", "sockets": 4, "ethereal": true}]}
+{"id": "gi-ap-stash", "q": "a 3 socket archon plate in my stash pls", "expect": [{"do": "give", "item": "Archon Plate", "sockets": 3, "where": "stash"}]}
+{"id": "gu-shako", "q": "give me a shako", "expect": [{"do": "give", "item": "Harlequin Crest"}]}
+{"id": "gu-soj2", "q": "give me 2 soj", "expect": [{"do": "give", "item": "The Stone of Jordan", "count": 2}]}
+{"id": "gu-torch-anni", "q": "spawn a torch and an anni", "expect": [{"do": "give", "item": "Hellfire Torch"}, {"do": "give", "item": "Annihilus"}]}
+{"id": "gu-griffs", "q": "can i get griffons eye", "expect": [{"do": "give", "item": "Griffon's Eye"}]}
+{"id": "gr-enigma-mp", "q": "make me an enigma in a mage plate", "expect": [{"do": "give", "item": "Enigma", "base": "Mage Plate"}]}
+{"id": "gr-cta-cs", "q": "i want a cta in a crystal sword", "expect": [{"do": "give", "item": "Call to Arms", "base": "Crystal Sword"}]}
+{"id": "gr-hoto-stash", "q": "put a hoto in my stash", "expect": [{"do": "give", "item": "Heart of the Oak", "where": "stash"}]}
+{"id": "gs-tal-named", "q": "give Phasinghydravid tal rasha's adjudication", "expect": [{"do": "give", "item": "Tal Rasha's Adjudication", "character": "Phasinghydravid"}]}
+{"id": "gu-arach-mara", "q": "give me an arachnid mesh and a mara's", "expect": [{"do": "give", "item": "Arachnid Mesh"}, {"do": "give", "item": "Mara's Kaleidoscope"}]}
+{"id": "gr-insight-eth", "q": "insight in an eth giant thresher please", "expect": [{"do": "give", "item": "Insight", "base": "Giant Thresher", "ethereal": true}]}
+{"id": "gu-occy", "q": "spawn the oculus", "expect": [{"do": "give", "item": "The Oculus"}]}
+{"id": "gu-rings-cube", "q": "add a bk ring and a nagelring to the cube", "expect": [{"do": "give", "item": "Bul-Kathos' Wedding Band", "where": "cube"}, {"do": "give", "item": "Nagelring", "where": "cube"}]}
+{"id": "gu-typo", "q": "giv me a shaco", "expect": [{"do": "give", "item": "Harlequin Crest"}]}
+{"id": "gi-typo2", "q": "giev me 2 jah n 1 ber", "expect": [{"do": "give", "item": "Jah Rune", "count": 2}, {"do": "give", "item": "Ber Rune"}]}
+{"id": "eq-shako", "q": "equip a shako", "expect": [{"do": "equip", "item": "Harlequin Crest"}]}
+{"id": "eq-enigma", "q": "put enigma on me", "expect": [{"do": "equip", "item": "Enigma"}]}
+{"id": "eq-enigma-ap", "q": "wear an enigma in an archon plate", "expect": [{"do": "equip", "item": "Enigma", "base": "Archon Plate"}]}
+{"id": "eq-spirit-lh", "q": "equip spirit in my off hand", "expect": [{"do": "equip", "item": "Spirit", "slot": "left hand"}]}
+{"id": "eq-hoz", "q": "put herald of zakarum on", "expect": [{"do": "equip", "item": "Herald of Zakarum"}]}
+{"id": "eq-grief-pb", "q": "give me a grief phase blade and equip it", "expect": [{"do": "equip", "item": "Grief", "base": "Phase Blade"}]}
+{"id": "eq-travs", "q": "equip war travelers", "expect": [{"do": "equip", "item": "War Traveler"}]}
+{"id": "eq-sorc-2", "q": "my sorc should wear a griffons and a tal ammy", "expect": [{"do": "equip", "item": "Griffon's Eye", "character": "Phasinghydravid"}, {"do": "equip", "item": "Tal Rasha's Adjudication", "character": "Phasinghydravid"}]}
+{"id": "eq-soj-both", "q": "put a soj on each ring finger", "expect": [{"do": "equip", "item": "The Stone of Jordan", "slot": "right ring"}, {"do": "equip", "item": "The Stone of Jordan", "slot": "left ring"}]}
+{"id": "eq-shako-give", "q": "give me a shako and put it on", "expect": [{"do": "equip", "item": "Harlequin Crest"}]}
+{"id": "eq-sel-sorc", "q": "equip a vipermagi", "sel": "Phasinghydravid", "expect": [{"do": "equip", "item": "Skin of the Vipermagi"}]}
+{"id": "m-inf", "q": "give my merc infinity", "expect": [{"do": "equip", "item": "Infinity", "merc": true}]}
+{"id": "m-insight", "q": "merc needs insight", "expect": [{"do": "equip", "item": "Insight", "merc": true}]}
+{"id": "m-reaper-eth", "q": "put an eth reapers toll on my hireling", "expect": [{"do": "equip", "item": "The Reaper's Toll", "merc": true, "ethereal": true}]}
+{"id": "m-forti", "q": "my act 2 guy should wear a fortitude", "expect": [{"do": "equip", "item": "Fortitude", "merc": true}]}
+{"id": "m-andy", "q": "put andariel's visage on my merc", "expect": [{"do": "equip", "item": "Andariel's Visage", "merc": true}]}
+{"id": "m-inf-thresher", "q": "infinity in a thresher on the merc", "expect": [{"do": "equip", "item": "Infinity", "base": "Thresher", "merc": true}]}
+{"id": "m-sorc-insight", "q": "gear my sorc's merc with insight in a cryptic axe", "expect": [{"do": "equip", "item": "Insight", "base": "Cryptic Axe", "merc": true, "character": "Phasinghydravid"}]}
+{"id": "m-typo", "q": "infinty for merc", "expect": [{"do": "equip", "item": "Infinity", "merc": true}]}
+{"id": "mc-70", "q": "set my merc to level 70", "expect": [{"do": "merc", "level": 70}]}
+{"id": "mc-revive", "q": "revive my merc", "expect": [{"do": "merc", "revive": true}]}
+{"id": "mc-sorc90", "q": "level my sorc's merc to 90", "expect": [{"do": "merc", "level": 90, "character": "Phasinghydravid"}]}
+{"id": "r-anni", "q": "delete the anni", "sel": "Phasinghydravid", "expect": [{"do": "remove", "item": "Annihilus"}]}
+{"id": "r-torch-sorc", "q": "remove the torch from my sorc", "expect": [{"do": "remove", "item": "Hellfire Torch", "character": "Phasinghydravid"}]}
+{"id": "r-key", "q": "throw away my key of destruction", "expect": [{"do": "remove", "item": "Key of Destruction"}]}
+{"id": "r-stealth", "q": "get rid of my stealth armor", "expect": [{"do": "remove", "item": "Stealth"}]}
+{"id": "mm-plain", "q": "min max my gear", "expect": [{"do": "minmax"}]}
+{"id": "mm-perfect", "q": "make all my stuff perfect", "expect": [{"do": "minmax"}]}
+{"id": "mm-sorc-nomerc", "q": "minmax my sorc but leave the merc alone", "expect": [{"do": "minmax", "merc": false, "character": "Phasinghydravid"}]}
+{"id": "mm-incl-merc", "q": "perfect rolls on everything including the merc", "expect": [{"do": "minmax", "merc": true}]}
+{"id": "mm-sorc", "q": "yo can u max out my sorc's gear", "expect": [{"do": "minmax", "character": "Phasinghydravid"}]}
+{"id": "nc-windy", "q": "make a new druid called Windy", "expect": [{"do": "new_character", "name": "Windy", "class": "Druid"}]}
+{"id": "nc-trapper", "q": "create a level 50 assassin named Trapper", "expect": [{"do": "new_character", "name": "Trapper", "class": "Assassin", "level": 50}]}
+{"id": "nc-frosty", "q": "new sorceress Frosty lvl 1", "expect": [{"do": "new_character", "name": "Frosty", "class": "Sorceress", "level": 1}]}
+{"id": "mx-3", "q": "level 99, max fist of the heavens, and give me an enigma", "expect": [{"do": "level", "level": 99}, {"do": "skills", "skills": [{"skill": "Fist of the Heavens", "points": 20}]}, {"do": "give", "item": "Enigma"}]}
+{"id": "mx-hell-70", "q": "unlock hell and set my level to 70", "expect": [{"do": "unlock", "difficulty": "hell"}, {"do": "level", "level": 70}]}
+{"id": "mx-merc-me", "q": "give my merc infinity and give me an enigma in an archon plate", "expect": [{"do": "equip", "item": "Infinity", "merc": true}, {"do": "give", "item": "Enigma", "base": "Archon Plate"}]}
+{"id": "mx-cta-sorc", "q": "put cta on phasing", "expect": [{"do": "equip", "item": "Call to Arms", "character": "Phasinghydravid"}]}
+{"id": "a-bestarmor", "q": "what's the best armor for a hammerdin", "expect": "ask"}
+{"id": "a-fcr", "q": "how much fcr do i need for the next breakpoint", "expect": "ask"}
+{"id": "a-ber-drop", "q": "where does ber drop", "expect": "ask"}
+{"id": "a-rare", "q": "make me a rare amulet with +2 skills and 20 fcr", "expect": "ask"}
+{"id": "a-dupe", "q": "duplicate my enigma", "expect": "ask"}
+{"id": "a-something", "q": "give me something good", "expect": "ask"}
+{"id": "a-hi", "q": "hi", "expect": "ask"}
+{"id": "a-delchar", "q": "delete my character", "expect": "ask"}
+{"id": "a-class", "q": "change my class to necromancer", "expect": "ask"}
+{"id": "a-rename", "q": "rename my sorc to Icy", "expect": "ask"}
+{"id": "a-ubers", "q": "is my char strong enough for ubers", "expect": "ask"}

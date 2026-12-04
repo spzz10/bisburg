@@ -1,0 +1,342 @@
+"""localedit (D-owner-2026-12-04-localedit): the grounding pass, the name catalog, the resolver and the
+command list. No model is called: the model's part is graded by `python3 -m localedit.evals.run` by hand.
+
+Names come from the tables in use (support.text / support.base), never from a spelling only the trimmed test
+tables or only a whole table set has.
+"""
+
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+from localedit import catalog, commands, ground, prompt
+from localedit.resolve import Resolver, merc_can_use
+
+from . import support as names
+from .support import TABLES, Sandbox, assert_clean
+
+CHARS = [{"name": "PaladinHammerdi", "class": "Paladin", "level": 75},
+         {"name": "Phasinghydravid", "class": "Sorceress", "level": 96},
+         {"name": "Bonelord", "class": "Necromancer", "level": 80}]
+EVALS = Path(__file__).resolve().parents[1] / "evals"
+
+
+def g(request: str, cmds: list[dict]) -> list[dict]:
+    return ground.ground(request, cmds, CHARS)[0]
+
+
+class Grounding(unittest.TestCase):
+    def test_unsaid_optional_fields_are_dropped(self):
+        out = g("set energy to 200", [{"do": "stats", "energy": 200, "add": True}])
+        self.assertEqual(out, [{"do": "stats", "energy": 200}])
+        out = g("give me an archon plate", [{"do": "give", "item": "archon plate", "sockets": 3, "ethereal": True,
+                                             "where": "stash"}])
+        self.assertEqual(out, [{"do": "give", "item": "archon plate"}])
+        out = g("i want 1m gold", [{"do": "gold", "gold": 1000000, "stash_gold": 0}])
+        self.assertEqual(out, [{"do": "gold", "gold": 1000000}])
+        out = g("put cta on me", [{"do": "equip", "item": "cta", "base": "mage plate", "merc": True}])
+        self.assertEqual(out, [{"do": "equip", "item": "cta"}])
+
+    def test_said_fields_stay(self):
+        out = g("a 4os eth thresher in my stash", [{"do": "give", "item": "thresher", "sockets": 4,
+                                                    "ethereal": True, "where": "stash"}])
+        self.assertEqual(out[0], {"do": "give", "item": "thresher", "sockets": 4, "ethereal": True, "where": "stash"})
+        out = g("add 20 str", [{"do": "stats", "strength": 20, "add": True}])
+        self.assertTrue(out[0]["add"])
+
+    def test_item_not_in_the_request_becomes_a_question(self):
+        out = g("give me something good", [{"do": "give", "item": "enigma"}])
+        self.assertEqual(out[0]["do"], "ask")
+
+    def test_character_from_the_request(self):
+        out = g("give my sorc's merc an insight", [{"do": "equip", "item": "insight", "merc": True}])
+        self.assertEqual(out[0]["character"], "Phasinghydravid")
+        out = g("bump my necro to 85", [{"do": "level", "level": 85}])
+        self.assertEqual(out[0]["character"], "Bonelord")
+        out = g("level 90", [{"do": "level", "level": 90, "character": "Phasinghydravid"}])
+        self.assertNotIn("character", out[0])
+
+    def test_mercenary(self):
+        self.assertTrue(g("put an eth reapers toll on my hireling",
+                          [{"do": "equip", "item": "reapers toll", "ethereal": True}])[0]["merc"])
+        self.assertEqual(g("merc needs insight", [{"do": "give", "item": "insight"}])[0],
+                         {"do": "equip", "item": "insight", "merc": True})
+        # a thing to keep for the mercenary later is still a give
+        self.assertEqual(g("i need a 4 os eth thresher for my merc's insight later",
+                           [{"do": "give", "item": "thresher", "sockets": 4, "ethereal": True}])[0]["do"], "give")
+        self.assertFalse(g("minmax my gear but leave the merc alone", [{"do": "minmax"}])[0]["merc"])
+        self.assertNotIn("merc", g("min max my gear", [{"do": "minmax", "merc": False}])[0])
+
+    def test_count_and_ethereal_in_the_name(self):
+        self.assertEqual(g("6 ohm runes in the stash", [{"do": "give", "item": "6 ohm runes", "where": "stash"}])[0],
+                         {"do": "give", "item": "ohm runes", "where": "stash", "count": 6})
+        self.assertTrue(g("equip an eth insight on the merc",
+                          [{"do": "equip", "item": "eth insight", "merc": True}])[0]["ethereal"])
+
+    def test_items_with_chosen_stats_are_asked(self):
+        out = g("make me an amulet with +3 to all skills", [{"do": "give", "item": "amulet"}])
+        self.assertEqual(out[0]["do"], "ask")
+
+    def test_give_and_wear_one_item(self):
+        out = g("give me a shako and put it on", [{"do": "give", "item": "shako"}, {"do": "equip", "item": "shako"}])
+        self.assertEqual(out, [{"do": "equip", "item": "shako"}])
+
+    def test_gold_written_as_an_item(self):
+        self.assertEqual(g("1m gold on Bonelord", [{"do": "give", "item": "gold", "count": 10}])[0],
+                         {"do": "gold", "gold": 1000000, "character": "Bonelord"})
+        self.assertEqual(ground.amount("set my stash gold to 2.5 million"), 2500000)
+        self.assertEqual(ground.amount("300k"), 300000)
+
+    def test_unlock_and_put_on(self):
+        self.assertEqual(g("unlock nightmare and hell", [{"do": "unlock", "difficulty": "all"}])[0]["difficulty"],
+                         "hell")
+        self.assertEqual(g("throw a hoto on Phasinghydravid", [{"do": "give", "item": "hoto"}])[0]["do"], "equip")
+        self.assertEqual(g("put a hoto in my stash", [{"do": "give", "item": "hoto", "where": "stash"}])[0]["do"],
+                         "give")
+
+
+class CommandList(unittest.TestCase):
+    def test_prompt_examples_are_valid_commands(self):
+        for q, cmds in prompt.EXAMPLES:
+            for c in cmds:
+                self.assertIsNone(commands.check(c), q)
+
+    def test_eval_expectations_are_valid_commands(self):
+        for f in sorted(EVALS.glob("*.jsonl")):
+            for line in f.read_text().splitlines():
+                case = json.loads(line)
+                if case["expect"] != "ask":
+                    for c in case["expect"]:
+                        self.assertIsNone(commands.check(c), f"{f.name} {case['id']}")
+
+    def test_check_catches_what_the_grammar_forbids(self):
+        self.assertIsNotNone(commands.check({"do": "level", "level": 120}))
+        self.assertIsNotNone(commands.check({"do": "give"}))
+        self.assertIsNotNone(commands.check({"do": "give", "item": "x", "colour": "red"}))
+        self.assertIsNotNone(commands.check({"do": "delete_everything"}))
+
+    def test_messages_hold_the_characters(self):
+        m = prompt.messages("level 99", CHARS, "Bonelord")
+        self.assertIn("Bonelord (level 80 Necromancer)", m[0]["content"])
+        self.assertEqual(m[-1], {"role": "user", "content": "level 99"})
+
+
+class Catalog(unittest.TestCase):
+    cat = catalog.Catalog(TABLES)
+
+    def test_runes_bases_and_uniques(self):
+        ber = names.base("r30")
+        self.assertEqual(self.cat.find(ber).entry.code, "r30")
+        self.assertEqual(self.cat.find(ber + "s").entry.code, "r30")          # a plural is a count
+        shako = names.text("Harlequin Crest")
+        e = self.cat.find(shako).entry
+        self.assertEqual((e.kind, e.code), ("unique", "uap"))
+        self.assertEqual(self.cat.find("shako").entry, e)                     # a player's short name
+        self.assertEqual(self.cat.find("enigma").entry.kind, "runeword")
+
+    def test_aliases_name_real_entries(self):
+        if not names.BASE_STRINGS:
+            self.skipTest("the fixture lacks the base game's strings (D434.1)")
+        missing = [k for k, v in catalog.ALIASES.items() if catalog.fold(v) not in self.cat.by_name]
+        self.assertEqual(missing, [])
+
+    def test_unknown_and_close(self):
+        self.assertFalse(self.cat.find("zzqqx").ok)
+        self.assertEqual(self.cat.find("shaco").entry, self.cat.find("shako").entry)
+
+    def test_characters(self):
+        self.assertEqual(catalog.character("my sorc", CHARS), "Phasinghydravid")
+        self.assertEqual(catalog.character("phasing", CHARS), "Phasinghydravid")
+        self.assertIsNone(catalog.character("barb", CHARS))
+
+
+class Resolving(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.rv = Resolver(self.mgr)
+
+    def run_all(self, cmds):
+        res = self.rv.resolve(cmds, self.name)
+        self.assertEqual([a.question for a in res.asks], [])
+        for s in res.steps:
+            self.mgr.run(s.op, s.args)
+        return res
+
+    def test_level_and_plain_items(self):
+        res = self.run_all([{"do": "level", "level": 60}, {"do": "give", "item": names.base("r30"), "count": 2}])
+        self.assertEqual([s.op for s in res.steps], ["set_level", "item_add"])
+        ch = self.char()
+        self.assertEqual(ch.level, 60)
+        self.assertEqual(sum(1 for i in ch.items.items if i.code.strip() == "r30"), 2)
+
+    def test_unique_and_runeword_are_forged(self):
+        res = self.run_all([{"do": "give", "item": "shako"},
+                            {"do": "give", "item": "enigma", "base": names.base("xtp")}])
+        self.assertEqual([s.op for s in res.steps], ["forge_item", "forge_item"])
+        self.assertEqual(res.steps[1].args["spec"]["base"], "xtp")
+        self.char()
+
+    def test_unknown_names_ask(self):
+        res = self.rv.resolve([{"do": "give", "item": "zzqqx"}], self.name)
+        self.assertEqual(res.steps, [])
+        self.assertEqual(len(res.asks), 1)
+        res = self.rv.resolve([{"do": "level", "level": 50, "character": "Nobodyhere"}], self.name)
+        self.assertTrue(res.asks and res.asks[0].choices)
+
+    def test_remove_one_of_several_alike(self):
+        self.run_all([{"do": "give", "item": names.base("r30"), "count": 3}])
+        res = self.run_all([{"do": "remove", "item": names.base("r30")}])
+        self.assertEqual([s.op for s in res.steps], ["item_remove"])
+        self.assertEqual(sum(1 for i in self.char().items.items if i.code.strip() == "r30"), 2)
+
+    def test_written_files_reparse(self):
+        self.run_all([{"do": "stats", "strength": 10, "add": True}, {"do": "gold", "gold": 1000}])
+        assert_clean(self, self.save / f"{self.name}.d2s")
+
+
+class MercBases(unittest.TestCase):
+    def test_act2_mercenary_takes_polearms_not_hammers(self):
+        self.assertTrue(merc_can_use(TABLES, 2, "7wc"))    # Giant Thresher (polearm)
+        self.assertFalse(merc_can_use(TABLES, 2, "7m7"))   # Thunder Maul (hammer)
+        self.assertTrue(merc_can_use(TABLES, 2, "uap"))    # a helm: every mercenary wears one
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class LocalPage(Sandbox):
+    """The editor's local page (D-owner-2026-12-04-localedit.10): only this PC's browser, with the page's token."""
+
+    def setUp(self):
+        super().setUp()
+        import threading
+        from http.server import ThreadingHTTPServer
+        from localedit import app as appmod
+        self.app = appmod.App(port=0, save_dir=str(self.save), data_dir=str(self.tmp / "editor"),
+                              model_url="http://127.0.0.1:9")
+        self.app.mgr = self.mgr                       # the fixture's tables, not an install's
+        self.app.problem = ""
+        self.app.warm()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), appmod.make_handler(self.app))
+        self.app.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        super().tearDown()
+
+    def req(self, path, body=None, token=True, host=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=10)
+        h = {"Host": host or f"127.0.0.1:{self.app.port}", "Content-Type": "application/json"}
+        if token:
+            h["X-Token"] = self.app.token
+        c.request("GET" if body is None else "POST", path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        return r.status, r.read()
+
+    def test_token_and_host_are_required(self):
+        self.assertEqual(self.req("/api/state", token=False)[0], 403)
+        self.assertEqual(self.req("/api/plan", {"text": "level 99"}, token=False)[0], 403)
+        self.assertEqual(self.req("/api/state", host="evil.example:80")[0], 403)
+        self.assertEqual(self.req("/", host="evil.example:80")[0], 403)
+        st, body = self.req("/", token=False)
+        self.assertEqual(st, 200)
+        self.assertIn(self.app.token.encode(), body)
+        st, body = self.req("/api/state")
+        self.assertEqual(st, 200)
+        self.assertIn(self.name, [c["name"] for c in json.loads(body)["characters"]])
+
+    def test_apply_then_undo_puts_the_file_back(self):
+        before = (self.save / f"{self.name}.d2s").read_bytes()
+        res = self.app.rv.resolve([{"do": "level", "level": 70}, {"do": "gold", "gold": 1234}], self.name)
+        self.app.plans = {"p1": {"steps": res.steps, "time": 0}}
+        out = json.loads(self.req("/api/apply", {"id": "p1"})[1])
+        self.assertEqual(len(out["done"]), 2)
+        self.assertEqual(self.char().level, 70)
+        self.assertEqual(json.loads(self.req("/api/apply", {"id": "p1"})[1])["error"][:4], "That")   # once only
+        out = json.loads(self.req("/api/undo", {})[1])
+        self.assertEqual(out["files"], [self.name])
+        self.assertEqual((self.save / f"{self.name}.d2s").read_bytes(), before)
+
+    def test_a_running_game_stops_the_write(self):
+        res = self.app.rv.resolve([{"do": "level", "level": 70}], self.name)
+        self.app.plans = {"p2": {"steps": res.steps, "time": 0}}
+        self.running = True
+        out = json.loads(self.req("/api/apply", {"id": "p2"})[1])
+        self.assertIn("game is running", out["error"])
+        self.assertEqual(out["done"], [])
+
+
+class Updating(unittest.TestCase):
+    """localedit/update.py (D-owner-2026-12-04-localedit.17): only the release's own installer, only when its
+    checksum matches."""
+
+    REL = {"tag_name": "v9.0.0", "html_url": "https://github.com/spzz10/bisburg/releases/tag/v9.0.0", "assets": [
+        {"name": "BISburg-Setup-9.0.0.exe", "size": 6,
+         "browser_download_url": "https://github.com/spzz10/bisburg/releases/download/v9.0.0/BISburg-Setup-9.0.0.exe"},
+        {"name": "BISburg-Setup-9.0.0.exe.sha256", "size": 90,
+         "browser_download_url": "https://github.com/spzz10/bisburg/releases/download/v9.0.0/BISburg-Setup-9.0.0.exe.sha256"},
+        {"name": "Other.exe", "size": 1, "browser_download_url": "https://example.com/Other.exe"}]}
+
+    def fake(self, files):
+        import io
+        from contextlib import contextmanager
+
+        @contextmanager
+        def urlopen(req, timeout=None):
+            url = req.full_url if hasattr(req, "full_url") else req
+            body = files[url]
+            yield io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
+        return urlopen
+
+    def run_install(self, exe: bytes, sha: str):
+        import tempfile
+        from unittest import mock
+
+        from localedit import update
+
+        class Now:                       # the download thread, run at once
+            def __init__(self, target, args=(), daemon=None):
+                self.go = lambda: target(*args)
+
+            def start(self):
+                self.go()
+
+        base = "https://github.com/spzz10/bisburg/releases/download/v9.0.0/BISburg-Setup-9.0.0.exe"
+        files = {update.API: self.REL, base: exe, base + ".sha256": f"{sha}  BISburg-Setup-9.0.0.exe\n".encode()}
+        u = update.Updates()
+        stopped = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(update.urllib.request, "urlopen", self.fake(files)), \
+                mock.patch.object(update.winsys, "WINDOWS", True), mock.patch.object(update.subprocess, "Popen") as run, \
+                mock.patch.object(update.threading, "Thread", Now), mock.patch.object(update.time, "sleep"):
+            u._check()
+            self.assertTrue(u.available())
+            self.assertEqual(u.asset["name"], "BISburg-Setup-9.0.0.exe")
+            self.assertEqual(u.install(Path(d), lambda: stopped.append(1)), {"ok": True})
+            left = sorted(p.name for p in (Path(d) / "updates").iterdir())
+        return u, run, stopped, left
+
+    def test_installs_the_matching_installer_then_stops(self):
+        import hashlib
+        u, run, stopped, left = self.run_install(b"setup!", hashlib.sha256(b"setup!").hexdigest())
+        self.assertEqual((u.state, u.error), ("installing", ""))
+        self.assertTrue(run.called and "/SILENT" in run.call_args[0][0])
+        self.assertEqual(stopped, [1])
+        self.assertEqual(left, ["BISburg-Setup-9.0.0.exe"])
+
+    def test_a_wrong_checksum_runs_nothing(self):
+        u, run, stopped, left = self.run_install(b"tampered", "0" * 64)
+        self.assertEqual(u.state, "error")
+        self.assertIn("checksum", u.error)
+        self.assertFalse(run.called)
+        self.assertEqual((stopped, left), ([], []))
+
+    def test_versions_compare_as_numbers(self):
+        from localedit.update import vtuple
+        self.assertGreater(vtuple("0.10.0"), vtuple("0.9.9"))
+        self.assertEqual(vtuple("v0.2.0"), (0, 2, 0))

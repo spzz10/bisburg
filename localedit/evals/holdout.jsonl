@@ -1,0 +1,57 @@
+{"id": "h-lvl-1", "q": "can you put me at level 72", "expect": [{"do": "level", "level": 72}]}
+{"id": "h-lvl-2", "q": "Whirly lvl 95", "expect": [{"do": "level", "level": 95, "character": "Whirly"}]}
+{"id": "h-lvl-3", "q": "i wanna be 99", "expect": [{"do": "level", "level": 99}]}
+{"id": "h-lvl-4", "q": "level up my barbarian to 97 please", "expect": [{"do": "level", "level": 97, "character": "Whirly"}]}
+{"id": "h-st-1", "q": "dex 150", "expect": [{"do": "stats", "dexterity": 150}]}
+{"id": "h-st-2", "q": "increase vitality by 100", "expect": [{"do": "stats", "vitality": 100, "add": true}]}
+{"id": "h-st-3", "q": "i need 40 more strength", "expect": [{"do": "stats", "strength": 40, "add": true}]}
+{"id": "h-st-4", "q": "give the necro 300 energy", "expect": [{"do": "stats", "energy": 300, "character": "Bonelord"}]}
+{"id": "h-st-5", "q": "set unspent skill points to 50", "expect": [{"do": "stats", "skill_points": 50}]}
+{"id": "h-sk-1", "q": "20 points into zeal and fanaticism", "expect": [{"do": "skills", "skills": [{"skill": "Zeal", "points": 20}, {"skill": "Fanaticism", "points": 20}]}]}
+{"id": "h-sk-2", "q": "max frozen orb on Phasinghydravid", "expect": [{"do": "skills", "character": "Phasinghydravid", "skills": [{"skill": "Frozen Orb", "points": 20}]}]}
+{"id": "h-sk-3", "q": "set battle orders to 20 and battle command 1 for my barb", "expect": [{"do": "skills", "character": "Whirly", "skills": [{"skill": "Battle Orders", "points": 20}, {"skill": "Battle Command", "points": 1}]}]}
+{"id": "h-sk-4", "q": "put 10 in amplify damage", "sel": "Bonelord", "expect": [{"do": "skills", "skills": [{"skill": "Amplify Damage", "points": 10}]}]}
+{"id": "h-sk-5", "q": "every skill to 20 on the necro", "expect": [{"do": "skills", "all_to": 20, "character": "Bonelord"}]}
+{"id": "h-g-1", "q": "set gold to 990000", "expect": [{"do": "gold", "gold": 990000}]}
+{"id": "h-g-2", "q": "put 100k in my stash", "expect": [{"do": "gold", "stash_gold": 100000}]}
+{"id": "h-g-3", "q": "give Whirly 750k gold", "expect": [{"do": "gold", "gold": 750000, "character": "Whirly"}]}
+{"id": "h-p-1", "q": "open up nightmare", "expect": [{"do": "unlock", "difficulty": "nightmare"}]}
+{"id": "h-p-2", "q": "beat the game on my barb so everything is unlocked", "expect": [{"do": "unlock", "difficulty": "all", "character": "Whirly"}]}
+{"id": "h-p-3", "q": "mark all normal quests done", "expect": [{"do": "quests", "difficulty": "normal", "done": true}]}
+{"id": "h-p-4", "q": "activate every nightmare waypoint", "expect": [{"do": "waypoints", "difficulty": "nightmare", "on": true}]}
+{"id": "h-p-5", "q": "turn off all the waypoints in hell", "expect": [{"do": "waypoints", "difficulty": "hell", "on": false}]}
+{"id": "h-gi-1", "q": "i need a vex rune", "expect": [{"do": "give", "item": "Vex Rune"}]}
+{"id": "h-gi-2", "q": "6 ohm runes in the stash", "expect": [{"do": "give", "item": "Ohm Rune", "count": 6, "where": "stash"}]}
+{"id": "h-gi-3", "q": "toss 3 perfect skulls in my cube", "expect": [{"do": "give", "item": "Perfect Skull", "count": 3, "where": "cube"}]}
+{"id": "h-gi-4", "q": "give me a 6 socket eth berserker axe", "expect": [{"do": "give", "item": "Berserker Axe", "sockets": 6, "ethereal": true}]}
+{"id": "h-gi-5", "q": "spawn a sur and a cham", "expect": [{"do": "give", "item": "Sur Rune"}, {"do": "give", "item": "Cham Rune"}]}
+{"id": "h-gu-1", "q": "give me a stormshield", "expect": [{"do": "give", "item": "Stormshield"}]}
+{"id": "h-gu-2", "q": "can I have a crown of ages in my stash", "expect": [{"do": "give", "item": "Crown of Ages", "where": "stash"}]}
+{"id": "h-gu-3", "q": "give me dracs and a goldwrap", "expect": [{"do": "give", "item": "Dracul's Grasp"}, {"do": "give", "item": "Goldwrap"}]}
+{"id": "h-gu-4", "q": "spawn a hellfire torch for my sorc", "expect": [{"do": "give", "item": "Hellfire Torch", "character": "Phasinghydravid"}]}
+{"id": "h-gr-1", "q": "make a botd in a colossus voulge", "expect": [{"do": "give", "item": "Breath of the Dying", "base": "Colossus Voulge"}]}
+{"id": "h-gr-2", "q": "chains of honor please", "expect": [{"do": "give", "item": "Chains of Honor"}]}
+{"id": "h-gr-3", "q": "give me a last wish in a phase blade", "expect": [{"do": "give", "item": "Last Wish", "base": "Phase Blade"}]}
+{"id": "h-eq-1", "q": "wear a string of ears", "expect": [{"do": "equip", "item": "String of Ears"}]}
+{"id": "h-eq-2", "q": "equip a coh on me", "expect": [{"do": "equip", "item": "Chains of Honor"}]}
+{"id": "h-eq-3", "q": "put the oculus in my sorc's hand", "expect": [{"do": "equip", "item": "The Oculus", "character": "Phasinghydravid"}]}
+{"id": "h-eq-4", "q": "i want to wear a mara's kaleidoscope", "expect": [{"do": "equip", "item": "Mara's Kaleidoscope"}]}
+{"id": "h-eq-5", "q": "give the barb a grief in a berserker axe and equip it", "expect": [{"do": "equip", "item": "Grief", "base": "Berserker Axe", "character": "Whirly"}]}
+{"id": "h-m-1", "q": "my hireling should have a shako", "expect": [{"do": "equip", "item": "Harlequin Crest", "merc": true}]}
+{"id": "h-m-2", "q": "equip an eth insight on the merc", "expect": [{"do": "equip", "item": "Insight", "merc": true, "ethereal": true}]}
+{"id": "h-m-3", "q": "merc gets a fortitude in an archon plate", "expect": [{"do": "equip", "item": "Fortitude", "base": "Archon Plate", "merc": true}]}
+{"id": "h-mc-1", "q": "bring my merc back to life", "expect": [{"do": "merc", "revive": true}]}
+{"id": "h-mc-2", "q": "merc level 60", "expect": [{"do": "merc", "level": 60}]}
+{"id": "h-r-1", "q": "remove the soj from my sorc", "expect": "ask"}
+{"id": "h-r-2", "q": "delete the corrupted assassin's ear", "expect": [{"do": "remove", "item": "Corrupted Assassin's Ear"}]}
+{"id": "h-mm-1", "q": "perfect my items", "expect": [{"do": "minmax"}]}
+{"id": "h-mm-2", "q": "min max everything except the merc", "expect": [{"do": "minmax", "merc": false}]}
+{"id": "h-nc-1", "q": "start a new paladin named Holybolt", "expect": [{"do": "new_character", "name": "Holybolt", "class": "Paladin"}]}
+{"id": "h-nc-2", "q": "create an amazon called Javs at level 75", "expect": [{"do": "new_character", "name": "Javs", "class": "Amazon", "level": 75}]}
+{"id": "h-mx-1", "q": "level 85 and 400k gold", "expect": [{"do": "level", "level": 85}, {"do": "gold", "gold": 400000}]}
+{"id": "h-mx-2", "q": "give my sorc 2 sojs and level her to 99", "expect": [{"do": "give", "item": "The Stone of Jordan", "count": 2, "character": "Phasinghydravid"}, {"do": "level", "level": 99, "character": "Phasinghydravid"}]}
+{"id": "h-a-1", "q": "how do i get to the secret cow level", "expect": "ask"}
+{"id": "h-a-2", "q": "make me an amulet with +3 to all skills", "expect": "ask"}
+{"id": "h-a-3", "q": "clone my paladin", "expect": "ask"}
+{"id": "h-a-4", "q": "what runes make enigma", "expect": "ask"}
+{"id": "h-a-5", "q": "thanks!", "expect": "ask"}

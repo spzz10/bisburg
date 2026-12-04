@@ -3,7 +3,7 @@
 Cards that settle a rule from the game code read ProjectDiablo.dll with the stock D2Game.dll and
 D2Common.dll. The launcher replaces them on a patch, so the save tool keeps each build's files beside
 that build's tables: `<data>/gamecode/<MPQ fingerprint>/` with a `SHA256SUMS` and a `version.json`, and
-`current`, a link to the install's build. `deploy/savehost/gamecode.sh` pulls these folders to .210, where
+`current`, a link to the install's build. `deploy/savehost/gamecode.sh` pulls these folders to the dev server, where
 the cards read them (docs/game-code.md). The install is only read; nothing here runs or parses a DLL.
 
     python3 -m pd2save.gamecode      # keep the install's build, print the kept folders (current first)

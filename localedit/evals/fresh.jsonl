@@ -1,0 +1,50 @@
+{"id": "n-01", "q": "can you level me up to 92", "expect": [{"do": "level", "level": 92}]}
+{"id": "n-02", "q": "level Bonelord to 95 pls", "expect": [{"do": "level", "level": 95, "character": "Bonelord"}]}
+{"id": "n-03", "q": "i need 180 str and 100 dex", "expect": [{"do": "stats", "strength": 180, "dexterity": 100}]}
+{"id": "n-04", "q": "add 30 energy", "expect": [{"do": "stats", "energy": 30, "add": true}]}
+{"id": "n-05", "q": "pump vitality by 100 on Whirly", "expect": [{"do": "stats", "vitality": 100, "add": true, "character": "Whirly"}]}
+{"id": "n-06", "q": "give me 10 skill points", "expect": [{"do": "stats", "skill_points": 10}]}
+{"id": "n-07", "q": "set fist of the heavens to 20", "expect": [{"do": "skills", "skills": [{"skill": "Fist of the Heavens", "points": 20}]}]}
+{"id": "n-08", "q": "max frozen orb and cold mastery", "sel": "Phasinghydravid", "expect": [{"do": "skills", "skills": [{"skill": "Frozen Orb", "points": 20}, {"skill": "Cold Mastery", "points": 20}]}]}
+{"id": "n-09", "q": "put every skill to 1", "expect": [{"do": "skills", "all_to": 1}]}
+{"id": "n-10", "q": "max corpse explosion and amplify damage for Bonelord", "expect": [{"do": "skills", "character": "Bonelord", "skills": [{"skill": "Corpse Explosion", "points": 20}, {"skill": "Amplify Damage", "points": 20}]}]}
+{"id": "n-11", "q": "make it 1.5m gold", "expect": [{"do": "gold", "gold": 1500000}]}
+{"id": "n-12", "q": "put 2 million gold in the shared stash", "expect": [{"do": "gold", "stash_gold": 2000000}]}
+{"id": "n-13", "q": "unlock hell difficulty for my sorc", "expect": [{"do": "unlock", "difficulty": "hell", "character": "Phasinghydravid"}]}
+{"id": "n-14", "q": "finish the game on Bonelord", "expect": [{"do": "unlock", "difficulty": "all", "character": "Bonelord"}]}
+{"id": "n-15", "q": "do all the hell quests", "expect": [{"do": "quests", "difficulty": "hell", "done": true}]}
+{"id": "n-16", "q": "turn on all waypoints everywhere", "expect": [{"do": "waypoints", "difficulty": "all", "on": true}]}
+{"id": "n-17", "q": "reset my normal quests", "expect": [{"do": "quests", "difficulty": "normal", "done": false}]}
+{"id": "n-18", "q": "gimme 3 lo runes", "expect": [{"do": "give", "item": "Lo Rune", "count": 3}]}
+{"id": "n-19", "q": "drop a cham rune and a zod rune in my stash", "expect": [{"do": "give", "item": "Cham Rune", "where": "stash"}, {"do": "give", "item": "Zod Rune", "where": "stash"}]}
+{"id": "n-20", "q": "8 perfect diamonds in the cube", "expect": [{"do": "give", "item": "Perfect Diamond", "count": 8, "where": "cube"}]}
+{"id": "n-21", "q": "can i get an arachnid mesh", "expect": [{"do": "give", "item": "Arachnid Mesh"}]}
+{"id": "n-22", "q": "spawn a war traveler for the barb", "expect": [{"do": "give", "item": "War Traveler", "character": "Whirly"}]}
+{"id": "n-23", "q": "i want a griffons eye", "expect": [{"do": "give", "item": "Griffon's Eye"}]}
+{"id": "n-24", "q": "make me a spirit in a monarch", "expect": [{"do": "give", "item": "Spirit", "base": "Monarch"}]}
+{"id": "n-25", "q": "give me heart of the oak in a flail", "expect": [{"do": "give", "item": "Heart of the Oak", "base": "Flail"}]}
+{"id": "n-26", "q": "give me a 4 os eth colossus voulge", "expect": [{"do": "give", "item": "Colossus Voulge", "sockets": 4, "ethereal": true}]}
+{"id": "n-27", "q": "equip a mara's on me", "expect": [{"do": "equip", "item": "Mara's Kaleidoscope"}]}
+{"id": "n-28", "q": "wear an arach", "expect": [{"do": "equip", "item": "Arachnid Mesh"}]}
+{"id": "n-29", "q": "put a spirit monarch on my paladin", "expect": [{"do": "equip", "item": "Spirit", "base": "Monarch", "character": "PaladinHammerdi"}]}
+{"id": "n-30", "q": "my merc needs an insight", "expect": [{"do": "equip", "item": "Insight", "merc": true}]}
+{"id": "n-31", "q": "give the hireling a reapers toll", "expect": [{"do": "equip", "item": "Reaper's Toll", "merc": true}]}
+{"id": "n-32", "q": "eth andariel's visage on my merc", "expect": [{"do": "equip", "item": "Andariel's Visage", "merc": true, "ethereal": true}]}
+{"id": "n-33", "q": "revive the merc and make him level 80", "expect": [{"do": "merc", "revive": true, "level": 80}]}
+{"id": "n-34", "q": "remove the lore helm", "expect": [{"do": "remove", "item": "Lore"}]}
+{"id": "n-35", "q": "minmax my sorc", "expect": [{"do": "minmax", "character": "Phasinghydravid"}]}
+{"id": "n-36", "q": "perfect all my gear but not my merc's", "expect": [{"do": "minmax", "merc": false}]}
+{"id": "n-37", "q": "new sorceress called Blizzy", "expect": [{"do": "new_character", "name": "Blizzy", "class": "Sorceress"}]}
+{"id": "n-38", "q": "make a level 80 druid named Windy", "expect": [{"do": "new_character", "name": "Windy", "class": "Druid", "level": 80}]}
+{"id": "n-39", "q": "create a new level 90 paladin called Hammy and put an enigma on him", "expect": [{"do": "new_character", "name": "Hammy", "class": "Paladin", "level": 90}, {"do": "equip", "item": "Enigma", "character": "Hammy"}]}
+{"id": "n-40", "q": "start a fresh assassin named Trapsin at level 85 and give her 500k gold", "expect": [{"do": "new_character", "name": "Trapsin", "class": "Assassin", "level": 85}, {"do": "gold", "gold": 500000, "character": "Trapsin"}]}
+{"id": "n-41", "q": "new barbarian Grunt level 75, max whirlwind", "expect": [{"do": "new_character", "name": "Grunt", "class": "Barbarian", "level": 75}, {"do": "skills", "character": "Grunt", "skills": [{"skill": "Whirlwind", "points": 20}]}]}
+{"id": "n-42", "q": "level 99 and max holy shield", "expect": [{"do": "level", "level": 99}, {"do": "skills", "skills": [{"skill": "Holy Shield", "points": 20}]}]}
+{"id": "n-43", "q": "give my sorc a shako and 3 jah runes", "expect": [{"do": "give", "item": "Harlequin Crest", "character": "Phasinghydravid"}, {"do": "give", "item": "Jah Rune", "count": 3, "character": "Phasinghydravid"}]}
+{"id": "n-44", "q": "change my class to druid", "expect": "ask"}
+{"id": "n-45", "q": "how much life does a 99 barb have", "expect": "ask"}
+{"id": "n-46", "q": "duplicate my enigma", "expect": "ask"}
+{"id": "n-47", "q": "make me a rare ring with 20 fcr", "expect": "ask"}
+{"id": "n-48", "q": "set whirlys strength to 250 and give him a 6 socket berserker axe", "expect": [{"do": "stats", "strength": 250, "character": "Whirly"}, {"do": "give", "item": "Berserker Axe", "sockets": 6, "character": "Whirly"}]}
+{"id": "n-49", "q": "i'd like the gold in my inventory set to 0", "expect": [{"do": "gold", "gold": 0}]}
+{"id": "n-50", "q": "bring my mercenary back", "expect": [{"do": "merc", "revive": true}]}

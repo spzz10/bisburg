@@ -199,7 +199,7 @@ HELL_ONLY = {**dict.fromkeys((133, 134, 135), "needs a Pandemonium key set"),
              207: f"a map, when the {EVENT_NAMES[21]} event opens it"}     # D1578.2
 TIER_WORDS = {1: "T1 map", 2: "T2 map", 3: "T3 map", 4: "dungeon", 5: "unique map"}
 EVENT_ROLL_WORDS = _roll_words()
-MAX_SECONDS = 30.0     # wall time one ranking may take (S14 Hell: about 1.5 s on .210), D860.3
+MAX_SECONDS = 30.0     # wall time one ranking may take (S14 Hell: about 1.5 s on the dev server), D860.3
 RANKINGS_MAX = 256     # rankings kept per table set, the least used dropped first (D860.3)
 TOP_MAX = 10           # sources `rank` names at most
 _clock = time.monotonic
