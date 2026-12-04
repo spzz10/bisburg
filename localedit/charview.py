@@ -138,8 +138,25 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     return f"{a['name']}: " + ", ".join(said)
 
 
-def view(mgr: SaveManager, name: str) -> dict:
-    """Everything the Character tab draws for one character, and the shared stash of its mode."""
+_SHEET_KEYS = ("name", "level", "class", "resistances", "advanced", "attack_rating", "defense")
+
+
+def sheet(mgr: SaveManager, name: str) -> dict:
+    """What the game's advanced stats page (the 8 key) shows, worked out by pd2save's sheet from the save as it
+    is: the character's, and the mercenary's (the game shows that one while the mercenary panel is open)."""
+    out = {}
+    for who, op in (("character", "sheet"), ("mercenary", "merc_sheet")):
+        try:
+            s = mgr.run(op, {"name": name})
+            out[who] = {k: s[k] for k in _SHEET_KEYS if k in s}
+        except Exception as e:   # the stat page must never take the tab down with it
+            out[who] = {"note": str(e) or type(e).__name__}
+    return out
+
+
+def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
+    """Everything the Character tab draws for one character, and the shared stash of its mode. `stats`: with the
+    advanced stats page's numbers (asked for while that window is open)."""
     s = mgr.run("show", {"name": name, "section": "all"})
     sm = s["summary"]
     hc = bool(sm.get("hardcore"))
@@ -151,7 +168,10 @@ def view(mgr: SaveManager, name: str) -> dict:
     except (Refused, OSError, ValueError) as e:
         stash = {"owner": HC_SHARED if hc else "shared", "items": [], "note": str(e)}
     merc = s.get("mercenary") or {}
-    return {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
-            "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],
-            "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
-            "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash}
+    out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
+           "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],
+           "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
+           "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash}
+    if stats:
+        out["sheet"] = sheet(mgr, sm["name"])
+    return out

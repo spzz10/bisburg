@@ -220,16 +220,16 @@ class App:
         return self._plan_out(u.result, u.seconds, u.notes)
 
     # ------------------------------------------------------------ the Character tab
-    def character(self, name: str | None) -> dict:
+    def character(self, name: str | None, stats=False) -> dict:
         if not self.rv:
             return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
         with self.work:
             try:
-                return {"view": charview.view(self.mgr, str(name or ""))}
+                return {"view": charview.view(self.mgr, str(name or ""), stats is True)}
             except Refused as e:
                 return {"error": str(e)}
 
-    def change(self, name: str | None, steps) -> dict:
+    def change(self, name: str | None, steps, stats=False) -> dict:
         """The tab's changes so far, tried on a copy: the plan "Do it" applies, and the copy to draw."""
         if not self.rv:
             return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
@@ -241,7 +241,7 @@ class App:
             t0 = time.time()
             try:
                 pl = rehearse.rehearse_steps(self.mgr, checked, charview.describe,
-                                             lambda sb: charview.view(sb, name))
+                                             lambda sb: charview.view(sb, name, stats is True))
             except Refused as e:
                 return {"error": str(e)}
         if pl.failed is not None:
@@ -432,8 +432,8 @@ def make_handler(app: App):
             route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
                      "/api/apply": lambda: app.apply(body.get("id")),
                      "/api/undo": app.undo,
-                     "/api/character": lambda: app.character(body.get("name")),
-                     "/api/change": lambda: app.change(body.get("name"), body.get("steps")),
+                     "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
+                     "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/images": lambda: app.images(body.get("names")),
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),

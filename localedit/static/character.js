@@ -15,7 +15,8 @@ const CV = (() => {
   const QLABEL = { inferior: "Inferior", normal: "Normal", superior: "Superior", magic: "Magic", set: "Set", rare: "Rare",
     unique: "Unique", crafted: "Crafted", runeword: "Runeword", tempered: "Tempered" };
   const S = { name: null, view: null, pending: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
-    skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true };
+    skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
+    stats: false, statsPos: null, diff: null, sheetRetry: false };
   const PICS = new Map(), WAIT = new Map(), ICONS = new Map();
   let picTimer = null;
   const root = () => $("#view-character");
@@ -92,11 +93,18 @@ const CV = (() => {
     if (!S.name) { S.view = null; render(); return; }
     S.busy = true;
     let r;
-    try { r = await api("/api/character", { name: S.name }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    try { r = await api("/api/character", { name: S.name, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
     S.busy = false; S.stale = false;
     if (r.error) { S.view = null; S.note = { text: r.error, cls: "err" }; render(); return; }
     S.view = r.view; S.pending = []; S.plan = null; S.skillEdit = null;
+    if (wantSheet()) return load();
     render();
+  }
+  // the stats window was opened while an answer without its numbers was on the way: ask once more
+  function wantSheet() {
+    const again = S.stats && S.view && !S.view.sheet && !S.sheetRetry;
+    S.sheetRetry = again;
+    return again;
   }
   /* Try `steps` on a copy. `kept`: how many of them the last good trial already held; when a later one is
      refused the tab stays as it was and says why, when an earlier one is (the files changed underneath)
@@ -106,7 +114,7 @@ const CV = (() => {
     if (S.busy) return;
     S.busy = true; busyMark();
     let r;
-    try { r = await api("/api/change", { name: S.name, steps }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    try { r = await api("/api/change", { name: S.name, steps, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
     S.busy = false;
     if (r.error) {
       if (r.failed !== undefined && r.failed < kept) {
@@ -116,6 +124,7 @@ const CV = (() => {
       S.note = { text: r.error, cls: "err" }; S.skillEdit = null; render(); return;
     }
     S.pending = steps; S.plan = r; S.view = r.view; S.sel = null; S.note = null; S.skillEdit = null;
+    if (wantSheet()) return replan(steps, steps.length);
     render();
   }
   const push = (...steps) => replan(S.pending.concat(steps), S.pending.length);
@@ -358,8 +367,8 @@ const CV = (() => {
       if (v.equip_layout && v.equip_layout.slots) out.push(doll(v.name, v.equip_layout, v.items, false));
       else out.push(h("div", { class: "hint", text: "The game's tables give no layout for the worn items." }));
       const belt = v.items.filter((i) => i.mode === 2).sort((a, b) => a.x - b.x);
-      out.push(h("div", { class: "belt-row" }, h("span", { class: "seg-k", text: "Belt" }),
-        belt.length ? h("div", { class: "belt" }, belt.map((it) => tile(v.name, it, 1, 1))) : h("span", { class: "hint", text: "empty" })));
+      out.push(h("div", { class: "belt-row", title: "What is in the belt's potion slots" }, h("span", { class: "seg-k", text: "Potions" }),
+        belt.length ? h("div", { class: "belt" }, belt.map((it) => tile(v.name, it, 1, 1))) : h("span", { class: "hint", text: "none" })));
     }
     return h("div", { class: "cv-col" }, out);
   }
@@ -485,6 +494,196 @@ const CV = (() => {
     return replan(steps, steps.length - 1);
   }
 
+  /* ---- the advanced stats page (the game's 8 key) in a window that floats over the tab and can be moved. The lines
+     are the ones BH.dll draws (its StatsDisplay), each as segments of [the game's colour code, text]; the numbers are
+     pd2save's sheet of the save with the unsaved changes on it. A click on a line shows where its number comes from. */
+  const BH_TONE = { 0: "g-white", 1: "g-red", 2: "g-green", 3: "g-blue", 4: "g-gold", 5: "g-grey", 7: "g-tan", 8: "g-orange", 9: "g-yellow", ":": "g-dkgreen", ";": "g-purple" };
+  const bhSeg = ([c, t]) => h("span", { class: BH_TONE[c] || "", text: t });
+  const bhSrc = (src) => h("ul", { class: "bh-src" }, src.map((x) => h("li", {}, h("span", { text: clean(x.from) }),
+    h("b", { text: (x.value > 0 && x.kind !== "base" ? "+" : "") + fmt(x.value) }))));
+  function bhLine(segs, src) {
+    const kids = segs.map(bhSeg);
+    if (!src || !src.length) return h("div", { class: "bh-l" }, kids);
+    return h("details", { class: "bh-l" }, h("summary", {}, kids), bhSrc(src));
+  }
+  /* the IAS (Frames) line: the right mouse skill's list, item IAS where the frames change; only the reached entry
+     carries its frames, in orange. BH cuts a long line after its last "/" within 300 / 4 - 8 bytes (the next lines
+     start 13 spaces in), counting a colour code as 4. */
+  const BH_C = (c) => `\x01\x01c${c}`;
+  const BH_WRAP = 300 / 4 - 8, BH_INDENT = " ".repeat(13);
+  function bhWrap(s) {
+    const cut = (x, n) => x.slice(0, n).lastIndexOf("/");
+    let p = s.length > BH_WRAP ? cut(s, BH_WRAP) : -1;
+    if (p < 0) return [s];
+    const out = [s.slice(0, p + 1)];
+    s = s.slice(p + 1);
+    while (s.length > BH_WRAP - 16 && (p = cut(s, BH_WRAP - 16)) >= 0) { out.push(BH_INDENT + s.slice(0, p + 1)); s = s.slice(p + 1); }
+    out.push(BH_INDENT + s);
+    return out;
+  }
+  function bhCoded(line) {   // segments of [colour, text]; a drawn line starts in gold (4)
+    const segs = []; let c = 4;
+    line.split(/\x01\x01c(.)/).forEach((part, i) => { if (i % 2) c = part; else if (part) segs.push([c, part]); });
+    return segs;
+  }
+  function bhIasLines(f) {
+    if (f.na) return [[[4, "IAS (Frames): N/A"]]];
+    if (f.fixed !== undefined) return [[[4, "IAS (Frames):"], [8, ` 0 (${f.fixed})`]]];
+    if (!f.table) return [[[4, "IAS (Frames):"], [0, " –"]]];
+    const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    const parts = f.table.map((e) => {
+      const now = e.per_hit && f.current_hits ? same(e.per_hit, f.current_hits) : e.frames === f.current;
+      return now ? `${BH_C(8)}${e.at} (${e.per_hit ? e.per_hit.join("|") : e.frames})${BH_C(0)}` : `${e.at}`;
+    });
+    return bhWrap(`IAS (Frames):${BH_C(0)} ${parts.join(" / ")}`).map(bhCoded);
+  }
+  /* the Added Damage block: three rows in the page's two columns. Every range is drawn, 0-0 too, each damage plus
+     its mastery % (cut toward 0); poison as min x length / 256 over length / 25 seconds. */
+  const ADD_MASTERY = ["passive_mag_mastery", "passive_fire_mastery", "passive_cold_mastery", "passive_ltng_mastery", "passive_pois_mastery"];
+  function bhAddedDamage(v, src) {
+    const up = (x, m) => x + Math.min(Math.trunc((x * m) / 100), 2147483647);
+    const rng = (mn, mx, m) => `${up(v(mn), v(m))}-${up(v(mx), v(m))}`;
+    const len = v("skill_poison_override_length") > 0 ? v("skill_poison_override_length") : v("poisonlength");
+    const pois = (s) => Math.trunc((up(v(s), v("passive_pois_mastery")) * len) / 256);
+    const rows = [
+      [[[4, "Added Damage:"], [0, ` ${v("item_normaldamage")}`]], [[8, rng("magicmindam", "magicmaxdam", "passive_mag_mastery")]]],
+      [[[1, rng("firemindam", "firemaxdam", "passive_fire_mastery")]], [[3, rng("coldmindam", "coldmaxdam", "passive_cold_mastery")]]],
+      [[[9, rng("lightmindam", "lightmaxdam", "passive_ltng_mastery")]], [[2, `${pois("poisonmindam")}-${pois("poisonmaxdam")} over ${(len / 25).toFixed(1)}s`]]],
+    ];
+    const kids = rows.map((cols) => h("div", { class: "bh-r" }, cols.map((segs) => h("span", { class: "bh-c" }, segs.map(bhSeg)))));
+    if (!src || !src.length) return h("div", { class: "bh-l bh-2" }, kids);
+    return h("details", { class: "bh-l bh-2" }, h("summary", {}, kids), bhSrc(src));
+  }
+  // two lines of BH's that share a row of the page's two columns; `gap`: its 8 px more above; `right`: the Level line
+  const bhPair = (a, b, gap = false, right = false) => h("div", { class: `bh-r${gap ? " bh-g" : ""}${right ? " bh-rr" : ""}` }, a, b);
+  const bhGap = (el) => { if (el) el.classList.add("bh-g"); return el; };
+  const BH_CRIT = ["bh_crit_252", "bh_crit_135", "bh_crit_128", "passive_critical_strike", "item_crit_chance"];
+  function bhPage(r, diff, merc) {
+    const A = r.advanced || {};
+    const v = (s) => ((A[s] || {}).value || 0);
+    const src = (...ss) => ss.flatMap((s) => ((A[s] || {}).sources || []).map((x) => ({ ...x, from: `${(A[s] || {}).label || s}: ${x.from}` })));
+    const res = r.resistances || {}, pen = ((res.fire || {}).by_difficulty || {})[diff] || {};
+    const p = pen.penalty || 0;
+    const rv = (k) => (res[k] ? res[k].total + p : 0), rmax = (k) => (res[k] ? res[k].max : 75);
+    const L = [];
+    L.push(bhPair(bhLine([[4, "Name:"], merc ? [";", " Mercenary"] : [0, ` ${clean(r.name)}`]]), bhLine([[4, "Level:"], [0, ` ${r.level}`]]), false, true));
+    L.push(h("div", { class: "bh-l", title: "The game works the first number out from the area you are in; a save does not hold it." },
+      h("span", { class: "g-gold", text: "XP: – / Additional XP:" }), h("span", { class: "g-dkgreen", text: ` ${v("item_addexperience")}%` })));
+    L.push(bhGap(bhLine([[4, "Fire Resist:"], [1, ` ${rv("fire")}`], [0, ` / ${rmax("fire")}`]], src("fireresist", "maxfireresist"))));
+    const coldLen = v("item_cannotbefrozen") > 0 ? 0 : (2 - Math.min(v("item_halffreezeduration"), 2)) * 50;
+    L.push(bhLine([[4, "Cold Resist:"], [3, ` ${rv("cold")}`], [0, ` / ${rmax("cold")}`], [4, "  Length:"], [3, ` ${coldLen}%`]], src("coldresist", "maxcoldresist", "item_halffreezeduration", "item_cannotbefrozen")));
+    L.push(bhLine([[4, "Lightning Resist:"], [9, ` ${rv("lightning")}`], [0, ` / ${rmax("lightning")}`]], src("lightresist", "maxlightresist")));
+    L.push(bhLine([[4, "Poison Resist:"], [2, ` ${rv("poison")}`], [0, ` / ${rmax("poison")}`], [4, "  Length:"], [":", ` ${100 - v("item_poisonlengthresist") - p}%`]], src("poisonresist", "maxpoisonresist", "item_poisonlengthresist")));
+    // the game compares both bounds unsigned: a negative value shows 75, a negative length stays
+    const ce = v("curse_effectiveness"), cl = 100 - v("curse_resistance");
+    L.push(bhLine([[4, "Curse Resist:"], [8, ` ${(ce >>> 0) < 75 ? ce : 75} /`], [0, " 75"], [4, " Length:"], [0, ` ${(cl >>> 0) <= 25 ? 25 : cl}%`]], src("curse_effectiveness", "curse_resistance")));
+    const ab = (f, pct, c) => [[c, `${v(f)}`], [0, "/"], [c, `${v(pct)}%`]];
+    L.push(bhGap(bhLine([[4, "Absorption: "], ...ab("item_absorbfire", "item_absorbfire_percent", 1), [0, " "], ...ab("item_absorbcold", "item_absorbcold_percent", 3), [0, " "],
+      ...ab("item_absorblight", "item_absorblight_percent", 9), [0, " "], ...ab("item_absorbmagic", "item_absorbmagic_percent", 8)],
+    src("item_absorbfire", "item_absorbfire_percent", "item_absorbcold", "item_absorbcold_percent", "item_absorblight", "item_absorblight_percent", "item_absorbmagic", "item_absorbmagic_percent"))));
+    L.push(bhLine([[4, "Damage Reduction: "], ...ab("normal_damage_reduction", "damageresist", 7), [0, " "], ...ab("magic_damage_reduction", "magicresist", 8)],
+      src("normal_damage_reduction", "damageresist", "magic_damage_reduction", "magicresist")));
+    L.push(bhLine([[4, "Attacker Takes Damage:"], [0, ` ${v("item_attackertakesdamage")}`], [9, ` ${v("item_attackertakeslightdamage")}`]], src("item_attackertakesdamage", "item_attackertakeslightdamage")));
+    const five = (stats) => stats.map((s, i) => [[1, 3, 9, 2, 8][i], ` ${v(s)}%`]);
+    const MAST = ["passive_fire_mastery", "passive_cold_mastery", "passive_ltng_mastery", "passive_pois_mastery", "passive_mag_mastery"];
+    const PIER = ["passive_fire_pierce", "passive_cold_pierce", "passive_ltng_pierce", "passive_pois_pierce", "passive_mag_pierce"];
+    L.push(bhGap(bhLine([[4, "Elemental Mastery:"], ...five(MAST)], src(...MAST))), bhLine([[4, "Elemental Pierce:"], ...five(PIER)], src(...PIER)));
+    L.push(bhLine([[4, "Physical Pierce:"], [7, ` ${v("passive_phys_pierce")}%`]], src("passive_phys_pierce")));
+    const ar = A.bh_base_ar, arEq = ar ? ar.equip : v("tohit");
+    const arDex = ar ? `${ar.dex}` : merc ? "–" : `${r.attack_rating ? r.attack_rating.value - v("tohit") : 0}`;
+    L.push(bhLine([[4, "Base AR:"], [5, " dex:"], [0, ` ${arDex}`], [5, " equip:"], [0, arEq < 0 ? `${arEq}` : ` ${arEq}`], [5, " total:"],
+      [0, ` ${ar ? ar.total : merc ? "–" : Number(arDex) + arEq}`]], ar ? ar.sources : merc ? null : r.attack_rating ? r.attack_rating.sources : null));
+    const defDex = Math.trunc(v("dexterity") / 4), equip = r.defense && r.defense.equip !== undefined ? r.defense.equip : v("armorclass");
+    L.push(bhLine([[4, "Base Def:"], [5, " dex:"], [0, ` ${defDex}`], [5, " equip:"], [0, ` ${equip}`], [5, " total:"], [0, ` ${defDex + equip}`]], r.defense ? r.defense.sources : null));
+    const bd = A.base_damage || { one_handed: [v("mindamage"), v("maxdamage")], two_handed: [v("secondary_mindamage"), v("secondary_maxdamage")] };
+    L.push(bhLine([[4, "Base Damage:"], [5, " 1h:"], [0, ` ${bd.one_handed[0]}-${bd.one_handed[1]}`], [5, " 2h:"], [0, ` ${bd.two_handed[0]}-${bd.two_handed[1]}`]],
+      src("mindamage", "maxdamage", "secondary_mindamage", "secondary_maxdamage")));
+    const plain = ([l, s]) => bhLine([[4, l], [0, ` ${v(s)}`]], src(s));
+    [[["Cast Rate:", "item_fastercastrate"], ["Block Rate:", "item_fasterblockrate"]], [["Hit Recovery:", "item_fastergethitrate"], ["Run/Walk:", "item_fastermovevelocity"]],
+      [["Attack Rate:", "attackrate"], ["IAS:", "item_fasterattackrate"]]].forEach(([a, b], i) => L.push(bhPair(plain(a), plain(b), i === 0)));
+    const bpLine = (label, value, tab) => {
+      if (!tab || !tab.length) return null;
+      const reached = tab.filter((x) => x.at <= value).pop();
+      const segs = [[4, label]];
+      tab.forEach((x, i) => { segs.push([x === reached ? 8 : 0, `${i ? " / " : " "}${x.at}`]); });
+      return bhLine(segs);
+    };
+    const bbp = A.bh_breakpoints;
+    if (bbp) {
+      L.push(bhGap(bhLine([[4, "Breakpoints ("], [0, bbp.header], [4, "):"]])));
+      L.push(bpLine("FCR:", v("item_fastercastrate"), bbp.fcr), bpLine("FHR:", v("item_fastergethitrate"), bbp.fhr));
+      if (A.ias_frames) L.push(bhIasLines(A.ias_frames).map((segs, i) => (i ? bhLine(segs) : bhLine(segs, src("item_fasterattackrate")))));
+    }
+    // the game's own sums on these lines, not the plain totals (pd2save's sheet works the extra parts out)
+    const cb = v("item_crushingblow") + v("bh_crushingblow_134") + v("bh_smite");
+    const cbe = v("item_crushingblow_efficiency") + v("bh_crushingblow_efficiency_134") + 100;
+    L.push(bhPair(bhLine([[4, "Crushing Blow:"], [0, ` ${cb} / ${cbe}%`]], src("item_crushingblow", "bh_crushingblow_134", "bh_smite", "item_crushingblow_efficiency", "bh_crushingblow_efficiency_134")),
+      bhLine([[4, "Open Wounds: "], [0, `${v("item_openwounds")}%/+${v("deep_wounds") + v("bh_openwounds_level")}`]], src("item_openwounds", "deep_wounds", "bh_openwounds_level")), true));
+    const uMin = (x, cap) => ((x >>> 0) >= (cap >>> 0) ? cap : x);
+    const dsMax = uMin(v("item_maxdeadlystrike") + 75, 100);
+    L.push(bhPair(bhLine([[4, "Deadly Strike:"], [0, ` ${uMin(v("item_deadlystrike"), dsMax)} / ${dsMax} / ${v("item_ds_multiplier") + 150}%`]], src("item_deadlystrike", "item_maxdeadlystrike", "item_ds_multiplier")),
+      bhLine([[4, "Critical Strike: "], [0, `${Math.min(BH_CRIT.reduce((n, s) => n + v(s), 0), 75)} / 75 / ${v("item_crit_multiplier") + 200 + v("bh_crit_multiplier_19")}%`]],
+        src(...BH_CRIT, "item_crit_multiplier", "bh_crit_multiplier_19"))));
+    L.push(bhPair(bhLine([[4, "Life Leech:"], [1, ` ${v("lifedrainmindam")}`]], src("lifedrainmindam")), bhLine([[4, "Mana Leech:"], [3, ` ${v("manadrainmindam")}`]], src("manadrainmindam"))));
+    L.push(bhPair(bhLine([[4, "Projectile Pierce:"], [0, ` ${v("item_pierce") + v("skill_pierce")}`]], src("item_pierce", "skill_pierce")),
+      bhLine([[4, "HP/MP per Kill:"], [1, ` ${v("item_healafterkill")}`], [0, " /"], [3, ` ${v("item_manaafterkill")}`]], src("item_healafterkill", "item_manaafterkill"))));
+    L.push(bhAddedDamage(v, src("item_normaldamage", "magicmindam", "magicmaxdam", "firemindam", "firemaxdam", "coldmindam", "coldmaxdam",
+      "lightmindam", "lightmaxdam", "poisonmindam", "poisonmaxdam", "poisonlength", "skill_poison_override_length", ...ADD_MASTERY)));
+    L.push(bhPair(bhLine([[4, "Magic Find:"], [3, ` ${v("item_magicbonus")}`]], src("item_magicbonus")), bhLine([[4, "Gold Find:"], [9, ` ${v("item_goldbonus")}`]], src("item_goldbonus"))));
+    if (!merc) L.push(bhLine([[4, "Stash Gold:"], [9, ` ${v("goldbank")}`]]));
+    return h("div", { class: "bh" }, L.flat(Infinity).filter(Boolean));
+  }
+  const DIFFS3 = ["normal", "nightmare", "hell"];
+  const statsDiff = (v) => S.diff || ((v.summary.progression || 0) >= 10 ? "hell" : (v.summary.progression || 0) >= 5 ? "nightmare" : "normal");
+  function statsPos() {
+    if (!S.statsPos) {
+      try { S.statsPos = JSON.parse(localStorage.getItem("bisburg.statsPos") || "null"); } catch (_) { S.statsPos = null; }
+      if (!S.statsPos || typeof S.statsPos.x !== "number" || typeof S.statsPos.y !== "number") S.statsPos = { x: window.innerWidth - 500, y: 104 };
+    }
+    S.statsPos = { x: Math.max(0, Math.min(window.innerWidth - 120, S.statsPos.x)), y: Math.max(0, Math.min(window.innerHeight - 60, S.statsPos.y)) };
+    return S.statsPos;
+  }
+  function moveStats(e) {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    const win = e.currentTarget.parentNode, r = win.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    e.preventDefault();
+    const move = (ev) => {
+      S.statsPos = { x: Math.max(0, Math.min(window.innerWidth - 120, ev.clientX - dx)), y: Math.max(0, Math.min(window.innerHeight - 60, ev.clientY - dy)) };
+      win.style.left = `${S.statsPos.x}px`; win.style.top = `${S.statsPos.y}px`;
+    };
+    const up = () => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+      try { localStorage.setItem("bisburg.statsPos", JSON.stringify(S.statsPos)); } catch (_) { /* private mode: not kept */ }
+    };
+    addEventListener("pointermove", move); addEventListener("pointerup", up);
+  }
+  function statsWin(v) {
+    const merc = S.doll === "merc", diff = statsDiff(v), pos = statsPos();
+    const sh = (v.sheet || {})[merc ? "mercenary" : "character"];
+    const body = !v.sheet ? h("div", { class: "hint", text: "Working out the numbers…" })
+      : !sh || !sh.advanced ? h("div", { class: "hint", text: merc && !(v.mercenary || {}).present ? "No mercenary hired." : (sh && sh.note) || "No numbers for this one." })
+        : bhPage(sh, diff, merc);
+    return h("div", { class: "bhwin", id: "cv-stats", role: "dialog", "aria-label": "Advanced stats", style: { left: `${pos.x}px`, top: `${pos.y}px` } },
+      h("div", { class: "bhwin-bar", title: "Drag to move", onpointerdown: moveStats },
+        h("span", { class: "bhwin-t", text: merc ? "Mercenary stats" : "Character stats" }),
+        h("div", { class: "bhwin-d", title: "The game shows the resistances of the difficulty you are in" }, DIFFS3.map((d) =>
+          h("button", { type: "button", class: d === diff ? "on" : "", onclick: () => { S.diff = d; render(); } }, d[0].toUpperCase() + d.slice(1)))),
+        h("button", { type: "button", class: "bhwin-x", title: "Close (8 or Esc)", "aria-label": "Close", onclick: () => toggleStats(false) }, "×")),
+      body,
+      h("div", { class: "bhwin-foot", text: (S.pending.length ? "With the changes not saved yet. " : "") + "Click a line to see where its number comes from." }));
+  }
+  function toggleStats(on) {
+    S.stats = on === undefined ? !S.stats : !!on;
+    if (!S.view) return;
+    if (S.stats && !S.view.sheet && !S.busy) { S.sheetRetry = true; refresh(); } else render();
+  }
+  document.addEventListener("keydown", (e) => {
+    const r = root();
+    if (!r || r.hidden || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
+    if (e.key === "8" && !typing) { e.preventDefault(); toggleStats(); } else if (e.key === "Escape" && S.stats) toggleStats(false);
+  });
+
   /* ---- the whole tab */
   function head(v) {
     const sm = v.summary;
@@ -492,6 +691,7 @@ const CV = (() => {
       h("div", {}, h("h2", { text: sm.name }), h("span", { class: "hint", text: `Level ${sm.level} ${sm.class} · ${sm.difficulty_unlocked || ""}${sm.hardcore ? " · hardcore" : ""}${sm.died ? " · has died" : ""}` })),
       h("div", { class: "kvs" }, h("span", {}, "Gold ", h("b", { text: fmt(sm.gold) })), h("span", {}, "Stash gold ", h("b", { text: fmt(sm.stash_gold) })),
         h("span", {}, "Items ", h("b", { text: fmt(sm.items) }))),
+      h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
       h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => (S.pending.length ? replan(S.pending, S.pending.length) : load()) }, "Reload"));
   }
   function pendingBar() {
@@ -524,7 +724,7 @@ const CV = (() => {
     }
     const v = S.view;
     r.replaceChildren(head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }),
-      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), statsCard(v), skillsCard(v));
+      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), statsCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
     r.scrollTop = top;
   }
 

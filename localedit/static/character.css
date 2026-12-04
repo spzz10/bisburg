@@ -112,3 +112,31 @@
 :is(.cv, #cv-tip) .sk.has b { color:var(--text); } :is(.cv, #cv-tip) .sk.edited b { color:var(--gold); border-color:#5a4a25; }
 :is(.cv, #cv-tip) .sk-n { margin-top:5px; font-size:11.5px; line-height:1.2; color:var(--dim); text-align:center; max-width:88px; }
 :is(.cv, #cv-tip) .sk.has .sk-n { color:var(--text); }
+
+/* the advanced stats page (the 8 key): a window over the tab, in the game's own text colours */
+.cv .bhwin { position:fixed; z-index:30; width:470px; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow:auto; padding:0 14px 10px;
+  background:rgba(3,3,5,.95); border:1px solid #6f6652; outline:1px solid #000; box-shadow:0 14px 44px rgba(0,0,0,.65);
+  font-size:13px; line-height:1.5; font-variant-numeric:tabular-nums; color:#e9e9e9; }
+.cv .bhwin-bar { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:8px; margin:0 -14px 8px; padding:6px 8px 6px 14px;
+  background:#0b0b0e; border-bottom:1px solid #2b2b2b; cursor:move; user-select:none; touch-action:none; }
+.cv .bhwin-t { margin-right:auto; color:#c7b377; font-weight:600; letter-spacing:.4px; }
+.cv .bhwin-d { display:flex; gap:2px; }
+.cv .bhwin-d button, .cv .bhwin-x { background:none; border:1px solid transparent; border-radius:4px; color:#8a8a8a; font:inherit; font-size:12px; padding:1px 7px; cursor:pointer; }
+.cv .bhwin-d button:hover, .cv .bhwin-x:hover { color:#e9e9e9; }
+.cv .bhwin-d button.on { color:#c7b377; border-color:#4a4333; }
+.cv .bhwin-x { font-size:18px; line-height:1; padding:0 7px 2px; }
+.cv .bhwin-foot { margin-top:10px; color:#6c6c6c; font-size:11.5px; }
+.cv .bh-l { white-space:pre-wrap; }
+.cv .bh-l summary { list-style:none; cursor:pointer; }
+.cv .bh-l summary::-webkit-details-marker { display:none; }
+.cv .bh-l summary:hover { background:rgba(255,255,255,.05); }
+.cv .bh-2, .cv .bh-g { margin-top:.5lh; }
+.cv .bh-r { display:grid; grid-template-columns:1fr 1fr; align-items:start; }
+.cv .bh-rr > :last-child { text-align:right; }
+.cv .bh-src { list-style:none; margin:2px 0 6px 10px; padding:0 0 0 8px; border-left:1px solid #333; color:#9a9a9a; font-size:12px; }
+.cv .bh-src li { display:flex; justify-content:space-between; gap:12px; }
+.cv .bh-src b { color:#e9e9e9; font-weight:600; }
+.cv .g-white { color:#e9e9e9; } .cv .g-red { color:#ff4d4d; } .cv .g-green { color:#18e000; } .cv .g-blue { color:#7b7bff; }
+.cv .g-gold { color:#c7b377; } .cv .g-grey { color:#8a8a8a; } .cv .g-tan { color:#d0c27d; } .cv .g-orange { color:#ffa800; }
+.cv .g-yellow { color:#ffff64; } .cv .g-dkgreen { color:#00a000; } .cv .g-purple { color:#c64bff; }
+.cv button.ghost.on { border-color:var(--gold); color:var(--gold); }

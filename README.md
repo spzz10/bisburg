@@ -6,7 +6,7 @@ Edit your **Project Diablo 2 single-player** characters by typing what you want:
 
 A small AI model runs **offline on your own PC** (downloaded once, about 3 GB) and turns your words into a short list of edits. You see exactly what will change, from what to what, before anything is saved. Nothing is written until you press **Do it**, every change is backed up, and **Undo** puts it back.
 
-The **Character** tab shows the character the way the game does: what it wears, belt, inventory, stash, cube, the shared stash's tabs, the mercenary and the skill tree, with the item pictures read from your own Project Diablo 2 install. Drag items between the grids, onto a slot to put them on or onto the mercenary; click an item for its stats and where it can go; click skills to add points; type new levels, attributes and gold. These changes are collected, shown as they would be, and saved together when you press **Do it**.
+The **Character** tab shows the character the way the game does: what it wears, belt, inventory, stash, cube, the shared stash's tabs, the mercenary and the skill tree, with the item pictures read from your own Project Diablo 2 install. Drag items between the grids, onto a slot to put them on or onto the mercenary; click an item for its stats and where it can go; click skills to add points; type new levels, attributes and gold. Press **8** for the game's advanced stats page (resistances, breakpoints, leech, added damage and the rest) in a window you can move around; it follows the changes you have not saved yet. These changes are collected, shown as they would be, and saved together when you press **Do it**.
 
 **Early version.** Expect rough edges and please report them in [Issues](https://github.com/spzz10/bisburg/issues).
 
