@@ -32,6 +32,11 @@
   .char b { display:block; font-weight:600; } .char small { color:var(--dim); }
   .char.off { cursor:default; opacity:.55; } .char.off:hover { background:none; } .char.off small { display:block; white-space:normal; }
   .folder { color:var(--dim); font-size:12px; margin:14px 4px 0; word-break:break-all; }
+  #imp { display:grid; gap:6px; margin:0 4px; }
+  #imp input, #imp select { font:inherit; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px;
+                            padding:5px 8px; min-width:0; width:100%; box-sizing:border-box; }
+  aside h2.imp-h { margin-top:18px; }
+  .info .tag { margin-top:8px; } .info .tag.bad { color:var(--bad); } .info ul { margin:4px 0 0; padding-left:18px; }
   section.stage { display:grid; grid-template-rows:auto 1fr; min-height:0; min-width:0; }
   .tabs { display:flex; gap:4px; padding:8px 18px 0; border-bottom:1px solid var(--line); }
   .tabs button { border:1px solid transparent; border-bottom:0; border-radius:8px 8px 0 0; background:transparent; color:var(--dim);
@@ -103,6 +108,19 @@
   <aside>
     <h2>Characters</h2>
     <div id="chars"></div>
+    <h2 class="imp-h">Import from the PD2 armory</h2>
+    <form id="imp" autocomplete="off">
+      <input id="imp-src" maxlength="300" spellcheck="false" aria-label="Character name or armory link"
+             placeholder="Name or armory link" title="An online character's name, or its projectdiablo2.com or pd2.tools link">
+      <input id="imp-name" maxlength="15" spellcheck="false" aria-label="Save as" placeholder="Save as (optional)">
+      <select id="imp-diff" aria-label="Progress">
+        <option value="normal">Nothing unlocked</option>
+        <option value="nightmare">Up to Nightmare</option>
+        <option value="hell">Up to Hell</option>
+        <option value="done">All (Hell finished)</option>
+      </select>
+      <button id="imp-go">Preview import</button>
+    </form>
     <div class="folder" id="folder"></div>
   </aside>
   <section class="stage">
@@ -423,6 +441,16 @@ function detailsBlock(details) {
   return wrap;
 }
 
+function infoBlock(info) {   // an import's report: what was converted, what was left out and why, the notes
+  const wrap = el("details", "more info"); wrap.open = true;
+  wrap.append(el("summary", "", "What the import holds"));
+  for (const sec of info) {
+    wrap.append(el("div", "tag" + (sec.bad ? " bad" : ""), sec.head));
+    const ul = el("ul"); (sec.lines || []).forEach((l) => ul.append(el("li", "", l))); wrap.append(ul);
+  }
+  return wrap;
+}
+
 function planCard(r) {
   const card = el("div", "msg bot");
   if (r.error) { card.append(el("div", "err", r.error)); $("#log").append(card); scroll(); return; }
@@ -430,7 +458,12 @@ function planCard(r) {
   if (r.lines.length) {
     card.append(el("div", "head", "I'll do this:"));
     const ul = el("ul"); r.lines.forEach((l) => ul.append(el("li", "", l))); card.append(ul);
-    if (r.details && r.details.length) card.append(detailsBlock(r.details));
+    if (r.info && r.info.length) card.append(infoBlock(r.info));
+    if (r.details && r.details.length) {
+      const d = detailsBlock(r.details);
+      if (r.info && r.info.length) d.open = false;   // an import: dozens of items, the report above says what matters
+      card.append(d);
+    }
   }
   for (const a of r.asks) {
     card.append(el("div", "", a.question));
@@ -477,6 +510,22 @@ $("#f").onsubmit = async (ev) => {
   catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
   busy = false; $("#send").disabled = false; $("#q").focus(); poll();
 };
+$("#imp").onsubmit = async (ev) => {   // the same plan card as a chat request: nothing is saved before Do it
+  ev.preventDefault();
+  const from = $("#imp-src").value.trim(), name = $("#imp-name").value.trim(), diff = $("#imp-diff").value;
+  if (!from || busy) return;
+  const cmd = { do: "import", from };
+  if (name) cmd.name = name;
+  if (diff !== "normal") cmd.difficulty = diff;
+  if (tab !== "chat") showTab("chat");
+  busy = true; $("#send").disabled = $("#imp-go").disabled = true;
+  say("me", "Import " + from + (name ? " as " + name : ""));
+  const w = working("Fetching from the PD2 armory and converting with your game's tables…");
+  try { const r = await api("/api/plan", { commands: [cmd], selected: st && st.selected }); w.done(); planCard(r);
+        if (r.id) { $("#imp-src").value = ""; $("#imp-name").value = ""; } }
+  catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
+  busy = false; $("#send").disabled = $("#imp-go").disabled = false; poll();
+};
 async function undo(force) {
   const r = await api("/api/undo", force ? { force: true } : {});
   const c = el("div", "msg bot");
@@ -503,7 +552,8 @@ $("#quit").onclick = async () => {
 };
 say("bot", "Pick a character on the left, then say what to change: levels, stats, skills, gold, quests, " +
   "waypoints, items (\"give me a shako\", \"enigma in an archon plate on me\"), your mercenary, \"min max my gear\", or " +
-  "\"make a new level 90 paladin called Hammy and put an enigma on him\". You see what changes before anything is saved, " +
+  "\"make a new level 90 paladin called Hammy and put an enigma on him\". \"import\" with a character name or an armory link " +
+  "(or the box on the left) copies an online character into a new single-player save. You see what changes before anything is saved, " +
   "and the game must be closed to save. The Character tab shows the character with its items and lets you move them by hand.");
 </script>
 <script src="/static/character.js"></script>

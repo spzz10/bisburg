@@ -36,6 +36,7 @@ class Plan:
     asks: list = field(default_factory=list)
     details: list = field(default_factory=list)     # one dict per character or stash the plan changes
     created: list = field(default_factory=list)     # names of the characters the plan makes
+    info: list = field(default_factory=list)        # an import's report, in sections (resolve._import_info)
     refused: list = field(default_factory=list)     # (step, reason): kept as steps only when strict is False
     stamp: dict = field(default_factory=dict)       # the touched files as they were: {file: (size, mtime_ns)}
     view: object = None                             # rehearse_steps: what `after` made of the copy
@@ -80,6 +81,7 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
         for cmd in commands:
             res = srv.resolve([cmd], cur, request)
             plan.asks += res.asks
+            plan.info += res.info
             for s in res.steps:
                 try:
                     sb.run(s.op, s.args)
@@ -93,7 +95,7 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
                             plan.asks.append(Ask(f"I can't do this: {s.line}. {_reason(e)}"))
                             break
                 plan.steps.append(s)
-                if s.op == "new_character" and s.args.get("name"):
+                if s.op in ("new_character", "import_character") and s.args.get("name"):
                     cur = s.args["name"]          # what follows without a name is about the new character
                     plan.created.append(cur)
         _finish(plan, real, sb, before)

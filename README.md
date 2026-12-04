@@ -2,7 +2,7 @@
 
 Edit your **Project Diablo 2 single-player** characters by typing what you want:
 
-> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear · corrupt my shako with +1 skills · set the mf on my shako to 40 · give me a griffons with random rolls corrupted with +1 skills
+> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear · corrupt my shako with +1 skills · import critBarb · set the mf on my shako to 40 · give me a griffons with random rolls corrupted with +1 skills
 
 A small AI model runs **offline on your own PC** (downloaded once, about 3 GB) and turns your words into a short list of edits. You see exactly what will change, from what to what, before anything is saved. Nothing is written until you press **Do it**, every change is backed up, and **Undo** puts it back.
 
@@ -26,7 +26,8 @@ Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of
 - Saving is refused while the game is running. Close the game, save, start it again.
 - The app is a page on `127.0.0.1` that only your own browser can use. Closing the tab stops the app and unloads the model from your graphics card.
 - Models: **Qwen3.5 4B** (3 GB download) is the default and works well. With a graphics card of 8 GB or more you can pick **Qwen3.5 9B** instead (5.7 GB) on the first-start screen or later in Settings; on our tests it was about as good, so it is optional.
-- Network use: the one-time model download from Hugging Face and a check for new versions on GitHub (can be turned off).
+- **Import from the PD2 armory:** type `import <character name>`, paste a projectdiablo2.com or pd2.tools character link, or use the box under the character list. An online character is copied into a new single-player save: level, stats, skills, gold, worn items, inventory and mercenary (the stash, belt and cube are not in the armory). The preview lists what was converted and anything that was left out, and nothing is written until you press **Do it**. It never overwrites a character you have.
+- Network use: the one-time model download from Hugging Face and a check for new versions on GitHub (can be turned off). An import looks up the one character name you gave at the PD2 armory (api.projectdiablo2.com, or export.exiledagain.org when that does not answer) and at pd2.tools; nothing else is sent.
 
 On the tests behind it, the small model understood about 9 in 10 requests it had never seen; the rest it asked about or got wrong, which is why you always confirm the change first.
 

@@ -39,7 +39,7 @@ from pathlib import Path
 
 from pd2save.ops import HC_SHARED, GameRunning, Refused, SaveManager
 
-from . import __version__, catalog, charview, commands, engine, rehearse, winsys
+from . import __version__, armory, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer
 from .resolve import Ask, Resolver
 from .update import Updates
@@ -311,6 +311,12 @@ class App:
         if selected:
             self.selected = selected
             self.save_cfg(selected=selected)
+        text = " ".join(str(text or "").split())[:500]
+        more = False
+        if cmds is None and text:
+            imp = armory.spot(text)   # "import <name or link>": read in code, the model is not asked
+            if imp:
+                cmds, more = [imp[0]], imp[1]
         if cmds is not None:
             if not isinstance(cmds, list) or not cmds or len(cmds) > 4:
                 return {"error": "bad commands"}
@@ -318,11 +324,20 @@ class App:
                 bad = commands.check(c)
                 if bad:
                     return {"error": bad}
+            t0 = time.time()
+            for c in cmds:   # fetched before the lock is taken: the trial below reads the kept answer
+                if c["do"] == "import":
+                    try:
+                        armory.both(str(c["from"]).strip()[:300])
+                    except armory.ArmoryError:
+                        pass   # the trial says why
             with self.work:
-                t0 = time.time()
                 pl = rehearse.rehearse(self.rv, cmds, self.selected)
-            return self._plan_out(pl, round(time.time() - t0, 2), [], {"cmds": cmds, "selected": self.selected})
-        text = " ".join(str(text or "").split())[:500]
+            out = self._plan_out(pl, round(time.time() - t0, 2), [], {"cmds": cmds, "selected": self.selected})
+            if more and pl.steps:
+                out["note"] = ("I read only the import from that. Ask for the rest once it is saved: the new "
+                               "character is then the selected one.")
+            return out
         if not text:
             return {"error": "Type what you want to change."}
         if not self.model_url and not self.model.wake():
@@ -453,7 +468,8 @@ class App:
                                 "replay": replay}}
         return {"id": pid if pl.steps else None, "lines": [s.line for s in pl.steps],
                 "asks": [{"question": a.question, "choices": a.choices} for a in pl.asks],
-                "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes}
+                "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes,
+                "info": getattr(pl, "info", [])}
 
     def apply(self, pid: str) -> dict:
         if str(pid) in self.plans and self.mgr.game_running():   # keep the plan: it is pressed again once the game is closed

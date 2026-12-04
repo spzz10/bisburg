@@ -75,6 +75,16 @@ COMMANDS: dict[str, dict] = {
             "required": ["do", "question"], "additionalProperties": False},
 }
 
+# Built only by the app's own code (the import box, and the chat's own reading of "import <name or link>"), never
+# by the model: a character name or a link is not for it to spell. Not in SCHEMA, so the grammar cannot write it.
+PAGE_COMMANDS: dict[str, dict] = {
+    "import": {"type": "object", "properties": {
+        "do": {"const": "import"}, "from": {"type": "string", "minLength": 2, "maxLength": 300},
+        "name": {"type": "string", "minLength": 2, "maxLength": 15},
+        "difficulty": {"enum": ["normal", "nightmare", "hell", "done"]}},
+        "required": ["do", "from"], "additionalProperties": False},
+}
+
 SCHEMA: dict = {
     "type": "object",
     "properties": {"commands": {"type": "array", "minItems": 1, "maxItems": 12,
@@ -87,9 +97,9 @@ SCHEMA: dict = {
 def check(cmd: dict) -> str | None:
     """None if `cmd` fits its command's schema (what the grammar already forces; this catches a server that
     ignored it, and the eval's hand-written expectations); else what is wrong."""
-    if not isinstance(cmd, dict) or cmd.get("do") not in COMMANDS:
+    if not isinstance(cmd, dict) or (cmd.get("do") not in COMMANDS and cmd.get("do") not in PAGE_COMMANDS):
         return f"unknown command {cmd.get('do') if isinstance(cmd, dict) else cmd!r}"
-    sch = COMMANDS[cmd["do"]]
+    sch = COMMANDS.get(cmd["do"]) or PAGE_COMMANDS[cmd["do"]]
     props = sch["properties"]
     for k in sch["required"]:
         if k not in cmd:

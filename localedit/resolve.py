@@ -12,6 +12,7 @@ for a runeword, the item a "remove" names, a min-max plan), all on the same Save
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass, field
 
 from pd2save import forge
@@ -20,7 +21,7 @@ from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
-from . import catalog, charview, itemwords
+from . import armory, catalog, charview, itemwords
 from .commands import CLASSES, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
@@ -55,6 +56,7 @@ class Ask:
 class Result:
     steps: list[Step] = field(default_factory=list)
     asks: list[Ask] = field(default_factory=list)
+    info: list[dict] = field(default_factory=list)   # an import's report: {"head", "lines", ["bad"]} sections
 
 
 class Resolver:
@@ -62,6 +64,8 @@ class Resolver:
         self.mgr = mgr
         self.t = mgr.tables
         self.cat = cat or catalog.Catalog(self.t)
+        self.fetch = armory.both   # (armory answer, pd2.tools' copy) for a name or link: the import's only fetch
+        self._info: list[dict] = []
 
     # ------------------------------------------------------------ helpers
     def characters(self) -> list[dict]:
@@ -184,6 +188,7 @@ class Resolver:
         self._said = catalog.fold(request)
         self._slams = sum(1 for c in commands if isinstance(c, dict) and (c.get("do") == "corrupt" or "corrupt" in c))
         out = Result()
+        self._info = out.info
         for cmd in commands:
             bad = check(cmd)
             if bad:
@@ -916,6 +921,33 @@ class Resolver:
                 return text
         return None
 
+    def _c_import(self, cmd, selected):
+        """An online character from the PD2 armory as a new single-player character, never over one that
+        exists. The armory's answer is converted on this Save folder without writing (import_preview); the
+        step writes the same input, so "Do it" makes the file the preview showed."""
+        src = str(cmd["from"]).strip()[:300]
+        try:
+            data, pt = self.fetch(src)
+        except armory.ArmoryError as e:
+            return Ask(e.message)
+        diff = cmd.get("difficulty") or "normal"
+        args = {"armory": data, "difficulty": diff, "pd2tools": pt}
+        want = str(cmd.get("name") or "").strip()
+        pv = self.mgr.run("import_preview", {**args, **({"name": want} if want else {})})
+        name = pv["name"]
+        if want and pv.get("name_taken"):
+            free = pv.get("suggested_name") or ""
+            more = {"nightmare": " with nightmare unlocked", "hell": " with hell unlocked",
+                    "done": " with everything unlocked"}.get(diff, "")
+            return Ask(f"There is already a character called {name}." + (f" A free name is {free}." if free else ""),
+                       [f"import {src} as {free}{more}"] if free else [])
+        ch = data["character"]
+        cls = (ch.get("class") or {}).get("name") or "character"
+        self._info += _import_info(pv)
+        return Step("import_character", {**args, "name": name},
+                    f"Import {ch['name']} from the PD2 armory as a new single-player character, {name}: "
+                    f"level {ch['level']} {cls}, {armory.PROGRESS_WORDS[diff]}")
+
     def _c_new_character(self, cmd, selected):
         lvl = cmd.get("level", 1)
         return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl},
@@ -924,6 +956,34 @@ class Resolver:
 
 def _flat(r):
     return r if isinstance(r, list) else [r]
+
+
+_NOTE_ID = re.compile(r"\s*\(D\d+\.\d+(?:, `[^`]*`)?\)")
+_SITE_WORDS = "(unlock difficulties with the progress editor or the difficulty option)"
+_APP_WORDS = "(choose the progress in the import box, or say \"unlock hell\" afterwards)"
+
+
+def _import_info(pv: dict) -> list[dict]:
+    """The import's report in sections for the plan's card: what was converted, what was left out and why,
+    what was converted with a caveat, and what an armory import cannot hold."""
+    c = pv.get("counts") or {}
+    out = [{"head": "Converted", "lines": [
+        f"{c.get('equipped', 0)} worn, {c.get('inventory', 0)} in the inventory, {c.get('socketed', 0)} socketed, "
+        f"{c.get('mercenary', 0)} on the mercenary"]}]
+    gaps = pv.get("gaps") or []
+    if gaps:
+        out.append({"head": f"Not converted, left out of the save ({len(gaps)})", "bad": True,
+                    "lines": [f"{g.get('item')} ({g.get('where')}): {g.get('reason')}" for g in gaps]})
+    else:
+        out[0]["lines"].append("Every item was converted.")
+    changed = pv.get("changed") or []
+    if changed:
+        out.append({"head": f"Converted with a caveat ({len(changed)})",
+                    "lines": [f"{x.get('item')} ({x.get('where')}): {x.get('note')}" for x in changed]})
+    notes = [_NOTE_ID.sub("", str(n)).replace(_SITE_WORDS, _APP_WORDS) for n in pv.get("notes") or []]
+    if notes:
+        out.append({"head": "Notes", "lines": notes})
+    return out
 
 
 def left_out(every: list | None) -> tuple[float, str]:
