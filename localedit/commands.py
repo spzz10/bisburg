@@ -1,0 +1,94 @@
+"""The commands the small model may write, and nothing else (D-owner-2026-12-04-localedit.2).
+
+The model's reply is forced into `SCHEMA` by llama.cpp's grammar (response_format json_schema), so it is always
+one JSON object of known commands with fields in range. Names stay the player's words: `item`, `base`, `skill`
+and `character` are matched by code (`catalog.py`), never by the model. `ask` is the model's way out when a
+request is unclear or is not an edit it can make.
+"""
+
+from __future__ import annotations
+
+DIFFS = ["normal", "nightmare", "hell"]
+UNLOCK = ["nightmare", "hell", "all"]   # "all" = every difficulty finished (pd2save's "done")
+WHERE = ["inventory", "stash", "cube", "shared stash"]
+SLOTS = ["head", "neck", "torso", "right hand", "left hand", "right ring", "left ring", "belt", "feet", "gloves"]
+CLASSES = ["Amazon", "Sorceress", "Necromancer", "Paladin", "Barbarian", "Druid", "Assassin"]
+
+_CHAR = {"type": "string", "maxLength": 40}
+_STAT = {"type": "integer", "minimum": 0, "maximum": 1023}
+_NAME = {"type": "string", "minLength": 1, "maxLength": 60}
+
+
+def _cmd(do: str, props: dict, required: tuple = ()) -> dict:
+    return {"type": "object", "properties": {"do": {"const": do}, "character": _CHAR, **props},
+            "required": ["do", *required], "additionalProperties": False}
+
+
+COMMANDS: dict[str, dict] = {
+    "level": _cmd("level", {"level": {"type": "integer", "minimum": 1, "maximum": 99}}, ("level",)),
+    "stats": _cmd("stats", {
+        "strength": _STAT, "dexterity": _STAT, "vitality": _STAT, "energy": _STAT,
+        "stat_points": _STAT, "skill_points": {"type": "integer", "minimum": 0, "maximum": 255},
+        "add": {"type": "boolean"}}),
+    "skills": _cmd("skills", {
+        "skills": {"type": "array", "maxItems": 30, "items": {
+            "type": "object", "properties": {"skill": _NAME, "points": {"type": "integer", "minimum": 0, "maximum": 99}},
+            "required": ["skill", "points"], "additionalProperties": False}},
+        "all_to": {"type": "integer", "minimum": 0, "maximum": 99}}),
+    "gold": _cmd("gold", {"gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000},
+                          "stash_gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000}}),
+    "unlock": _cmd("unlock", {"difficulty": {"enum": UNLOCK}}, ("difficulty",)),
+    "quests": _cmd("quests", {"difficulty": {"enum": DIFFS + ["all"]}, "done": {"type": "boolean"}},
+                   ("difficulty", "done")),
+    "waypoints": _cmd("waypoints", {"difficulty": {"enum": DIFFS + ["all"]}, "on": {"type": "boolean"}},
+                      ("difficulty", "on")),
+    "give": _cmd("give", {"item": _NAME, "base": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": 40},
+                          "where": {"enum": WHERE}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
+                          "ethereal": {"type": "boolean"}}, ("item",)),
+    "equip": _cmd("equip", {"item": _NAME, "base": _NAME, "merc": {"type": "boolean"}, "slot": {"enum": SLOTS},
+                            "ethereal": {"type": "boolean"}}, ("item",)),
+    "remove": _cmd("remove", {"item": _NAME}, ("item",)),
+    "merc": _cmd("merc", {"level": {"type": "integer", "minimum": 1, "maximum": 98}, "revive": {"type": "boolean"}}),
+    "minmax": _cmd("minmax", {"merc": {"type": "boolean"}}),
+    "new_character": {"type": "object", "properties": {
+        "do": {"const": "new_character"}, "name": {"type": "string", "minLength": 2, "maxLength": 15},
+        "class": {"enum": CLASSES}, "level": {"type": "integer", "minimum": 1, "maximum": 99}},
+        "required": ["do", "name", "class"], "additionalProperties": False},
+    "ask": {"type": "object", "properties": {"do": {"const": "ask"}, "question": {"type": "string", "maxLength": 300}},
+            "required": ["do", "question"], "additionalProperties": False},
+}
+
+SCHEMA: dict = {
+    "type": "object",
+    "properties": {"commands": {"type": "array", "minItems": 1, "maxItems": 12,
+                                "items": {"anyOf": list(COMMANDS.values())}}},
+    "required": ["commands"],
+    "additionalProperties": False,
+}
+
+
+def check(cmd: dict) -> str | None:
+    """None if `cmd` fits its command's schema (what the grammar already forces; this catches a server that
+    ignored it, and the eval's hand-written expectations); else what is wrong."""
+    if not isinstance(cmd, dict) or cmd.get("do") not in COMMANDS:
+        return f"unknown command {cmd.get('do') if isinstance(cmd, dict) else cmd!r}"
+    sch = COMMANDS[cmd["do"]]
+    props = sch["properties"]
+    for k in sch["required"]:
+        if k not in cmd:
+            return f"{cmd['do']}: {k} missing"
+    for k, v in cmd.items():
+        if k not in props:
+            return f"{cmd['do']}: unknown field {k}"
+        p = props[k]
+        if "enum" in p and v not in p["enum"]:
+            return f"{cmd['do']}: {k} must be one of {', '.join(map(str, p['enum']))}"
+        t = p.get("type")
+        if t == "integer" and (isinstance(v, bool) or not isinstance(v, int)
+                               or not p.get("minimum", v) <= v <= p.get("maximum", v)):
+            return f"{cmd['do']}: {k} out of range"
+        if t == "boolean" and not isinstance(v, bool):
+            return f"{cmd['do']}: {k} must be true or false"
+        if t == "string" and not isinstance(v, str):
+            return f"{cmd['do']}: {k} must be text"
+    return None

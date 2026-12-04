@@ -1,0 +1,292 @@
+"""Keep only what the player said (D-owner-2026-12-04-localedit.7).
+
+A 4B model fills optional fields it was not asked for: "ethereal": true, "add": true, "merc": false, a base,
+"stash_gold": 0, a character. The grammar cannot stop that (the fields are legal), so this pass checks each one
+against the request's own words and drops what has no word behind it. An item the request does not name
+becomes a question. It also does the two things the model gets wrong most: it fills the character in from the
+request when exactly one is named ("give my barb..."), and it sets "merc" on the one equip of a request that
+talks about the mercenary.
+
+Pure functions over the request text and the command list; nothing here reads a save.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+
+from .catalog import CLASS_WORDS, fold
+
+MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
+NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
+ADD_WORDS = ("add", "plus", "more", "increase", "raise", "extra", "another", "bump", "up")
+ALL_WORDS = ("all", "every", "each", "everything", "everyone")
+FINISH_WORDS = ("finish", "finished", "beat", "complete", "completed", "done", "clear", "cleared")
+SLOT_WORDS = {
+    "head": ("head", "helm", "helmet", "hat", "circlet"), "neck": ("neck", "amulet", "ammy", "amu"),
+    "torso": ("torso", "armor", "armour", "chest", "body"), "right hand": ("right", "main", "weapon", "mainhand"),
+    "left hand": ("left", "off", "offhand", "shield", "swap"), "right ring": ("ring", "rings", "right"),
+    "left ring": ("ring", "rings", "left"), "belt": ("belt", "waist"), "feet": ("feet", "boots", "boot", "foot"),
+    "gloves": ("gloves", "glove", "hands", "gauntlets"),
+}
+# "an amulet with +3 to all skills", "a ring with 20 fcr": an item with stats the player picks (not a forge spec
+# the chat can build) -> ask
+CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d|perfect\s+\w+\s+and|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
+WHERE_WORDS = {"inventory": ("inventory", "inv", "bag", "bags", "backpack"), "stash": ("stash",),
+               "cube": ("cube",), "shared stash": ("shared",)}
+
+
+def amount(text: str) -> int | None:
+    """The first amount in the request: "1m" 1000000, "2.5 million" 2500000, "300k" 300000, "990000"."""
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand)?\b", text.lower())
+    if not m:
+        return None
+    n = float(m.group(1).replace(",", "."))
+    mult = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6}.get(m.group(2) or "", 1)
+    return int(n * mult)
+
+
+def tokens(text: str) -> list[str]:
+    """The request's words, a possessive also as its plain word ("sorc's" -> "sorcs" and "sorc")."""
+    out = []
+    for t in fold(text.replace("'s ", " ").replace("\u2019s ", " ") + " " + text).split():
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def _word_in(w: str, toks: list[str]) -> bool:
+    """A word of a value the model wrote is in the request: the same word, one starting the other
+    ("phasing" for Phasinghydravid, "griffs" for griffon), or a close spelling ("shaco")."""
+    for t in toks:
+        if t == w or (len(t) >= 3 and w.startswith(t)) or (len(w) >= 3 and t.startswith(w)):
+            return True
+        if len(w) >= 4 and difflib.SequenceMatcher(None, t, w).ratio() >= 0.8:
+            return True
+    return False
+
+
+def said(value: str, toks: list[str]) -> bool:
+    """Every word of `value` (but small filler words) comes from the request."""
+    ws = [w for w in fold(value).split() if w not in ("a", "an", "the", "of", "s")]
+    return bool(ws) and all(_word_in(w, toks) for w in ws)
+
+
+def _any(toks: list[str], words) -> bool:
+    return any(t in words for t in toks)
+
+
+def _named_characters(toks: list[str], chars: list[dict]) -> list[str]:
+    """The characters the request names: by name (or its start, 4 letters at least) or by a class word that
+    only one of them has."""
+    out = []
+    for c in chars:
+        n = fold(c["name"])
+        if any(t == n or (len(t) >= 4 and n.startswith(t)) for t in toks):
+            out.append(c["name"])
+    for cls, words in CLASS_WORDS.items():
+        if any(t in words for t in toks):
+            of = [c["name"] for c in chars if c.get("class") == cls]
+            if len(of) == 1 and of[0] not in out:
+                out.append(of[0])
+    return out
+
+
+def _char_ok(value: str, toks: list[str], chars: list[dict]) -> bool:
+    if said(value, toks):
+        return True
+    v = fold(value)
+    for c in chars:   # "Bonelord" for "my necro": the request names its class
+        if fold(c["name"]) == v and any(t in CLASS_WORDS.get(c.get("class"), ()) for t in toks):
+            return True
+    return any(v in words and any(t in words for t in toks) for words in CLASS_WORDS.values())
+
+
+def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
+    """(commands with every unsaid field dropped, notes on what was dropped or added)."""
+    toks = tokens(request)
+    raw = request.lower()
+    notes: list[str] = []
+    out: list[dict] = []
+    merc_said = _any(toks, MERC_WORDS) or ("act" in toks and any(t in ("guy", "girl", "dude") for t in toks))
+    for cmd in commands:
+        cmd = dict(cmd)
+        do = cmd.get("do")
+        if do in ("ask", "new_character"):
+            out.append(cmd)
+            continue
+
+        def drop(k, why):
+            if k in cmd:
+                notes.append(f"{do}: dropped {k}={cmd[k]!r} ({why})")
+                del cmd[k]
+
+        if "character" in cmd and not _char_ok(str(cmd["character"]), toks, chars):
+            drop("character", "not in the request")
+        for k in ("item", "base"):
+            if k in cmd and not said(str(cmd[k]), toks):
+                if k == "item":
+                    cmd = {"do": "ask", "question": f"Which item do you mean? I read \"{cmd['item']}\", which is "
+                                                    "not in your message."}
+                    notes.append(f"{do}: item not in the request")
+                    break
+                drop(k, "not in the request")
+        if cmd.get("do") == "ask":
+            out.append(cmd)
+            continue
+        if "item" in cmd:   # "6 ohm runes", "eth insight", "a shako": count and ethereal belong in their fields
+            words = cmd["item"].split()
+            while len(words) > 1 and (words[0].isdigit() or words[0].lower() in ("eth", "ethereal", "a", "an", "the")):
+                w = words.pop(0)
+                if w.isdigit() and do == "give" and "count" not in cmd and 1 <= int(w) <= 40:
+                    cmd["count"] = int(w)
+                elif w.lower() in ("eth", "ethereal"):
+                    cmd["ethereal"] = True
+            if " ".join(words) != cmd["item"]:
+                notes.append(f"{do}: item {cmd['item']!r} -> {' '.join(words)!r}")
+                cmd["item"] = " ".join(words)
+        if do in ("give", "equip") and CUSTOM_STATS.search(raw):
+            out.append({"do": "ask", "question": "I can't make items with stats you choose. I can make uniques, "
+                                                 "set items and runewords (with perfect rolls) and plain items."})
+            notes.append(f"{do}: an item with chosen stats -> ask")
+            continue
+        if do == "stats" and "add" not in cmd and (_any(toks, ADD_WORDS + ("by",)) or "+" in raw):
+            cmd["add"] = True
+            notes.append("stats: add from the request")
+        if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
+            drop("ethereal", "no 'eth' in the request")
+        if "sockets" in cmd and not (any(t.startswith("sock") or t.startswith("soc") or re.fullmatch(r"\d+os", t)
+                                         or t == "os" for t in toks)):
+            drop("sockets", "no sockets in the request")
+        if cmd.get("add") and not (_any(toks, ADD_WORDS) or "+" in raw):
+            drop("add", "no 'add' in the request")
+        if "stash_gold" in cmd and not _any(toks, ("stash", "bank", "shared")):
+            drop("stash_gold", "no stash in the request")
+        if "all_to" in cmd and not _any(toks, ALL_WORDS):
+            drop("all_to", "no 'all' in the request")
+        if "where" in cmd and not _any(toks, WHERE_WORDS.get(cmd["where"], ())):
+            drop("where", "the place is not in the request")
+        if "slot" in cmd and not _any(toks, SLOT_WORDS.get(cmd["slot"], ())):
+            drop("slot", "the slot is not in the request")
+        if cmd.get("merc") is True and not merc_said:
+            drop("merc", "no mercenary in the request")
+        if cmd.get("merc") is False and not (merc_said and _any(toks, NEG_WORDS)):
+            drop("merc", "the mercenary was not left out")
+        if do == "skills":
+            keep = [s for s in cmd.get("skills", []) if said(s["skill"], toks)]
+            if len(keep) != len(cmd.get("skills", [])):
+                notes.append("skills: dropped skills not in the request")
+                cmd["skills"] = keep
+            if not keep:
+                cmd.pop("skills", None)
+        out.append(cmd)
+
+    # "give me a shako and put it on": one new item worn, not a second one in the inventory
+    worn = {fold(c["item"]) for c in out if c.get("do") == "equip" and "item" in c}
+    kept = [c for c in out if not (c.get("do") == "give" and fold(c.get("item", "")) in worn)]
+    if len(kept) != len(out):
+        notes.append("give + equip of one item: kept the equip")
+    out = kept
+
+    # "a 3 socket archon plate in my stash": the one place the request names, for gives without one
+    places = [w for w, words in WHERE_WORDS.items() if _any(toks, words)]
+    if "shared stash" in places:
+        places = ["shared stash"]
+    if len(places) == 1:
+        for c in out:
+            if c.get("do") == "give" and "where" not in c:
+                c["where"] = places[0]
+                notes.append(f"give: where {places[0]} from the request")
+
+    # "merc needs insight": a mercenary has no inventory, so the request's one new item is worn by it
+    items = [c for c in out if c.get("do") in ("give", "equip")]
+    merc_first = any(t in MERC_WORDS or t.rstrip("s") in MERC_WORDS for t in fold(request).split()[:3])
+    if merc_first and len(items) == 1 and items[0]["do"] == "give" and "where" not in items[0] \
+            and not any(c.get("do") == "merc" for c in out):
+        g = items[0]
+        g["do"] = "equip"
+        g["merc"] = True
+        for k in ("count", "sockets", "where"):
+            g.pop(k, None)
+        notes.append("give -> equip on the mercenary (the request is about the mercenary)")
+
+    # "minmax my sorc but leave the merc alone"
+    for c in out:
+        if c.get("do") == "minmax" and "merc" not in c and merc_said and _any(toks, NEG_WORDS):
+            c["merc"] = False
+            notes.append("minmax: merc left out (the request says so)")
+
+    # one min-max, not two ("make X's gear perfect, merc too")
+    mm = [c for c in out if c.get("do") == "minmax"]
+    if len(mm) > 1:
+        first = mm[0]
+        if any(c.get("merc") is False for c in mm) and not any(c.get("merc") is True for c in mm):
+            first["merc"] = False
+        else:
+            first.pop("merc", None)
+        for c in mm[1:]:
+            first.setdefault("character", c.get("character")) if c.get("character") else None
+        out = [c for c in out if c.get("do") != "minmax" or c is first]
+        notes.append("minmax: one plan")
+
+    # "1m gold" written as an item called gold
+    for i, c in enumerate(out):
+        if c.get("do") == "give" and fold(c.get("item", "")) == "gold":
+            amt = amount(request)
+            out[i] = ({"do": "gold", "gold": amt, **({"character": c["character"]} if "character" in c else {})}
+                      if amt is not None else {"do": "ask", "question": "How much gold?"})
+            notes.append("give gold -> gold")
+
+    # "unlock nightmare and hell" is hell, not every difficulty finished
+    for c in out:
+        if c.get("do") == "unlock" and c["difficulty"] == "all" and not _any(toks, ALL_WORDS + FINISH_WORDS):
+            for d in ("hell", "nightmare"):
+                if d in toks:
+                    c["difficulty"] = d
+                    notes.append(f"unlock: all -> {d} (nothing in the request finishes the game)")
+                    break
+
+    # "throw a hoto on Phasinghydravid": put ... on (not in a container) is wearing it
+    if re.search(r"\b(put|throw|slap|stick|toss)\b.*\bon\b", raw) and not any(
+            _any(toks, w) for w in WHERE_WORDS.values()):
+        for c in out:
+            if c.get("do") == "give" and "where" not in c and "count" not in c:
+                c["do"] = "equip"
+                c.pop("sockets", None)
+                notes.append("give -> equip ('put ... on')")
+
+    # "every skill at 20" written as a list of skills the request does not name
+    for c in out:
+        if c.get("do") == "skills" and "skills" not in c and "all_to" not in c and _any(toks, ALL_WORDS) \
+                and any(t.startswith("skill") for t in toks):
+            pts = [s.get("points") for s in next((x for x in commands if x.get("do") == "skills"), {}).get("skills", [])]
+            if pts:
+                c["all_to"] = max(set(pts), key=pts.count)
+                notes.append(f"skills: every skill to {c['all_to']} (the request says all)")
+
+    # the character the request names, for commands the model left without one; after a new_character, the
+    # character the request makes ("a new paladin called Hammy ... put an enigma on him": not the folder's
+    # paladin, whom the class word would name)
+    named = _named_characters(toks, chars)
+    made, made_class = None, None
+    for c in out:
+        if c.get("do") == "new_character":
+            made, made_class = c.get("name"), c.get("class")
+        elif made and fold(str(c.get("character", ""))) in (
+                CLASS_WORDS.get(made_class, ()) + ("him", "her", "it", "them", "the new character")):
+            notes.append(f"{c['do']}: character {made} for {c['character']!r}, made by this request")
+            c["character"] = made
+        elif c.get("do") != "ask" and "character" not in c:
+            if made:
+                c["character"] = made
+                notes.append(f"{c['do']}: character {made}, made by this request")
+            elif len(named) == 1:
+                c["character"] = named[0]
+                notes.append(f"{c['do']}: character {named[0]} from the request")
+
+    # "put an eth reapers toll on my hireling": the request's one equip is the mercenary's
+    equips = [c for c in out if c.get("do") == "equip"]
+    if merc_said and len(equips) == 1 and "merc" not in equips[0] and not any(c.get("do") == "merc" for c in out):
+        equips[0]["merc"] = True
+        notes.append("equip: merc from the request")
+    return out, notes

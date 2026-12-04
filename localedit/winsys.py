@@ -1,0 +1,152 @@
+"""Where things are on the player's PC (D-owner-2026-12-04-localedit.9). Standard library only.
+
+PD2 keeps single-player saves in `<Diablo II>\\Save` (not `Saved Games`, not `Save\\ProjectD2`, which holds the
+online characters). The install is found as the #287 helper found it on .176 (docs/public-site-delivery.md,
+section 1): the registry's `InstallPath` (HKCU, then HKLM's 32-bit view), kept only when
+`ProjectD2\\ProjectDiablo.dll` is there, then a few usual folders. An unelevated game under Program Files may
+have its writes redirected to `%LOCALAPPDATA%\\VirtualStore`: when that copy of the Save folder holds
+characters, it is the one the game reads, so it wins.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+WINDOWS = sys.platform == "win32"
+APP_NAME = "BISburg"
+CREATE_NO_WINDOW = 0x08000000
+_JOBS: list = []          # job handles kept open for the app's life (tie_to_app)
+
+
+def data_dir() -> Path:
+    """Backups, tables, the model and the config: per user, never in the game folder. The first builds used
+    `PD2ChatEditor`; that folder (with its 3 GB model) is moved over once."""
+    if WINDOWS:
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    new, old = base / "BISburg", base / "PD2ChatEditor"
+    if not new.exists() and old.is_dir():
+        try:
+            os.replace(old, new)
+        except OSError:
+            return old
+    return new
+
+
+def tie_to_app(proc) -> bool:
+    """Windows: put `proc` in a job object that kills it when this process ends, however it ends (Quit, a
+    closed tab, a crash, Task Manager), so the model never stays in the graphics card's memory without the app.
+    Elsewhere nothing: stop() covers a normal exit. Standard library only (ctypes)."""
+    if not WINDOWS:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class IoCounters(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in ("r_ops", "w_ops", "o_ops", "r_bytes", "w_bytes", "o_bytes")]
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", IoCounters), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        return False
+    info = Extended()
+    info.BasicLimitInformation.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # ExtendedLimitInformation
+        return False
+    if not k32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+        return False
+    _JOBS.append(job)
+    return True
+
+
+def _registry_paths() -> list[Path]:
+    if not WINDOWS:
+        return []
+    import winreg
+    out = []
+    for root, sub, flags in ((winreg.HKEY_CURRENT_USER, r"Software\Blizzard Entertainment\Diablo II", 0),
+                             (winreg.HKEY_LOCAL_MACHINE, r"Software\Blizzard Entertainment\Diablo II",
+                              winreg.KEY_WOW64_32KEY),
+                             (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Blizzard Entertainment\Diablo II", 0)):
+        try:
+            with winreg.OpenKey(root, sub, 0, winreg.KEY_READ | flags) as k:
+                v, _ = winreg.QueryValueEx(k, "InstallPath")
+                if v:
+                    out.append(Path(v))
+        except OSError:
+            continue
+    return out
+
+
+def _usual_paths() -> list[Path]:
+    if not WINDOWS:
+        home = Path.home()
+        return [home / "Games/project-diablo-2/drive_c/Program Files (x86)/Diablo II"]
+    drives = [f"{d}:\\" for d in "CDEFG"]
+    names = [r"Program Files (x86)\Diablo II", r"Program Files\Diablo II", r"Diablo II", r"Games\Diablo II",
+             r"bnet\Diablo II", r"Blizzard\Diablo II"]
+    return [Path(d) / n for d in drives for n in names]
+
+
+def is_pd2(game: Path) -> bool:
+    return (game / "ProjectD2" / "ProjectDiablo.dll").is_file()
+
+
+def find_game() -> Path | None:
+    seen = set()
+    for p in _registry_paths() + _usual_paths():
+        key = str(p).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if is_pd2(p):
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def save_dir_for(game: Path) -> Path:
+    save = game / "Save"
+    if WINDOWS:
+        local = Path(os.environ.get("LOCALAPPDATA") or "")
+        drive = game.drive
+        rel = str(game)[len(drive):].lstrip("\\/")
+        vs = local / "VirtualStore" / rel / "Save"
+        if vs.is_dir() and any(vs.glob("*.d2s")):
+            return vs
+    return save
+
+
+def game_running() -> bool:
+    """Is a Diablo II Game.exe running (its saves must not be written then)."""
+    if not WINDOWS:
+        from pd2save.ops import game_running_proc
+        return game_running_proc()
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Game.exe", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True   # unknown = assume it runs: a refused write is better than a save the game overwrites
+    return "game.exe" in out.lower()

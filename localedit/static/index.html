@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BISburg</title>
+<style>
+  :root { --bg:#0f1115; --panel:#161a21; --line:#252b35; --text:#e6e8ec; --dim:#8b93a1; --gold:#c9a85b;
+          --ok:#5fb98a; --warn:#d9a441; --bad:#d76b6b; --accent:#7aa7e0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+         height:100vh; display:grid; grid-template-rows:auto auto 1fr; }
+  header { display:flex; align-items:center; gap:14px; padding:10px 18px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.2px; }
+  header h1 span { color:var(--gold); }
+  .chip { font-size:12.5px; padding:3px 9px; border-radius:99px; border:1px solid var(--line); color:var(--dim); }
+  .chip.ok { color:var(--ok); border-color:#2c4a3b; } .chip.warn { color:var(--warn); border-color:#4d3d1f; }
+  .chip.bad { color:var(--bad); border-color:#4d2a2a; }
+  .spacer { flex:1; }
+  button { font:inherit; color:var(--text); background:#202632; border:1px solid #2c3442; border-radius:7px;
+           padding:6px 12px; cursor:pointer; }
+  button:hover { border-color:#3d4859; } button.primary { background:#2a4a6b; border-color:#36618d; }
+  button.ghost { background:transparent; } button:disabled { opacity:.5; cursor:default; }
+  main { display:grid; grid-template-columns:240px 1fr; min-height:0; }
+  aside { border-right:1px solid var(--line); padding:12px; overflow:auto; }
+  aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); margin:4px 4px 10px; }
+  .char { padding:8px 10px; border-radius:8px; cursor:pointer; border:1px solid transparent; margin-bottom:4px; }
+  .char:hover { background:#1a1f28; } .char.sel { background:#1c2330; border-color:#2f3d52; }
+  .char b { display:block; font-weight:600; } .char small { color:var(--dim); }
+  .folder { color:var(--dim); font-size:12px; margin:14px 4px 0; word-break:break-all; }
+  section.chat { display:grid; grid-template-rows:1fr auto auto; min-height:0; }
+  #log { overflow:auto; padding:18px 22px; }
+  .msg { max-width:760px; margin:0 0 14px; }
+  .me { margin-left:auto; background:#1d2633; border:1px solid #28344a; padding:8px 12px; border-radius:10px; width:fit-content; }
+  .bot { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .bot ul { margin:6px 0 10px; padding-left:20px; } .bot li { margin:3px 0; }
+  .bot .head { color:var(--dim); font-size:13px; margin-bottom:2px; }
+  .bot .acts { display:flex; gap:8px; } .done { color:var(--ok); } .err { color:var(--bad); }
+  .choices { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .choices button { font-size:13px; padding:4px 10px; }
+  form { display:flex; gap:10px; padding:12px 18px; border-top:1px solid var(--line); }
+  #q { flex:1; font:inherit; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:8px; padding:10px 12px; }
+  #q:focus { outline:none; border-color:#3b5578; }
+  .bar { height:6px; background:#222833; border-radius:9px; overflow:hidden; margin:10px 0; }
+  .bar i { display:block; height:100%; background:var(--accent); width:0; transition:width .4s; }
+  .hint { color:var(--dim); font-size:13px; }
+  .t { color:var(--dim); font-size:11.5px; margin-left:6px; }
+  .ver { color:var(--dim); font-size:12px; }
+  .banner { background:#1b2433; border-bottom:1px solid #2b3a52; padding:7px 18px; font-size:13.5px; display:none; }
+  .banner a { color:var(--accent); }
+  .work { display:flex; align-items:center; gap:10px; color:var(--dim); font-size:14px; }
+  .dots { display:inline-flex; gap:4px; } .dots i { width:7px; height:7px; border-radius:50%; background:var(--accent);
+          opacity:.25; animation:pulse 1.2s infinite ease-in-out; } .dots i:nth-child(2) { animation-delay:.2s; }
+  .dots i:nth-child(3) { animation-delay:.4s; }
+  @keyframes pulse { 0%,80%,100% { opacity:.25; transform:scale(.85); } 40% { opacity:1; transform:scale(1); } }
+  .bar.live i { background-image:linear-gradient(90deg, var(--accent), #a9c7ef, var(--accent)); background-size:200% 100%;
+                animation:flow 1.6s linear infinite; }
+  @keyframes flow { from { background-position:200% 0; } to { background-position:0 0; } }
+  @media (prefers-reduced-motion: reduce) { .dots i, .bar.live i { animation:none; opacity:1; } }
+  details.more { margin:4px 0 10px; } details.more summary { cursor:pointer; color:var(--dim); font-size:13px; }
+  table.chg { border-collapse:collapse; margin:6px 0; font-size:13.5px; }
+  table.chg td { padding:2px 12px 2px 0; } table.chg td.k { color:var(--dim); } table.chg td.arrow { color:var(--dim); }
+  .who { font-weight:600; margin-top:8px; }
+  .items { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; }
+  .item { background:#11151b; border:1px solid #262d38; border-radius:8px; padding:8px 10px; min-width:200px; max-width:300px; font-size:13px; }
+  .item .n { font-weight:600; } .item .b { color:var(--dim); font-size:12px; } .item ul { margin:4px 0 0; padding-left:16px; }
+  .item li { margin:1px 0; color:#9db4e0; } .item .rq { color:var(--dim); font-size:12px; margin-top:4px; }
+  .item.gone { opacity:.6; } .tag { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.6px; }
+  .q-unique, .q-runeword { color:#c7a76b; } .q-set { color:#3fbf5a; } .q-rare { color:#e8e06a; } .q-magic { color:#7f8cff; }
+  .q-crafted { color:#e0954a; }
+  .model-info { font-size:13px; color:var(--dim); margin-top:6px; } .model-info b { color:var(--text); font-weight:600; }
+  .model-info a { color:var(--accent); }
+  footer { color:var(--dim); font-size:12px; padding:0 18px 10px; }
+</style>
+</head>
+<body>
+<div class="banner" id="upd"></div>
+<header>
+  <h1><span>BISburg</span> chat editor</h1><span class="ver">v__VERSION__</span>
+  <span id="model" class="chip">model …</span>
+  <span id="game" class="chip">game …</span>
+  <span class="spacer"></span>
+  <button id="undo" class="ghost" disabled title="Put back the files the last change wrote">Undo last change</button>
+  <button id="quit" class="ghost" title="Stop the editor and its model">Quit</button>
+</header>
+<main>
+  <aside>
+    <h2>Characters</h2>
+    <div id="chars"></div>
+    <div class="folder" id="folder"></div>
+  </aside>
+  <section class="chat">
+    <div id="log"></div>
+    <form id="f" autocomplete="off">
+      <input id="q" placeholder="e.g. level 90, max blessed hammer, give my merc an infinity" maxlength="500">
+      <button class="primary" id="send">Send</button>
+    </form>
+    <footer>Closing this tab stops BISburg and frees your graphics card. Nothing is saved until you press Do it.</footer>
+  </section>
+</main>
+<script>
+const TOKEN = "__TOKEN__";
+const TAB = Math.random().toString(36).slice(2, 12);
+const $ = (s) => document.querySelector(s);
+let st = null, busy = false;
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body === undefined ? "GET" : "POST",
+    headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  return r.json();
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text; return e; }
+function scroll() { const l = $("#log"); l.scrollTop = l.scrollHeight; }
+function say(cls, text) { const m = el("div", "msg " + cls, text); $("#log").append(m); scroll(); return m; }
+function gb(b) { return (b / 1e9).toFixed(2) + " GB"; }
+function dur(s) { if (s == null) return ""; s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; }
+
+// A live "working" line with a running timer, replaced by the answer.
+function working(label) {
+  const m = el("div", "msg bot work"), d = el("span", "dots"); d.append(el("i"), el("i"), el("i"));
+  const t = el("span", "", label), clock = el("span", "t", "0.0 s"); m.append(d, t, clock);
+  $("#log").append(m); scroll();
+  const t0 = performance.now(), iv = setInterval(() => { clock.textContent = ((performance.now() - t0) / 1000).toFixed(1) + " s"; }, 100);
+  return { el: m, label: t, done() { clearInterval(iv); m.remove(); } };
+}
+
+function renderState() {
+  const m = st.model, chip = $("#model");
+  const mm = m.model || {};
+  const label = { running: "model ready", downloading: `downloading model ${Math.round((m.progress || 0) * 100)}%`,
+    checking: "checking model…", starting: "loading model…", ready: "model stopped", asleep: "model asleep",
+    missing: "model not downloaded", error: "model error" }[m.state] || m.state;
+  chip.textContent = label;
+  chip.className = "chip " + (m.state === "running" || m.state === "asleep" ? "ok" : m.state === "error" ? "bad" : "warn");
+  chip.title = m.state === "asleep" ? "Unloaded to free your graphics card; it wakes on your next message." : (m.error || "");
+  const g = $("#game");
+  g.textContent = st.game_running ? "game running: close it to save" : "game closed";
+  g.className = "chip " + (st.game_running ? "warn" : "ok");
+  $("#undo").disabled = !st.can_undo;
+  const u = st.updates || {}, ub = $("#upd");
+  if (u.available) {
+    ub.replaceChildren(el("span", "", `BISburg ${u.latest} is out (you have ${u.current}). `));
+    const a = el("a", "", "Download it from GitHub"); a.href = u.url; a.target = "_blank"; a.rel = "noopener";
+    ub.append(a, el("span", "", " and run it: it installs over this one and keeps your model, settings and backups."));
+    ub.style.display = "block";
+  } else ub.style.display = "none";
+  const box = $("#chars"); box.replaceChildren();
+  for (const c of st.characters) {
+    const d = el("div", "char" + (c.name === st.selected ? " sel" : ""));
+    d.append(el("b", "", c.name), el("small", "", `level ${c.level} ${c.class}${c.hardcore ? " · hardcore" : ""}`));
+    d.onclick = () => { st.selected = c.name; renderState(); $("#q").focus(); };
+    box.append(d);
+  }
+  if (!st.characters.length && st.tables === "ready") box.append(el("div", "hint", "No single-player characters in this folder."));
+  if (st.tables === "loading") box.append(el("div", "hint", "Reading the game's tables (first start: about a minute)…"));
+  $("#folder").textContent = st.save_dir ? "Save folder: " + st.save_dir : "";
+  setupCard();
+}
+
+function modelInfo(m) {
+  const mm = m.model || {}, box = el("div", "model-info");
+  const line = (k, v) => { const d = el("div"); d.append(el("b", "", k + ": "), typeof v === "string" ? el("span", "", v) : v); box.append(d); };
+  line("Model", `${mm.name} (${mm.quant} quantization), by ${mm.maker}, license ${mm.license}`);
+  const a = el("a", "", mm.repo); a.href = mm.page; a.target = "_blank"; a.rel = "noopener";
+  line("From", a);
+  line("Size", `${mm.size_gb} GB, checked against SHA-256 ${String(mm.sha256 || "").slice(0, 16)}… before it is used`);
+  line("Needs", `about ${mm.vram_gb} GB of graphics memory; runs offline on ${mm.runtime}`);
+  if (m.gpus) line("Your GPU", m.gpus.length ? m.gpus.map((g) => `${g.name} (${(g.total_mb / 1024).toFixed(1)} GB)`).join(", ")
+                                             : "none found: the model runs on the processor (much slower)");
+  line("Stored at", mm.stored_at || "");
+  return box;
+}
+
+let setupEl = null;
+function setupCard() {
+  const m = st.model;
+  const need = st.problem || (!m.external && !["running", "asleep"].includes(m.state));
+  if (!need) { if (setupEl) { setupEl.remove(); setupEl = null; } return; }
+  if (!setupEl) { setupEl = el("div", "msg bot"); $("#log").prepend(setupEl); }
+  setupEl.replaceChildren();
+  if (st.problem) { setupEl.append(el("div", "err", st.problem)); return; }
+  if (m.state === "missing" || (m.state === "error" && !m.done_bytes)) {
+    setupEl.append(el("div", "", "First start: BISburg needs its language model. It is downloaded once; after that " +
+      "everything runs on your PC, offline."));
+    setupEl.append(modelInfo(m));
+    if (m.error) setupEl.append(el("div", "err", m.error));
+    const b = el("button", "primary", `Download the model (${(m.model || {}).size_gb} GB)`); b.style.marginTop = "10px";
+    b.onclick = async () => { b.disabled = true; await api("/api/model/download", {}); poll(); };
+    setupEl.append(b);
+  } else if (m.state === "downloading" || m.state === "checking") {
+    const total = (m.model || {}).bytes || 1;
+    setupEl.append(el("div", "", m.state === "checking" ? "Checking the download (SHA-256)…" :
+      `Downloading the model: ${gb(m.done_bytes)} of ${gb(total)}` +
+      (m.speed ? ` · ${(m.speed / 1e6).toFixed(1)} MB/s` : "") + (m.seconds_left ? ` · about ${dur(m.seconds_left)} left` : "")));
+    const bar = el("div", "bar live"), i = el("i"); i.style.width = Math.round((m.progress || 0) * 100) + "%"; bar.append(i);
+    setupEl.append(bar, el("div", "hint", "Keep this tab open; the download continues by itself."));
+    setupEl.append(modelInfo(m));
+  } else if (m.state === "starting") {
+    const bar = el("div", "bar live"), i = el("i"); i.style.width = "100%"; bar.append(i);
+    setupEl.append(el("div", "", "Loading the model onto your graphics card (a few seconds)…"), bar);
+  } else if (m.state === "ready" || m.state === "error") {
+    if (m.error) setupEl.append(el("div", "err", m.error));
+    const b = el("button", "primary", "Start the model"); b.style.marginTop = "8px";
+    b.onclick = async () => { await api("/api/model/start", {}); poll(); };
+    setupEl.append(b);
+  }
+}
+
+async function poll() {
+  try { st = await api("/api/state?tab=" + TAB); renderState(); }
+  catch (e) { $("#model").textContent = "BISburg stopped"; $("#model").className = "chip bad"; return; }
+  const m = st.model;
+  const fast = st.tables === "loading" || ["downloading", "checking", "starting"].includes(m.state);
+  clearTimeout(poll.t); poll.t = setTimeout(poll, fast ? 1000 : 5000);
+}
+window.addEventListener("pagehide", () => {
+  try { fetch("/api/bye", { method: "POST", keepalive: true, headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
+                            body: JSON.stringify({ tab: TAB }) }); } catch (e) {}
+});
+
+function itemCard(it, gone) {
+  const c = el("div", "item" + (gone ? " gone" : ""));
+  const q = it.runeword ? "runeword" : it.quality;
+  c.append(el("div", "n q-" + q, it.name));
+  const sub = [it.where, it.sockets ? `${it.sockets} sockets` : "", (it.socketed || []).join(", ")].filter(Boolean).join(" · ");
+  if (sub) c.append(el("div", "b", sub));
+  if (!gone && it.lines && it.lines.length) { const ul = el("ul"); it.lines.forEach((l) => ul.append(el("li", "", l))); c.append(ul); }
+  const rq = it.req || {}, r = [rq.level ? `level ${rq.level}` : "", rq.str ? `strength ${rq.str}` : "", rq.dex ? `dexterity ${rq.dex}` : ""].filter(Boolean);
+  if (!gone && r.length) c.append(el("div", "rq", "Needs " + r.join(", ")));
+  return c;
+}
+
+function detailsBlock(details) {
+  const wrap = el("details", "more"); wrap.open = true;
+  wrap.append(el("summary", "", "What changes, from what to what"));
+  for (const d of details) {
+    wrap.append(el("div", "who", d.new ? `${d.who} (new ${d.class || "character"})` : d.who));
+    const rows = (d.rows || []).concat((d.skills || []).map((x) => [x[0], String(x[1]), String(x[2])]));
+    if (rows.length) {
+      const t = el("table", "chg");
+      for (const [k, a, b] of rows) { const tr = el("tr"); tr.append(el("td", "k", k), el("td", "", a), el("td", "arrow", a === "" ? "" : "→"), el("td", "", b)); t.append(tr); }
+      wrap.append(t);
+    }
+    const sect = (label, list, gone) => { if (!list || !list.length) return; wrap.append(el("div", "tag", label));
+      const g = el("div", "items"); list.forEach((it) => g.append(itemCard(it, gone))); wrap.append(g); };
+    sect("New items", d.added, false);
+    sect("Removed", d.removed, true);
+    if (d.moved && d.moved.length) { wrap.append(el("div", "tag", "Moved"));
+      const ul = el("ul"); d.moved.forEach((m) => ul.append(el("li", "", `${m.name}: ${m.from} → ${m.to}`))); wrap.append(ul); }
+  }
+  return wrap;
+}
+
+function planCard(r) {
+  const card = el("div", "msg bot");
+  if (r.error) { card.append(el("div", "err", r.error)); $("#log").append(card); scroll(); return; }
+  if (r.lines.length) {
+    card.append(el("div", "head", "I'll do this:"));
+    const ul = el("ul"); r.lines.forEach((l) => ul.append(el("li", "", l))); card.append(ul);
+    if (r.details && r.details.length) card.append(detailsBlock(r.details));
+  }
+  for (const a of r.asks) {
+    card.append(el("div", "", a.question));
+    if (a.choices && a.choices.length) {
+      const ch = el("div", "choices");
+      a.choices.forEach((c) => { const b = el("button", "", c); b.onclick = () => { $("#q").value = c; $("#q").focus(); }; ch.append(b); });
+      card.append(ch);
+    }
+  }
+  if (r.id) {
+    const acts = el("div", "acts"), yes = el("button", "primary", "Do it"), no = el("button", "", "Cancel");
+    yes.onclick = async () => {
+      yes.disabled = no.disabled = true;
+      const w = working("Saving (a backup is kept)…");
+      const res = await api("/api/apply", { id: r.id });
+      w.done(); acts.replaceChildren();
+      if (res.done && res.done.length) acts.append(el("div", "done", "Done: " + res.done.length + " change" + (res.done.length > 1 ? "s" : "") + " saved (a backup was kept)."));
+      if (res.error) acts.append(el("div", "err", res.error));
+      if (res.select && st) st.selected = res.select;
+      poll();
+    };
+    no.onclick = () => { acts.replaceChildren(el("div", "hint", "Cancelled, nothing changed.")); };
+    acts.append(yes, no); card.append(acts);
+  }
+  card.append(el("span", "t", r.seconds ? `${r.seconds}s` : ""));
+  $("#log").append(card); scroll();
+}
+
+$("#f").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const text = $("#q").value.trim();
+  if (!text || busy) return;
+  busy = true; $("#send").disabled = true;
+  say("me", text); $("#q").value = "";
+  const asleep = st && st.model && st.model.state === "asleep";
+  const w = working(asleep ? "Waking the model, then reading your request…" : "Reading your request and trying it on a copy of your save…");
+  try { const r = await api("/api/plan", { text, selected: st && st.selected }); w.done(); planCard(r); }
+  catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
+  busy = false; $("#send").disabled = false; $("#q").focus(); poll();
+};
+$("#undo").onclick = async () => {
+  const r = await api("/api/undo", {});
+  const c = el("div", "msg bot");
+  if (r.undone) c.append(el("div", "done", "Undone: " + r.undone.join("; ")));
+  if (r.note) c.append(el("div", "hint", r.note));
+  if (r.error) c.append(el("div", "err", r.error));
+  $("#log").append(c); scroll(); poll();
+};
+$("#quit").onclick = async () => {
+  await api("/api/quit", {});
+  document.body.replaceChildren(el("div", "msg bot", "BISburg has stopped and the model is unloaded. You can close this tab."));
+};
+say("bot", "Pick a character on the left, then say what to change: levels, stats, skills, gold, quests, " +
+  "waypoints, items (\"give me a shako\", \"enigma in an archon plate on me\"), your mercenary, \"min max my gear\", or " +
+  "\"make a new level 90 paladin called Hammy and put an enigma on him\". You see what changes before anything is saved, " +
+  "and the game must be closed to save.");
+poll();
+$("#q").focus();
+</script>
+</body>
+</html>

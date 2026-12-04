@@ -1,0 +1,33 @@
+# BISburg — chat editor for Project Diablo 2 single-player characters
+
+Edit your **Project Diablo 2 single-player** characters by typing what you want:
+
+> level 90 and max blessed hammer · give my merc an infinity · make a new level 90 paladin called Hammy and put an enigma on him · min max my gear
+
+A small AI model runs **offline on your own PC** (downloaded once, about 3 GB) and turns your words into a short list of edits. You see exactly what will change, from what to what, before anything is saved. Nothing is written until you press **Do it**, every change is backed up, and **Undo** puts it back.
+
+**Early version.** Expect rough edges and please report them in [Issues](https://github.com/spzz10/bisburg/issues).
+
+## Download
+
+Get the installer from [Releases](https://github.com/spzz10/bisburg/releases) and run it. It installs for your Windows user only (no admin prompt). The installer is not code-signed yet, so Windows may say "Unknown publisher": choose *More info → Run anyway*.
+
+Needs Windows 10/11 and Project Diablo 2 installed. A graphics card with 6 GB of memory or more is recommended (NVIDIA or AMD, through Vulkan); without one it runs on the processor, slowly.
+
+## How it works
+
+- The model only fills in commands from a fixed list (level, stats, skills, gold, quests, waypoints, give, equip, remove, mercenary, min-max, new character). Code matches item, skill and character names against your game's own tables, and asks when a name is unclear instead of guessing.
+- Every request is first tried on a copy of your save folder, so problems (for example "needs strength 50") show up before you confirm.
+- Saving is refused while the game is running. Close the game, save, start it again.
+- The app is a page on `127.0.0.1` that only your own browser can use. Closing the tab stops the app and unloads the model from your graphics card.
+- Network use: the one-time model download from Hugging Face and a check for new versions on GitHub (can be turned off).
+
+On the tests behind it, the small model understood about 9 in 10 requests it had never seen; the rest it asked about or got wrong, which is why you always confirm the change first.
+
+## Single player only
+
+It edits the save files on your PC. It cannot touch online characters, which live on PD2's servers, and it never changes the game while it runs. Not affiliated with or endorsed by Project Diablo 2 or Blizzard. Use it at your own risk: keep your own backup of your `Save` folder.
+
+## Credits and licenses
+
+BISburg is GPL-3.0 (see `LICENSE`). It uses the [Qwen3.5](https://huggingface.co/Qwen) model (Apache-2.0), [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and an embedded Python (PSF license).

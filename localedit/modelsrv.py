@@ -1,0 +1,273 @@
+"""The model on the player's PC (D-owner-2026-12-04-localedit.1, .8, .14): download it once, run llama-server.
+
+The weights come from one pinned Hugging Face revision and are kept only when their SHA-256 matches. llama-server
+(the llama.cpp build shipped next to the app) listens on 127.0.0.1 only. It is started when the app starts, put to
+sleep (stopped, the graphics card's memory freed) after a while without requests and woken by the next one, and
+stopped when the app stops; on Windows it sits in a job object that closes with the app, so it cannot outlive it
+even when the app is killed. Standard library only.
+
+`MODELS` are the models the app offers. A model is offered only when it scored at least as well as the default on
+the eval (localedit/evals, the table in D-owner-2026-12-04-localedit.6); `vram_gb` is what it measured with the
+app's 8k context.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+import urllib.request
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from . import winsys
+
+PORT = 18571
+CTX = 8192
+LLAMA_BUILD = "b12977"
+
+
+@dataclass(frozen=True)
+class Model:
+    id: str
+    name: str
+    quant: str
+    maker: str
+    license: str
+    repo: str
+    revision: str
+    file: str
+    sha256: str
+    bytes: int
+    vram_gb: float          # measured with -c 8192, every layer on the card
+    score: str              # the eval line the player sees
+    default: bool = False
+
+    @property
+    def url(self) -> str:
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.file}"
+
+    @property
+    def page(self) -> str:
+        return f"https://huggingface.co/{self.repo}/tree/{self.revision}"
+
+
+MODELS: dict[str, Model] = {m.id: m for m in (
+    Model("qwen3.5-4b", "Qwen3.5 4B", "Q4_K_M", "Qwen team (Alibaba Cloud)", "Apache-2.0",
+          "ggml-org/Qwen3.5-4B-GGUF", "8d43d974efc48399cb58957ad49c8b26bf5a109c", "Qwen3.5-4B-Q4_K_M.gguf",
+          "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14", 3032091584, 3.5,
+          "the default: the best small model measured", default=True),
+)}
+DEFAULT = next(m.id for m in MODELS.values() if m.default)
+
+# llama-server --list-devices: "  Vulkan0: NVIDIA GeForce RTX 2080 Ti (11241 MiB, 10425 MiB free)"
+DEVICE = re.compile(r"^\s*(\w+\d+):\s+(.+?)\s+\((\d+) MiB,\s+(\d+) MiB free\)", re.M)
+
+
+class ModelServer:
+    def __init__(self, data: Path, llama_dir: Path | None, model_id: str | None = None, port: int = PORT):
+        self.dir = data / "model"
+        self.llama_dir = llama_dir
+        self.port = port
+        self.url = f"http://127.0.0.1:{port}"
+        self.proc: subprocess.Popen | None = None
+        self.model = MODELS.get(model_id or "", MODELS[DEFAULT])
+        self.state = "missing"   # missing | downloading | checking | ready | starting | running | asleep | error
+        self.error = ""
+        self.done_bytes = 0
+        self._speed: list[tuple[float, int]] = []
+        self.last_used = time.time()
+        self.gpus: list[dict] | None = None
+        self._lock = threading.Lock()
+        if self.have(self.model):
+            self.state = "ready"
+
+    # ------------------------------------------------------------ files
+    def path(self, m: Model) -> Path:
+        return self.dir / m.file
+
+    def have(self, m: Model) -> bool:
+        return self.path(m).exists() and (self.dir / (m.file + ".ok")).exists()
+
+    # ------------------------------------------------------------ what the page shows
+    def status(self) -> dict:
+        m = self.model
+        total = m.bytes
+        speed = self._rate()
+        left = (total - self.done_bytes) / speed if speed > 0 and self.state == "downloading" else None
+        return {"state": self.state, "error": self.error, "progress": round(self.done_bytes / total, 4) if total else 0,
+                "done_bytes": self.done_bytes, "speed": round(speed), "seconds_left": round(left) if left else None,
+                "model": {**asdict(m), "url": m.url, "page": m.page, "size_gb": round(m.bytes / 1e9, 2),
+                          "stored_at": str(self.path(m)), "runtime": f"llama.cpp {LLAMA_BUILD} (Vulkan)"},
+                "models": [{"id": x.id, "name": f"{x.name} {x.quant}", "size_gb": round(x.bytes / 1e9, 2),
+                            "vram_gb": x.vram_gb, "score": x.score, "downloaded": self.have(x),
+                            "selected": x.id == m.id, "fits": self._fits(x)} for x in MODELS.values()],
+                "gpus": self.gpus}
+
+    def _fits(self, m: Model) -> bool | None:
+        if not self.gpus:
+            return None
+        return max(g["total_mb"] for g in self.gpus) / 1024 >= m.vram_gb + 0.5
+
+    def _rate(self) -> float:
+        s = self._speed
+        if len(s) < 2:
+            return 0.0
+        (t0, b0), (t1, b1) = s[0], s[-1]
+        return (b1 - b0) / (t1 - t0) if t1 > t0 else 0.0
+
+    def detect_gpus(self) -> list[dict]:
+        """The graphics cards llama.cpp's Vulkan build sees, with their memory; [] = none (it runs on the CPU)."""
+        exe = self.exe()
+        if not exe:
+            self.gpus = []
+            return self.gpus
+        try:
+            out = subprocess.run([str(exe), "--list-devices"], capture_output=True, text=True, timeout=30,
+                                 cwd=str(exe.parent), creationflags=winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0)
+            text = (out.stdout or "") + (out.stderr or "")
+        except (OSError, subprocess.SubprocessError):
+            text = ""
+        self.gpus = [{"id": d, "name": n, "total_mb": int(t), "free_mb": int(f)} for d, n, t, f in DEVICE.findall(text)]
+        return self.gpus
+
+    # ------------------------------------------------------------ choosing a model
+    def select(self, model_id: str) -> None:
+        m = MODELS.get(model_id)
+        if m is None:
+            raise ValueError("no such model")
+        if m.id == self.model.id:
+            return
+        self.stop()
+        with self._lock:
+            self.model, self.error, self.done_bytes = m, "", 0
+            self.state = "ready" if self.have(m) else "missing"
+        if self.state == "ready":
+            self.start()
+
+    # ------------------------------------------------------------ download
+    def download(self) -> None:
+        """Fetch the weights in the background (resumes a partial file), then check the SHA-256."""
+        with self._lock:
+            if self.state in ("downloading", "checking", "starting", "running"):
+                return
+            self.state, self.error = "downloading", ""
+        threading.Thread(target=self._download, args=(self.model,), daemon=True).start()
+
+    def _download(self, m: Model) -> None:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            part = self.path(m).with_suffix(".part")
+            have = part.stat().st_size if part.exists() else 0
+            req = urllib.request.Request(m.url, headers={"User-Agent": "bisburg-chat-editor",
+                                                         **({"Range": f"bytes={have}-"} if have else {})})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                if have and r.status != 206:   # the server ignored the range: start over
+                    have = 0
+                with open(part, "ab" if have else "wb") as f:
+                    self.done_bytes = have
+                    self._speed = [(time.time(), have)]
+                    while self.model is m:
+                        buf = r.read(1 << 20)
+                        if not buf:
+                            break
+                        f.write(buf)
+                        self.done_bytes += len(buf)
+                        now = time.time()
+                        self._speed = [x for x in self._speed if now - x[0] < 8] + [(now, self.done_bytes)]
+            if self.model is not m:      # another model was chosen meanwhile; the part file is resumed later
+                return
+            self.state = "checking"
+            h = hashlib.sha256()
+            with open(part, "rb") as f:
+                for buf in iter(lambda: f.read(1 << 22), b""):
+                    h.update(buf)
+            if h.hexdigest() != m.sha256:
+                part.unlink(missing_ok=True)
+                raise RuntimeError("the downloaded model is damaged (checksum mismatch); try again")
+            os.replace(part, self.path(m))
+            (self.dir / (m.file + ".ok")).write_text(m.sha256)
+            self.state, self.done_bytes = "ready", m.bytes
+            self.start()
+        except Exception as e:   # shown on the page; the player can retry
+            self.state, self.error = "error", str(e)
+
+    # ------------------------------------------------------------ server
+    def exe(self) -> Path | None:
+        if not self.llama_dir:
+            return None
+        p = self.llama_dir / ("llama-server.exe" if winsys.WINDOWS else "llama-server")
+        return p if p.exists() else None
+
+    def start(self) -> None:
+        with self._lock:
+            if self.state not in ("ready", "asleep", "error") or not self.have(self.model):
+                return
+            exe = self.exe()
+            if exe is None:
+                self.state, self.error = "error", "llama-server is missing from the app folder"
+                return
+            self.state, self.error = "starting", ""
+        args = [str(exe), "-m", str(self.path(self.model)), "--host", "127.0.0.1", "--port", str(self.port),
+                "-c", str(CTX), "--parallel", "1", "-ngl", "999", "--jinja", "--no-webui", "-fa", "on"]
+        log = open(self.dir / "llama-server.log", "w")
+        flags = winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0
+        self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     cwd=str(exe.parent), creationflags=flags)
+        winsys.tie_to_app(self.proc)
+        self.last_used = time.time()
+        threading.Thread(target=self._wait_ready, args=(self.proc,), daemon=True).start()
+
+    def _wait_ready(self, proc: subprocess.Popen) -> None:
+        for _ in range(240):
+            if self.proc is not proc:
+                return
+            if proc.poll() is not None:
+                self.state = "error"
+                self.error = "the model server stopped while loading; see llama-server.log in " + str(self.dir)
+                return
+            try:
+                with urllib.request.urlopen(self.url + "/health", timeout=2) as r:
+                    if json.load(r).get("status") == "ok":
+                        self.state = "running"
+                        return
+            except Exception:
+                pass
+            time.sleep(0.5)
+        self.state, self.error = "error", "the model server did not get ready in 2 minutes"
+
+    def wake(self, timeout: float = 150.0) -> bool:
+        """Start the model if it is asleep (or was never started) and wait until it answers."""
+        self.last_used = time.time()
+        if self.state == "running":
+            return True
+        if self.state in ("ready", "asleep"):
+            self.start()
+        end = time.time() + timeout
+        while time.time() < end and self.state == "starting":
+            time.sleep(0.2)
+        self.last_used = time.time()
+        return self.state == "running"
+
+    def sleep_if_idle(self, minutes: float) -> bool:
+        """Stop the model (free the graphics card) after `minutes` without a request; 0 = never."""
+        if minutes and self.state == "running" and time.time() - self.last_used > minutes * 60:
+            self.stop()
+            self.state = "asleep"
+            return True
+        return False
+
+    def stop(self) -> None:
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        if self.state in ("running", "starting"):
+            self.state = "ready"

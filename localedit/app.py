@@ -1,0 +1,432 @@
+"""BISburg, the app: its local web page (D-owner-2026-12-04-localedit.10, .12, .14, .15).
+
+`python -m localedit.app` starts a page on http://127.0.0.1:18572 and opens it in the browser. The player types
+a request; the request is tried on a copy of the Save folder and the page shows what would change, from what to
+what (rehearse.py); "Do it" writes through pd2save (backup, re-parse, gamecheck, refused while Game.exe runs, and
+refused when the files changed since the plan); "Undo" puts the files back from the backups the last change made.
+
+The page is the app's window: when its last tab is closed the app stops, and the model with it (a tab polls at
+least once a minute even hidden; a reload comes back within the grace). The model also sleeps after a while
+without requests (frees the graphics card) and wakes on the next one.
+
+Only this PC can reach it: it listens on 127.0.0.1, answers only Host 127.0.0.1/localhost on its own port (no DNS
+rebinding), and every /api call needs the random token the page was served with (no other web page can make the
+player's browser call it). Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+import shutil
+import socket
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from pd2save.ops import Refused, SaveManager
+
+from . import __version__, commands, engine, rehearse, winsys
+from .modelsrv import ModelServer
+from .resolve import Resolver
+from .update import Updates
+
+PORT = 18572
+HERE = Path(__file__).resolve().parent
+MAX_BODY = 16 * 1024
+TAB_STALE = 150      # seconds without a poll: the tab is gone (a hidden tab still polls once a minute)
+GRACE = 8            # seconds after the last tab left before the app stops (a reload is back by then)
+FIRST_TAB = 300      # seconds to wait for the first tab (the browser did not open the page): then stop
+
+
+def _template_source() -> Path | None:
+    for p in (HERE / "templates" / "level1.d2s", HERE.parent / "deploy" / "bisburg" / "templates" / "level1.d2s"):
+        if p.exists():
+            return p
+    return None
+
+
+class App:
+    def __init__(self, port: int = PORT, save_dir: str | None = None, game_dir: str | None = None,
+                 llama_dir: str | None = None, model_url: str | None = None, data_dir: str | None = None,
+                 tables_dir: str | None = None):
+        self.port = port
+        self.data = Path(data_dir) if data_dir else winsys.data_dir()
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.cfg_path = self.data / "config.json"
+        cfg = self._read_cfg()
+        game = Path(game_dir or cfg.get("game_dir") or "") if (game_dir or cfg.get("game_dir")) else winsys.find_game()
+        save = Path(save_dir or cfg.get("save_dir") or "") if (save_dir or cfg.get("save_dir")) else (
+            winsys.save_dir_for(game) if game else None)
+        self.game, self.save = game, save
+        self.problem = ""
+        if not save or not save.is_dir():
+            self.problem = ("Project Diablo 2 was not found. Put its folder in " + str(self.cfg_path) +
+                            ' as {"game_dir": "C:\\\\path\\\\to\\\\Diablo II"} and start again.')
+        tpl = _template_source()
+        if tpl:
+            (self.data / "templates").mkdir(exist_ok=True)
+            dst = self.data / "templates" / tpl.name
+            if not dst.exists():
+                shutil.copy2(tpl, dst)
+        tables = None
+        if tables_dir:   # development: a fixed table set instead of the install's
+            from pd2save.tables import load_tables
+            tables = load_tables(tables_dir)
+        self.mgr = (SaveManager(save, game, self.data, tables=tables, game_running=winsys.game_running)
+                    if not self.problem else None)
+        self.rv: Resolver | None = None
+        self.tables_state = "loading" if self.mgr else "none"
+        self.model_url = model_url
+        llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
+        self.model = ModelServer(self.data, llama if llama.exists() else None, cfg.get("model"))
+        self.updates = Updates(bool(cfg.get("updates", True)))
+        self.idle_minutes = int(cfg.get("idle_minutes", 10))
+        self.plans: dict[str, dict] = {}
+        self.last: dict | None = None        # the last change made: {"restore": [(name, backup)], "lines": [...]}
+        self.selected: str | None = cfg.get("selected")
+        self.token = secrets.token_urlsafe(24)
+        self.work = threading.Lock()         # one request at a time against the Save folder
+        self.server: ThreadingHTTPServer | None = None
+        self.tabs: dict[str, float] = {}
+        self.ever_tab = False
+        self.left_at: float | None = None
+        self.started = time.time()
+        self.stopping = False
+
+    # ------------------------------------------------------------ config
+    def _read_cfg(self) -> dict:
+        try:
+            return json.loads(self.cfg_path.read_text()) if self.cfg_path.exists() else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save_cfg(self, **kw) -> None:
+        cfg = self._read_cfg()
+        cfg.update(kw)
+        self.cfg_path.write_text(json.dumps(cfg, indent=1))
+
+    # ------------------------------------------------------------ start-up
+    def warm(self) -> None:
+        """Load (on first run: extract) the game's tables, find the graphics card, start the model if it is
+        there, ask GitHub for a newer release (when allowed)."""
+        self.updates.check()
+        if self.mgr:
+            try:
+                with self.work:
+                    self.rv = Resolver(self.mgr)
+                    self.rv.characters()
+                self.tables_state = "ready"
+            except Exception as e:
+                self.tables_state = "error"
+                self.problem = f"The game's tables could not be read: {e}"
+        if not self.model_url:
+            self.model.detect_gpus()
+            self.model.start()
+
+    def model_ready(self) -> bool:
+        return bool(self.model_url) or self.model.state == "running"
+
+    def url(self) -> str:
+        return self.model_url or self.model.url
+
+    # ------------------------------------------------------------ the page is the window
+    def seen(self, tab: str | None) -> None:
+        if tab:
+            self.tabs[str(tab)[:40]] = time.time()
+            self.ever_tab = True
+            self.left_at = None
+
+    def bye(self, tab: str | None) -> dict:
+        self.tabs.pop(str(tab or "")[:40], None)
+        if not self.tabs:
+            self.left_at = time.time()
+        return {"ok": True}
+
+    def watch(self) -> None:
+        """Stop the app when its page is gone; put the model to sleep when idle; look for updates."""
+        while not self.stopping:
+            time.sleep(2)
+            now = time.time()
+            for k, t in list(self.tabs.items()):
+                if now - t > TAB_STALE:
+                    self.tabs.pop(k, None)
+                    if not self.tabs:
+                        self.left_at = now
+            if not self.tabs:
+                if (self.ever_tab and self.left_at and now - self.left_at >= GRACE) or (
+                        not self.ever_tab and now - self.started > FIRST_TAB):
+                    self._shutdown()
+                    return
+            if not self.model_url and not self.work.locked():
+                self.model.sleep_if_idle(self.idle_minutes)
+            self.updates.check()
+
+    # ------------------------------------------------------------ api
+    def state(self) -> dict:
+        chars = []
+        if self.rv:
+            with self.work:
+                chars = [{k: c.get(k) for k in ("name", "class", "level", "hardcore", "mercenary")}
+                         for c in self.rv.characters()]
+        if self.selected not in [c["name"] for c in chars]:
+            self.selected = chars[0]["name"] if chars else None
+        return {"version": __version__, "characters": chars, "selected": self.selected,
+                "save_dir": str(self.save or ""), "data_dir": str(self.data),
+                "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
+                "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
+                "problem": self.problem, "can_undo": bool(self.last), "updates": self.updates.status(),
+                "idle_minutes": self.idle_minutes, "classes": commands.CLASSES}
+
+    def plan(self, text: str | None, selected: str | None, cmds: list | None = None) -> dict:
+        """A request in the player's words (the model reads it) or, from the new-character form, commands."""
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        if selected:
+            self.selected = selected
+            self.save_cfg(selected=selected)
+        if cmds is not None:
+            if not isinstance(cmds, list) or not cmds or len(cmds) > 4:
+                return {"error": "bad commands"}
+            for c in cmds:
+                bad = commands.check(c)
+                if bad:
+                    return {"error": bad}
+            with self.work:
+                t0 = time.time()
+                pl = rehearse.rehearse(self.rv, cmds, self.selected)
+            return self._plan_out(pl, round(time.time() - t0, 2), [])
+        text = " ".join(str(text or "").split())[:500]
+        if not text:
+            return {"error": "Type what you want to change."}
+        if not self.model_url and not self.model.wake():
+            return {"error": "The model is not running" + (f": {self.model.error}" if self.model.error else ".")}
+        with self.work:
+            u = engine.understand(self.rv, text, self.selected, self.url())
+        if not self.model_url:
+            self.model.last_used = time.time()
+        return self._plan_out(u.result, u.seconds, u.notes)
+
+    def _plan_out(self, pl, seconds: float, notes: list) -> dict:
+        pid = uuid.uuid4().hex[:12]
+        if pl.steps:   # only the newest plan can be applied
+            self.plans = {pid: {"steps": pl.steps, "stamp": pl.stamp, "created": pl.created, "time": time.time()}}
+        return {"id": pid if pl.steps else None, "lines": [s.line for s in pl.steps],
+                "asks": [{"question": a.question, "choices": a.choices} for a in pl.asks],
+                "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes}
+
+    def apply(self, pid: str) -> dict:
+        p = self.plans.pop(str(pid), None)
+        if not p:
+            return {"error": "That change is no longer waiting. Ask again."}
+        done, first_backup = [], {}
+        with self.work:
+            now = rehearse.stamp(self.mgr.save_dir, set(p.get("stamp", {})))
+            for n, st in p.get("stamp", {}).items():
+                if (st is None and n in now) or (st is not None and now.get(n) != tuple(st)):
+                    return {"done": [], "error": f"{n} changed since I worked out this plan (did the game save?). "
+                                                 "Nothing was written; ask again."}
+            for s in p["steps"]:
+                try:
+                    r = self.mgr.run(s.op, s.args)
+                except Refused as e:
+                    self._remember(first_backup, done, p.get("created", []))
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": {e}"}
+                for f in r.get("files", []):
+                    first_backup.setdefault(f, r.get("backup"))
+                done.append(s.line)
+        self._remember(first_backup, done, p.get("created", []))
+        out = {"done": done}
+        if p.get("created"):
+            self.selected = p["created"][-1]
+            self.save_cfg(selected=self.selected)
+            out["select"] = self.selected
+        return out
+
+    def _remember(self, first_backup: dict, done: list, created: list) -> None:
+        if not done:
+            return
+        restore = []
+        for f, b in first_backup.items():
+            if not b:
+                continue
+            name = "shared" if f.endswith(".stash") else f[:-4]
+            if name not in created:
+                restore.append((name, b))
+        self.last = {"restore": restore, "lines": done, "created": list(created)}
+
+    def undo(self) -> dict:
+        last, self.last = self.last, None
+        if not last:
+            return {"error": "Nothing to undo."}
+        out, errs = [], []
+        with self.work:
+            for name, b in last["restore"]:
+                try:
+                    self.mgr.run("restore", {"name": name, "backup": b})
+                    out.append(name)
+                except Refused as e:
+                    errs.append(f"{name}: {e}")
+        res = {"undone": last["lines"], "files": out}
+        if last.get("created"):
+            res["note"] = (f"New characters are not removed by Undo ({', '.join(last['created'])}): delete them on "
+                           "the game's character screen if you don't want them.")
+        if errs:
+            res["error"] = "Some files were not put back: " + "; ".join(errs)
+        return res
+
+    def settings(self, body: dict) -> dict:
+        if "updates" in body:
+            self.updates.enabled = bool(body["updates"])
+            self.save_cfg(updates=self.updates.enabled)
+            self.updates.check(force=self.updates.enabled)
+        if "idle_minutes" in body:
+            v = int(body["idle_minutes"])
+            if v not in (0, 5, 10, 30, 60):
+                return {"error": "idle_minutes: 0, 5, 10, 30 or 60"}
+            self.idle_minutes = v
+            self.save_cfg(idle_minutes=v)
+        if "model" in body:
+            self.model.select(str(body["model"]))
+            self.save_cfg(model=self.model.model.id)
+        return {"ok": True}
+
+    def quit(self) -> dict:
+        threading.Thread(target=self._shutdown, daemon=True).start()
+        return {"ok": True}
+
+    def _shutdown(self) -> None:
+        if self.stopping:
+            return
+        self.stopping = True
+        time.sleep(0.3)
+        self.model.stop()
+        if self.server:
+            self.server.shutdown()
+
+
+def make_handler(app: App):
+    page = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+
+    class H(BaseHTTPRequestHandler):
+        server_version = "bisburg-app"
+
+        def log_message(self, *a):   # quiet: no console
+            pass
+
+        def _host_ok(self) -> bool:
+            return self.headers.get("Host", "") in (f"127.0.0.1:{app.port}", f"localhost:{app.port}")
+
+        def _send(self, code: int, body: bytes, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                             "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+                             "frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code: int = 200) -> None:
+            self._send(code, json.dumps(obj).encode(), "application/json")
+
+        def _authed(self) -> bool:
+            return self._host_ok() and secrets.compare_digest(self.headers.get("X-Token", ""), app.token)
+
+        def do_GET(self):
+            if not self._host_ok():
+                return self._send(HTTPStatus.FORBIDDEN, b"forbidden", "text/plain")
+            u = urllib.parse.urlsplit(self.path)
+            if u.path in ("/", "/index.html"):
+                return self._send(200, page.replace("__TOKEN__", app.token).replace("__VERSION__", __version__)
+                                  .encode(), "text/html; charset=utf-8")
+            if u.path == "/api/version":     # no token: an updating page asks it until the new app answers
+                return self._json({"version": __version__})
+            if u.path == "/api/state":
+                if not self._authed():
+                    return self._json({"error": "forbidden"}, 403)
+                app.seen(urllib.parse.parse_qs(u.query).get("tab", [None])[0])
+                return self._json(app.state())
+            self._send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            if not self._authed():
+                return self._json({"error": "forbidden"}, 403)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                return self._json({"error": "too large"}, 413)
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                return self._json({"error": "bad json"}, 400)
+            if not isinstance(body, dict):
+                return self._json({"error": "bad json"}, 400)
+            route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
+                     "/api/apply": lambda: app.apply(body.get("id")),
+                     "/api/undo": app.undo,
+                     "/api/settings": lambda: app.settings(body),
+                     "/api/bye": lambda: app.bye(body.get("tab")),
+                     "/api/model/download": lambda: (app.model.download(), {"ok": True})[1],
+                     "/api/model/start": lambda: (app.model.start(), {"ok": True})[1],
+                     "/api/quit": app.quit}.get(self.path)
+            if not route:
+                return self._json({"error": "not found"}, 404)
+            try:
+                return self._json(route())
+            except Exception as e:   # shown on the page, never a stack trace
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    return H
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="BISburg: edit Project Diablo 2 single-player characters by chatting.")
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--save-dir")
+    ap.add_argument("--game-dir")
+    ap.add_argument("--llama-dir")
+    ap.add_argument("--model-url", help="use an already running llama-server (development)")
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--stay", action="store_true", help="keep running without a page (development)")
+    ap.add_argument("--started-by", default="", help="installer or update (set by the installer)")
+    ap.add_argument("--data-dir", help="development: instead of the per-user folder")
+    ap.add_argument("--tables", help="development: a table set instead of the install's")
+    a = ap.parse_args(argv)
+    page = f"http://127.0.0.1:{a.port}/"
+    with socket.socket() as s:   # already running: just open its page
+        if s.connect_ex(("127.0.0.1", a.port)) == 0:
+            if not a.no_browser:
+                webbrowser.open(page)
+            return 0
+    app = App(a.port, a.save_dir, a.game_dir, a.llama_dir, a.model_url, a.data_dir, a.tables)
+    app.server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(app))
+    threading.Thread(target=app.warm, daemon=True).start()
+    if not a.stay:
+        threading.Thread(target=app.watch, daemon=True).start()
+    if not a.no_browser:
+        if a.started_by == "update":   # the old page reloads itself; open one only if it does not come back
+            threading.Timer(20, lambda: None if app.ever_tab else webbrowser.open(page)).start()
+        else:
+            threading.Timer(0.5, webbrowser.open, (page,)).start()
+    try:
+        app.server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stopping = True
+        app.model.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

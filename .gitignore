@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+localedit/windows/cache/
+localedit/windows/build/
+localedit/windows/out/
