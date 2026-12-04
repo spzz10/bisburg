@@ -137,6 +137,47 @@ def _respec_what(toks: list[str]) -> str | None:
     return "skills" if sk else "stats" if st else None
 
 
+# "put a ber in my shako", "socket 2 jahs into Wolfy's armor": X goes in the sockets of an item the character has
+FILL_RE = re.compile(r"\b(?:put|insert|socket|stick|slap|throw|place|add)\s+(?P<x>.+?)\s+(?:in|into|inside)\s+"
+                     r"(?P<own>my|his|her|their|its|the|\w+'s|\w+\u2019s)\s+(?P<y>.+)", re.I)
+_FILL_END = re.compile(r"\s*(?:\b(?:and|then|for|on|please|pls|plz)\b|[,.;!?]).*$")
+_ARTICLES = ("a", "an", "the", "one", "some", "my")
+
+
+def _fill_names(text: str) -> list[str]:
+    """ "a ber and 2 jahs" -> ["ber", "jahs", "jahs"]: one name per socket."""
+    out = []
+    text = re.sub(r"\s+(?:from|out of)\s+.*$", "", text.strip(), flags=re.I)   # "the ber from my stash"
+    for part in re.split(r"\s*(?:,|\band\b|&|\+)\s*", text):
+        ws = part.split()
+        n = 1
+        while ws and (ws[0].lower() in _ARTICLES or ws[0].isdigit()):
+            w = ws.pop(0)
+            if w.isdigit():
+                n = max(1, min(int(w), 6))
+        if ws:
+            out += [" ".join(ws)] * n
+    return out[:6]
+
+
+def fill_request(request: str) -> tuple[str, list[str]] | None:
+    """(the item, the names that go in its sockets) when the request puts something IN an item of the
+    character's ("put a ber in my shako"); None when the place is a container ("put a ber in my stash") or
+    the thing put in is sockets ("put 2 sockets in my shako")."""
+    m = FILL_RE.search(request)
+    if not m:
+        return None
+    y = _FILL_END.sub("", m.group("y")).strip()
+    x = m.group("x")
+    ytoks = tokens(y)
+    if not y or any(_any(ytoks, w) for w in WHERE_WORDS.values()) or _any(ytoks, ("inv", "inventory", "bag", "belt")):
+        return None
+    if re.search(r"\b(?:os|soc|sox|sockets?|holes?|points?|pts|skills?|stats?|gold)\b", x, re.I):
+        return None
+    names = _fill_names(x)
+    return (y, names) if names else None
+
+
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     toks = tokens(request)
@@ -218,8 +259,16 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 cmd.pop("set", None)
             if cmd.get("ethereal") is False and not any(t.startswith("eth") for t in toks):
                 drop("ethereal", "no 'eth' in the request")
+            if "fill" in cmd:
+                fl = [n for f in cmd["fill"] for n in _fill_names(f) if said(n, toks)]
+                if fl != cmd["fill"]:
+                    notes.append(f"edit: fill {cmd['fill']!r} -> {fl!r}")
+                if fl:
+                    cmd["fill"] = fl
+                else:
+                    del cmd["fill"]
             m = re.search(r"\b([0-6])\s*(?:os|soc|sox|sockets?|socketed)\b", raw)
-            if m and "sockets" not in cmd:
+            if m and "sockets" not in cmd and "fill" not in cmd:
                 cmd["sockets"] = int(m.group(1))
                 notes.append("edit: sockets from the request")
         if do in ("give", "equip") and "sockets" not in cmd and "corrupt" not in cmd and not corrupt_said:
@@ -305,6 +354,30 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         out = [c for c in out if not replaced(c)]
         out.insert(at, r)
         notes.append(f"respec {respec} from the request")
+
+    # "put a ber in my shako": the ber goes in the shako's sockets, not in a container as a new rune
+    fr = fill_request(request)
+    if fr:
+        y, names = fr
+        xtoks = tokens(" ".join(names))
+        put = [c for c in out if c.get("do") in ("give", "equip") and "base" not in c
+               and said(str(c.get("item", "")), xtoks)
+               and not said(str(c.get("item", "")), tokens(y))]
+        edit = next((c for c in out if c.get("do") == "edit" and said(str(c.get("item", "")), tokens(y))), None)
+        if put or (edit is None and all(c.get("do") == "ask" for c in out)):
+            who = next((c["character"] for c in put if c.get("character")), None)
+            if edit is None:
+                edit = {"do": "edit", "item": y, **({"character": who} if who else {})}
+                at = out.index(put[0]) if put else 0
+                out.insert(at, edit)
+            if not put:
+                out = [c for c in out if c.get("do") != "ask"]
+            out = [c for c in out if not any(c is p for p in put)]
+            edit["fill"] = names
+            notes.append(f"put {names!r} in {y!r}: edit with fill (the item's sockets, not a new item)")
+        elif edit is not None and "fill" not in edit:
+            edit["fill"] = names
+            notes.append(f"edit: fill {names!r} from the request")
 
     # "give me a shako and put it on": one new item worn, not a second one in the inventory
     worn = {fold(c["item"]) for c in out if c.get("do") == "equip" and "item" in c}

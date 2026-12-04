@@ -21,6 +21,7 @@ from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import catalog, itemwords
 from .commands import CLASSES, check
+from .ground import SLOT_WORDS
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
 _STAT_KEYS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
@@ -574,6 +575,13 @@ class Resolver:
                     got = mine(m.entry.name)
             if got:
                 break
+        if not got:   # "my helm", "my armor": the item worn in that slot
+            slots = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
+            if len(slots) == 1:
+                got = [h for h in self.mgr.run("items", {"owner": who})["items"]
+                       if h.get("where") == f"equipped {slots[0]}" and h.get("key")]
+                for h in got:
+                    h.update(container="equipped", slot=slots[0])
         if not got:
             return Ask(f"{who} has no item matching \"{cmd['item']}\".")
         if len({h["name"] for h in got}) > 1:
@@ -683,6 +691,12 @@ class Resolver:
             if cmd["sockets"] != so.get("current"):
                 changes["sockets"] = cmd["sockets"]
                 said.append(f"sockets {so.get('current', 0)} -> {cmd['sockets']}")
+        if cmd.get("fill"):
+            f = self._fill(who, dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"))
+            if isinstance(f, Ask):
+                return f
+            changes["fillers"], words = f
+            said.append(words)
         if "ethereal" in cmd:
             eo = opt.get("ethereal") or {}
             if cmd["ethereal"] != bool(eo.get("current")):
@@ -693,12 +707,77 @@ class Resolver:
                 said.append("ethereal" if cmd["ethereal"] else "not ethereal")
         if not changes:
             return Ask(f"What should change on {it['name']}? I can set a stat it rolled (\"mf to 40\"), make its "
-                       "rolls perfect, random or low, change its sockets, or make it ethereal.")
+                       "rolls perfect, random or low, change its sockets, fill them, or make it ethereal.")
         # the preview fixes a re-roll's values, so "Do it" writes what this plan shows
         p2 = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "changes": changes, "merc": it["merc"]})
         if not p2.get("changes"):
             return Ask(f"{it['name']} already is like that.")
         return self._edit_step(who, it, p2["changes"], f"Change {it['name']} ({who}, {it['place']}): " + ", ".join(said))
+
+    def _fill(self, who: str, it: dict, names: list[str], opt: dict, sockets: int | None, in_now: list | None):
+        """The fillers for "put a ber in my shako": what is in the sockets now stays, and each name goes in the
+        next empty socket: a gem, rune or jewel of the game's tables, the owner's own one where it holds one
+        (taken from its inventory, stash or cube), else a new one. (fillers, words for the plan) or an Ask."""
+        so = opt.get("sockets") or {}
+        now = list(opt.get("fillers") or [])
+        n = so.get("current", 0) if sockets is None else sockets
+        if not so.get("changeable") and so.get("why") and "runeword" in so["why"]:
+            return Ask(f"{it['name']} is a runeword: its sockets hold its runes and do not change.")
+        free = n - len(now)
+        if free <= 0 or len(names) > free:
+            held = ", ".join(catalog.clean(x) for x in in_now or [self.t.item_name(c) for c in now])
+            if not n:
+                why = "has no sockets" + (f" (it can have up to {so['max']}: \"add 1 socket to my {it.get('said') or it['name']}\" "
+                                          "gives it one)" if so.get("changeable") and so.get("max") else "")
+            elif free <= 0:
+                why = f"has no free socket: its {n} socket{'s' if n > 1 else ''} hold{'s' if n == 1 else ''} {held}"
+            else:
+                why = (f"has {free} free socket{'s' if free > 1 else ''}, not {len(names)}"
+                       + (f" (the others hold {held})" if held else ""))
+            return Ask(f"{it['name']} {why}.")
+        mine = [i for i in self.mgr.run("items", {"owner": who})["items"]
+                if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != it["key"]
+                and (i["code"].strip() in self.t.gems or self.t.is_type(i["code"], "jewl"))]
+        fillers: list = [{"from": j} for j in range(len(now))]
+        words: list[str] = []
+        for name in names:
+            e = self._item(name)
+            if isinstance(e, Ask):
+                return e
+            code = e.code
+            if e.kind == "runeword":
+                return Ask(f"{e.name} is a runeword, not something that goes in a socket. Ask for it on a new item: "
+                           f"\"give me {e.name} in a ...\".")
+            if e.kind == "item" and code in self.t.gems and self.t.item(code) is not None:
+                cands = [i for i in mine if i["code"].strip() == code]
+                new, label = code, catalog.clean(self.t.item_name(code))
+            elif self.t.is_type(code, "jewl") and e.kind in ("item", "unique"):
+                if e.kind == "unique":
+                    cands = [i for i in mine if self.t.is_type(i["code"], "jewl")
+                             and catalog.fold(catalog.clean(i.get("name") or "")) == catalog.fold(e.name)]
+                    new, label = {"quality": "unique", "id": e.id}, e.name
+                else:
+                    cands = [i for i in mine if self.t.is_type(i["code"], "jewl")]
+                    names_held = sorted({catalog.clean(i.get("name") or "") for i in cands})
+                    if len(names_held) > 1:
+                        return Ask(f"{who} holds {len(cands)} jewels. Which one goes in {it['name']}?", names_held[:8])
+                    new, label = None, "jewel"
+            else:
+                return Ask(f"{e.name} cannot go in a socket: only gems, runes and jewels do.")
+            if cands:
+                h = cands[0]
+                mine.remove(h)
+                fillers.append({"key": h["key"]})
+                words.append(f"{catalog.clean(h.get('name') or label)} (yours, from the {h.get('where') or 'grids'})")
+            elif new is None:
+                return Ask(f"{who} holds no jewel to put in {it['name']}. Name a unique jewel to have a new "
+                           "one made, or put a jewel in its inventory, stash or cube first.")
+            else:
+                fillers.append(new)
+                words.append(f"{label} (new)")
+        start = len(now) + 1
+        socks = (f"socket {start}" if len(words) == 1 else f"sockets {start}-{start + len(words) - 1}")
+        return fillers, f"{socks}: " + ", ".join(words)
 
     def _c_remove(self, cmd, selected):
         who = self._who(cmd, selected)

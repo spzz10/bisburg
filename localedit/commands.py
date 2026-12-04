@@ -59,7 +59,9 @@ COMMANDS: dict[str, dict] = {
         "type": "object", "properties": {"stat": _WORDS, "value": {"type": "integer", "minimum": -999, "maximum": 99999}},
         "required": ["stat", "value"], "additionalProperties": False}},
         "rolls": {"enum": ROLLS}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
-        "ethereal": {"type": "boolean"}}, ("item",)),
+        "ethereal": {"type": "boolean"},
+        # what goes in its empty sockets: gems, runes or jewels in the player's words, one name per socket
+        "fill": {"type": "array", "minItems": 1, "maxItems": 6, "items": _NAME}}, ("item",)),
     "merc": _cmd("merc", {"level": {"type": "integer", "minimum": 1, "maximum": 98}, "revive": {"type": "boolean"}}),
     "minmax": _cmd("minmax", {"merc": {"type": "boolean"}}),
     "new_character": {"type": "object", "properties": {
@@ -103,4 +105,7 @@ def check(cmd: dict) -> str | None:
             return f"{cmd['do']}: {k} must be true or false"
         if t == "string" and not isinstance(v, str):
             return f"{cmd['do']}: {k} must be text"
+        if k == "fill" and (not isinstance(v, list) or not 1 <= len(v) <= p["maxItems"]
+                            or not all(isinstance(x, str) and x.strip() for x in v)):
+            return f"{cmd['do']}: fill must be a list of 1 to {p['maxItems']} names"
     return None
