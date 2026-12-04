@@ -218,7 +218,10 @@ class ModelServer:
         flags = winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0
         self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      cwd=str(exe.parent), creationflags=flags)
-        winsys.tie_to_app(self.proc)
+        try:
+            winsys.tie_to_app(self.proc)
+        except Exception:   # noqa: BLE001 - without the tie, stop() and the page's close still stop it
+            pass
         self.last_used = time.time()
         threading.Thread(target=self._wait_ready, args=(self.proc,), daemon=True).start()
 

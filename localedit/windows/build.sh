@@ -1,10 +1,10 @@
 #!/bin/sh
 # Build the PD2 Chat Editor installer (D-owner-2026-12-04-localedit.11). Run from the repo root:
-#   sh localedit/windows/build.sh            -> localedit/windows/out/PD2ChatEditor-Setup-<version>.exe
+#   sh localedit/windows/build.sh            -> localedit/windows/out/BISburg-Setup-<version>.exe
 # Downloads two pinned files (checked by SHA-256): the embedded Python and llama.cpp's Windows Vulkan build.
 # Inno Setup runs in a container (rootless podman), as prototypes/helper-287 did.
 set -eu
-VERSION=${VERSION:-0.1.0}
+VERSION=${VERSION:-$(python3 -c 'import re;print(re.search(r"__version__ = \"([^\"]+)",open("localedit/__init__.py").read()).group(1))')}
 PY=3.13.17
 PY_ZIP=python-$PY-embed-amd64.zip
 PY_SHA=9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38
