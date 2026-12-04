@@ -81,7 +81,7 @@ EQUIP_RE = re.compile(r"\b(?:equip\w*|wear\w*|wield\w*|don|dress\w*|gear\w*|outf
 # "max gold", "fill my stash with gold", "gold to the cap": as much as the game allows
 GOLD_MOST = re.compile(r"\b(?:max(?:ed|imum)?|full|most|cap(?:ped)?|limit)\s+(?:out\s+)?(?:(?:my|the|his|her|on)\s+)?"
                        r"(?:(?:shared\s+)?stash\s+)?(?:gold|gp)\b"
-                       r"|\b(?:gold|gp)\s+(?:(?:to|at|up\s+to)\s+)?(?:the\s+|its\s+)?(?:max(?:imum)?|cap|limit)\b"
+                       r"|\b(?:gold|gp)\s+(?:(?:to|at|up\s+to)\s+)?(?:the\s+|its\s+)?(?:max(?:ed|imum)?|cap(?:ped)?|limit)\b"
                        r"|\bas\s+much\s+gold\b|\bmax\s+out\s+(?:my\s+|the\s+)?(?:(?:shared\s+)?stash\s+)?gold\b"
                        r"|\b(?:fill|top)\s+(?:up\s+|off\s+)?(?:my\s+|the\s+|his\s+|her\s+)?(?:(?:shared\s+)?stash\s+"
                        r"(?:with\s+)?)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:is\s+)?full\b"
@@ -104,12 +104,26 @@ def slang(request: str) -> str:
 EACH_RING = re.compile(r"\b(?:on|in|for)\s+(?:each|both|either)\s+(?:of\s+)?(?:my\s+|his\s+|her\s+)?(?:ring\s+)?"
                        r"(?:fingers?|rings?|ring\s+slots?)\b")
 # "everyone", "all my chars": the change is for every character in the Save folder
-EVERYONE = re.compile(r"\b(?:everyone|everybody|all\s+(?:of\s+)?(?:my\s+|the\s+|our\s+)?(?:chars?|characters?|toons?|heroes)"
+EVERYONE = re.compile(r"\b(?:everyone|everybody|all\s+(?:(?:two|three|four|five|six|seven|eight|\d+)\s+)?(?:of\s+)?"
+                      r"(?:my\s+|the\s+|our\s+)?(?:chars?|characters?|toons?|heroes)"
                       r"|every\s+(?:single\s+)?(?:char|character|toon)|each\s+(?:char|character|toon)"
                       r"|each\s+of\s+(?:my|the|our)\s+(?:chars?|characters?|toons?)|(?:whole|entire)\s+(?:account|roster))\b")
 # a new character is made only when the request says so ("necro: level 90" is the necromancer there is)
 CREATE = re.compile(r"\b(?:new|create\w*|make|making|made|build|start\w*|roll|another|fresh|spawn\w*|generate\w*|named"
                     r"|called|name\s+(?:it|him|her))\b")
+# "i just made a new pally and want him at 80": the character is there already, nothing is made
+_MADE = re.compile(r"\b(?:just|already|recently)\s+(?:made|created|started|rolled|built)\b"
+                   r"|\bi(?:'ve|\s+have)?\s+(?:made|created|started|rolled|got)\s+a\s+new\b")
+# "everyone except bonelord", "all my chars but not whirly": who is left out
+_EXCEPT = re.compile(r"\b(?:except|but\s+not|besides|other\s+than|apart\s+from|excluding|minus|not|(?<=everyone\s)but"
+                     r"|(?<=everybody\s)but|(?<=chars\s)but|(?<=characters\s)but|(?<=toons\s)but)\s+(?:for\s+)?(.+)$")
+# "i haven't done the den yet, do it": says what is missing, not that it should be taken back
+_NOT_YET = re.compile(r"\b(?:haven'?t|have\s+not|didn'?t|never)\s+(?:done|did|do|finished|finish|completed|complete|beat"
+                      r"|beaten|killed|kill)\b")
+QUESTION_WORDS = ("what", "whats", "how", "why", "where", "when", "which", "who", "does")
+# a bare word for a number on the character sheet is not an item ("add 500 life", "max resists")
+STAT_NOUNS = ("life", "mana", "hp", "health", "resist", "resists", "resistance", "resistances", "res", "fcr", "ias",
+              "fhr", "frw", "mf", "damage", "dmg", "defense", "defence", "def", "ar", "stamina", "speed")
 # a quest or waypoint taken back, not given
 UNDO = re.compile(r"\b(?:undo|undone|redo|re-do|reset|uncomplete\w*|incomplete|unfinish\w*|not\s+(?:done|complete\w*|finished)"
                   r"|again|restart|revert|take\s+back|back)\b")
@@ -285,7 +299,7 @@ def plain_requests(request: str) -> list[list[dict]]:
             cmd["count"] = int(w)
         elif w in ("eth", "ethereal"):
             cmd["ethereal"] = True
-    if not ws or len(ws) > 6:
+    if not ws or len(ws) > 6 or all(w.lower() in STAT_NOUNS or w.isdigit() for w in ws):
         return []
     cmd["item"] = " ".join(ws)
     return [[cmd]]
@@ -470,6 +484,37 @@ def _named_characters(toks: list[str], chars: list[dict]) -> list[str]:
     return out
 
 
+def _char_one(value: str, toks: list[str], chars: list[dict]) -> str | None:
+    """The one character `value` stands for (its name, a word for its class, the class's start) when the
+    request names that character, by name or class."""
+    v = fold(value)
+    cands = [c["name"] for c in chars if fold(c["name"]) == v or v in CLASS_WORDS.get(c.get("class"), ())
+             or (len(v) >= 3 and fold(str(c.get("class", ""))).startswith(v))]
+    return cands[0] if len(cands) == 1 and cands[0] in _named_characters(toks, chars) else None
+
+
+def _gold_pairs(raw: str, chars: list[dict]) -> list[tuple[str, int]]:
+    """(character, amount) for a request that gives each character it names an amount of its own, the name
+    first ("my sorc 2m and my barb 1m") or the amount first ("2m for my sorc, 1m for my barb")."""
+    ws = re.findall(r"[\w'’.]+", raw)
+    def read(order):
+        got, cur, held = {}, None, None
+        for w in order:
+            who = _named_characters(tokens(w), chars)
+            amt = amounts(w) if re.fullmatch(rf"\d+(?:[.,]\d+)?{_UNITS}?", w) else []
+            if len(who) == 1:
+                cur = who[0]
+            elif amt and (amt[0] >= 1000) and cur and cur not in got:
+                got[cur] = amt[0]
+        return got
+    fwd, rev = read(ws), read(ws[::-1])
+    named = _named_characters(tokens(raw), chars)
+    for got in (fwd, rev):
+        if len(got) >= 2 and len(got) == len(named):
+            return [(n, got[n]) for n in named]
+    return []
+
+
 def _joined_characters(raw: str, chars: list[dict]) -> list[str]:
     """The characters a request names side by side ("whirly and bonelord", "my barb, my necro and my sorc"), two
     at least; else []."""
@@ -498,7 +543,10 @@ def _place_free(item: str, place: str, words: list[str]) -> bool:
     return sum(1 for w in words if w in pw) > sum(1 for w in fold(str(item)).split() if w in pw)
 
 
-_PART_FILL = ("can", "could", "would", "will", "may", "i", "you", "u", "we", "my", "the", "get", "have", "be", "is", "to",
+_PART_FILL = ("possible", "like", "just", "some", "maybe", "about", "around", "so", "um", "uh", "ok", "okay", "hey",
+              "hi", "yo", "now", "really", "actually", "lol", "thx", "thanks", "kill", "do", "finish", "beat", "clear",
+              "quest", "that", "this", "there", "if", "its", "it's",
+              "can", "could", "would", "will", "may", "i", "you", "u", "we", "my", "the", "get", "have", "be", "is", "to",
               "at", "on", "for", "please", "pls", "plz", "want", "need", "like", "id", "set", "make", "give", "put",
               "me", "him", "her", "it", "them", "with", "a", "an", "too", "up", "done", "unlocked", "active",
               "activated", "completed", "complete", "finished", "of", "in", "s", "difficulty", "difficulties")
@@ -513,6 +561,8 @@ def simple_parts(request: str, chars: list[dict]) -> list[dict]:
     waypoint or quest ("all wps", "all hell quests"), an amount of gold. For a request the model answered with a
     question though each part is something the app does. Empty when any part is something else."""
     raw = number_words(_TAIL.sub("", request.lower()))
+    if _any(tokens(raw), QUESTION_WORDS):
+        return []
     out: list[dict] = []
     for part in re.split(r",|;|\band\b|\bn\b|&|\+|\bplus\b|\bthen\b|\balso\b", raw):
         if not part.strip():
@@ -528,8 +578,15 @@ def simple_parts(request: str, chars: list[dict]) -> list[dict]:
             if m:
                 cmd, rest = make(m), part[:m.start()] + " " + part[m.end():]
                 break
+        qn = quests_named(part) if cmd is None else []
+        if len(qn) == 1:   # "kill baal for me on hell"
+            cmd, rest = {"do": "quests", "difficulty": diff_said(ptoks) or diff_said(tokens(raw)) or "normal",
+                         "done": UNDO.search(part) is None, "quest": QUEST_NAMES[qn[0][0] - 1][qn[0][1] - 1]}, ""
         if cmd is None:   # an item by its name: the engine keeps it only when the tables know it
-            alts = plain_requests(part.strip())
+            lead = part.split()
+            while lead and (fold(lead[0]) in _PART_FILL or _named_characters([fold(lead[0])], chars)):
+                lead.pop(0)   # "so um can whirly have a grief in a phase blade"
+            alts = plain_requests(" ".join(lead)) if lead else []
             if not alts or alts[0][0].get("do") != "give":
                 return []
             cmd, rest = alts[0][0], ""
@@ -652,7 +709,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             # monarch" is not a necromancer called Spirit Monarch)
             cmd = {"do": "ask", "question": f"Which class should the new character be? ({', '.join(CLASS_WORDS)})"}
             notes.append("new_character: no class in the request")
-        if cmd.get("do") == "new_character" and not CREATE.search(raw):
+        if cmd.get("do") == "new_character" and (not CREATE.search(raw) or _MADE.search(raw)):
             # "necro: level 90, 2m gold": no word makes a new character, and the folder has one of that class
             cs1 = classes_said(toks)
             of = [c["name"] for c in chars if len(cs1) == 1 and c.get("class") == cs1[0]]
@@ -711,8 +768,17 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 notes.append(f"{do}: dropped {k}={cmd[k]!r} ({why})")
                 del cmd[k]
 
+        if do == "level" and len(commands) > 1 and str(cmd.get("level")) not in toks and not re.search(
+                r"\b(?:levels?|lvl?|lv)\b|\b(?:lvl?|lv|level)\d", raw):
+            notes.append("level: dropped (no level in the request)")   # "max out frozen orb" is not level 99
+            continue
         if "character" in cmd and not _char_ok(str(cmd["character"]), toks, chars):
-            drop("character", "not in the request")
+            one = _char_one(str(cmd["character"]), toks, chars)
+            if one:   # "barb" written for Whirly, whom the request names
+                notes.append(f"{do}: character {cmd['character']!r} -> {one}")
+                cmd["character"] = one
+            else:
+                drop("character", "not in the request")
         for k in ("item", "base"):
             if k in cmd and not said(str(cmd[k]), itoks):
                 # "giant thresher" written for "thresher": the words of it the player did write, if they
@@ -899,6 +965,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 _any(toks, WAYPOINT_WORDS) or "way" in toks or ("waypoint" in cmd and said(str(cmd["waypoint"]), toks))):
             notes.append("waypoints: dropped (no waypoint in the request)")
             continue
+        if do == "quests" and cmd.get("done") is False and _NOT_YET.search(raw) and not UNDO.search(raw):
+            cmd["done"] = True   # "i haven't done the den yet, do it"
+            notes.append("quests: done (the request asks for it)")
         if do == "quests" and cmd.get("done") is True and UNDO.search(raw) and not _any(
                 tokens(UNDO.sub(" ", raw)), FINISH_WORDS):
             cmd["done"] = False   # "redo izual", "reset the den": the quest is taken back
@@ -1240,6 +1309,12 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 notes.append(f"gold: {c[fields[0]]} -> {beside[0]} (the request's amount)")
                 c[fields[0]] = beside[0]
 
+    # "give my sorc 2m and my barb 1m": each character named with an amount of its own
+    pairs = [] if _any(toks, ("stash", "bank", "shared")) else _gold_pairs(rawn, chars)
+    if len(pairs) >= 2 and any(c.get("do") == "gold" for c in out) and all(c.get("do") in ("gold", "ask") for c in out):
+        out = [{"do": "gold", "gold": a, "character": n} for n, a in pairs]
+        notes.append("gold: an amount for each character named")
+
     # "finish the game": every difficulty done; several unlocks for one character: the highest
     game_done = re.search(r"\b(?:finish|beat|complete|clear|win)\w*\s+(?:the\s+)?(?:whole\s+|entire\s+)?game\b", raw)
     order = {"nightmare": 1, "hell": 2, "all": 3}
@@ -1323,6 +1398,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     # "give everyone 1m gold", "all my chars to 99": one of the command for every character in the Save folder
     if EVERYONE.search(raw) and len(chars) > 1:
+        ex = _EXCEPT.search(raw)
+        left_out = _named_characters(tokens(ex.group(1)), chars) if ex else []
         uniq: list[dict] = []
         for c in out:
             if c not in uniq:
@@ -1332,7 +1409,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             own = c.get("do") in ("level", "stats", "gold", "unlock", "quests", "waypoints", "skills", "give", "respec",
                                   "minmax", "merc") and "character" not in c
             if own and not (c.get("do") == "gold" and "gold" not in c) and c.get("where") != "shared stash":
-                spread += [dict(c, character=ch["name"]) for ch in chars]
+                spread += [dict(c, character=ch["name"]) for ch in chars if ch["name"] not in left_out]
             else:
                 spread.append(c)
         if len(spread) != len(out):

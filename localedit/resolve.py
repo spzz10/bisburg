@@ -444,6 +444,23 @@ class Resolver:
         return (m.ok and m.how != "close") or bool(m.choices) or (self._whole(text) and bool(self.cat.pieces(text))) \
             or self._group_only(text)
 
+    def named_items(self, request: str) -> list[str]:
+        """The uniques, set items and runewords a longer sentence names by their own or a short name ("my buddy
+        has a griffons and i want one too"), as the player wrote them; not one the player calls theirs."""
+        rs = catalog.fold(request).split()
+        out, i = [], 0
+        while i < len(rs):
+            for n in range(min(4, len(rs) - i), 0, -1):
+                text = " ".join(rs[i:i + n])
+                m = self.cat.find(text)
+                if m.ok and m.how in ("exact", "alias") and m.entry.kind in ("unique", "set", "runeword") \
+                        and (i == 0 or rs[i - 1] not in ("my", "his", "her", "your", "their")):
+                    out.append(text)
+                    i += n - 1
+                    break
+            i += 1
+        return out
+
     def close(self, text: str) -> bool:
         """`text` is one short name a letter or two off an item's ("enimga", "arachnid mash")."""
         m = self.cat.find(text)

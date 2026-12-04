@@ -68,6 +68,7 @@ ALIASES: dict[str, str] = {
     # plain items
     "gc": "Grand Charm", "lc": "Large Charm", "sc": "Small Charm", "pb": "Phase Blade", "gt": "Giant Thresher",
     "ap": "Archon Plate", "mp": "Mage Plate", "wss": "Worldstone Shard",
+    "gface": "Guillaume's Face", "guillaumes": "Guillaume's Face", "vmagi": "Skin of the Vipermagi",
     "cv": "Colossus Voulge", "cb": "Colossus Blade", "ca": "Cryptic Axe", "gpa": "Great Poleaxe",
     "ba": "Berserker Axe", "zerker": "Berserker Axe", "zerk": "Berserker Axe", "zerker axe": "Berserker Axe",
     "full rejuv": "Full Rejuvenation Potion", "rejuv": "Rejuvenation Potion", "token": "Token of Absolution",
@@ -281,7 +282,9 @@ class Catalog:
             self.entries.append(Entry("runeword", name, ids[0], None, "", tuple(ids)))
         for code, d in t.items.items():
             name = clean(t.item_name(code)).strip()
-            if not name or _SKIP_NAME.search(name) or code.strip() == "gld":   # gold is a number, not an item to add
+            # gold is a number, not an item to add; a name with a line of its own above it is a quest's reward
+            # (Potion of Life, Book of Skill), which the quests give
+            if not name or _SKIP_NAME.search(name) or code.strip() == "gld" or "\n" in name:
                 continue
             self.entries.append(Entry("item", name, None, code, d.kind))
         self.by_name: dict[str, list[Entry]] = {}
@@ -524,7 +527,8 @@ class Catalog:
         exact = [s for s in skills if fold(s[1]) == q]
         if exact:
             return exact[0]
-        nick = SKILL_ALIASES.get(CLASS_CODES[class_id], {}).get(q)
+        nicks = SKILL_ALIASES.get(CLASS_CODES[class_id], {})
+        nick = nicks.get(q) or (nicks.get(q[:-1]) if q.endswith("s") else None)   # "fohs"
         if nick:
             hit = [s for s in skills if fold(s[1]) == fold(nick)]
             if hit:
