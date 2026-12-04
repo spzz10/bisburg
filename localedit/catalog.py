@@ -71,6 +71,10 @@ ALIASES: dict[str, str] = {
     "cv": "Colossus Voulge", "cb": "Colossus Blade", "ca": "Cryptic Axe", "gpa": "Great Poleaxe",
     "ba": "Berserker Axe", "zerker": "Berserker Axe", "zerk": "Berserker Axe", "zerker axe": "Berserker Axe",
     "full rejuv": "Full Rejuvenation Potion", "rejuv": "Rejuvenation Potion", "token": "Token of Absolution",
+    "tp scroll": "Scroll of Town Portal", "town portal scroll": "Scroll of Town Portal", "tp": "Scroll of Town Portal",
+    "id scroll": "Scroll of Identify", "identify scroll": "Scroll of Identify",
+    "tp tome": "Tome of Town Portal", "tp book": "Tome of Town Portal", "town portal tome": "Tome of Town Portal",
+    "id tome": "Tome of Identify", "id book": "Tome of Identify", "identify tome": "Tome of Identify",
     "pskull": "Perfect Skull", "pruby": "Perfect Ruby", "ptopaz": "Perfect Topaz", "pamy": "Perfect Amethyst",
     "pamethyst": "Perfect Amethyst", "pdiamond": "Perfect Diamond", "psapphire": "Perfect Sapphire",
     "pemerald": "Perfect Emerald",
@@ -298,7 +302,8 @@ class Catalog:
             return [e for e in es if kinds is None or e.kind in kinds]
 
         # A player's short name first: "shako" and "torch" are the uniques, not the plain Shako or the Torch.
-        for cand in dict.fromkeys((q, _singular(q))):
+        # a short name's plural too, however short ("pbs", "gcs")
+        for cand in dict.fromkeys((q, _singular(q), q[:-1] if q.endswith("s") else q)):
             if cand in ALIASES:
                 hit = keep(self.by_name.get(fold(ALIASES[cand]), []))
                 if hit:

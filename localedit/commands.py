@@ -88,7 +88,8 @@ COMMANDS: dict[str, dict] = {
 # writes this one.
 PAGE_COMMANDS: dict[str, dict] = {
     "move": {"type": "object", "properties": {
-        "do": {"const": "move"}, "character": _CHAR, "item": _NAME, "where": {"enum": WHERE}},
+        "do": {"const": "move"}, "character": _CHAR, "item": _NAME, "where": {"enum": WHERE},
+        "to": _CHAR},   # another character it goes to ("give my torch to my barb"), into that one's `where`
         "required": ["do", "item", "where"], "additionalProperties": False},
     "import": {"type": "object", "properties": {
         "do": {"const": "import"}, "from": {"type": "string", "minLength": 2, "maxLength": 300},

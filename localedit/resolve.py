@@ -36,6 +36,14 @@ _NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal
                "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
+# levels on top of the ones the character has: "5 more levels", "level up once", "gain 3 levels"
+_LEVELS_UP = re.compile(
+    r"\b(?P<a>\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|another|couple)\s+(?:more|extra|additional)"
+    r"\s+levels?\b|\banother\s+(?P<b>\d{1,2}\s+)?levels?\b"
+    r"|\blevels?\s+up\s+(?:(?P<c>once|twice)|(?P<d>\d{1,2})\s+times?|by\s+(?P<e>\d{1,2}))\b"
+    r"|\b(?:gain|add|up|raise)\s+(?P<f>\d{1,2})\s+levels?\b|\b(?P<g>\d{1,2})\s+levels?\s+(?:higher|up|more)\b")
+_FEW = {"a": 1, "an": 1, "one": 1, "another": 1, "once": 1, "two": 2, "twice": 2, "couple": 2, "three": 3, "four": 4,
+        "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 # words that may stand between a runeword's name and its base ("insight in an eth 4os thresher")
 _BESIDE_SKIP = ("in", "into", "inside", "a", "an", "the", "my", "eth", "ethereal", "made", "socket", "sockets",
                 "socketed", "os", "sox", "soc", "superior", "sup")
@@ -262,6 +270,29 @@ class Resolver:
             at = next((i for i, c in enumerate(cmds) if c.get("do") in ("give", "ask")), len(cmds))
             cmds = [c for c in cmds if c.get("do") not in ("give", "ask")]
             cmds[at:at] = gives
+        # "300 vit, 2 sojs" written as 2 points in a skill called soj: a name no class has as a skill and the
+        # tables have as an item is that item
+        fixed: list[dict] = []
+        for c in cmds:
+            gives = []
+            if c.get("do") == "skills" and c.get("skills"):
+                for s in c["skills"]:
+                    name, n = str(s.get("skill", "")), s.get("points")
+                    if any(self.cat.skill(name, k) for k in range(7)):
+                        continue
+                    m2 = self.cat.find(name)
+                    if m2.ok and m2.how in ("exact", "alias"):
+                        gives.append((s, {"do": "give", "item": name,
+                                          **({"count": n} if isinstance(n, int) and 2 <= n <= 40 else {}),
+                                          **({"character": c["character"]} if "character" in c else {})}))
+            if gives:
+                rest = [s for s in c["skills"] if not any(s is g[0] for g in gives)]
+                if rest or "all_to" in c:
+                    fixed.append({k: v for k, v in dict(c, skills=rest).items() if k != "skills" or rest})
+                fixed += [g[1] for g in gives]
+            else:
+                fixed.append(c)
+        cmds = fixed
         # "a monarch with 4 sockets and a spirit in it": the runeword made in that base, not the bare base
         inside = re.search(r"\b(?:in|inside|into)\s+(?:it|that|there)\b", self._said)
         bases = [c for c in cmds if c.get("do") in ("give", "equip") and "item" in c and not c.get("base")
@@ -297,7 +328,8 @@ class Resolver:
             if c.get("do") in ("give", "equip") and c.get("base") and not self.cat.base(c["base"]).ok \
                     and self._whole(c["base"]) and self.cat.pieces(c["base"]):
                 c = {k: v for k, v in dict(c, item=c["base"]).items() if k != "base"}   # item "griswold", base "griswold set"
-            if c.get("do") in ("give", "equip") and "item" in c and not c.get("base") and self._whole(c["item"]):
+            if c.get("do") in ("give", "equip") and "item" in c and not c.get("base") and (
+                    self._whole(c["item"]) or self._group_only(c["item"])):
                 es = self.cat.pieces(c["item"])
                 if es:
                     one = {k: v for k, v in c.items() if k not in ("slot",) and (k != "count" or es[0].kind == "item")}
@@ -391,6 +423,8 @@ class Resolver:
             if len(ws) > 4 or any(w in fw for w in ws for fw in ground._FIELD_WORDS.values()) \
                     or all(w in catalog.KIND_WORDS or w in ("gold", "rune", "gem", "charm", "jewel") for w in ws):
                 continue   # "500 str" is an attribute; "amulet and belt" names kinds of one owner's items
+            if any(c.get("do") == "skills" for c in commands) and any(self.cat.skill(cmd["item"], k) for k in range(7)):
+                continue   # "bone spear" beside other skills is the skill, not Bone made in a Spear
             name = entry(cmd)
             if name and name not in have and catalog.fold(cmd["item"]) not in have:
                 have.add(name)
@@ -436,6 +470,11 @@ class Resolver:
             return []   # "grief pb", "spirit monarch": a runeword in its base is one item, the model's to read
         return out if len(out) > 1 else []
 
+    def _group_only(self, text: str) -> bool:
+        """`text` is a group's name in the plural and no item's ("uber keys", "organs", "essences"): all of it."""
+        q = catalog.fold(text)
+        return catalog._singular(q) != q and catalog._singular(q) in catalog.GROUPS and not self.cat.find(q).ok
+
     def _whole(self, text: str) -> bool:
         """The player asks for all of what `text` names: the words stand in the request beside "full", "whole",
         "each", "every", "all", "set" ("sigons full set", "3 of each key"), or have such a word in them."""
@@ -456,8 +495,16 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        return Step("set_level", {"name": who, "level": cmd["level"], "grant_points": True},
-                    f"{who}: level {cmd['level']} (with the stat and skill points of the new levels)")
+        level = cmd["level"]
+        up = _LEVELS_UP.search(self._said)
+        if up:   # "5 more levels": on top of the level the character has
+            word = next((v.strip() for v in up.groupdict().values() if v), "1")
+            cur = int(self._summary(who)["summary"]["level"])
+            if cur >= 99:
+                return Ask(f"{who} is level 99 already, the highest there is.")
+            level = min(cur + (int(word) if word.isdigit() else _FEW.get(word, 1)), 99)
+        return Step("set_level", {"name": who, "level": level, "grant_points": True},
+                    f"{who}: level {level} (with the stat and skill points of the new levels)")
 
     def _c_stats(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -851,6 +898,11 @@ class Resolver:
             return who
         e = self._item(cmd["item"], cmd)
         if isinstance(e, Ask):
+            pts = cmd.get("count") or (20 if "max" in self._said.split() else None)
+            if pts and pts <= 99 and isinstance(self.cat.skill(cmd["item"], self._class_id(who)), tuple):
+                # "20 frozen orb" read as an item: a skill's name with a number is points in that skill
+                return self._c_skills({"do": "skills", "skills": [{"skill": cmd["item"], "points": pts}],
+                                       "character": who}, selected)
             return e
         where = cmd.get("where", "inventory")
         owner = "shared" if where == "shared stash" else who
@@ -1351,25 +1403,63 @@ class Resolver:
         return Step("item_remove", {"owner": who, "key": h["key"]},
                     f"Delete {h['name']} from {who}'s {h['container']} (a backup is kept)")
 
+    def _worn_many(self, cmd: dict, who: str) -> list[dict]:
+        """The worn items a command means when it names several ("my rings", "both sojs", "all my charms" is not
+        worn): empty when it means one."""
+        words = self._said.split()
+        name = catalog.fold(cmd["item"])
+        one = catalog._singular(name)
+        if one == name and not any(w in words for w in ("both", "all", "every", "each")):
+            return []
+        worn = [h for h in self.mgr.run("items", {"owner": who})["items"]
+                if h.get("key") and str(h.get("where") or "").startswith("equipped ")]
+        slots = [sl for sl, ws in SLOT_WORDS.items() if one in ws or name in ws]
+        if len(slots) > 1:
+            got = [h for h in worn if h["where"][len("equipped "):] in slots]
+        else:
+            m = self.cat.find(one)
+            full = catalog.fold(m.entry.name) if m.ok and m.how in ("exact", "alias") else None
+            got = [h for h in worn if full and catalog.fold(h["name"]).startswith(full)]
+        return got if len(got) > 1 else []
+
     def _c_move(self, cmd, selected):
         """An item the character has, to its inventory, stash or cube or to the shared stash ("unequip my
         helm", "move my amulet to my stash"). Nothing is made and nothing is deleted."""
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
+        where = cmd["where"]
+        to = who
+        if cmd.get("to"):
+            to = self._who({"character": cmd["to"]}, None)
+            if isinstance(to, Ask):
+                return to
+        many = self._worn_many(cmd, who)
+        if many:
+            # "take off my rings", "put both sojs in the stash": each of them
+            dest = "the shared stash" if where == "shared stash" else f"{to}'s {where}"
+            out = []
+            for h in many:
+                args = {"owner": who, "key": h["key"], "where": _PLACE[where]}
+                if where == "shared stash" or to != who:
+                    args["to_owner"] = "shared" if where == "shared stash" else to
+                out.append(Step("item_move", args, f"Move {h['name']} from {who}'s "
+                                f"{h['where'].replace('equipped ', 'equipped, ')} to {dest}"))
+            return out
         it = self._own_item(cmd, who)
         if isinstance(it, Ask):
             return it
         if it["merc"]:
             return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab; from here I move "
                        "only what the character holds.")
-        where = cmd["where"]
-        if it["place"].split(",")[0] == where:
+        if it["place"].split(",")[0] == where and to == who:
             return Ask(f"{it['name']} is already in {who}'s {where}.")
         args = {"owner": who, "key": it["key"], "where": _PLACE[where]}
         if where == "shared stash":
             args["to_owner"] = "shared"
-        dest = "the shared stash" if where == "shared stash" else f"{who}'s {where}"
+        elif to != who:
+            args["to_owner"] = to
+        dest = "the shared stash" if where == "shared stash" else f"{to}'s {where}"
         return Step("item_move", args, f"Move {it['name']} from {who}'s {it['place']} to {dest}")
 
     def _c_merc(self, cmd, selected):

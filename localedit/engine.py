@@ -28,6 +28,7 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
         cmds, info = llm.ask(request, chars, selected, url)
     except llm.ModelError as e:
         return Understood(Plan(asks=[Ask(f"The model did not answer: {e}")]), error=str(e))
+    request = ground.slang(request)   # "ebotd" is an eth botd, for every reading after the model's
     g, notes = ground.ground(request, cmds, chars)
     # A request that is nothing but names the tables know ("jah ith ber", "shako arach soj") needs no reading:
     # one of each, whatever the model made of it (it drops a name of three, or asks which to edit).
@@ -68,6 +69,15 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
             p2 = rehearse(rv, g2, selected, request, strict)
             if p2.steps and not p2.asks:
                 return Understood(p2, cmds, g2, notes + ["the request read as a plain item request"] + more,
+                                  info.get("seconds", 0.0))
+    if not plan.steps:
+        # "can my barb get lvl 95 n all wps" answered with a question: every part is a plain thing the app does
+        parts = ground.simple_parts(request, chars)
+        if parts and all(c["do"] != "give" or rv.known(c["item"], request) for c in parts):
+            g2, more = ground.ground(request, parts, chars)
+            p2 = rehearse(rv, g2, selected, request, strict)
+            if p2.steps and not p2.asks:
+                return Understood(p2, cmds, g2, notes + ["the request read part by part"] + more,
                                   info.get("seconds", 0.0))
     if not plan.steps and not plan.asks:   # nothing left of the reading: say so, never an empty answer
         plan.asks.append(Ask("I could not read that as a change I can make. Say it another way, or name the item, "
