@@ -21,6 +21,7 @@ player's browser call it). Standard library only.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -81,6 +82,21 @@ def _why_not(c: dict) -> dict:
                "the app does not know.")
     return {"error": why, "detail": err[:300]}
 
+
+
+def _os_reason(e: OSError) -> str:
+    """A Windows file error in plain words, never "PermissionError: [WinError 32] ..."."""
+    win, no = getattr(e, "winerror", None), e.errno
+    if win in (32, 33) or no == errno.EBUSY:   # sharing / lock violation
+        return ("a save file is in use by another program (antivirus, OneDrive or a backup tool?). "
+                "Wait a moment or pause that program, then try again")
+    if no == errno.ENOSPC or win in (39, 112):
+        return "the disk is full. Free some space, then try again"
+    if win == 5 or no in (errno.EACCES, errno.EPERM):
+        return ("Windows refused access to a save file (antivirus, OneDrive, or a read-only file or folder?). "
+                "Allow BISburg or pause that program, then try again")
+    what = e.strerror or "an error"
+    return f"Windows could not write a save file ({what}). Try again"
 
 class App:
     def __init__(self, port: int = PORT, save_dir: str | None = None, game_dir: str | None = None,
@@ -545,6 +561,11 @@ class App:
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {e}"}
+                except OSError as e:   # Windows: the file locked by antivirus/OneDrive/a backup tool, or the disk full
+                    self._remember(first_backup, done, p.get("created", []))   # the failed step was rolled back itself
+                    saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
+                             + ". Undo puts those back." if done else "Nothing was written.")
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": {_os_reason(e)}. {saved}"}
                 finally:
                     random.seed()
                 for f in r.get("files", []):
@@ -612,6 +633,9 @@ class App:
                     out.append(name)
                 except (Refused, GameRunning) as e:   # keep it: pressing Undo again tries the rest
                     errs.append(f"{name}: {e}")
+                    left.append((name, b))
+                except OSError as e:   # locked by another program or the disk full: the same, in plain words
+                    errs.append(f"{name}: {_os_reason(e)}")
                     left.append((name, b))
             self._note_writes(wrote)
             if left:   # Undo stays until every file is back; the warning compares only the files still to put back
