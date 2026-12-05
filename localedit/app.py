@@ -44,7 +44,7 @@ from pathlib import Path
 
 from pd2save.ops import HC_SHARED, GameRunning, Refused, SaveManager
 
-from . import __version__, armory, catalog, charview, commands, engine, rehearse, winsys
+from . import __version__, affixes, armory, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer, reserved_ports_help
 from .resolve import Ask, Resolver
 from .update import Updates
@@ -354,6 +354,10 @@ class App:
             imp = armory.spot(text)   # "import <name or link>": read in code, the model is not asked
             if imp:
                 cmds, more = [imp[0]], imp[1]
+            else:   # "rare amulet with +2 skills and 20 strength": read in code as well
+                fc = affixes.spot(text)
+                if fc:
+                    cmds = [fc]
         if cmds is not None:
             if not isinstance(cmds, list) or not cmds or len(cmds) > 4:
                 return {"error": "bad commands"}

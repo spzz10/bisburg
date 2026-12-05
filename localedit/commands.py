@@ -102,6 +102,12 @@ PAGE_COMMANDS: dict[str, dict] = {
         "do": {"const": "move"}, "character": _CHAR, "item": _NAME, "where": {"enum": WHERE},
         "to": _CHAR},   # another character it goes to ("give my torch to my barb"), into that one's `where`
         "required": ["do", "item", "where"], "additionalProperties": False},
+    # a magic or rare item with the affixes the player names ("rare amulet with +2 skills and 20 strength"): read
+    # by the app's own code (affixes.spot), each affix in the player's words, matched to the tables' by code
+    "forge": {"type": "object", "properties": {
+        "do": {"const": "forge"}, "character": _CHAR, "quality": {"enum": ["magic", "rare"]}, "base": _NAME,
+        "affixes": {"type": "array", "minItems": 1, "maxItems": 8, "items": _NAME}, "where": {"enum": WHERE}},
+        "required": ["do", "quality", "base", "affixes"], "additionalProperties": False},
     "import": {"type": "object", "properties": {
         "do": {"const": "import"}, "from": {"type": "string", "minLength": 2, "maxLength": 300},
         "name": {"type": "string", "minLength": 2, "maxLength": 15},
@@ -148,4 +154,7 @@ def check(cmd: dict) -> str | None:
         if k == "fill" and (not isinstance(v, list) or not 1 <= len(v) <= p["maxItems"]
                             or not all(isinstance(x, str) and x.strip() for x in v)):
             return f"{cmd['do']}: fill must be a list of 1 to {p['maxItems']} names"
+        if k == "affixes" and (not isinstance(v, list) or not 1 <= len(v) <= p["maxItems"]
+                               or not all(isinstance(x, str) and x.strip() and len(x) <= 60 for x in v)):
+            return f"{cmd['do']}: affixes must be a list of 1 to {p['maxItems']} affixes"
     return None

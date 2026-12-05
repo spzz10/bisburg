@@ -2,6 +2,34 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.33.0: a magic or rare item with named affixes from the chat
+
+- "rare amulet with +2 skills and 20 strength", "give my sorc a magic grand charm with +1 cold skills and 40
+  life", "a yellow ammy w/ fcr, life and str in my stash" make that item through the Character tab builder's own
+  spec: the affixes are the ones `charview.build_options` offers for that base and quality, the step is the same
+  `forge_item` step, and pd2save's forge checks it again. No second way of building items.
+- Read in code, like "import": the request must be one magic or rare item with "with" and its affixes; the
+  model is not asked, so the prompt and grammar are unchanged and the recorded answers stay valid. Anything
+  else in the sentence (two items, a question) leaves it to the model as before.
+- Each named affix matches the line that has all its words with the fewest others ("life" is "+X to Life", not
+  "Life stolen per hit"). With a number, the smallest tier that reaches it ("20 strength" is +20, not +30);
+  without one, the biggest that fits. Rolls are perfect. "+2 skills" and "all skills" are the receiving
+  character's class skill levels: PD2 has no +all skills affix on these bases, and the plan line names the
+  class line so the player sees it. Bare "res" is all resistances.
+- The item level is the highest at which PD2's affix count allows that many affixes and every chosen affix can
+  roll (the tab's "Use item level N"), so three affixes on a rare come out at item level 44 or lower with the
+  tiers that roll there. Why: the count rule is PD2's (rare 3-6 below 45, 6 from 85; magic needs both affixes
+  from 85 on jewellery), and the owner's rule is that a game mechanic is done the game's way or not offered.
+- When it can't be made as asked, the chat says why and makes nothing: an affix no roll on that base gives
+  (with close lines it can have), a number above the best tier (button: make it with the best), two affixes of
+  one group, more prefixes or suffixes than fit, too few or too many affixes for the level the affixes need.
+  Where the other quality can make it, a "Make it magic" / "Make it rare" button does. The headline request
+  is one of these: +2 class skills on an amulet roll only from item level 90, where a rare has 6 affixes, so
+  two named affixes are offered as a magic amulet.
+- A rare item's name is picked at random among the names its base allows, once, when the plan is made: the
+  plan shows it and Do it writes the same.
+- Not done: crafted items from the chat (the card leaves them out; the recipe's fixed lines need their own
+  reading), the mercenary as receiver, and a base named by a unique's nickname only when the catalog has it.
 ## Issue #10 closed (no release): all three of its points had shipped
 
 - The issue's three leftovers each shipped in a release: choosing what goes in sockets (v0.11.0), single
@@ -9,6 +37,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   checked against its release notes, one comment on the issue links each point to its release, and the issue
   was closed as completed.
 - The card asked for the owner's OK before closing a public issue; Forge's play approval stood for that OK.
+
 
 ## 0.32.0: a rune moved off the shared stash's counter from the chat
 

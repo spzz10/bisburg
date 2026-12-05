@@ -493,6 +493,14 @@ def _lines(t, props, code: str, ilvl: int) -> list[str]:
                                    "param": k[1] if t.stat(k[0]).param_bits else None} for k, v in st.items()])
 
 
+def affix_count(t, quality: str, base: str, ilvl: int) -> tuple[int, int]:
+    """How many affixes PD2 rolls on a magic, rare or crafted item of `base` at item level `ilvl`: (fewest, most)."""
+    if quality == "magic":
+        forced = forge.magic_forced_level(t, base)
+        return (2 if forced is not None and ilvl >= forced else 1), 2
+    return forge.rare_affix_range(t, base, ilvl) if quality == "rare" else forge.crafted_affix_range(ilvl)
+
+
 def build_options(mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=None) -> dict:
     """What a magic, rare or crafted item of this base can have, as the game's tables and PD2's roll allow it:
     every prefix and suffix that can roll at the item level (with its perfect lines and group), how many
@@ -525,10 +533,7 @@ def build_options(mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=N
     out.update(ilvl=lv, ilvl_max=top)
 
     def count(at: int) -> tuple[int, int]:
-        if quality == "magic":
-            forced = forge.magic_forced_level(t, base)
-            return (2 if forced is not None and at >= forced else 1), 2
-        return forge.rare_affix_range(t, base, at) if quality == "rare" else forge.crafted_affix_range(at)
+        return affix_count(t, quality, base, at)
     out["count"] = list(count(lv))
     # the highest item level at which n affixes can roll (the page offers it when the choice needs another level)
     out["level_for"] = {n: next((L for L in range(top, 0, -1) if count(L)[0] <= n <= count(L)[1]), None)

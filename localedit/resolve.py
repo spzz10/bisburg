@@ -22,7 +22,7 @@ from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import HC_SHARED, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
-from . import armory, catalog, charview, itemwords
+from . import affixes, armory, catalog, charview, itemwords
 from .commands import CLASSES, GIVE_MAX, HAND_MAX, MAX_GOLD, MAX_SOCKETS, REST_POINTS, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
@@ -184,6 +184,7 @@ class Resolver:
         # the hand of weapon set II that this request's earlier set II item left free (rehearse sets it): "a cta
         # and a spirit shield on my swap" is one weapon and one shield, side by side
         self._swap_hand: str | None = None
+        self._forge_class: str | None = None   # the class of the character a forge request is for
 
     def _ask(self, question: str, opts: list) -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
@@ -1357,8 +1358,8 @@ class Resolver:
                 self.t.type_row.get(ty, {}).get("Magic", "").strip() == "1"
                 for ty in (self.t.items[e.code].type, self.t.items[e.code].type2))):
             return Ask(f"A plain {e.name} does not exist in the game: it is always a magic item with stats of its "
-                       "own, and I can't make items with stats you choose. I can make uniques, set items, "
-                       "runewords and plain items.")
+                       f"own. Name them and I make it: \"magic {e.name.lower()} with ...\" or \"rare "
+                       f"{e.name.lower()} with ...\", then the affixes (\"+2 skills, 20 strength\").")
         where = cmd.get("where", "inventory")
         owner = self._shared(who) if where == "shared stash" else who
         cls = self._summary(who)["summary"]["class"]
@@ -2435,6 +2436,155 @@ class Resolver:
         return Step("import_character", {**args, "name": name},
                     f"Import {ch['name']} from the PD2 armory as a new single-player character, {name}: "
                     f"level {ch['level']} {cls}, {armory.PROGRESS_WORDS[diff]}")
+
+    # ------------------------------------------------------------ a magic or rare item with named affixes
+    def _forge_base(self, said: str, quality: str):
+        """The base a forge request names ("amulet", "ammy", "grand charm"): an item code, or a question."""
+        said = affixes.BASE_WORDS.get(catalog.fold(said), said)
+        m = self.cat.find(said, ("item",))
+        if m.entry is not None and m.entry.code and forge.forgeable_base(self.t, m.entry.code):
+            return m.entry.code
+        m = self.cat.find(said)   # "rare shako": the base of the unique the word names
+        if m.entry is not None and m.entry.kind in ("unique", "set") and m.entry.code \
+                and forge.forgeable_base(self.t, m.entry.code):
+            return m.entry.code
+        bases = charview.build_bases(self.mgr, said, quality)
+        if len(bases) == 1 or (bases and catalog.fold(bases[0]["name"]) == catalog.fold(said)):
+            return bases[0]["code"]
+        if bases:
+            return Ask(f"Which base for the {quality} item?", [b["name"] for b in bases[:8]])
+        return Ask(f"I don't know a base called \"{said}\" that can be {quality}. Name its base the way the game "
+                   "does (Amulet, Ring, Jewel, Grand Charm, Shako...).")
+
+    def _forge_spec(self, cmd: dict, cls: str | None):
+        """(spec, the affixes picked) for a "forge" command, or an Ask that says why it can't be made as asked.
+        The affixes are those the Character tab's builder offers for that base (charview.build_options); the
+        item level is the highest at which PD2 rolls that many affixes and every one of them can roll."""
+        quality = cmd["quality"]
+        code = self._forge_base(cmd["base"], quality)
+        if isinstance(code, Ask):
+            return code
+        t = self.t
+        try:
+            top = charview.build_options(self.mgr, quality, code)
+        except Refused as e:
+            alt = dict(cmd, quality="magic")
+            ok = quality == "rare" and not isinstance(self._forge_spec(alt, cls), Ask)
+            return self._ask(f"I can't make that: {e}." + (" It can be magic." if ok else ""),
+                             [("Make it magic", alt)] if ok else [])
+        base = top["base_name"]
+        a_or_an = "an" if quality[0] in "aeiou" else "a"
+        what = f"{a_or_an} {quality} {base}"
+        # every affix the builder offers at one of the levels where PD2's count changes (low tiers stop rolling
+        # at some item level, so the top level alone misses them)
+        levels = sorted({top["ilvl_max"], *[v for v in top["level_for"].values() if v]}, reverse=True)
+        pool: dict = {}
+        for lv in levels:
+            o = top if lv == top["ilvl_max"] else charview.build_options(self.mgr, quality, code, None, lv)
+            for side in ("prefixes", "suffixes"):
+                for a in o[side]:
+                    pool.setdefault((side == "suffixes", a["id"]), dict(a, suffix=side == "suffixes"))
+        pool_l = list(pool.values())
+        wants = [affixes.read(s, cls) for s in cmd["affixes"]]
+        cands = []
+        for w in wants:
+            reach, hit = affixes.candidates(pool_l, w)
+            if not hit:
+                near = sorted({ln for a in pool_l for ln in a["lines"] if (w.words - {"level"}) & affixes.line_words(ln)},
+                              key=affixes.value, reverse=True)
+                kinds: dict = {}
+                for ln in near:
+                    kinds.setdefault(re.sub(r"\d+", "#", ln), ln)
+                more = (" Close ones it can have: " + "; ".join(list(kinds.values())[:4]) + ".") if kinds else ""
+                return Ask(f"No affix that rolls on {what} gives \"{w.said}\".{more}")
+            if not reach:
+                best = max(hit, key=lambda c: c.value)
+                fixed = [best.line if x is w else x.said for x in wants]
+                return self._ask(f"The most {what} can roll is {best.line} ({best.name}), not {w.number}. "
+                                 f"Make it with {best.line}?",
+                                 [(f"Yes, with {best.line}", dict(cmd, affixes=fixed))])
+            cands.append(reach)
+        each = top["each"]
+        qid = forge.QUALITY_IDS[quality]
+        hi_any = max(charview.affix_count(t, quality, code, lv)[1] for lv in range(1, top["ilvl_max"] + 1))
+        lo_any = min(charview.affix_count(t, quality, code, lv)[0] for lv in range(1, top["ilvl_max"] + 1))
+        got = affixes.solve(cands, range(top["ilvl_max"], 0, -1),
+                            lambda lv: charview.affix_count(t, quality, code, lv), each,
+                            lambda lv, c: forge.affix_ok(t, c.suffix, c.id, code, lv, qid) is None)
+        if got is None:
+            return self._forge_why(cmd, what, quality, code, wants, cands, each, lo_any, hi_any, top["ilvl_max"])
+        lv, picked = got
+        pre = [c for c in picked if not c.suffix]
+        suf = [c for c in picked if c.suffix]
+        spec = {"quality": quality, "base": code, "ilvl": lv, "prefixes": [c.id for c in pre],
+                "suffixes": [c.id for c in suf]}
+        if quality == "rare":
+            a, b = forge.rare_names(t, code)
+            if a and b:
+                spec["rare_name"] = [random.choice(a), random.choice(b)]
+        return spec, pre + suf
+
+    def _forge_why(self, cmd, what, quality, code, wants, cands, each, lo_any, hi_any, top):
+        """Why no item level fits the named affixes, and what can be made instead (as the tab's card says it)."""
+        t = self.t
+        n = len(wants)
+        other = "magic" if quality == "rare" else "rare"
+        offer = []
+        if (quality == "rare" and n <= 2) or (quality == "magic" and n >= 3):
+            alt = dict(cmd, quality=other)
+            if not isinstance(self._forge_spec(alt, self._forge_class), Ask):
+                offer = [(f"Make it {other}", alt)]
+        tail = f" Or make it {other}." if offer else ""
+        if n > hi_any:
+            return self._ask(f"{what[0].upper() + what[1:]} has at most {hi_any} affixes ({each} prefix"
+                             f"{'es' if each > 1 else ''} and {each} suffix{'es' if each > 1 else ''}); you named "
+                             f"{n}.{tail}", offer)
+        for i in range(n):   # two wishes of one kind (one group), or more prefixes or suffixes than fit
+            for j in range(i + 1, n):
+                if all(a.group and a.group == b.group and (a.suffix, a.id) != (b.suffix, b.id)
+                       for a in cands[i] for b in cands[j]):
+                    return Ask(f"\"{wants[i].said}\" and \"{wants[j].said}\" can't roll together on one item: "
+                               f"the game rolls one affix of that kind ({cands[i][0].line}, {cands[j][0].line}).")
+        for sfx, side in ((False, "prefix"), (True, "suffix")):
+            only = [w.said for w, cs in zip(wants, cands) if all(c.suffix == sfx for c in cs)]
+            if len(only) > each:
+                return self._ask(f"{what[0].upper() + what[1:]} has at most {each} {side}"
+                                 f"{'es' if each > 1 else ''}, and " + ", ".join(f"\"{x}\"" for x in only)
+                                 + f" are all {side}es.{tail}", offer)
+        # the count PD2 rolls at the level the affixes need
+        need = max(min(c.level for c in cs) for cs in cands)
+        late = max(zip(wants, cands), key=lambda wc: min(c.level for c in wc[1]))
+        lo, hi = charview.affix_count(t, quality, code, max(1, min(need, top)))
+        rng = f"{lo}" if lo == hi else f"{lo} to {hi}"
+        if n < lo == lo_any:
+            return self._ask(f"PD2 rolls {what} with at least {lo} affixes, more at higher item levels; you named "
+                             f"{n}. Name {lo - n} more.{tail}", offer)
+        return self._ask(f"\"{late[0].said}\" ({late[1][0].line}) rolls only from item level {need}, and PD2 rolls "
+                         f"{what} at that level with {rng} affixes; you named {n}."
+                         + (f" Name {lo - n} more." if n < lo else "") + tail, offer)
+
+    def _c_forge(self, cmd, selected):
+        """A magic or rare item with the affixes the player named, perfect rolls (affixes.py reads the request).
+        One forge_item step with the spec the Character tab's builder sends."""
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        self._forge_class = self._summary(who)["summary"]["class"]
+        got = self._forge_spec(cmd, self._forge_class)
+        if isinstance(got, Ask):
+            return got
+        spec, picked = got
+        try:
+            item = self.mgr.run("forge_preview", {"spec": spec})["item"]
+        except (Refused, forge.ForgeError, ValueError) as e:
+            return Ask(f"I can't make that: {e}.")
+        where = cmd.get("where", "inventory")
+        owner = self._shared(who) if where == "shared stash" else who
+        place = charview._of(owner) if owner != who else f"{who}'s {where}"
+        lines = "; ".join(f"{c.name}: {', '.join(c.lines)}" for c in picked)
+        name = charview._name(item)
+        return Step("forge_item", {"owner": owner, "spec": spec, "where": _PLACE[where]},
+                    f"Make {name} ({cmd['quality']}: {lines}; item level {spec['ilvl']}, perfect rolls) in {place}")
 
     def _c_new_character(self, cmd, selected):
         lvl = cmd.get("level", 1)
