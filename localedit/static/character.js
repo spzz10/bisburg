@@ -202,9 +202,11 @@ const CV = (() => {
     if (it.durability) core.push(["Durability", String(it.durability)]);
     if (it.quantity !== undefined && it.quantity !== null) core.push(["Quantity", fmt(it.quantity)]);
     if (core.length) box.append(h("dl", { class: "tt-core" }, core.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])));
+    /* The lines are the game's: what the item gives with its sockets counted in (a weapon with 60% attack speed
+       and five Shael runes reads 160%, as in the game). What each socket adds is listed under the socket count. */
     const apart = Array.isArray(it.socket_lines);
-    const lines = (apart ? it.own_lines : it.lines) || [];
-    const lr = (apart ? it.own_line_rolls : it.line_rolls) || [], lm = (apart ? it.own_line_marks : it.line_marks) || [];
+    const lines = it.lines || [];
+    const lr = it.line_rolls || [], lm = it.line_marks || [];
     const gc = (n) => ([1, 4, 8, 10, 11].includes(n) ? `gc-${n}` : null);
     if (lines.length) box.append(h("ul", { class: "tt-lines" }, lines.map((l, i) => h("li", { class: gc(lm[i] && lm[i].color) }, l,
       lr[i] && lr[i].range ? h("span", { class: `rr${lr[i].mark ? ` rr-${lr[i].mark}` : ""}`, text: ` [${lr[i].range}]` }) : null))));
@@ -214,7 +216,8 @@ const CV = (() => {
     }
     if (it.sockets) {
       const s = it.socketed || [];
-      box.append(h("div", { class: "tt-socks", text: `Sockets ${s.length}/${it.sockets}${s.length && !apart ? ` · ${s.map(clean).join(", ")}` : ""}` }));
+      box.append(h("div", { class: "tt-socks", text: `Sockets ${s.length}/${it.sockets}${s.length && !apart ? ` · ${s.map(clean).join(", ")}` : ""}` +
+        (apart && s.length ? ", already counted in the lines above:" : "") }));
       if (apart) for (const sk of it.socket_lines) box.append(h("div", { class: "tt-sock" },
         h("span", { class: `q-${sk.quality || "normal"}`, text: clean(sk.name) }),
         (sk.lines || []).length ? h("ul", { class: "tt-lines" }, sk.lines.map((l) => h("li", { text: l }))) : null));
