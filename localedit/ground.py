@@ -799,6 +799,25 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 notes.append(f"{do}: dropped {k}={cmd[k]!r} ({why})")
                 del cmd[k]
 
+        if do == "skills" and "all_to" in cmd and not cmd.get("skills") and not re.search(r"skil|spell|abilit|tree", raw) \
+                and _any(toks, ("wp", "wps", "waypoint", "waypoints")) and not any(
+                    isinstance(c, dict) and c.get("do") == "waypoints" for c in commands):
+            cmd = {"do": "waypoints", "difficulty": diff_said(toks) or "all", "on": True,
+                   **({"character": cmd["character"]} if "character" in cmd else {})}
+            do = "waypoints"   # "level 99, max gold, all wps" read as every skill to 20
+            notes.append("skills all -> waypoints (the request has waypoints and no skills)")
+        if do == "skills" and cmd.get("skills") and all(isinstance(s, dict) and fold(str(s.get("skill", ""))) in (
+                "skill", "skills", "skill point", "skill points", "point", "points") for s in cmd["skills"]) \
+                and re.search(r"\bskill\s*(?:points?|pts)\b", raw) and not re.search(r"\b(?:every|each|all)\b", raw):
+            notes.append("skills: dropped (skill points are not a skill)")
+            continue
+        if do == "waypoints" and fold(str(cmd.get("waypoint", ""))) in (
+                "all", "every", "everything", "each", "all of them", "all waypoints", "all wps", "every waypoint"):
+            del cmd["waypoint"]   # "all waypoints in nightmare" written as a waypoint called "all"
+        if do == "unlock" and cmd.get("difficulty") == "all" and re.search(
+                r"\b(?:leave|not|except|without|skip|skipping|but)\s+(?:for\s+)?hell\b|\bhell\s+alone\b", raw):
+            cmd["difficulty"] = "hell"   # normal and nightmare finished = hell open, hell itself not played
+            notes.append("unlock: hell (the request leaves hell itself alone)")
         if do == "merc" and not merc_said and len(commands) > 1:
             notes.append("merc: dropped (no mercenary in the request)")
             continue
@@ -912,7 +931,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if m and "sockets" not in cmd and "fill" not in cmd:
                 cmd["sockets"] = int(m.group(1))
                 notes.append("edit: sockets from the request")
-        if do in ("give", "equip") and "sockets" not in cmd and "corrupt" not in cmd and not corrupt_said:
+        if do in ("give", "equip") and "sockets" not in cmd and "corrupt" not in cmd and not corrupt_said \
+                and len(re.findall(r"\b[0-6]\s*(?:os|soc|sox|sockets?|socketed)\b", raw)) > sum(
+                    1 for c in commands if isinstance(c, dict) and "sockets" in c):
             # "a monarch with 4 sockets": the count the request says, when the model left it out
             m = re.search(r"\b([0-6])\s*(?:os|soc|sox|sockets?|socketed)\b", raw)
             if m:
@@ -1350,7 +1371,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         else:   # the one amount written beside the word gold ("level 90 and 50k gold")
             beside = amounts(" ".join(m.group(0) for m in re.finditer(
                 rf"{_AMOUNT}\s*(?:in\s+|of\s+)?(?:gold|gp)\b|\b(?:gold|gp)\s+(?:to|at|of|=|:)?\s*{_AMOUNT}", rawn)))
-            if len(beside) == 1 and len(fields) == 1 and c[fields[0]] != beside[0] and beside[0] <= 2_000_000_000:
+            if len(beside) == 1 and len(fields) == 1 and c[fields[0]] != beside[0] and beside[0] <= 2_000_000_000 \
+                    and c[fields[0]] not in amts:   # "5m gold in my inventory and 20m in the stash": both are said
                 notes.append(f"gold: {c[fields[0]]} -> {beside[0]} (the request's amount)")
                 c[fields[0]] = beside[0]
 
@@ -1477,6 +1499,19 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if new != out:
             notes.append(f"each of {', '.join(group)} (named side by side)")
         out = new
+
+    # "max gold, max level": the level the request asks for by that word, when the reading has none
+    if re.search(r"\bmax(?:ed|imum)?\s+(?:level|lvl|lv)\b|\b(?:level|lvl|lv)\s+(?:to\s+)?(?:the\s+)?max\b", raw) \
+            and not merc_said and out and not any(c.get("do") in ("level", "new_character", "ask") for c in out):
+        out.append({"do": "level", "level": 99})
+        notes.append("level: 99 (the request says max level)")
+    # "merc level 90 and a new insight for him": the one new item of a request about the mercenary is his
+    gives = [c for c in out if c.get("do") == "give"]
+    if len(gives) == 1 and any(c.get("do") == "merc" for c in out) and _any(toks, ("him", "her", "he", "she")) \
+            and "where" not in gives[0] and gives[0].get("count", 1) == 1:
+        at = next(i for i, c in enumerate(out) if c is gives[0])
+        out[at] = {**{k: v for k, v in gives[0].items() if k not in ("count", "where")}, "do": "equip", "merc": True}
+        notes.append("give -> equip on the mercenary (the request is about him)")
 
     # the character the request names, for commands the model left without one; after a new_character, the
     # character the request makes ("a new paladin called Hammy ... put an enigma on him": not the folder's

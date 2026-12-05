@@ -84,6 +84,11 @@ _VARIANT_WORDS = {"light": "lightning", "lite": "lightning", "ltng": "lightning"
                   "hit": "striking", "attack": "striking", "cast": "casting"}
 
 
+_ACT_N = r"acts?\s*(?:[1-5]|iv|v|i{1,3})\b"
+_ACT_WPS = re.compile(rf"\b{_ACT_N}[^,.;]*?\b(?:waypoints?|wps?)\b"
+                      rf"|\b(?:waypoints?|wps?)\b[^,.;]*?\b(?:in|of|for|from)\s+{_ACT_N}")
+
+
 def _one_name(es: list) -> bool:
     """Rows of one kind under one name with one base: the game's variants of an item."""
     return len({(e.kind, catalog.fold(e.name), e.code) for e in es}) == 1 and es[0].kind != "item"
@@ -267,6 +272,10 @@ class Resolver:
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if slot == "left hand":
                 groups = [g for g in groups if g["kind"] != "weapons"] or groups
+            elif slot != "right hand":
+                # a runeword made in weapons and in armour ("fortitude", "phoenix"): the bare name is the armour,
+                # the one players mean; "fortitude weapon" or a weapon's name still chooses the weapon below
+                groups = sorted(groups, key=lambda g: g["kind"] == "weapons")
             codes = [b["code"] for g in groups for b in g["ranked"]
                      if merc_act is None or merc_can_use(self.t, merc_act, b["code"])]
             # "spirit shield", "infinity polearm": the kind of base the player said beside the runeword's name
@@ -352,6 +361,31 @@ class Resolver:
             if len(names) == 1 and starts & {w[:3] for w in names[0].split()} and said_n >= wrote_n \
                     and (said_n >= 2 or not found[id(weak[0])].ok):
                 cmds = [dict(c, item=names[0]) if c is weak[0] else c for c in cmds]
+        # "act 1 and act 5 waypoints in hell": a waypoints command has no act of its own, so one command for each
+        # waypoint of the acts the request names
+        low = request.lower()
+        if _ACT_WPS.search(low) and not any(c.get("do") == "quests" for c in cmds):
+            from .ground import acts_said
+            acts = acts_said(low)
+            names = [raw for _, act, raw in self.t.waypoints if act + 1 in acts]
+            wide: list[dict] = []
+            for c in cmds:
+                own = acts_said(str(c.get("waypoint", ""))) if c.get("do") == "waypoints" else set()
+                if own:   # the model's "waypoint: act 1" is that act's
+                    c = {k: v for k, v in c.items() if k != "waypoint"}
+                mine = [raw for _, act, raw in self.t.waypoints if act + 1 in own] if own else names
+                for x in ([dict(c, waypoint=n) for n in mine]
+                          if c.get("do") == "waypoints" and "waypoint" not in c and mine else [c]):
+                    if x.get("do") != "waypoints" or x not in wide:
+                        wide.append(x)
+            cmds = wide
+        # "20 pgems: 10 rubies and 10 skulls": the gems of a request about perfect gems are perfect
+        if re.search(r"\bp\s?gems?\b|\bperfect\s+gems?\b", low):
+            for i, c in enumerate(cmds):
+                f = self.cat.find(str(c["item"])) if c.get("do") == "give" and c.get("item") else None
+                if f and f.ok and f.entry.kind == "item" and f.entry.code in self.t.gems \
+                        and len(f.entry.name.split()) == 1 and self.cat.find("Perfect " + f.entry.name).ok:
+                    cmds[i] = dict(c, item="Perfect " + f.entry.name)
         m = _RUNES_FOR.search(request.lower())
         rw = None
         if m:
@@ -533,6 +567,8 @@ class Resolver:
             if any(c.get("do") == "skills" for c in commands) and any(self.cat.skill(cmd["item"], k) for k in range(7)):
                 continue   # "bone spear" beside other skills is the skill, not Bone made in a Spear
             name = entry(cmd)
+            if name and "Perfect " + name in have and re.search(r"\bp\s?gems?\b|\bperfect\s+gems?\b", request.lower()):
+                continue   # "20 pgems: 10 rubies": the rubies are the perfect ones already made
             if name and name not in have and catalog.fold(cmd["item"]) not in have:
                 have.add(name)
                 out.append(cmd)
@@ -1147,7 +1183,9 @@ class Resolver:
             act = mi.get("act")
         st = sm["stats"]
         pts = int(st.get("statpts") or 0)
-        s = self._spec(e, cmd, cls, None if merc else st.get("strength"), act,
+        # the mercenary's own strength bounds its base ("treachery on my merc" is not a Sacred Armor it cannot wear)
+        merc_str = ((mi.get("stats") or {}).get("strength") if merc else None) or None
+        s = self._spec(e, cmd, cls, merc_str if merc else st.get("strength"), act,
                        None if merc else (st.get("strength") or 0) + pts)
         if isinstance(s, Ask):
             return s
