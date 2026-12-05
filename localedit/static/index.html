@@ -342,6 +342,15 @@ function gameFolder() {
     "open it, click the address bar, copy, and paste it here."));
 }
 
+function tablesProblem() {   // the game's tables could not be read: one next step and Try again
+  setupEl.append(el("div", "err", st.problem));
+  setupEl.append(el("div", "", "Close Project Diablo 2 if it is running, or let its launcher finish updating, then " +
+    "press Try again. If it keeps failing, attach the log named above to a new issue at github.com/spzz10/bisburg/issues."));
+  const b = el("button", "primary", "Try again"); b.style.marginTop = "10px";
+  b.onclick = async () => { b.disabled = true; b.textContent = "Reading the tables…"; await api("/api/tables/retry", {}); poll(); };
+  setupEl.append(b);
+}
+
 function setupCard() {
   const m = st.model;
   const need = st.problem || st.config_error || (!m.external && !["running", "asleep"].includes(m.state));
@@ -350,6 +359,7 @@ function setupCard() {
   if (!setupEl) { setupEl = el("div", "msg bot"); $("#log").prepend(setupEl); }
   setupEl.replaceChildren();
   if (st.config_error) setupEl.append(el("div", "err", st.config_error));
+  if (st.problem && st.problem_kind === "tables") { tablesProblem(); return; }
   if (st.problem) { setupEl.append(el("div", "err", st.problem)); gameFolder(); return; }
   if (st.config_error && (m.external || ["running", "asleep"].includes(m.state))) return;
   if (m.state === "missing" || (m.state === "error" && !m.have)) {   // no model file yet: Download, never Start

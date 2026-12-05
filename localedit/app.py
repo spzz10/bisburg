@@ -1,8 +1,9 @@
 """BISburg, the app: its local web page (D-owner-2026-12-04-localedit.10, .12, .14, .15, .17).
 
-`python -m localedit.app` starts a page on http://127.0.0.1:18572 and opens it in the browser. The player types
-a request; the request is tried on a copy of the Save folder and the page shows what would change, from what to
-what (rehearse.py); "Do it" writes through pd2save (backup, re-parse, gamecheck, refused while Game.exe runs, and
+`python -m localedit.app` starts a page on http://127.0.0.1:18572 (or the next free local port) and opens it in
+the browser; a start that fails says why in a message box and writes startup.log. The player types a request;
+the request is tried on a copy of the Save folder and the page shows what would change, from what to what
+(rehearse.py); "Do it" writes through pd2save (backup, re-parse, gamecheck, refused while Game.exe runs, and
 refused when the files changed since the plan); "Undo" puts the files back from the backups the last change made.
 
 The Character tab (charview.py) draws the selected character with the item pictures of the player's own install;
@@ -27,10 +28,13 @@ import random
 import secrets
 import shutil
 import socket
+import tempfile
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from http import HTTPStatus
@@ -45,6 +49,8 @@ from .resolve import Ask, Resolver
 from .update import Updates
 
 PORT = 18572
+PORTS_TRIED = 10     # 18572 taken by another program or reserved by Windows (Hyper-V, WSL): the next free one
+ISSUES = "https://github.com/spzz10/bisburg/issues"
 HERE = Path(__file__).resolve().parent
 MAX_BODY = 64 * 1024
 STATIC = {"character.js": "text/javascript; charset=utf-8", "character.css": "text/css; charset=utf-8"}
@@ -201,9 +207,22 @@ class App:
                 self.rv.characters()
             self.tables_state = "ready"
         except Exception as e:
+            log = startup_log(self.data, "reading the game's tables")
             self.tables_state = "error"
             self.problem_kind = "tables"
-            self.problem = f"The game's tables could not be read: {e}"
+            self.problem = (f"The game's tables could not be read: {e}" +
+                            (f" (the full error is in {log})" if log else ""))
+
+    def retry_tables(self) -> dict:
+        """Try again on the problem card after a tables error (PD2 was still updating, or had its files open)."""
+        if self.tables_state != "error" or not self.mgr:
+            return {"ok": True}
+        self.problem, self.problem_kind = "", ""
+        self.tables_state = "loading"
+        if not self.tables_dir:          # development: the fixed table set stays
+            self.mgr._tables = None
+        threading.Thread(target=self._load_tables, daemon=True).start()
+        return {"ok": True}
 
     def use_game_dir(self, path) -> dict:
         """The player pasted the game folder into the problem card: check it, keep it, load its characters."""
@@ -771,7 +790,7 @@ def make_handler(app: App):
             if u.path.startswith("/static/") and u.path[8:] in files:   # the page's own script and styles
                 return self._send(200, files[u.path[8:]], STATIC[u.path[8:]])
             if u.path == "/api/version":     # no token: an updating page asks it until the new app answers
-                return self._json({"version": __version__})
+                return self._json({"version": __version__, "app": "BISburg"})
             if u.path == "/api/state":
                 if not self._authed():
                     return self._json({"error": "forbidden"}, 403)
@@ -805,6 +824,7 @@ def make_handler(app: App):
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),
                      "/api/game_dir": lambda: app.use_game_dir(body.get("path")),
+                     "/api/tables/retry": lambda: app.retry_tables(),
                      "/api/bye": lambda: app.bye(body.get("tab")),
                      "/api/update/check": lambda: (app.updates.check(force=True), {"ok": True})[1],
                      "/api/update/install": lambda: app.updates.install(app.data, app._shutdown),
@@ -821,6 +841,82 @@ def make_handler(app: App):
     return H
 
 
+def startup_log(data: Path | None, what: str, detail: str | None = None) -> Path | None:
+    """Write what went wrong (the error being handled, with its traceback, unless `detail` says it) to
+    startup.log in the app's data folder, else in %TEMP%: the file a player attaches to a GitHub issue."""
+    text = (f"{time.strftime('%Y-%m-%d %H:%M:%S')}  BISburg {__version__}, {sys.platform}, "
+            f"Python {sys.version.split()[0]}: {what}\n{detail or traceback.format_exc()}\n\n")
+    for folder in (data, Path(tempfile.gettempdir())):
+        if not folder:
+            continue
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            p = folder / "startup.log"
+            if p.exists() and p.stat().st_size > 256 * 1024:   # only the recent starts
+                p.unlink()
+            with p.open("a", encoding="utf-8") as f:
+                f.write(text)
+            return p
+        except OSError:
+            continue
+    return None
+
+
+def tell(message: str) -> None:
+    """The app runs without a console (pythonw): a failed start says why in a Windows message box."""
+    if winsys.WINDOWS:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "BISburg could not start", 0x10 | 0x10000)   # error icon, to the front
+            return
+        except Exception:
+            pass
+    if sys.stderr:
+        print(message, file=sys.stderr)
+
+
+def _where(log: Path | None) -> str:
+    if not log:
+        return "The error could not be written to a log either (is the disk full?)."
+    return (f"The full error is in:\n{log}\n\nIf starting BISburg again does not help, attach that file to a new "
+            f"issue at {ISSUES}")
+
+
+def _listening(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _is_bisburg(port: int) -> bool:
+    """The program on this port is BISburg (any version answers /api/version), not another one."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a proxy
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/api/version", timeout=3) as r:
+            body = json.loads(r.read(4096) or b"{}")
+        return isinstance(body, dict) and "version" in body and body.get("app", "BISburg") == "BISburg"
+    except Exception:
+        return False
+
+
+class _Server(ThreadingHTTPServer):
+    allow_reuse_address = not winsys.WINDOWS   # on Windows SO_REUSEADDR would share a port another program holds
+
+
+def _bind(first: int) -> tuple[_Server | None, int, list[str]]:
+    """The first of the local ports from `first` on that is free and not reserved by Windows."""
+    notes = []
+    for port in range(first, first + PORTS_TRIED):
+        if _listening(port):
+            notes.append(f"127.0.0.1:{port}: in use by another program")
+            continue
+        try:
+            return _Server(("127.0.0.1", port), BaseHTTPRequestHandler), port, notes
+        except OSError as e:     # WinError 10013: reserved (Hyper-V, WSL, Docker)
+            notes.append(f"127.0.0.1:{port}: {e}")
+    return None, 0, notes
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="BISburg: edit Project Diablo 2 single-player characters by chatting.")
     ap.add_argument("--port", type=int, default=PORT)
@@ -834,14 +930,43 @@ def main(argv=None) -> int:
     ap.add_argument("--data-dir", help="development: instead of the per-user folder")
     ap.add_argument("--tables", help="development: a table set instead of the install's")
     a = ap.parse_args(argv)
-    page = f"http://127.0.0.1:{a.port}/"
-    with socket.socket() as s:   # already running: just open its page
-        if s.connect_ex(("127.0.0.1", a.port)) == 0:
+    try:
+        data = Path(a.data_dir) if a.data_dir else winsys.data_dir()
+    except Exception:
+        data = None
+    try:
+        return _run(a, data)
+    except KeyboardInterrupt:
+        return 0
+    except Exception as e:
+        log = startup_log(data, "the app could not start")
+        tell(f"BISburg could not start: {e}\n\n{_where(log)}")
+        return 1
+
+
+def _run(a, data: Path | None) -> int:
+    for port in range(a.port, a.port + PORTS_TRIED):   # already running: just open its page
+        if _listening(port) and _is_bisburg(port):
             if not a.no_browser:
-                webbrowser.open(page)
+                webbrowser.open(f"http://127.0.0.1:{port}/")
             return 0
-    app = App(a.port, a.save_dir, a.game_dir, a.llama_dir, a.model_url, a.data_dir, a.tables)
-    app.server = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(app))
+    server, port, notes = _bind(a.port)
+    if not server:
+        log = startup_log(data, "no local port to listen on", "\n".join(notes))
+        tell(f"BISburg could not open its page: the local ports {a.port} to {a.port + PORTS_TRIED - 1} on this PC "
+             "are all taken by other programs or reserved by Windows (Hyper-V, WSL and Docker reserve blocks of "
+             "ports).\n\nRestart the PC (Windows picks its reserved ports again when it starts) and start BISburg "
+             "again. To see the reserved ports, run this in a command prompt:\n"
+             "netsh interface ipv4 show excludedportrange protocol=tcp\n\n" + _where(log))
+        return 1
+    try:
+        app = App(port, a.save_dir, a.game_dir, a.llama_dir, a.model_url, a.data_dir, a.tables)
+    except BaseException:
+        server.server_close()
+        raise
+    server.RequestHandlerClass = make_handler(app)
+    app.server = server
+    page = f"http://127.0.0.1:{port}/"
     threading.Thread(target=app.warm, daemon=True).start()
     if not a.stay:
         threading.Thread(target=app.watch, daemon=True).start()
