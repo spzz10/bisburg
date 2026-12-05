@@ -71,13 +71,15 @@ QUEST_NICKNAMES = {
     (2, 3): ("claw viper", "tainted sun"), (2, 4): ("arcane sanctuary",), (2, 5): ("summoner",),
     (2, 6): ("duriel", "tal rasha", "tal rashas tomb"),
     (3, 1): ("lam esen", "lam essen", "alkor"), (3, 2): ("khalim",), (3, 3): ("gidbinn",),
-    (3, 4): ("golden bird", "jade figurine", "potion of life"), (3, 5): ("council", "blackened temple"),
+    (3, 4): ("golden bird", "jade figurine", "potion of life"), (3, 5): ("council", "blackened temple", "trav", "travincal"),
     (3, 6): ("mephisto", "meph"),
-    (4, 1): ("izual",), (4, 2): ("diablo", "dia"), (4, 3): ("hellforge", "hell forge"),
+    (4, 1): ("izual",), (4, 2): ("diablo", "dia", "chaos", "chaos sanctuary"), (4, 3): ("hellforge", "hell forge"),
     (5, 1): ("shenk", "larzuk", "socket quest"), (5, 2): ("qual kehk", "rescue the barbarians"),
     (5, 3): ("anya", "malah", "resistance scroll", "scroll of resistance"), (5, 4): ("nihlathak", "nihl", "nith"),
     (5, 5): ("ancients", "rite of passage"), (5, 6): ("baal",),
 }
+# a nickname that is also an item's name (Chaos is a runeword): a quest only beside quest talk ("do chaos on hell")
+QUEST_ITEM_NICKNAMES = ("chaos",)
 QUEST_WORDS = {(a, q): tuple(dict.fromkeys(
     [fold(QUEST_NAMES[a - 1][q - 1]), fold(QUEST_NAMES[a - 1][q - 1]).removeprefix("the "), *nicks]))
     for (a, q), nicks in QUEST_NICKNAMES.items()}
@@ -188,13 +190,17 @@ _MINMAX = re.compile(r"\bmin\s*-?\s*max\w*|\b(?:gear|items?|equipment|everything
                      r"|\boptimi[sz]e\w*|\bperfect\w*|\bbest\b|\bupgrade\w*")
 
 
-def quests_named(text: str) -> list[tuple[int, int]]:
+def quests_named(text: str, as_quest: bool = False) -> list[tuple[int, int]]:
     """The quests `text` names by name or nickname, whole words ("den of evil", "radaments", "anya"),
-    as (act 1-5, quest 1-6)."""
+    as (act 1-5, quest 1-6). A nickname that is an item's name too ("chaos") counts when `text` is a quest's
+    name already (`as_quest`) or talks of quests ("do chaos on hell"), not in "give me a chaos"."""
     toks = fold(text).split()
+    quest_talk = as_quest or _any(toks, QUEST_TALK + FINISH_WORDS + DIFF_WORDS + ("do", "kill", "run"))
     hits = []
     for key, phrases in QUEST_WORDS.items():
         for ph in phrases:
+            if ph in QUEST_ITEM_NICKNAMES and not quest_talk:
+                continue
             ws = ph.split()
             if any(all(toks[i + j] in (w, w + "s") for j, w in enumerate(ws))
                    for i in range(len(toks) - len(ws) + 1)):
@@ -1311,6 +1317,16 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if "quest" in c and set(fold(str(c["quest"])).split()) <= {*ALL_WORDS, "quest", "quests", "the", "of"}:
                 notes.append(f"quests: dropped quest={c.pop('quest')!r} (every quest)")
             if "quest" in c and not said(str(c["quest"]), toks) and not named_q:
+                # words the request has for a quest the app does not know ("do trav" before trav was known):
+                # ask, rather than drop the quest and finish every one; "do quests on nm" is every quest
+                rest = [w for w in fold(request).split() if w not in _PART_FILL and w not in DIFF_WORDS
+                        and w not in QUEST_TALK and w not in FINISH_WORDS and w not in ("run", "and", "not", "for")
+                        and not UNDO.fullmatch(w) and not _named_characters([w], chars) and not w.isdigit()]
+                if rest and not _any(toks, ALL_WORDS + ("quests", "acts")) and not act_said(raw):
+                    out[i] = {"do": "ask", "question": f"I don't know a quest called \"{' '.join(rest)}\". Which quest? "
+                                                       "Say its name, like Den of Evil or Terror's End."}
+                    notes.append(f"quests: asked which quest ({' '.join(rest)!r} is no quest)")
+                    continue
                 notes.append(f"quests: dropped quest={c.pop('quest')!r} (no quest named in the request)")
             if len(named_q) == 1 and (("quest" not in c and not _any(toks, ALL_WORDS)) or (
                     "quest" in c and fold(str(c["quest"])) not in QUEST_WORDS[named_q[0]])):

@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.30.3: "trav" and "chaos" are quests, and an unknown quest name is asked about
+
+- "trav" and "travincal" are The Blackened Temple; "chaos" and "chaos sanctuary" are Terror's End. "do trav
+  on hell" finishes that one quest, not every Hell quest.
+- Bare "cs" is not added: it already means Charged Strike ("20 points in cs").
+- Chaos is also a runeword, so a bare "chaos" is the quest only when the request talks of quests (do, done,
+  finish, kill, a difficulty, "quest"): "give me a chaos" is still the runeword.
+- When the model names a quest that the request's words do not name, and the request has other words that
+  could be a quest's name, the chat asks which quest instead of dropping the quest and finishing every quest
+  of the difficulty. Why: finishing every quest is a big change the player did not ask for; a question costs
+  one more message. "do quests on nm", "all quests" and requests that name an act still finish every quest.
+
 ## 0.30.0: a Hellfire Torch for the class you ask for, or your own
 
 - A new item whose roll picks a class (the game's random-class-skills property: the Hellfire Torch) is made

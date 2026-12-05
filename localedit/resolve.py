@@ -1067,7 +1067,7 @@ class Resolver:
     def _quest(self, text: str, act: int | None, cmd: dict | None = None) -> tuple[int, int] | Ask:
         """(act, quest) 1-based for a quest in the player's words: its name, a nickname ("radament", "anya"), or
         the start of its name's words ("search cain"); `act` narrows it."""
-        hits = quests_named(text)
+        hits = quests_named(text, as_quest=True)
         if not hits:
             ws = [w for w in catalog.fold(text).split() if w not in ("the", "of", "quest", "quests", "q", "act")]
             hits = [k for k, names in QUEST_WORDS.items() if ws and all(
