@@ -797,8 +797,8 @@ class SaveManager:
     def op_find(self, query: str = "", limit: int = finder.MAX_RESULTS, sort: str = "match",
                 rolls: str = "any") -> dict:
         """Find anywhere: items matching `query` on every character (inventory, personal stash,
-        cube, worn, belt, mercenary, corpse; socketed items too) and in the shared stash, plus
-        its non-zero currency counters. Read-only, so it works while the game runs; a file
+        cube, worn, belt, mercenary, corpse; socketed items too) and in the shared stashes (the hardcore one
+        as owner "hc shared"), plus the softcore one's non-zero currency counters. Read-only, so it works while the game runs; a file
         that does not parse right now (the game may be writing it) is listed in `skipped`.
         Results carry their rolls' ranges; `sort` ("match", "best", "worst") and `rolls` ("any",
         "variable", "perfect", "worst") use the roll quality (DECISIONS 49). The query may be empty
@@ -835,6 +835,13 @@ class SaveManager:
             entries += finder.index_currency(t, st.currency())
         except Exception as e:  # noqa: BLE001
             skipped.append({"file": STASH_FILE, "error": str(e)[:200]})
+        if self._stash_path(True).exists():   # the hardcore characters' shared stash, its own owner (D664.1)
+            try:
+                _, st = self.load_stash(True)
+                items = st.items.items
+                entries += finder.index_items(t, HC_SHARED, items, item_keys(items), shared=True)
+            except Exception as e:  # noqa: BLE001
+                skipped.append({"file": HC_STASH_FILE, "error": str(e)[:200]})
         out = finder.search(entries, query, limit, t, sort, rolls)
         out.update(characters=searched, skipped=skipped, sort=sort, rolls=rolls)
         return out
@@ -2804,16 +2811,16 @@ class SaveManager:
         if "owner" in spec and not spec.get("copy"):
             if not isinstance(owner, str) or not isinstance(key, str):
                 raise Refused("owner and key must be text")
-            if owner.strip().lower() not in ("shared", name.strip().lower()):
-                raise Refused("the item must come from the same character or the shared stash "
+            if stash_owner(owner) is None and owner.strip().lower() != name.strip().lower():
+                raise Refused("the item must come from the same character or a shared stash "
                               "(or give copy = true)")
         p, ch = self.load_char(name)
         st = self._merc_for_items(ch)
         t = self.tables
         it, src, _owner = self._whatif_item(name, spec)
         from_shared = src == "shared"
-        if from_shared:
-            sp, stash, src_items, _ = self._owner_for_write("shared")
+        if from_shared:   # the stash the item is in: the softcore or the hardcore one
+            sp, stash, src_items, _ = self._owner_for_write(_owner)
         elif src == "self":
             src_items = ch.items.items
         else:  # forge, new, copy: nothing leaves a file
@@ -3020,7 +3027,7 @@ class SaveManager:
 
     def _whatif_item(self, name: str, item: dict) -> tuple[Item, str, str | None]:
         """(item, where it comes from: 'self' | 'shared' | 'other' | 'forge' | 'new' | 'copy', owner)
-        for a what-if or an equip: {"owner": character or "shared", "key": item key, "copy": bool},
+        for a what-if or an equip: {"owner": character, "shared" or "hc shared", "key": item key, "copy": bool},
         {"forge": spec} or {"code": plain item code, "quantity", "sockets", "ethereal"} (item_add's
         plain items). A copy (DECISIONS 60) gets a new GUID, as item_copy gives it; the original
         stays where it is, worn or not."""
@@ -3048,10 +3055,12 @@ class SaveManager:
             return it, "new", None
         owner, key = item.get("owner"), item.get("key")
         if not isinstance(owner, str) or not isinstance(key, str) or not owner or not key:
-            raise Refused("item needs owner (a character or 'shared') and key")
+            raise Refused("item needs owner (a character, 'shared' or 'hc shared') and key")
         copy = _bool(item.get("copy", False), "copy")
-        if owner.strip().lower() == "shared":
-            _p, st = self.load_stash()
+        hc = stash_owner(owner)
+        if hc is not None:   # the softcore or the hardcore shared stash (D664.1)
+            owner = HC_SHARED if hc else "shared"
+            _p, st = self.load_stash(hc)
             found, src = self._find(st.items.items, key), "shared"
         elif owner.strip().lower() == name.strip().lower():
             _p, ch = self.load_char(name)
@@ -3841,8 +3850,8 @@ class SaveManager:
         if slot is not None and not isinstance(slot, str):
             raise Refused("slot must be text")
         writes = []
-        if src == "shared":
-            sp, stash, src_items, _ = self._owner_for_write("shared")
+        if src == "shared":   # the stash the item is in: the softcore or the hardcore one
+            sp, stash, src_items, _ = self._owner_for_write(_owner)
             it = self._find(src_items, key)
             back = self._container_of(it, True)
         elif src == "other":

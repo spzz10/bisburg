@@ -1355,16 +1355,31 @@ class Resolver:
             spec["rolls"] = rolls
         return spec, said
 
-    def _mine(self, who: str, q: str) -> list[dict]:
-        """The items of `who` (the mercenary's too) whose name matches `q`."""
+    def _mine(self, who: str, q: str, stash: bool = False) -> list[dict]:
+        """The items of `who` (the mercenary's too) whose name matches `q`; with `stash` the items of the shared
+        stash the character opens in the game too (the hardcore one for a hardcore character): only the ones
+        there when the request says "in/from the shared stash", else only when the character has none."""
         hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
-        return [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+        own = [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+        if not stash:
+            return own
+        shared = [h for h in hits if h.get("owner") == self._shared(who) and not h.get("socketed_in") and h.get("key")]
+        if any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)):
+            return shared
+        return own or shared
 
-    def _own_item(self, cmd: dict, who: str):
-        """The item of `who` the command names (worn first, then carried, stashed, the mercenary's): its key,
-        whether the mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
+    def _from(self, who: str, h: dict) -> str:
+        """Where an item `_mine` found is, in words: "Bob's stash", "the hardcore shared stash (tab 2)"."""
+        if h.get("owner") and h["owner"] != who:
+            return charview._of(h["owner"]) + (f" (tab {h['tab']})" if h.get("tab") else "")
+        return f"{who}'s {h.get('container')}"
+
+    def _own_item(self, cmd: dict, who: str, stash: bool = False):
+        """The item of `who` the command names (worn first, then carried, stashed, the mercenary's; with `stash`
+        the shared stash's too, see _mine): its key, its owner (the character or a shared stash), whether the
+        mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
         def mine(q: str) -> list[dict]:
-            return self._mine(who, q)
+            return self._mine(who, q, stash)
         sides = [w for w in ("left", "right") if w in self._said.split()]
         ws = [w for w in cmd["item"].split() if w.lower() not in ("left", "right")] or cmd["item"].split()
         cmd = dict(cmd, item=" ".join(ws))
@@ -1395,6 +1410,8 @@ class Resolver:
         side = [h for h in got if (h.get("container") == "mercenary") == merc_said]
         if side and len(side) < len(got):
             got = side   # "my boots" are the character's, "my merc's helm" the mercenary's
+        if not got and stash and any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)):
+            return Ask(f"{charview._of(self._shared(who)).capitalize()} has no item matching \"{cmd['item']}\".")
         if not got:   # "my helm", "my armor": the item worn in that slot
             slots = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
             if catalog.fold(cmd["item"]) in SLOT_WORDS:
@@ -1427,7 +1444,8 @@ class Resolver:
         place = "the mercenary" if merc else h.get("container") or "?"
         if h.get("slot") and not merc and len(got) > 1:
             place += f", {h['slot']}"
-        return {"key": key, "merc": merc, "name": h["name"], "place": place}
+        return {"key": key, "merc": merc, "name": h["name"], "place": place, "owner": h.get("owner") or who,
+                "from": f"{who}'s mercenary" if merc else self._from(who, dict(h, container=place))}
 
     def _says_item(self, ws: list[str], item: str, entry) -> bool:
         """Do the words `ws` start with the item's name: one of its own words, or a name the tables give the
@@ -1468,8 +1486,7 @@ class Resolver:
                 place = _PLACE_WORD.get(m.group("p"), "stash")
         if not owned:
             return None
-        hard = bool(self._summary(who)["summary"].get("hardcore"))
-        owners = (who,) if hard else (who, "shared")   # the shared stash a search reads is the softcore one
+        owners = (who, self._shared(who))   # the shared stash the character opens: the hardcore one for hardcore
 
         def mine(q: str) -> list[dict]:
             hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
@@ -1497,8 +1514,9 @@ class Resolver:
         whom = f"{who}'s mercenary" if merc else who
 
         def at(h: dict) -> str:
-            return f"the shared stash (tab {h['tab']})" if h.get("container") == "shared" and h.get("tab") else \
-                ("the shared stash" if h.get("container") == "shared" else f"the {h.get('container')}")
+            stash = charview._of(h["owner"])   # "the shared stash", "the hardcore shared stash"
+            return f"{stash} (tab {h['tab']})" if h.get("container") == "shared" and h.get("tab") else \
+                (stash if h.get("container") == "shared" else f"the {h.get('container')}")
         if len(got) > 1:
             verb = "give my merc" if merc else "wear"
             places = {}
@@ -1743,18 +1761,20 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        hits = self.mgr.run("find", {"query": catalog.fold(cmd["item"])[:60], "limit": 50})["results"]
-        mine = [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+        mine = self._mine(who, cmd["item"], stash=True)   # the shared stash's items too (_mine)
         words = self._said.split()
         merc_said = any(w in words for w in ("merc", "mercs", "mercenary", "hireling"))
         if not merc_said:   # "my helm" is the character's, not the mercenary's (whose items are not deleted here)
             mine = [h for h in mine if h.get("container") != "mercenary" and h.get("key")]
         if not mine:   # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
-            it = self._own_item(cmd, who)
+            it = self._own_item(cmd, who, stash=True)
             if isinstance(it, Ask):
                 return it
             if it["merc"]:
                 return Ask(f"{it['name']} is on {who}'s mercenary. I can only delete items the character holds.")
+            if it["owner"] != who:
+                return Step("item_remove", {"owner": it["owner"], "key": it["key"]},
+                            f"Delete {it['name']} from {it['from']} (a backup is kept)")
             worn = [h for h in self.mgr.run("items", {"owner": who})["items"]
                     if h.get("name") == it["name"] and str(h.get("where", "")).startswith("equipped") and h.get("key")]
             if len(worn) > 1 and any(w in words for w in ("both", "all", "every", "each")):
@@ -1771,8 +1791,8 @@ class Resolver:
             return Ask(f"{mine[0]['name']} is on {who}'s mercenary. I can only delete items the character holds.")
         if len(mine) > 1 and any(w in words for w in ("both", "all", "every", "each")):
             # "delete both my rings", "delete all my charms": every one of them, each on its own line
-            return [Step("item_remove", {"owner": who, "key": h["key"]},
-                         f"Delete {h['name']} from {who}'s {h['container']}"
+            return [Step("item_remove", {"owner": h["owner"], "key": h["key"]},
+                         f"Delete {h['name']} from {self._from(who, h)}"
                          + (f" ({h['slot']})" if h.get("slot") else "") + " (a backup is kept)") for h in mine[:40]]
         if len({h["name"] for h in mine}) == 1:   # "remove a ber rune" with three alike: any one of them
             mine = mine[:1]
@@ -1780,8 +1800,8 @@ class Resolver:
             return Ask(f"{who} has {len(mine)} items matching \"{cmd['item']}\". Which one?",
                        [f"{h['name']} ({h['container']}{', ' + h['slot'] if h.get('slot') else ''})" for h in mine[:8]])
         h = mine[0]
-        return Step("item_remove", {"owner": who, "key": h["key"]},
-                    f"Delete {h['name']} from {who}'s {h['container']} (a backup is kept)")
+        return Step("item_remove", {"owner": h["owner"], "key": h["key"]},
+                    f"Delete {h['name']} from {self._from(who, h)} (a backup is kept)")
 
     def _worn_many(self, cmd: dict, who: str) -> list[dict]:
         """The worn items a command means when it names several ("my rings", "both sojs", "all my charms" is not
@@ -1827,22 +1847,23 @@ class Resolver:
                 out.append(Step("item_move", args, f"Move {h['name']} from {who}'s "
                                 f"{h['where'].replace('equipped ', 'equipped, ')} to {dest}"))
             return out
-        it = self._own_item(cmd, who)
+        it = self._own_item(cmd, who, stash=True)
         if isinstance(it, Ask):
             return it
         if it["merc"]:
             return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab; from here I move "
                        "only what the character holds.")
-        if it["place"].split(",")[0] == where and to == who:
-            return Ask(f"{it['name']} is already in {who}'s {where}.")
-        args = {"owner": who, "key": it["key"], "where": _PLACE[where]}
+        src = it["owner"]   # the character, or the shared stash the item is in
         shared = self._shared(who) if where == "shared stash" else None
+        if (it["place"].split(",")[0] == where and to == who and src == who) or (shared and src == shared):
+            return Ask(f"{it['name']} is already in {it['from'].split(' (tab')[0]}.")
+        args = {"owner": src, "key": it["key"], "where": _PLACE[where]}
         if shared:
             args["to_owner"] = shared
-        elif to != who:
+        elif to != src:
             args["to_owner"] = to
         dest = charview._of(shared) if shared else f"{to}'s {where}"
-        return Step("item_move", args, f"Move {it['name']} from {who}'s {it['place']} to {dest}")
+        return Step("item_move", args, f"Move {it['name']} from {it['from']} to {dest}")
 
     def _c_merc(self, cmd, selected):
         who = self._who(cmd, selected)
