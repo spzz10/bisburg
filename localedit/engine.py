@@ -74,6 +74,11 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         # as that plain thing; it stands only when the tables know the name and the trial gives steps and no
         # question. The plan is shown before anything is made, as always.
         for alt in plain:
+            # "rhyme in a troll nest": a runeword and the base it is made in
+            inb = re.fullmatch(r"(.+?)\s+in\s+(?:an?\s+|the\s+|my\s+)?(.+)", alt[0].get("item", "")) \
+                if alt[0]["do"] == "give" and "base" not in alt[0] else None
+            if inb and rv.known(inb.group(1), request) and getattr(rv.cat.find(inb.group(1)).entry, "kind", "") == "runeword":
+                alt = [dict(alt[0], item=inb.group(1), base=inb.group(2))] + alt[1:]
             if alt[0]["do"] == "give" and not rv.known(alt[0]["item"], request):
                 names = rv.listed(alt[0]["item"])   # "shako arach soj": several names and nothing else
                 if names:
