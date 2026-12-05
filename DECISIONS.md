@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.31.2: perfect, change and corrupt an item in the shared stash from the chat
+
+- "make the shako in the shared stash perfect", "corrupt the soj in the shared stash", "give the shako in the
+  shared stash 2 sockets with a ber" change that item where it lies: the shared stash the character opens in
+  the game (the hardcore one for a hardcore character), as moving and deleting it already did. Gems, runes and
+  jewels for its sockets come from that stash's own items, else new ones.
+- The shared stash is searched only when the request says "in/from the shared stash" (or a choice for that
+  item was clicked). "max roll shako" with no shako on the character still makes a new one, as before.
+- When the request names the shared stash and it holds no such item, the answer says so; it never plans a new
+  item instead. Why: a new Harlequin Crest is not what "the shako in the shared stash" asked for.
+
 ## 0.31.1: a hardcore mercenary's item taken off into a shared stash tab goes to the hardcore stash
 
 - Taking an item off a hardcore character's mercenary into a shared stash tab (chat or Character tab) writes

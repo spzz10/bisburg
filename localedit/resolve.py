@@ -1905,8 +1905,22 @@ class Resolver:
         return Step("merc_equip" if merc else "equip_item", args,
                     f"Put {h['name']} from {at(h)} on {whom}{where}; what was there goes to {at(h)}")
 
+    def _says_shared(self) -> bool:
+        """Does the request name the shared stash as where the item is ("the shako in the shared stash")."""
+        return any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said))
+
+    def _edit_item(self, cmd: dict, who: str):
+        """The item an edit or a corruption is about: the character's, or the shared stash's (the hardcore one
+        for a hardcore character) when the request says it is there or a choice for it was clicked."""
+        return self._own_item(cmd, who, stash=self._says_shared() or bool(self._pin))
+
+    @staticmethod
+    def _at(who: str, it: dict) -> str:
+        """Where an edited item is, for a plan line: "Bob, stash" or "the shared stash (tab 2)"."""
+        return it["from"] if it["owner"] != who else f"{who}, {it['place']}"
+
     def _edit_step(self, who: str, it: dict, changes: dict, line: str) -> Step:
-        args = {"owner": who, "key": it["key"], "changes": changes}
+        args = {"owner": it.get("owner") or who, "key": it["key"], "changes": changes}
         if it["merc"]:
             args["merc"] = True
         return Step("item_edit", args, line)
@@ -1915,10 +1929,10 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        it = self._own_item(cmd, who)
+        it = self._edit_item(cmd, who)
         if isinstance(it, Ask):
             return it
-        pv = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "merc": it["merc"]})
+        pv = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "merc": it["merc"]})
         outs = [c for c in pv["options"].get("corruptions") or [] if c.get("forgeable")]
         if not outs:
             why = pv["options"].get("corruption_why") or "nothing in the game's tables corrupts it"
@@ -1932,8 +1946,9 @@ class Resolver:
             return o
         c, rolls = o
         changes = {"corrupt": c["id"], **({"rolls": rolls} if rolls else {})}
-        p2 = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "changes": changes, "merc": it["merc"]})
-        return self._edit_step(who, it, p2["changes"], f"Corrupt {it['name']} ({who}, {it['place']}): "
+        p2 = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "changes": changes,
+                                                "merc": it["merc"]})
+        return self._edit_step(who, it, p2["changes"], f"Corrupt {it['name']} ({self._at(who, it)}): "
                                + _outcome_lines(c, rolls))
 
     def _c_edit(self, cmd, selected):
@@ -1947,10 +1962,10 @@ class Resolver:
             if len(pts) == 1 and 0 <= pts[0] <= 99:
                 return self._c_skills({"do": "skills", "skills": [{"skill": cmd["item"], "points": pts[0]}],
                                        **({"character": cmd["character"]} if "character" in cmd else {})}, selected)
-        it = self._own_item(cmd, who)
-        if isinstance(it, Ask):
-            return self._as_new(cmd, selected) or it
-        pv = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "merc": it["merc"]})
+        it = self._edit_item(cmd, who)
+        if isinstance(it, Ask):   # "the shako in the shared stash" is that one: never a new one instead
+            return it if self._says_shared() else (self._as_new(cmd, selected) or it)
+        pv = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "merc": it["merc"]})
         rolls = [r for r in pv.get("rolls") or [] if r.get("editable")]
         opt = pv.get("options") or {}
         changes: dict = {}
@@ -2006,7 +2021,7 @@ class Resolver:
             elif most and len(cmd.keys() - {"do", "item", "character", "sockets"}) == 0:
                 return Ask(f"{it['name']} already has the most sockets it can have ({want}).")
         if cmd.get("fill"):
-            f = self._fill(who, dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"), cmd)
+            f = self._fill(it["owner"], dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"), cmd)
             if isinstance(f, Ask):
                 return f
             changes["fillers"], words = f
@@ -2023,10 +2038,11 @@ class Resolver:
             return Ask(f"What should change on {it['name']}? I can set a stat it rolled (\"mf to 40\"), make its "
                        "rolls perfect, random or low, change its sockets, fill them, or make it ethereal.")
         # the preview fixes a re-roll's values, so "Do it" writes what this plan shows
-        p2 = self.mgr.run("item_edit_preview", {"owner": who, "key": it["key"], "changes": changes, "merc": it["merc"]})
+        p2 = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "changes": changes,
+                                                "merc": it["merc"]})
         if not p2.get("changes"):
             return Ask(f"{it['name']} already is like that.")
-        return self._edit_step(who, it, p2["changes"], f"Change {it['name']} ({who}, {it['place']}): " + ", ".join(said))
+        return self._edit_step(who, it, p2["changes"], f"Change {it['name']} ({self._at(who, it)}): " + ", ".join(said))
 
     def _as_new(self, cmd: dict, selected):
         """An edit of an item the character does not have, in a request that does not say "my": the new item
@@ -2073,6 +2089,8 @@ class Resolver:
         so = opt.get("sockets") or {}
         now = list(opt.get("fillers") or [])
         n = so.get("current", 0) if sockets is None else sockets
+        holder = charview._of(who)   # the fillers come from the item's owner: a character or a shared stash
+        holder = holder[:1].upper() + holder[1:]
         if not so.get("changeable") and so.get("why") and "runeword" in so["why"]:
             return Ask(f"{it['name']} is a runeword: its sockets hold its runes and do not change.")
         free = n - len(now)
@@ -2127,7 +2145,7 @@ class Resolver:
                         cands = [i for i in cands if _pin_of(i["key"]) == jpin.group(1)] or cands
                     names_held = sorted({catalog.clean(i.get("name") or "") for i in cands})
                     if len(names_held) > 1:
-                        return self._ask(f"{who} holds {len(cands)} jewels. Which one goes in {it['name']}?",
+                        return self._ask(f"{holder} holds {len(cands)} jewels. Which one goes in {it['name']}?",
                                          [(f"{catalog.clean(i.get('name') or '')} ({i.get('where') or 'grids'})",
                                            fill_pick(ni, name, i)) for i in cands])
                     new, label = None, "jewel"
@@ -2145,7 +2163,7 @@ class Resolver:
                 fillers.append({"key": h["key"]})
                 words.append(f"{catalog.clean(h.get('name') or label)} (yours, from the {h.get('where') or 'grids'})")
             elif new is None:
-                return Ask(f"{who} holds no jewel to put in {it['name']}. Name a unique jewel to have a new "
+                return Ask(f"{holder} holds no jewel to put in {it['name']}. Name a unique jewel to have a new "
                            "one made, or put a jewel in its inventory, stash or cube first.")
             else:
                 fillers.append(new)
