@@ -51,9 +51,12 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "set_waypoints": {"name": (str, True), "difficulty": (str, True), "on": (bool, True),
                       "waypoints": (list, False)},
     "set_progress": {"name": (str, True), "difficulty": (str, True)},
+    # a shared-stash counter (runes, gems, keys...) set to a number; pd2save refuses a code with no counter
+    "stash_currency": {"code": (str, True), "count": (int, True), "hardcore": (bool, False)},
 }
 DIFFS = ("normal", "nightmare", "hell")
-_CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair"}
+_CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
+                "quantity"}
 _SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "corruption", "rolls", "superior",
               "automagic", "gfx", "prefixes", "suffixes", "rare_name", "desecration"}
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
@@ -107,6 +110,8 @@ def check(raw) -> list[tuple[str, dict]] | str:
             return f"{op}: which waypoints?"
         if op == "set_progress" and args["difficulty"] not in ("nightmare", "hell", "done"):
             return f"{op}: which difficulty?"
+        if op == "stash_currency" and not (0 <= args["count"] <= 65535 and len(args["code"]) <= 4):
+            return f"{op}: a count of 0 or more"
         if op in ("forge_item", "item_add") and not _PLACES.match(args["where"]):
             return f"{op}: where?"
         out.append((op, dict(args)))
@@ -139,6 +144,8 @@ def _changes_bad(ch: dict) -> str | None:
             (isinstance(x, str) and 0 < len(x) <= 4) or (isinstance(x, dict) and len(x) == 1 and (
                 _int(x.get("from")) or (isinstance(x.get("key"), str) and len(x["key"]) <= 40))) for x in f):
         return "what goes in the sockets?"
+    if "quantity" in ch and not (_int(ch["quantity"]) and 1 <= ch["quantity"] <= 511):
+        return "a quantity of 1 or more"
     if "unsocket_to" in ch and ch["unsocket_to"] not in ("inventory", "stash", "cube"):
         return "where do the gems go?"
     return None
@@ -212,6 +219,11 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         n = a.get("count", 1)
         return (f"Add {n} x {tooltip.clean(mgr.tables.item_name(a['code']) or a['code'])} to "
                 f"{_of(a['owner'])}'s {_to(a['where'], None, None)}")
+    if op == "stash_currency":
+        hc = bool(a.get("hardcore"))
+        old = mgr.load_stash(hc)[1].currency().get(a["code"], 0)
+        return (f"{'Hardcore shared' if hc else 'Shared'} stash: {_counter_name(mgr.tables, a['code'])} "
+                f"{old:,} -> {a['count']:,}")
     if op == "set_mercenary":
         merc = mgr.run("show", {"name": a["name"], "section": "mercenary"}).get("mercenary") or {}
         said = []
@@ -331,10 +343,26 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         if rw:
             said.append(f"these runes spell {rw}, but put in here they make no runeword: it stays a plain item "
                         f"with the runes' own stats (ask the chat for {rw} to have the runeword)")
+    if "quantity" in ch:
+        said.append(f"quantity {before.get('quantity', '?')} -> {ch['quantity']}")
     if ch.get("repair"):
         said.append("repaired")
     where = "the mercenary" if merc else before.get("where") or "?"
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
+
+
+def _counter_name(t, code: str) -> str:
+    try:
+        return " ".join(tooltip.clean(t.item_name(code)).split()) or code
+    except (KeyError, AttributeError):
+        return code
+
+
+def _counters(mgr: SaveManager, hc: bool) -> dict:
+    """Every counter of the shared stash, zeros too, in the file's order (the tab lists and sets them)."""
+    st = mgr.load_stash(hc)[1]
+    return {"max": st.counter_max(),
+            "list": [{"code": c, "name": _counter_name(mgr.tables, c), "count": n} for c, n in st.currency().items()]}
 
 
 def _runewords(t, code: str) -> list[dict]:
@@ -373,7 +401,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
-            "repair": bool(o.get("repair")), "corruptions": outs, "corruption_why": o.get("corruption_why"),
+            "repair": bool(o.get("repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
             "corruption_left": _left_out(o.get("corruptions")),
             **_socket_choices(mgr, owner, pv)}
 
@@ -565,6 +593,7 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
         stash = {"owner": HC_SHARED if hc else "shared", "items": st["items"], "tabs": st.get("tabs"),
                  "grid": (st.get("grids") or {}).get("shared"), "gold": (st.get("summary") or {}).get("gold"),
                  "writable": (st.get("summary") or {}).get("writable", True)}
+        stash["counters"] = _counters(mgr, hc)   # empty when the stash's format is not mapped
     except (Refused, OSError, ValueError) as e:
         stash = {"owner": HC_SHARED if hc else "shared", "items": [], "note": str(e)}
     merc = s.get("mercenary") or {}

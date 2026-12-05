@@ -204,3 +204,6 @@
 .cv .bld-a:disabled { opacity:.4; cursor:default; }
 .cv .bld-a .bld-n { font-weight:600; color:#7f8cff; } .cv .bld-a .bld-l { color:var(--dim); font-size:12.5px; }
 .cv .bld .card-foot .hint button { font-size:12.5px; padding:2px 8px; margin:0 2px; }
+.cv .cnt { margin:10px 0 6px; align-items:end; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:8px 12px; }
+.cv .cnt .f.has span { color:var(--text); }
+.cv .card > input[type=search] { margin-top:8px; width:min(320px, 100%); font:inherit; font-size:13px; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:5px 8px; }

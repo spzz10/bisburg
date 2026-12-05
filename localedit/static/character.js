@@ -669,7 +669,9 @@ const CV = (() => {
     const fill = sock && o.gems ? fillPicker(o, sock) : null;
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) eth.checked = !!eo.current;
+    const qo = o.quantity, qty = qo && qo.max > 1 ? num(qo.current, 1, qo.max) : null;
     const more = h("div", { class: "fgrid" });
+    if (qty) more.append(h("label", { class: "f" }, h("span", { text: `Quantity (1 to ${qo.max})` }), qty));
     if (sock) more.append(h("label", { class: "f" }, h("span", { text: `Sockets (0 to ${so.max})` }), sock));
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
     if (more.childNodes.length) body.push(more);
@@ -698,6 +700,8 @@ const CV = (() => {
       const sn = sock ? whole(sock) : null;
       if (sn !== null && sn !== so.current) ch.sockets = sn;
       if (eth && eth.checked !== !!eo.current) ch.ethereal = eth.checked;
+      const qn = qty ? whole(qty) : null;
+      if (qn !== null && qn !== qo.current) ch.quantity = qn;
       if (fill) {
         const f = fill.value();
         if (f.error) { S.note = { text: f.error, cls: "warn" }; render(); return; }
@@ -783,6 +787,39 @@ const CV = (() => {
       const fillers = picked.map((v) => v.startsWith("from:") ? { from: Number(v.slice(5)) } : v.startsWith("key:") ? { key: v.slice(4) } : v.startsWith("stack:") ? { key: v.slice(6) } : v.slice(5));
       return { fillers, out: kept.length < now.length };
     } };
+  }
+
+  /* ---- the shared stash's counters (runes, gems, keys... kept as numbers, not items): each one, set to a number */
+  function countersCard(v) {
+    const st = v.stash || {}, c = st.counters;
+    if (!c || !c.list.length) return null;
+    const ro = st.writable === false;
+    const rows = c.list.map((x) => {
+      const inp = h("input", { type: "number", min: 0, max: c.max, value: x.count, "aria-label": x.name });
+      inp.disabled = ro;
+      return { x, inp, el: h("label", { class: "f" + (x.count ? " has" : "") }, h("span", { text: x.name }), inp) };
+    });
+    const box = h("div", { class: "fgrid cnt" }, rows.map((r) => r.el));
+    const q = h("input", { type: "search", placeholder: "Find a counter: ber, skull, key…", autocomplete: "off", spellcheck: "false" });
+    q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(); rows.forEach((r) => { r.el.hidden = !!t && !r.x.name.toLowerCase().includes(t); }); });
+    const apply = () => {
+      const steps = [];
+      for (const { x, inp } of rows) {
+        const n = Number(inp.value);
+        if (inp.value === "" || !Number.isInteger(n)) continue;
+        const m = Math.max(0, Math.min(c.max, n));
+        if (m !== x.count) steps.push({ op: "stash_currency", args: { code: x.code, count: m, ...(v.summary.hardcore ? { hardcore: true } : {}) } });
+      }
+      if (!steps.length) { S.note = { text: "No counter changed.", cls: "warn" }; render(); return; }
+      push(...steps);
+    };
+    const have = c.list.filter((x) => x.count).length;
+    return h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); if (!ro) apply(); } },
+      h("h3", { text: `${v.summary.hardcore ? "Hardcore shared" : "Shared"} stash counters` }),
+      h("div", { class: "hint", text: `Runes, gems, keys and the rest the shared stash keeps as a number, not as items: ${have} of ${c.list.length} hold some. At most ${fmt(c.max)} each.` }),
+      q, box,
+      h("div", { class: "card-foot" }, ro ? h("span", { class: "hint", text: "This stash's format is read-only here." }) : null,
+        ro ? null : h("button", { type: "submit", class: "primary" }, "Try these counts")));
   }
 
   /* ---- quests and waypoints, per difficulty */
@@ -1211,7 +1248,7 @@ const CV = (() => {
     }
     const v = S.view;
     r.replaceChildren(head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(),
-      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
+      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
     r.scrollTop = top;
   }
 
