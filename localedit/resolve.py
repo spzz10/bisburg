@@ -22,7 +22,7 @@ from pd2save.ops import HC_SHARED, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import armory, catalog, charview, itemwords
-from .commands import CLASSES, MAX_GOLD, MAX_SOCKETS, REST_POINTS, check
+from .commands import CLASSES, GIVE_MAX, HAND_MAX, MAX_GOLD, MAX_SOCKETS, REST_POINTS, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
@@ -423,7 +423,7 @@ class Resolver:
                     m2 = self.cat.find(name)
                     if m2.ok and m2.how in ("exact", "alias"):
                         gives.append((s, {"do": "give", "item": name,
-                                          **({"count": n} if isinstance(n, int) and 2 <= n <= 40 else {}),
+                                          **({"count": n} if isinstance(n, int) and 2 <= n <= GIVE_MAX else {}),
                                           **({"character": c["character"]} if "character" in c else {})}))
             if gives:
                 rest = [s for s in c["skills"] if not any(s is g[0] for g in gives)]
@@ -1155,6 +1155,14 @@ class Resolver:
             return sk
         what, sock, cmd = sk
         n = cmd.get("count", 1)
+        if kind == "code" and (n > HAND_MAX or where == "shared stash") and not cmd.get("sockets") \
+                and not cmd.get("ethereal") and not cmd.get("corrupt") and cmd.get("rolls") in (None, "perfect"):
+            counted = self._counter(who, what, label, n)
+            if counted is not None:
+                return counted
+        if n > HAND_MAX:
+            return Ask(f"I can make at most {HAND_MAX} {label} at a time. Runes, gems, skulls, keys and essences "
+                       f"go to the shared stash's counter, up to {GIVE_MAX:,}; {label} has no counter there.")
         place = charview._of(owner) if owner != who else f"{who}'s {where}"
         if kind == "forge":
             out = []
@@ -1176,6 +1184,27 @@ class Resolver:
             args["ethereal"] = True
         extra = (f", {sock}" if sock else "") + (", ethereal" if cmd.get("ethereal") else "")
         return Step("item_add", args, f"Add {n} x {label}{extra} to {place}")
+
+    def _counter(self, who: str, code: str, label: str, n: int):
+        """`n` of an item the shared stash keeps as a number (runes, gems, skulls, keys, essences): one step that
+        adds them to the counter of the stash `who` opens in the game, stopping at the most the game keeps. None
+        when the item has no counter there or the stash cannot take it and `n` fits as items."""
+        hc = self._shared(who) == HC_SHARED
+        stash = charview._of(HC_SHARED if hc else "shared")
+        try:
+            _, st = self.mgr.load_stash(hc)
+        except Refused as e:
+            return None if n <= HAND_MAX else Ask(f"{n} {label} go to {stash}'s counter, but {e}.")
+        if not st.has_counter(code):
+            return None
+        old, top = st.currency().get(code, 0), st.counter_max()
+        new = min(old + n, top)
+        if new == old:
+            return Ask(f"{stash[0].upper() + stash[1:]} already holds {old:,} {label}, the most one counter keeps.")
+        line = f"Add {n:,} x {label} to {stash}'s counter: {old:,} -> {new:,}"
+        if old + n > new:
+            line += f" (a counter stops at {top:,}, so {old + n - new:,} are left out)"
+        return Step("stash_currency", {"code": code, "count": n, "add": True, "hardcore": hc}, line)
 
     def _c_equip(self, cmd, selected):
         two = self._two_items(cmd)

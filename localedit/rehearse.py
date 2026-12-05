@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pd2save.ops import Refused, SaveManager
+from pd2save.tooltip import clean
 
 from .resolve import Ask, Resolver, Step
 
@@ -238,7 +239,9 @@ def _item(d: dict, owner: str = "") -> dict:
 def _snap(mgr: SaveManager, file: str) -> dict:
     if file.endswith(".stash"):
         st = mgr.run("stash", {"hardcore": "_hc_" in file})
+        cur = st["summary"].get("currency") or {}
         return {"kind": "stash", "gold": st["summary"].get("gold", 0),
+                "counters": {_counter_name(mgr, c): n for c, n in cur.items()},
                 "items": [_item(i) for i in st["items"]]}
     s = mgr.run("show", {"name": file[:-4], "section": "all"})
     sm, stv = s["summary"], s["stats"]
@@ -266,6 +269,13 @@ def _snap(mgr: SaveManager, file: str) -> dict:
     }
 
 
+def _counter_name(mgr: SaveManager, code: str) -> str:
+    try:
+        return " ".join(clean(mgr.tables.item_name(code)).split()) or code
+    except (KeyError, AttributeError):
+        return code
+
+
 def _ikey(i: dict) -> tuple:
     return (i["name"], tuple(i["lines"]), i["where"])
 
@@ -278,6 +288,10 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
     if stash:
         if not a or a["gold"] != b["gold"]:
             out["rows"].append(["Gold", f"{a['gold']:,}" if a else "", f"{b['gold']:,}"])
+        ac, bc = (a or {}).get("counters") or {}, b.get("counters") or {}
+        for k in sorted(set(ac) | set(bc)):   # the runes, gems, keys... kept as numbers: from-to like gold
+            if ac.get(k, 0) != bc.get(k, 0):
+                out["rows"].append([f"{k} (counter)", f"{ac.get(k, 0):,}" if a else "", f"{bc.get(k, 0):,}"])
     else:
         for k, v in b["rows"].items():
             old = a["rows"].get(k) if a else None

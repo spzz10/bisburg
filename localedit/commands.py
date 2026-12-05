@@ -26,6 +26,10 @@ MAX_SOCKETS = "max"
 # "max gold": as much as the game lets a character carry, or its stash hold. Set by the app's own reading too;
 # the resolver knows the limits.
 MAX_GOLD = "max"
+# A give's count: up to 9999, the most one shared-stash counter holds (runes, gems, keys go there); an item
+# without a counter is made as items, at most HAND_MAX at a time.
+GIVE_MAX = 9999
+HAND_MAX = 40
 REST_POINTS = "rest"   # an attribute's value written by the app: every stat point still to spend goes into it
 
 
@@ -57,7 +61,7 @@ COMMANDS: dict[str, dict] = {
     # one waypoint by its area's name in the player's words ("durance", "arcane sanctuary")
     "waypoints": _cmd("waypoints", {"difficulty": {"enum": DIFFS + ["all"]}, "on": {"type": "boolean"},
                                     "waypoint": _NAME}, ("difficulty", "on")),
-    "give": _cmd("give", {"item": _NAME, "base": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": 40},
+    "give": _cmd("give", {"item": _NAME, "base": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": GIVE_MAX},
                           "where": {"enum": WHERE}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
                           "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
     "equip": _cmd("equip", {"item": _NAME, "base": _NAME, "merc": {"type": "boolean"}, "slot": {"enum": SLOTS},

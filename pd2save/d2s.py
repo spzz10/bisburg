@@ -844,6 +844,10 @@ class SharedStash:
             return offs
         return {c: STASH_CURRENCY_OFF + 2 * i for i, c in enumerate(CURRENCY_CODES)}
 
+    def has_counter(self, code: str) -> bool:
+        """The item is kept as a number in this stash (runes, gems, skulls, keys, essences...), not as items."""
+        return self.mapped and code in self._counters()
+
     def counter_max(self) -> int:
         """The most one counter may hold: the game's own cap in version 3 (D444.2), the u16's in version 2."""
         return STASH_COUNTER_MAX if self.version == 3 else 65535

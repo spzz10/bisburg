@@ -18,7 +18,7 @@ import re
 from pd2save.d2s import QUEST_NAMES
 
 from .catalog import ALIASES, CLASS_WORDS, SKILL_ALIASES, _WORDS as NAME_WORDS, _singular, fold, skill_nicknames
-from .commands import MAX_GOLD, MAX_SOCKETS
+from .commands import GIVE_MAX, MAX_GOLD, MAX_SOCKETS
 
 MERC_WORDS = ("merc", "mercs", "mercenary", "mercenaries", "hireling", "hirelings", "hire", "minion")
 NEG_WORDS = ("not", "no", "without", "leave", "except", "skip", "dont", "don't", "but", "exclude", "excluding")
@@ -153,7 +153,7 @@ _MOVE_ANY = re.compile(r"\b(?:move|transfer|relocate|shift)\s+(?:my\s+|the\s+|hi
                        rf"(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?{_PLACES}$")
 _OWNER = re.compile(r"^(?:my\s+|the\s+)?([\w-]+)['’]s\s+(.+)$")
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
-                "ten": 10, "twenty": 20, "forty": 40, "couple": 2, "pair": 2, "dozen": 12, "dual": 2, "twin": 2}
+                "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "couple": 2, "pair": 2, "dozen": 12, "dual": 2, "twin": 2}
 _COUNT_SKIP = ("eth", "ethereal", "perfect", "flawless", "full", "more", "extra", "x", "of", "the", "each", "every",
                "new", "fresh")
 _AMOUNT = r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand|grand)?\b"
@@ -306,7 +306,7 @@ def plain_requests(request: str) -> list[list[dict]]:
     while len(ws) > 1 and (ws[0].isdigit() or ws[0].lower() in ("a", "an", "the", "some", "one", "eth", "ethereal",
                                                                   "new", "another")):
         w = ws.pop(0).lower()
-        if w.isdigit() and 1 <= int(w) <= 40:
+        if w.isdigit() and 1 <= int(w) <= GIVE_MAX:
             cmd["count"] = int(w)
         elif w in ("eth", "ethereal"):
             cmd["ethereal"] = True
@@ -392,21 +392,22 @@ def count_before(item: str, request: str) -> int | None:
     """ "3 perfect skulls" for the item "skulls": the number written before the item's words; "dusk shroud x2":
     or the times written after them."""
     ws, rs = fold(item).split(), fold(request).split()
-    for i in range(len(rs) - len(ws) + 1):
-        if rs[i:i + len(ws)] == ws:
+    one = [_singular(w) for w in ws]
+    for i in range(len(rs) - len(ws) + 1):   # "50 ber runes" for the item "ber rune": a plural is the same words
+        if rs[i:i + len(ws)] == ws or [_singular(w) for w in rs[i:i + len(ws)]] == one:
             after = rs[i + len(ws):i + len(ws) + 2]
-            m = re.fullmatch(r"x(\d{1,2})|(\d{1,2})x", after[0]) if after else None
+            m = re.fullmatch(r"x(\d{1,4})|(\d{1,4})x", after[0]) if after else None
             if not m and len(after) == 2 and after[0] in ("x", "times") and after[1].isdigit():
-                m = re.fullmatch(r"(\d{1,2})()", after[1])
-            if m and 2 <= int(m.group(1) or m.group(2)) <= 40:
+                m = re.fullmatch(r"(\d{1,4})()", after[1])
+            if m and 2 <= int(m.group(1) or m.group(2)) <= GIVE_MAX:
                 return int(m.group(1) or m.group(2))
             j = i - 1
             while j >= 0 and rs[j] in _COUNT_SKIP:
                 j -= 1
-            if j >= 0 and rs[j].isdigit() and 2 <= int(rs[j]) <= 40:
+            if j >= 0 and rs[j].isdigit() and 2 <= int(rs[j]) <= GIVE_MAX:
                 return int(rs[j])
-            m = re.fullmatch(r"x(\d{1,2})|(\d{1,2})x", rs[j]) if j >= 0 else None   # "2x ber"
-            if m and 2 <= int(m.group(1) or m.group(2)) <= 40:
+            m = re.fullmatch(r"x(\d{1,4})|(\d{1,4})x", rs[j]) if j >= 0 else None   # "2x ber"
+            if m and 2 <= int(m.group(1) or m.group(2)) <= GIVE_MAX:
                 return int(m.group(1) or m.group(2))
             return None
     return None
@@ -879,7 +880,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 if words[0].lower() == "eth" and words[1].lower() in ("rune", "runes"):
                     break   # the Eth Rune, not an ethereal rune
                 w = words.pop(0)
-                if w.isdigit() and do == "give" and "count" not in cmd and 1 <= int(w) <= 40:
+                if w.isdigit() and do == "give" and "count" not in cmd and 1 <= int(w) <= GIVE_MAX:
                     cmd["count"] = int(w)
                 elif w.lower() in ("eth", "ethereal"):
                     cmd["ethereal"] = True

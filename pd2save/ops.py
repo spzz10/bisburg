@@ -3902,12 +3902,25 @@ class SaveManager:
         st.gold = int(gold)
         return self._commit([(p, st.to_bytes())], "stash_gold", {"gold": gold, **({"hardcore": True} if hc else {})})
 
-    def op_stash_currency(self, code: str, count: int, hardcore: bool = False) -> dict:
+    def op_stash_currency(self, code: str, count: int, hardcore: bool = False, add: bool = False) -> dict:
+        """Set a shared-stash counter to `count`, or with `add` put `count` more on it, stopping at the most the
+        game keeps in one counter (what does not fit is not added, as the game's own deposit does)."""
         hc = _bool(hardcore, "hardcore")
+        add = _bool(add, "add")
         p, st = self.load_stash(hc)
+        st.require_mapped()
+        if not st.has_counter(code):
+            raise Refused(f"{code!r} has no counter in this shared stash")
+        if not isinstance(count, int) or isinstance(count, bool) or count < (1 if add else 0):
+            raise Refused("count must be a whole number" + (" of at least 1" if add else ""))
+        old = st.currency().get(code, 0)
+        new = min(old + count, st.counter_max()) if add else count
         try:
-            st.set_currency(code, int(count))
+            st.set_currency(code, new)
         except ValueError as e:
             raise Refused(str(e)) from e
-        return self._commit([(p, st.to_bytes())], "stash_currency",
-                            {"code": code, "count": count, **({"hardcore": True} if hc else {})})
+        res = self._commit([(p, st.to_bytes())], "stash_currency",
+                           {"code": code, "count": count, **({"add": True} if add else {}),
+                            **({"hardcore": True} if hc else {})})
+        res.update(old=old, new=new, capped=add and old + count > new)
+        return res
