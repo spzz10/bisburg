@@ -121,6 +121,34 @@ _PIN = re.compile(r" @([0-9a-f]{10}(?:-\d+)?)$")
 _ROLL_PIN = re.compile(r" @(\d+)$")   # a stat's pin: which of the item's changeable rolls
 
 
+# Rolls the player chooses for a new unique, set item or runeword: the "with ..." clause after the item's name
+# ("a torch with 20 all res, 50 vitality", "cta with +6 bo"). It ends where another item starts ("and a shako"),
+# at a sentence's end, or where the request says who or where the item is for ("for my sorc", "on my merc").
+_WITH = re.compile(r"\bwith\b")
+_ITEM_CUT = re.compile(r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one|my)\b")
+_CLAUSE_END = re.compile(r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one)\b"
+                         r"|\b(?:for|on|onto|in|into|to|from)\s+(?:my|me|the|his|her|their|[a-z]+'s)\b"
+                         r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b")
+_NOT_A_ROLL = ("socket", "ethereal", "eth", "perfect", "maximum", "random", "low", "lowest")
+_ATTR_WORDS = {"all", "attribute"}
+_ATTR_LINE = re.compile(r"\b(?:strength|dexterity|vitality|energy)\b", re.I)
+
+
+def _stat_name(line: str) -> str:
+    """A roll's line without its number: "+60 to Vitality" -> "Vitality", "Defense 141" -> "Defense"."""
+    s = " ".join(re.sub(r"[+-]?\d+%?", " ", line).split())
+    s = re.sub(r"^to\s+", "", s)
+    return re.sub(r"\s+by$", "", s) or line
+
+
+def _ranged(r: dict) -> str:
+    """A roll's line with its range: "All Resistances +10-20", "Defense 98-141"."""
+    lo, hi = sorted((r["min"], r["max"]))
+    line = r.get("line") or ""
+    m = re.search(rf"(?<!\d){r.get('value')}(?!\d)", line)
+    return f"{line[:m.start()]}{lo}-{hi}{line[m.end():]}" if m else f"{line} ({lo} to {hi})"
+
+
 def _pin_of(key: str | None) -> str | None:
     """The pin for an item key ("<sha1>" or "<sha1>-2" for a second identical one)."""
     if not key:
@@ -144,6 +172,7 @@ class Resolver:
         self.fetch = armory.both   # (armory answer, pd2.tools' copy) for a name or link: the import's only fetch
         self._info: list[dict] = []
         self._pin: str | None = None
+        self._raw = ""
 
     def _ask(self, question: str, opts: list) -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
@@ -367,6 +396,7 @@ class Resolver:
         """`request`: the player's words, to choose among several names the one the request spells out in
         full ("colossus" written for "a botd in a colossus voulge")."""
         self._said = catalog.fold(request)
+        self._raw = (request or "").lower()
         self._slams = sum(1 for c in commands if isinstance(c, dict) and (c.get("do") == "corrupt" or "corrupt" in c))
         out = Result()
         self._info = out.info
@@ -1204,6 +1234,9 @@ class Resolver:
         if isinstance(s, Ask):
             return s
         kind, what, label = s
+        cmd = self._with_stats(cmd, e, kind, label)
+        if isinstance(cmd, Ask):
+            return cmd
         sk = self._sockets(kind, what, cmd, label)
         if isinstance(sk, Ask):
             return sk
@@ -1293,6 +1326,9 @@ class Resolver:
         if isinstance(s, Ask):
             return s
         kind, what, label = s
+        cmd = self._with_stats(cmd, e, kind, label)
+        if isinstance(cmd, Ask):
+            return cmd
         sk = self._sockets(kind, what, cmd, label)
         if isinstance(sk, Ask):
             return sk
@@ -1378,13 +1414,22 @@ class Resolver:
     def _dress(self, spec: dict, cmd: dict, label: str):
         """A new item's rolls and corruption as the player asked: (spec, words for the plan's line). Left to
         itself the forge makes perfect rolls and no corruption."""
-        mode, want = cmd.get("rolls"), cmd.get("corrupt")
-        if want is None and mode in (None, "perfect"):
+        mode, want, chosen = cmd.get("rolls"), cmd.get("corrupt"), cmd.get("set") or []
+        if want is None and mode in (None, "perfect") and not chosen:
             return spec, "perfect rolls"
         spec = dict(spec)
         pv = self.mgr.run("forge_preview", {"spec": spec})
         said = {"random": "random rolls", "low": "lowest rolls"}.get(mode, "perfect rolls")
         fixed: dict = {}
+        if chosen:
+            c = self._chosen_rolls(chosen, pv.get("rolls") or [], label)
+            if isinstance(c, Ask):
+                return c
+            fixed = c
+            pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
+            lines = [r["line"] for r in pv.get("rolls") or [] if r["key"] in fixed]
+            rest = len(pv.get("rolls") or []) > len(fixed)
+            said = ", ".join(lines) + (f"; other rolls {said.split()[0]}" if rest else "")
         if want is not None:
             outs = [c for c in pv.get("corruptions") or [] if c.get("forgeable")]
             if not outs:
@@ -1408,6 +1453,89 @@ class Resolver:
         if rolls:
             spec["rolls"] = rolls
         return spec, said
+
+    def _with_stats(self, cmd: dict, e, kind: str, label: str):
+        """The command with the rolls its request chooses (in "set"), or an Ask for a plain item asked for
+        with stats: it has none to choose."""
+        chosen = self._asked_stats(cmd, e)
+        if not chosen:
+            return cmd
+        if kind != "forge":
+            return Ask(f"{label} is a plain item with no stats to choose, and I can't make items with stats you "
+                       "choose. I can make uniques, set items and runewords with the rolls you want (\"a torch "
+                       "with 20 all res\"), and plain items.")
+        return dict(cmd, set=chosen)
+
+    def _asked_stats(self, cmd: dict, entry) -> list[dict]:
+        """The rolls the request chooses for this new item, read from the player's words and not the model's:
+        the numbers of the "with ..." clause written after the item's name ("a torch with 20 all res and 50
+        vitality" -> [{"stat": "all res", "value": 20}, {"stat": "vitality", "value": 50}]). An edit's own
+        stats when it brings them (a new item asked for as an edit). Sockets, "perfect rolls" and a corruption
+        are not rolls chosen here."""
+        if cmd.get("set"):
+            return list(cmd["set"])
+        if cmd.get("corrupt"):
+            return []
+        raw, out = self._raw, []
+        for m in _WITH.finditer(raw):
+            before = raw[:m.start()]
+            cuts = list(_ITEM_CUT.finditer(before))
+            ws = catalog.fold(before[cuts[-1].end():] if cuts else before).split()
+            if not any(self._says_item(ws[i:], cmd["item"], entry) for i in range(len(ws))):
+                continue
+            after = raw[m.end():]
+            end = _CLAUSE_END.search(after)
+            clause = after[:end.start()] if end else after
+            for piece in re.split(r",|/|&|\band\b|\bplus\b", clause):
+                group: list[str] = []
+                for t in re.findall(r"\d+|[a-z]+", catalog.fold(piece)):   # "20 res 50 vit": one stat a number
+                    if t.isdigit() and any(x.isdigit() for x in group) and any(not x.isdigit() for x in group):
+                        out += self._stat_piece(group)
+                        group = []
+                    group.append(t)
+                out += self._stat_piece(group)
+        return out
+
+    @staticmethod
+    def _stat_piece(group: list[str]) -> list[dict]:
+        nums = [int(t) for t in group if t.isdigit()]
+        words = [t for t in group if not t.isdigit()]
+        stat = " ".join(words)
+        if len(nums) != 1 or not itemwords.words(stat) or any(w in _NOT_A_ROLL for w in itemwords.words(stat)):
+            return []
+        return [{"stat": stat, "value": nums[0]}]
+
+    def _chosen_rolls(self, chosen: list[dict], rolls: list[dict], label: str):
+        """{roll key: value} for the stats the player chose on a new item, each matched to the item's own rolls
+        as the edit command matches them (itemwords.pick). A stat the item does not roll, a tie, or a number
+        out of the roll's range is an Ask naming what it can be; nothing is clamped. A class-skill roll (the
+        Hellfire Torch's class) is not a number a player chooses."""
+        rolls = [r for r in rolls if not str(r.get("property", "")).startswith("randclassskill")]
+        fixed: dict = {}
+        for s in chosen:
+            stat, n = str(s["stat"]), s["value"]
+            ids = itemwords.pick(stat, [(r["key"], [r.get("line") or ""]) for r in rolls])
+            if not ids:
+                if not rolls:
+                    return Ask(f"{label} has no rolls to choose: its stats are always the same. I can make it as it "
+                               "is, with perfect rolls.")
+                attrs = [r for r in rolls if _ATTR_LINE.search(r.get("line") or "")]
+                if set(itemwords.words(stat)) <= _ATTR_WORDS and attrs:
+                    return Ask(f"{label} has no roll for all attributes: it rolls "
+                               + " and ".join(_ranged(r) for r in attrs)
+                               + f". Say which, like \"{label} with {max(attrs[0]['min'], attrs[0]['max'])} "
+                               + f"{_stat_name(attrs[0]['line']).lower()}\".")
+                return Ask(f"{label} has no roll like \"{n} {stat}\", and I can't add stats an item does not have. "
+                           "It rolls: " + "; ".join(_ranged(r) for r in rolls) + ".")
+            if len(ids) > 1:
+                return Ask(f"Which roll of {label} is \"{stat}\": "
+                           + " or ".join(_ranged(r) for r in rolls if r["key"] in ids) + "? Say it with that roll's name.")
+            r = next(r for r in rolls if r["key"] == ids[0])
+            lo, hi = sorted((r["min"], r["max"]))
+            if not lo <= n <= hi:
+                return Ask(f"{_stat_name(r['line'])} on {label} can be {lo} to {hi}, not {n}.")
+            fixed[r["key"]] = n
+        return fixed
 
     def _mine(self, who: str, q: str, stash: bool = False) -> list[dict]:
         """The items of `who` (the mercenary's too) whose name matches `q`; with `stash` the items of the shared
@@ -1759,11 +1887,18 @@ class Resolver:
             m = self.cat.find(names[0])
             if m.ok and m.how in ("exact", "alias"):
                 return self._c_equip({"do": "equip", "item": names[0], "character": wearer}, selected)
-        if re.search(r"\b(?:my|his|her|their)\b", self._said) or "set" in cmd:
+        if re.search(r"\b(?:my|his|her|their)\b", self._said):
             return None
         more = {k: cmd[k] for k in ("ethereal", "sockets") if k in cmd and cmd[k] is not False}
         if re.search(r"\beth(?:ereal)?\b", self._said):
             more["ethereal"] = True
+        if cmd.get("set") and not cmd.get("fill"):   # "shako with 141 defense" read as an edit: a new one with it
+            m = self.cat.find(self._mend({"do": "give", "item": cmd["item"]})["item"])
+            if m.ok and m.how in ("exact", "alias") and m.entry.kind in ("unique", "set", "runeword"):
+                rolls = {"rolls": cmd["rolls"]} if cmd.get("rolls") in ("random", "low") else {}
+                return self._c_give({"do": "give", "item": cmd["item"], "set": cmd["set"], **who_cmd, **more,
+                                     **rolls}, selected)
+            return None
         if len(names) == 1:
             m = self.cat.find(names[0], ("runeword",))
             if m.ok and m.how in ("exact", "alias") and self.cat.base(cmd["item"]).ok:

@@ -51,9 +51,11 @@ SWAP_SET = re.compile(r"\b(?:on|in|into|onto|for)\s+(?:(?:my|the|his|her|their|[
                       r"|\bto\s+(?:(?:my|the|his|her|their|[\w']+'s)\s+(?:weapons?\s+)?|weapons?\s+)(?:swap|switch)\b"
                       r"|\bweapons?\s+(?:swap|switch)\b|\b(?:swap|switch)\s+(?:set|slot|hand|side|weapons?)\b"
                       r"|\b(?:weapons?\s+)?set\s+(?:2|two|ii)\b|\b(?:second|2nd|other)\s+(?:weapons?\s+)?set\b")
-# "an amulet with +3 to all skills", "a ring with 20 fcr": an item with stats the player picks (not a forge spec
-# the chat can build) -> ask
-CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d+(?!\s*(?:os|soc|sox|sockets?|socketed)\b)|perfect\s+\w+\s+and|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
+# "a torch with 20 all res", "an amulet with +3 to all skills": an item with stats the player picks. The resolver
+# reads them from the request and sets a unique's, set item's or runeword's own rolls to them; a plain or magic
+# item has none to choose. "with perfect rolls and 4 sockets" chooses none.
+CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d+(?!\s*(?:os|soc|sox|sockets?|socketed)\b)|perfect\s+(?!rolls?\b|roll(?:ed|s)?\b)\w+\s+and"
+                          r"|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
 # a corruption on a new item ("a slammed shako", "corrupted with +1 skills") or of one the character has
 CORRUPT_WORDS = ("slam", "slams", "slammed", "slamming", "corrupt", "corrupts", "corrupted", "corrupting", "corruption",
                  "wss", "brick", "bricked")
@@ -282,8 +284,9 @@ def plain_requests(request: str) -> list[list[dict]]:
     m = _REMOVE.match(text)
     if m:
         return [[{"do": "remove", "item": m.group(1).strip()}]]
-    if CUSTOM_STATS.search(text.lower()):
-        return []
+    cs = CUSTOM_STATS.search(text.lower())
+    if cs:   # "a torch with 20 all res": the item; the resolver reads its stats from the request
+        text = text[:cs.start()].strip()
     ring = EACH_RING.search(text.lower())
     if ring:   # "put a soj on each ring finger": ground() makes it one for each ring slot
         name = re.sub(r"^(?:(?:please|pls)\s+)?(?:put|wear|equip|stick|slap|throw|give\s+me|i\s+want|i\s+need)\s+", "",
@@ -956,11 +959,6 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if m:
                 cmd["sockets"] = int(m.group(1))
                 notes.append(f"{do}: sockets from the request")
-        if do in ("give", "equip") and CUSTOM_STATS.search(raw) and not corrupt_said:
-            out.append({"do": "ask", "question": "I can't make items with stats you choose. I can make uniques, "
-                                                 "set items and runewords (with perfect rolls) and plain items."})
-            notes.append(f"{do}: an item with chosen stats -> ask")
-            continue
         if do == "stats":
             every = _any(toks, STAT_WORDS + ("everything",))   # "50 to all my stats": the model's four stand
             for f in _FIELD_WORDS:

@@ -30,6 +30,7 @@ _ALIAS = {
     "lifesteal": ("life", "stolen"), "manasteal": ("mana", "stolen"), "cbf": ("cannot", "frozen"),
     "cb": ("crushing", "blow"), "ds": ("deadly", "strike"), "ow": ("open", "wounds"), "ar": ("attack", "rating"),
     "ed": ("enhanced",), "allres": ("all", "resist"), "allskills": ("all", "skill"), "regen": ("replenish", "life"),
+    "bo": ("battle", "orders"), "bc": ("battle", "command"), "bcry": ("battle", "cry"),
     "maek": ("mana", "kill"), "laek": ("life", "kill"), "edef": ("enhanced", "defense"), "edmg": ("enhanced", "damage"),
 }
 _FILLER = frozenset((

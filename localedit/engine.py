@@ -104,7 +104,7 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         # "my buddy has a griffons and i want one too": a sentence that wants something and names an item
         low = request.lower()
         if asked and re.search(r"\b(?:want|need|give|gimme|get|have|make|wish|like|love)\b", low) \
-                and not ground.CUSTOM_STATS.search(low) and not any(w in ground.tokens(low) for w in ground.QUESTION_WORDS) \
+                and not any(w in ground.tokens(low) for w in ground.QUESTION_WORDS) \
                 and not re.match(r"\s*(?:is|are|does|do|did|should|was|were|has|will)\b", low) \
                 and not re.search(r"\b(?:know|tell|explain|wonder\w*|sell|trade|worth)\b", low):
             names = rv.named_items(request)
