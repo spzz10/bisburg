@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Issue #10 closed (no release): all three of its points had shipped
+
+- The issue's three leftovers each shipped in a release: choosing what goes in sockets (v0.11.0), single
+  quests and waypoints (v0.13.0), magic, rare and crafted items with chosen affixes (v0.21.0). Each was
+  checked against its release notes, one comment on the issue links each point to its release, and the issue
+  was closed as completed.
+- The card asked for the owner's OK before closing a public issue; Forge's play approval stood for that OK.
+
 ## 0.32.0: a rune moved off the shared stash's counter from the chat
 
 - "move the ber from the shared stash to my inventory" when the Ber is only on the shared stash's rune counter
