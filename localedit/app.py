@@ -53,7 +53,9 @@ PORTS_TRIED = 10     # 18572 taken by another program or reserved by Windows (Hy
 ISSUES = "https://github.com/spzz10/bisburg/issues"
 HERE = Path(__file__).resolve().parent
 MAX_BODY = 64 * 1024
-STATIC = {"character.js": "text/javascript; charset=utf-8", "character.css": "text/css; charset=utf-8"}
+STATIC = {"character.js": "text/javascript; charset=utf-8", "character.css": "text/css; charset=utf-8",
+          "logo.svg": "image/svg+xml", "favicon.svg": "image/svg+xml",
+          "fonts/inter.woff2": "font/woff2", "fonts/bricolage.woff2": "font/woff2"}
 TAB_STALE = 150      # seconds without a poll: the tab is gone (a hidden tab still polls once a minute)
 GRACE = 8            # seconds after the last tab left before the app stops (a reload is back by then)
 FIRST_TAB = 300      # seconds to wait for the first tab (the browser did not open the page): then stop

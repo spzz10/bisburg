@@ -1266,5 +1266,5 @@ const CV = (() => {
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
   function tick() { const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running; }
-  return { show, select, stale, tick };
+  return { show, select, stale, tick, pic };   // pic: the chat's item cards show the same pictures
 })();

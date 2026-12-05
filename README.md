@@ -37,4 +37,4 @@ It edits the save files on your PC. It cannot touch online characters, which liv
 
 ## Credits and licenses
 
-BISburg is GPL-3.0 (see `LICENSE`). It uses the [Qwen3.5](https://huggingface.co/Qwen) models (Apache-2.0), [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and an embedded Python (PSF license).
+BISburg is GPL-3.0 (see `LICENSE`). It uses the [Qwen3.5](https://huggingface.co/Qwen) models (Apache-2.0), [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) and an embedded Python (PSF license). The page's two typefaces, [Inter](https://github.com/rsms/inter) and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), are under the SIL Open Font License 1.1 (`localedit/static/fonts`).

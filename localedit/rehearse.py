@@ -281,7 +281,7 @@ def _item(d: dict, owner: str = "") -> dict:
     return {"name": d.get("name", "?"), "quality": d.get("quality", ""), "runeword": bool(d.get("runeword")),
             "base": d.get("base", ""), "where": (owner + where).strip(), "lines": d.get("lines", []),
             "req": d.get("req", {}), "sockets": d.get("sockets", 0), "socketed": d.get("socketed", []),
-            "ethereal": bool(d.get("ethereal"))}
+            "ethereal": bool(d.get("ethereal")), "inv": d.get("inv", "")}
 
 
 def _snap(mgr: SaveManager, file: str) -> dict:
