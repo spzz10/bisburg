@@ -877,12 +877,104 @@ class Resolver:
                        + ("" if not how.get("lower") else " " + "; ".join(said).capitalize() + "."))
         return Step("respec", {"name": who, **how}, f"{who}: " + "; ".join(said))
 
+    _TREE_FILLER = {"skill", "skills", "spell", "spells", "tree", "trees", "tab", "tabs", "page", "all", "every", "each",
+                    "my", "the", "of", "and", "her", "his", "their", "whole", "entire", "full", "everything", "in",
+                    "on", "to", "max"}
+
+    @staticmethod
+    def _tree_word(a: str, b: str) -> bool:
+        """One word of a tree's name in the player's spelling: "light" for Lightning, "trap" for Traps, "warcry"."""
+        if a == b:
+            return True
+        if min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)):
+            return True
+        n = 0
+        while n < min(len(a), len(b)) and a[n] == b[n]:
+            n += 1
+        return n >= 5
+
+    def _trees_named(self, words: str, cid: int) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+        """The skill trees (tabs, Tables.skill_tree) whose name a word of `words` says: the class's own as
+        (page, tab name), and other classes' as (class id, tab name)."""
+        ws = [w for w in catalog.fold(words).split() if w not in self._TREE_FILLER]
+        own, other = [], []
+        for c in range(len(TABLE_CLASSES)):
+            for tab in self.t.skill_tree(c)["tabs"]:
+                tws = [w for w in catalog.fold(tab["name"]).split() if w not in self._TREE_FILLER]
+                n = sum(any(self._tree_word(w, t) for w in ws) for t in tws)
+                if n:
+                    (own if c == cid else other).append((n, (tab["page"], tab["name"]) if c == cid else (c, tab["name"])))
+        # "offensive auras" is the one of the two aura trees whose every word it says; "auras" alone is either
+        best = max((n for n, _ in own), default=0)
+        return [x for n, x in own if n == best], [x for _, x in other]
+
+    def _tree_said(self, cid: int) -> str | None:
+        """A tree the request names beside "skills", "spells" or "tree" ("all my lightning skills", "my cold
+        tree", "combat skills"), of any class: read when the model wrote every skill of the class instead."""
+        rs = self._said.split()
+        for i, w in enumerate(rs):
+            if w in self._TREE_FILLER or not any(x in ("skill", "skills", "spell", "spells", "tree", "trees", "tab")
+                                                  for x in rs[i + 1:i + 4]):
+                continue
+            own, other = self._trees_named(w, cid)
+            if own or other:
+                return w
+        return None
+
+    def _tree(self, words: str, points: int, who: str, cid: int, cmd: dict) -> tuple[int, str] | Ask:
+        """The one tree of `who`'s class that `words` names, as (page, tab name); else a question that names
+        the class's trees, each a choice that sets that tree to `points`."""
+        own, other = self._trees_named(words, cid)
+        tabs = [t["name"] for t in self.t.skill_tree(cid)["tabs"]]
+        base = {k: v for k, v in cmd.items() if k not in ("skills", "all_to", "tree")}
+        choices = [(n, dict(base, tree={"tree": n, "points": points})) for n in tabs]
+        if len(own) == 1:
+            return own[0]
+        cls = TABLE_CLASSES[cid]
+        cls = ("an " if cls[0] in "AEIOU" else "a ") + cls
+        if own:
+            return self._ask(f"\"{words}\" could be several of {who}'s skill trees. Which one?",
+                             [c for c in choices if c[0] in [n for _, n in own]])
+        if other:
+            names = sorted({TABLE_CLASSES[c] for c, _ in other})
+            return self._ask(f"\"{words}\" is a {' or '.join(names)} skill tree. {who} is {cls}; {who}'s trees are "
+                             f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?", choices)
+        return self._ask(f"{who} is {cls} and has no skill tree called \"{words}\". {who}'s trees are "
+                         f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?", choices)
+
     def _c_skills(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
         cid = self._class_id(who)
         skills, said = {}, []
+        tree = cmd.get("tree")
+        if not isinstance(tree, dict) and not cmd.get("skills"):
+            # "max all my lightning skills" written as every skill of the class (or as nothing): the tree the
+            # request names, with the points written, else 20 for "max"
+            w = self._tree_said(cid)
+            pts = cmd.get("all_to", 20 if "max" in self._said.split() else None)
+            if w and pts is not None:
+                tree = {"tree": w, "points": pts}
+                cmd = dict({k: v for k, v in cmd.items() if k != "all_to"}, tree=tree)
+        if not isinstance(tree, dict):
+            # "max my cold tree" written as a skill called "cold tree": the tree, when no skill has that name
+            for s in cmd.get("skills", []):
+                if self.cat.skill(s["skill"], cid) is None and any(
+                        x in s["skill"].lower().split() for x in ("tree", "trees", "skills", "spells", "tab")) \
+                        and any(self._trees_named(s["skill"], cid)):
+                    tree = {"tree": s["skill"], "points": s["points"]}
+                    cmd = dict(cmd, skills=[x for x in cmd["skills"] if x is not s], tree=tree)
+                    break
+        if isinstance(tree, dict):
+            got = self._tree(str(tree["tree"]), tree["points"], who, cid, cmd)
+            if isinstance(got, Ask):
+                return got
+            page, tab = got
+            on = [sid for sid, p in self.t.skill_tree(cid)["skills"].items() if p["page"] == page]
+            for sid in on:
+                skills[str(sid)] = tree["points"]
+            said.append(f"{tab} (all {len(on)} skills) {tree['points']}")
         for s in cmd.get("skills", []):
             hit = self.cat.skill(s["skill"], cid)
             if hit is None:
@@ -903,7 +995,8 @@ class Resolver:
                                  [(n, with_skill(i, n)) for i, n in hit])
             skills[str(hit[0])] = s["points"]
             said.append(f"{hit[1]} {s['points']}")
-        if skills and not any(w in self._said.split() for w in ("not", "except", "without", "but", "dont")):
+        if skills and not any(w in self._said.split() for w in ("not", "except", "without", "but", "dont")) \
+                and not (isinstance(tree, dict) and not cmd.get("skills")):
             # "max ww bo and shout" written without the bo: a skill the request names with its points
             for s in self._skills_said(who):
                 hit = self.cat.skill(s["skill"], cid)

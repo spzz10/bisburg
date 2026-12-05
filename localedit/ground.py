@@ -34,6 +34,9 @@ GOLD_TALK = ("gold", "gp", "money", "cash", "coin", "coins", "rich", "broke", "s
 LOWER_WORDS = ("lower", "reduce", "minus", "decrease", "subtract", "less", "down", "remove", "take", "drop", "cut")
 RESPEC_WORDS = ("respec", "respecs", "respecced", "respeccing", "reset", "redo", "unspend", "refund")
 SKILL_WORDS = ("skill", "skills", "skillpoints", "tree", "trees")
+# words around a skill tree's name that are not the name ("my cold tree", "all lightning skills", "fire spells")
+TREE_FILLER = {"skill", "skills", "spell", "spells", "tree", "trees", "tab", "tabs", "page", "all", "every", "each",
+               "my", "the", "of", "and", "her", "his", "their", "whole", "entire", "full", "everything", "in", "on"}
 STAT_WORDS = ("stat", "stats", "statpoints", "attribute", "attributes")
 ALL_WORDS = ("all", "every", "each", "everything", "everyone")
 FINISH_WORDS = ("finish", "finished", "beat", "complete", "completed", "done", "clear", "cleared")
@@ -1077,10 +1080,31 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 tokens(UNDO.sub(" ", raw)), FINISH_WORDS):
             cmd["done"] = False   # "redo izual", "reset the den": the quest is taken back
             notes.append("quests: not done (the request takes it back)")
+        if do == "skills" and isinstance(cmd.get("tree"), dict):
+            tw = [w for w in fold(str(cmd["tree"].get("tree", ""))).split() if w not in TREE_FILLER]
+            if not tw:   # "all skills" written as a tree: every skill, as when written as a skill
+                cmd["skills"] = [*cmd.get("skills", []), {"skill": str(cmd["tree"].get("tree")),
+                                                          "points": cmd["tree"].get("points", 20)}]
+                drop("tree", "it names no tree")
+            elif not any(_word_in(w, toks) for w in tw):
+                drop("tree", "the request names no such tree")
+            else:
+                # one tree is the whole request's "all": never every skill of the class, and the tree's own name
+                # written again as a skill ("lightning skills") is the tree
+                if "all_to" in cmd:
+                    drop("all_to", "the request names one tree")
+                left = [x for x in cmd.get("skills", []) if not set(fold(x["skill"]).split()) <= TREE_FILLER | set(tw)]
+                if len(left) != len(cmd.get("skills", [])):
+                    notes.append("skills: dropped the tree's name written as a skill")
+                    cmd["skills"] = left
+                    if not left:
+                        cmd.pop("skills")
         if do == "skills":
             every = [x for x in cmd.get("skills", []) if set(fold(x["skill"]).split()) <= {
                 "skill", "skills", "all", "every", "each", "everything", "my", "the", "of"}]
-            if every and _any(toks, ALL_WORDS):
+            if every and "tree" in cmd:
+                cmd["skills"] = [x for x in cmd["skills"] if x not in every]
+            elif every and _any(toks, ALL_WORDS):
                 cmd["all_to"] = every[0]["points"]
                 cmd["skills"] = [x for x in cmd["skills"] if x not in every]
                 notes.append(f"skills: every skill to {cmd['all_to']} (the request says all)")
@@ -1105,7 +1129,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     pa = POINT_IN_ALL.search(raw)
     if pa and not _any(toks, STAT_WORDS) and not any(_attr_said(f, toks) for f in _FIELD_WORDS) and out and all(
-            c.get("do") in ("stats", "ask") or (c.get("do") == "skills" and not c.get("skills") and "all_to" not in c)
+            c.get("do") in ("stats", "ask") or (c.get("do") == "skills" and not c.get("skills") and "all_to" not in c
+                                                   and "tree" not in c)
             for c in out):
         n = int(pa.group(1)) if pa.group(1).isdigit() else NUMBER_WORDS.get(pa.group(1), 1)
         who = next((c["character"] for c in out if c.get("character")), None)
@@ -1126,7 +1151,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         def replaced(c):
             d = c.get("do")
             return (d in ("respec", "ask")
-                    or (d == "skills" and not c.get("skills") and c.get("all_to", 0) == 0)
+                    or (d == "skills" and not c.get("skills") and c.get("all_to", 0) == 0 and "tree" not in c)
                     or (d == "stats" and not any(c.get(k) for k in ("strength", "dexterity", "vitality", "energy",
                                                                     "stat_points", "skill_points"))))
         gone = [c for c in out if replaced(c)]
@@ -1141,7 +1166,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     # "10 skill points to spend" answered with a question, or as skills without a skill: the request's number
     def _no_skill(c):
-        return c.get("do") == "skills" and not c.get("skills") and "all_to" not in c
+        return c.get("do") == "skills" and not c.get("skills") and "all_to" not in c and "tree" not in c
     if points and not respec:
         if not any(c.get("do") == "stats" for c in out) and all(c.get("do") == "ask" or _no_skill(c) for c in out):
             out = [{"do": "stats", **points, **({"add": True} if add_said else {})}]
@@ -1374,7 +1399,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
 
     # "every skill at 20" written as a list of skills the request does not name
     for c in out:
-        if c.get("do") == "skills" and "skills" not in c and "all_to" not in c and _any(toks, ALL_WORDS) \
+        if c.get("do") == "skills" and "skills" not in c and "all_to" not in c and "tree" not in c \
+                and _any(toks, ALL_WORDS) \
                 and any(t.startswith("skill") for t in toks):
             pts = [s.get("points") for s in next((x for x in commands if x.get("do") == "skills"), {}).get("skills", [])]
             if pts:

@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.31.0: one skill tree from the chat
+
+- "max my cold tree", "all lightning skills to 20", "max my warcries" set every skill on that one tree (the
+  game's skill-tree tab, the skill's SkillPage in SkillDesc.txt). Skills that are not drawn on the tree are
+  left alone. "max all my skills" still sets every skill of the class.
+- A tree is read only from a word of its name in the request ("cold", "light", "warcry", "offensive"); the
+  words around it (skills, spells, tree, my, all) are not its name. A tree is never turned into "every skill":
+  when the model writes every skill for a request that names a tree beside "skills", "spells" or "tree", the
+  tree wins. Why: setting all three trees when one was asked changes skills the player did not ask for.
+- A tree of another class ("max my combat skills" on a Sorceress), an unknown one, or a word that fits two
+  trees ("auras" on a Paladin) is asked about, naming the character's trees, with a button for each.
+- A skill named alongside the tree keeps its own number: "max my cold tree and 1 in teleport".
+
 ## 0.30.4: the model takes a free local port, and a port problem is not called low memory
 
 - Start the model picks its port the way the app picks its page's: 18571, or the next of 10 ports that no

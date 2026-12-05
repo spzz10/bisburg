@@ -50,7 +50,10 @@ COMMANDS: dict[str, dict] = {
         "skills": {"type": "array", "maxItems": 30, "items": {
             "type": "object", "properties": {"skill": _NAME, "points": {"type": "integer", "minimum": 0, "maximum": 99}},
             "required": ["skill", "points"], "additionalProperties": False}},
-        "all_to": {"type": "integer", "minimum": 0, "maximum": 99}}),
+        "all_to": {"type": "integer", "minimum": 0, "maximum": 99},
+        # one skill tree in the player's words ("cold", "lightning skills"): every skill on it gets the points
+        "tree": {"type": "object", "properties": {"tree": _NAME, "points": {"type": "integer", "minimum": 0, "maximum": 99}},
+                 "required": ["tree", "points"], "additionalProperties": False}}),
     "gold": _cmd("gold", {"gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000},
                           "stash_gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000}}),
     "unlock": _cmd("unlock", {"difficulty": {"enum": UNLOCK}}, ("difficulty",)),

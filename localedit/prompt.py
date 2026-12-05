@@ -15,7 +15,7 @@ Reply with JSON only: {"commands": [...]}, one command per change, in the order 
 Commands (fields in [] are optional):
 - level: {"do":"level","level":N}
 - stats: {"do":"stats",[strength],[dexterity],[vitality],[energy],[stat_points],[skill_points],[add],[lower]}  values are the new totals; "add":true when the player says add/more/+N; "lower":true when the player says lower/reduce/minus/take off N, and the values are what comes off
-- skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N]}
+- skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N],["tree":{"tree":NAME,"points":N}]}  "tree" only when the player names one skill tree ("cold tree", "all lightning skills"); "all_to" only for every skill of the class
 - respec: {"do":"respec","what":"skills"|"stats"|"both"}  reset / respec / redo skills or stats: the points come back to spend again
 - gold: {"do":"gold",[gold],[stash_gold]}
 - unlock: {"do":"unlock","difficulty":"nightmare"|"hell"|"all"}  open a difficulty / finish the game
@@ -61,6 +61,7 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("respec my stats", [{"do": "respec", "what": "stats"}]),
     ("max blizzard and cold mastery on my sorc", [{"do": "skills", "character": "sorc", "skills": [
         {"skill": "blizzard", "points": 20}, {"skill": "cold mastery", "points": 20}]}]),
+    ("max all my lightning skills", [{"do": "skills", "tree": {"tree": "lightning", "points": 20}}]),
     ("do den of evil on normal", [{"do": "quests", "difficulty": "normal", "done": True, "quest": "den of evil"}]),
     ("give me the durance waypoint in hell", [{"do": "waypoints", "difficulty": "hell", "on": True,
                                               "waypoint": "durance"}]),
