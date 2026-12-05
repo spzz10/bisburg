@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pd2save import forge
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import Refused, SaveManager
+from pd2save.ops import HC_SHARED, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import armory, catalog, charview, itemwords
@@ -149,6 +149,11 @@ class Resolver:
 
     def _summary(self, name: str) -> dict:
         return self.mgr.run("show", {"name": name, "section": "stats"})
+
+    def _shared(self, who: str) -> str:
+        """The shared stash a character opens in the game: the hardcore one for a hardcore character, as on
+        the Character tab."""
+        return HC_SHARED if self._summary(who)["summary"].get("hardcore") else "shared"
 
     def _class_id(self, name: str) -> int:
         return CLASSES_IDX[self._summary(name)["summary"]["class"]]
@@ -1139,7 +1144,7 @@ class Resolver:
                        "own, and I can't make items with stats you choose. I can make uniques, set items, "
                        "runewords and plain items.")
         where = cmd.get("where", "inventory")
-        owner = "shared" if where == "shared stash" else who
+        owner = self._shared(who) if where == "shared stash" else who
         cls = self._summary(who)["summary"]["class"]
         s = self._spec(e, cmd, cls)
         if isinstance(s, Ask):
@@ -1150,7 +1155,7 @@ class Resolver:
             return sk
         what, sock, cmd = sk
         n = cmd.get("count", 1)
-        place = "the shared stash" if owner == "shared" else f"{who}'s {where}"
+        place = charview._of(owner) if owner != who else f"{who}'s {where}"
         if kind == "forge":
             out = []
             for i in range(n):   # each its own rolls when they are random
@@ -1783,12 +1788,13 @@ class Resolver:
         many = self._worn_many(cmd, who)
         if many:
             # "take off my rings", "put both sojs in the stash": each of them
-            dest = "the shared stash" if where == "shared stash" else f"{to}'s {where}"
+            shared = self._shared(who) if where == "shared stash" else None
+            dest = charview._of(shared) if shared else f"{to}'s {where}"
             out = []
             for h in many:
                 args = {"owner": who, "key": h["key"], "where": _PLACE[where]}
                 if where == "shared stash" or to != who:
-                    args["to_owner"] = "shared" if where == "shared stash" else to
+                    args["to_owner"] = shared or to
                 out.append(Step("item_move", args, f"Move {h['name']} from {who}'s "
                                 f"{h['where'].replace('equipped ', 'equipped, ')} to {dest}"))
             return out
@@ -1801,11 +1807,12 @@ class Resolver:
         if it["place"].split(",")[0] == where and to == who:
             return Ask(f"{it['name']} is already in {who}'s {where}.")
         args = {"owner": who, "key": it["key"], "where": _PLACE[where]}
-        if where == "shared stash":
-            args["to_owner"] = "shared"
+        shared = self._shared(who) if where == "shared stash" else None
+        if shared:
+            args["to_owner"] = shared
         elif to != who:
             args["to_owner"] = to
-        dest = "the shared stash" if where == "shared stash" else f"{to}'s {where}"
+        dest = charview._of(shared) if shared else f"{to}'s {where}"
         return Step("item_move", args, f"Move {it['name']} from {who}'s {it['place']} to {dest}")
 
     def _c_merc(self, cmd, selected):
