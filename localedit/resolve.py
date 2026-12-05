@@ -116,6 +116,26 @@ def _worn_in(h: dict, slot: str) -> bool:
     return where in ("equipped swap right", "equipped swap left") if slot == "weapon swap" else where == f"equipped {slot}"
 
 
+# a choice's pin on an item the player has: the start of its key, so the click takes that copy and no other
+_PIN = re.compile(r" @([0-9a-f]{10}(?:-\d+)?)$")
+_ROLL_PIN = re.compile(r" @(\d+)$")   # a stat's pin: which of the item's changeable rolls
+
+
+def _pin_of(key: str | None) -> str | None:
+    """The pin for an item key ("<sha1>" or "<sha1>-2" for a second identical one)."""
+    if not key:
+        return None
+    base, _, n = str(key).partition("-")
+    return base[:10] + (f"-{n}" if n else "")
+
+
+def _pinned(name: str, key: str | None) -> str | None:
+    """An item name with the pin of one copy, or None when it does not fit the command's name field."""
+    pin = _pin_of(key)
+    name = re.sub(r" [(][^)]*[)]$", "", catalog.clean(name or ""))   # "Shako (ethereal)": the name the search knows
+    return f"{name} @{pin}" if pin and len(name) + len(pin) + 2 <= 60 else None
+
+
 class Resolver:
     def __init__(self, mgr: SaveManager, cat: catalog.Catalog | None = None):
         self.mgr = mgr
@@ -123,29 +143,48 @@ class Resolver:
         self.cat = cat or catalog.Catalog(self.t)
         self.fetch = armory.both   # (armory answer, pd2.tools' copy) for a name or link: the import's only fetch
         self._info: list[dict] = []
+        self._pin: str | None = None
+
+    def _ask(self, question: str, opts: list) -> Ask:
+        """A question whose choices are (label, command with the choice in it). Each choice's button then sends
+        its command as it is, so the request is not typed or read again. A command that does not fit the schema
+        (or a choice with none) leaves every choice a bare label."""
+        opts = opts[:8]
+        picks = [{"label": lab, "commands": [c]} for lab, c in opts if c and not check(c)]
+        return Ask(question, [lab for lab, _ in opts], picks if len(picks) == len(opts) else [])
+
+    def _only_pinned(self, hs: list[dict]) -> list[dict]:
+        """The copy a clicked choice pinned, when there is a pin."""
+        return [h for h in hs if _pin_of(h.get("key")) == self._pin] if self._pin else hs
 
     # ------------------------------------------------------------ helpers
     def characters(self) -> list[dict]:
         return self.mgr.run("list")["characters"]
 
-    def _who(self, cmd: dict, selected: str | None) -> str | Ask:
+    def _who(self, cmd: dict, selected: str | None, field: str = "character", whole: dict | None = None) -> str | Ask:
+        """The character `cmd[field]` names, else the selected one. A question's choices carry `whole` (the
+        command, `cmd` itself by default) with the chosen name in `field`."""
         listed = self.characters()
         chars = [c["name"] for c in listed]
-        said = cmd.get("character")
+        whole = cmd if whole is None else whole
+
+        def ask(q: str, names: list[str]) -> Ask:
+            return self._ask(q, [(n, dict(whole, **{field: n}) if whole.get("do") else None) for n in names])
+        said = cmd.get(field)
         if said:
             hit = catalog.character(said, listed)
             if isinstance(hit, str):
                 return hit
             if isinstance(hit, list):
-                return Ask(f"Which character did you mean by \"{said}\"?", hit)
+                return ask(f"Which character did you mean by \"{said}\"?", hit)
             if selected and catalog.fold(said) in ("me", "my character", "this character", "him", "her"):
                 return selected
-            return Ask(f"There is no character called \"{said}\".", chars)
+            return ask(f"There is no character called \"{said}\".", chars)
         if selected and selected in chars:
             return selected
         if len(chars) == 1:
             return chars[0]
-        return Ask("Which character?", chars)
+        return ask("Which character?", chars)
 
     def _summary(self, name: str) -> dict:
         return self.mgr.run("show", {"name": name, "section": "stats"})
@@ -336,6 +375,11 @@ class Resolver:
             if bad:
                 out.asks.append(Ask(f"I could not read that request ({bad})."))
                 continue
+            self._pin = None
+            m = _PIN.search(str(cmd.get("item") or ""))
+            if m:   # a choice the player clicked: that copy of the item and no other
+                self._pin = m.group(1)
+                cmd = dict(cmd, item=cmd["item"][:m.start()])
             try:
                 r = getattr(self, "_c_" + cmd["do"])(cmd, selected)
             except Refused as e:
@@ -352,6 +396,8 @@ class Resolver:
         self._raised: set = set()
         out: list[dict] = []
         cmds = [c for c in commands if isinstance(c, dict)]
+        if any(_PIN.search(str(c.get("item") or "")) for c in cmds):
+            return cmds   # a choice the player clicked: that item, as it is
         # "skullders ire" written by the model as "skulldirs": the item the request names in full, not the
         # nearest guess at the model's spelling (a Skull)
         makes = [c for c in cmds if c.get("do") in ("give", "equip") and c.get("item")]
@@ -783,7 +829,12 @@ class Resolver:
                                f"{who} is {cls} and has no such skill.")
                 return Ask(f"{who} is {cls} and has no skill called \"{s['skill']}\".")
             if isinstance(hit, list):
-                return Ask(f"\"{s['skill']}\" could be several skills. Which one?", [n for _, n in hit])
+                def with_skill(i: int, n: str) -> dict | None:
+                    if not isinstance(self.cat.skill(n, cid), tuple):
+                        return None   # the name alone would be asked again
+                    return dict(cmd, skills=[dict(x, skill=n) if x is s else x for x in cmd["skills"]])
+                return self._ask(f"\"{s['skill']}\" could be several skills. Which one?",
+                                 [(n, with_skill(i, n)) for i, n in hit])
             skills[str(hit[0])] = s["points"]
             said.append(f"{hit[1]} {s['points']}")
         if skills and not any(w in self._said.split() for w in ("not", "except", "without", "but", "dont")):
@@ -912,7 +963,7 @@ class Resolver:
             return who
         some = {}
         if cmd.get("quest"):
-            hit = self._quest(cmd["quest"], cmd.get("act"))
+            hit = self._quest(cmd["quest"], cmd.get("act"), cmd)
             if isinstance(hit, Ask):
                 return hit
             some["quests"] = [{"act": hit[0], "quest": hit[1]}]
@@ -926,7 +977,7 @@ class Resolver:
             return who
         some = {}
         if cmd.get("waypoint"):
-            hit = self._waypoint(cmd["waypoint"])
+            hit = self._waypoint(cmd["waypoint"], cmd)
             if isinstance(hit, Ask):
                 return hit
             some["waypoints"] = [hit]
@@ -947,7 +998,7 @@ class Resolver:
             out.append(Step(op, a, charview.describe(self.mgr, op, a)))
         return out
 
-    def _quest(self, text: str, act: int | None) -> tuple[int, int] | Ask:
+    def _quest(self, text: str, act: int | None, cmd: dict | None = None) -> tuple[int, int] | Ask:
         """(act, quest) 1-based for a quest in the player's words: its name, a nickname ("radament", "anya"), or
         the start of its name's words ("search cain"); `act` narrows it."""
         hits = quests_named(text)
@@ -960,12 +1011,14 @@ class Resolver:
         names = [QUEST_NAMES[a - 1][q - 1] for a, q in hits]
         if len(hits) == 1:
             return hits[0]
-        if hits:
-            return Ask(f"\"{text}\" could be several quests. Which one?", names)
+        if hits:   # each choice: the command with the quest's full name, which finds that quest alone
+            return self._ask(f"\"{text}\" could be several quests. Which one?",
+                             [(n, dict(cmd, quest=n) if cmd and self._quest(n, act) == k else None)
+                              for k, n in zip(hits, names)])
         return Ask(f"I don't know a quest called \"{text}\"." + (f" Act {act} has: " + ", ".join(QUEST_NAMES[act - 1]) + "."
                                                                  if act else ""))
 
-    def _waypoint(self, text: str) -> int | Ask:
+    def _waypoint(self, text: str, cmd: dict | None = None) -> int | Ask:
         """A waypoint number for an area in the player's words, by the name the game shows (string.tbl) or the
         one in Levels.txt: the whole name, or the start of its words ("durance", "worldstone", "arcane")."""
         ws = [w for w in catalog.fold(text).split() if w not in ("the", "of", "a", *WAYPOINT_WORDS)]
@@ -982,7 +1035,8 @@ class Resolver:
         if len(hits) == 1:
             return hits[0][0]
         if hits:
-            return Ask(f"\"{text}\" could be several waypoints. Which one?", [n for _, n in hits])
+            return self._ask(f"\"{text}\" could be several waypoints. Which one?",
+                             [(n, dict(cmd, waypoint=n) if cmd and self._waypoint(n) == no else None) for no, n in hits])
         return Ask(f"I don't know a waypoint called \"{text}\".")
 
     def _kind_after(self, text: str) -> str | None:
@@ -1360,10 +1414,13 @@ class Resolver:
         stash the character opens in the game too (the hardcore one for a hardcore character): only the ones
         there when the request says "in/from the shared stash", else only when the character has none."""
         hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
-        own = [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+        own = self._only_pinned([h for h in hits if h.get("owner") == who and not h.get("socketed_in")])
         if not stash:
             return own
-        shared = [h for h in hits if h.get("owner") == self._shared(who) and not h.get("socketed_in") and h.get("key")]
+        shared = self._only_pinned([h for h in hits if h.get("owner") == self._shared(who) and not h.get("socketed_in")
+                                    and h.get("key")])
+        if self._pin:
+            return own + shared
         if any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)):
             return shared
         return own or shared
@@ -1388,8 +1445,8 @@ class Resolver:
         slot1 = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
         if len(slot1) == 1 and not merc_said:
             # "my helm", "my boots": what the character wears there, whatever else has that word in its name
-            got = [h for h in self.mgr.run("items", {"owner": who})["items"]
-                   if _worn_in(h, slot1[0]) and h.get("key")]
+            got = self._only_pinned([h for h in self.mgr.run("items", {"owner": who})["items"]
+                                     if _worn_in(h, slot1[0]) and h.get("key")])
             for h in got:
                 h.update(container="equipped", slot=slot1[0])
             if got:
@@ -1417,8 +1474,8 @@ class Resolver:
             if catalog.fold(cmd["item"]) in SLOT_WORDS:
                 slots = [catalog.fold(cmd["item"])]
             if len(slots) == 1:
-                got = [h for h in self.mgr.run("items", {"owner": who})["items"]
-                       if _worn_in(h, slots[0]) and h.get("key")]
+                got = self._only_pinned([h for h in self.mgr.run("items", {"owner": who})["items"]
+                                         if _worn_in(h, slots[0]) and h.get("key")])
                 for h in got:
                     h.update(container="equipped", slot=slots[0])
         if not got:
@@ -1428,8 +1485,8 @@ class Resolver:
             if len({h["name"] for h in worn}) == 1:
                 got = worn
             else:
-                return Ask(f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?",
-                           sorted({h["name"] for h in got})[:8])
+                return self._which_copy(f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?",
+                                        got, cmd, who, sorted({h["name"] for h in got})[:8])
         got.sort(key=lambda h: h.get("container") not in ("equipped", "mercenary"))
         if len(sides) == 1:   # "my left soj": the one on that side
             got.sort(key=lambda h: sides[0] not in str(h.get("slot") or ""))
@@ -1446,6 +1503,26 @@ class Resolver:
             place += f", {h['slot']}"
         return {"key": key, "merc": merc, "name": h["name"], "place": place, "owner": h.get("owner") or who,
                 "from": f"{who}'s mercenary" if merc else self._from(who, dict(h, container=place))}
+
+    def _pin_cmd(self, cmd: dict, h: dict) -> dict | None:
+        """`cmd` for exactly the item `h` (an items listing row): its name with the pin of its key."""
+        item = _pinned(h.get("name") or "", h.get("key"))
+        return dict(cmd, item=item) if item and cmd.get("do") else None
+
+    def _which_copy(self, question: str, got: list[dict], cmd: dict, who: str, labels: list | None = None) -> Ask:
+        """Which of the player's items: one choice per copy, saying where it is ("Harlequin Crest (Bob's stash)",
+        "(equipped, head)"), each the command for that copy. A copy without a key (the mercenary's, from the
+        search) leaves every choice a bare label (`labels`, else the same words)."""
+        def where(h: dict) -> str:
+            if h.get("owner") and h["owner"] != who:
+                return self._from(who, h)
+            c = h.get("container") or h.get("where") or "?"
+            return f"{c}, {h['slot']}" if h.get("slot") else str(c)
+        opts = [(f"{catalog.clean(h.get('name') or '')} ({where(h)})", self._pin_cmd(cmd, h)) for h in got[:8]]
+        ask = self._ask(question, opts)
+        if not ask.picks and labels is not None:
+            return Ask(question, labels)
+        return ask
 
     def _says_item(self, ws: list[str], item: str, entry) -> bool:
         """Do the words `ws` start with the item's name: one of its own words, or a name the tables give the
@@ -1484,6 +1561,8 @@ class Resolver:
             if any(self._says_item(before[k:], cmd["item"], entry) for k in range(len(before))):
                 owned = True
                 place = _PLACE_WORD.get(m.group("p"), "stash")
+        if self._pin:   # a copy the player clicked: theirs, wherever it is
+            owned, place = True, None
         if not owned:
             return None
         owners = (who, self._shared(who))   # the shared stash the character opens: the hardcore one for hardcore
@@ -1492,9 +1571,9 @@ class Resolver:
             hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
             if not hits and q.strip().lower() != catalog.fold(q):   # the search reads "Trang-Oul's" as its own words
                 hits = self.mgr.run("find", {"query": " ".join(q.lower().split())[:60], "limit": 50})["results"]
-            return [h for h in hits if h.get("owner") in owners and not h.get("socketed_in") and h.get("key")
-                    and h.get("container") in ("inventory", "stash", "cube", "shared")
-                    and (place is None or h.get("container") == place)]
+            return self._only_pinned([h for h in hits if h.get("owner") in owners and not h.get("socketed_in")
+                                      and h.get("key") and h.get("container") in ("inventory", "stash", "cube", "shared")
+                                      and (place is None or h.get("container") == place)])
         ws = catalog.fold(cmd["item"]).split()
         named = entry is not None and entry.kind != "item"
         got: list[dict] = []
@@ -1518,6 +1597,10 @@ class Resolver:
             return f"{stash} (tab {h['tab']})" if h.get("container") == "shared" and h.get("tab") else \
                 (stash if h.get("container") == "shared" else f"the {h.get('container')}")
         if len(got) > 1:
+            q = f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?"
+            ask = self._which_copy(q, got, cmd, who)
+            if ask.picks:   # each choice takes that copy, wherever it lies
+                return ask
             verb = "give my merc" if merc else "wear"
             places = {}
             for h in got:
@@ -1604,14 +1687,24 @@ class Resolver:
             changes["rolls"] = {r["key"]: (r["min"] if r.get("perfect_value") == r["max"] else r["max"]) for r in rolls}
             said.append("every roll at its lowest")
         for s in cmd.get("set", []):
-            ids = itemwords.pick(s["stat"], [(r["key"], [r.get("line") or ""]) for r in rolls])
+            pin = _ROLL_PIN.search(s["stat"])
+            ids = [rolls[int(pin.group(1))]["key"]] if pin and int(pin.group(1)) < len(rolls) else \
+                itemwords.pick(s["stat"], [(r["key"], [r.get("line") or ""]) for r in rolls])
             if not ids:
                 has = ", ".join(f"{r['line']} ({min(r['min'], r['max'])} to {max(r['min'], r['max'])})" for r in rolls)
                 return Ask(f"{it['name']} has no roll like \"{s['stat']}\"." + (f" It rolled: {has}." if has else
                                                                                   " Nothing on it can change."))
             if len(ids) > 1:
-                return Ask(f"Which stat of {it['name']} is \"{s['stat']}\"?",
-                           [r["line"] for r in rolls if r["key"] in ids][:8])
+                # each choice: the command with that roll pinned by its place among the item's rolls, and the
+                # item pinned too when its key is known, so the click changes that roll of that item
+                item = _pinned(it["name"], it["key"]) if not it["merc"] else None
+                opts = []
+                for k, r in enumerate(rolls):
+                    if r["key"] in ids:
+                        stat = f"{r['line'][:50]} @{k}"
+                        c = dict(cmd, set=[dict(x, stat=stat) if x is s else x for x in cmd["set"]])
+                        opts.append((r["line"], dict(c, item=item) if item else c))
+                return self._ask(f"Which stat of {it['name']} is \"{s['stat']}\"?", opts)
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
             if not lo <= s["value"] <= hi:
@@ -1632,7 +1725,7 @@ class Resolver:
             elif most and len(cmd.keys() - {"do", "item", "character", "sockets"}) == 0:
                 return Ask(f"{it['name']} already has the most sockets it can have ({want}).")
         if cmd.get("fill"):
-            f = self._fill(who, dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"))
+            f = self._fill(who, dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"), cmd)
             if isinstance(f, Ask):
                 return f
             changes["fillers"], words = f
@@ -1684,7 +1777,8 @@ class Resolver:
             return self._c_give({"do": "give", "item": cmd["item"], **who_cmd, **more, **rolls}, selected)
         return None
 
-    def _fill(self, who: str, it: dict, names: list[str], opt: dict, sockets: int | None, in_now: list | None):
+    def _fill(self, who: str, it: dict, names: list[str], opt: dict, sockets: int | None, in_now: list | None,
+              cmd: dict | None = None):
         """The fillers for "put a ber in my shako": what is in the sockets now stays, and each name goes in the
         next empty socket: a gem, rune or jewel of the game's tables, the owner's own one where it holds one
         (taken from its inventory, stash or cube), else a new one. (fillers, words for the plan) or an Ask."""
@@ -1712,7 +1806,18 @@ class Resolver:
                 and (i["code"].strip() in self.t.gems or self.t.is_type(i["code"], "jewl"))]
         fillers: list = [{"from": j} for j in range(len(now))]
         words: list[str] = []
-        for name in names:
+        def fill_pick(ni: int, name: str, i: dict) -> dict | None:
+            """`cmd` with the jewel `i` pinned in its fill (and the item pinned when its key is known)."""
+            pin = _pin_of(i.get("key"))
+            if not cmd or not pin or len(name) + len(pin) + 2 > 60:
+                return None
+            c = dict(cmd, fill=[f"{name} @{pin}" if k == ni else x for k, x in enumerate(cmd["fill"])])
+            item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
+            return dict(c, item=item) if item else c
+        for ni, name in enumerate(names):
+            jpin = _PIN.search(name)   # a jewel the player clicked: that one of theirs
+            if jpin:
+                name = name[:jpin.start()]
             e = self._item(name)
             if isinstance(e, Ask):
                 return e
@@ -1730,9 +1835,13 @@ class Resolver:
                     new, label = {"quality": "unique", "id": e.id}, e.name
                 else:
                     cands = [i for i in mine if self.t.is_type(i["code"], "jewl")]
+                    if jpin:
+                        cands = [i for i in cands if _pin_of(i["key"]) == jpin.group(1)] or cands
                     names_held = sorted({catalog.clean(i.get("name") or "") for i in cands})
                     if len(names_held) > 1:
-                        return Ask(f"{who} holds {len(cands)} jewels. Which one goes in {it['name']}?", names_held[:8])
+                        return self._ask(f"{who} holds {len(cands)} jewels. Which one goes in {it['name']}?",
+                                         [(f"{catalog.clean(i.get('name') or '')} ({i.get('where') or 'grids'})",
+                                           fill_pick(ni, name, i)) for i in cands])
                     new, label = None, "jewel"
             else:
                 return Ask(f"{e.name} cannot go in a socket: only gems, runes and jewels do.")
@@ -1775,16 +1884,19 @@ class Resolver:
             if it["owner"] != who:
                 return Step("item_remove", {"owner": it["owner"], "key": it["key"]},
                             f"Delete {it['name']} from {it['from']} (a backup is kept)")
-            worn = [h for h in self.mgr.run("items", {"owner": who})["items"]
-                    if h.get("name") == it["name"] and str(h.get("where", "")).startswith("equipped") and h.get("key")]
+            worn = self._only_pinned([h for h in self.mgr.run("items", {"owner": who})["items"] if h.get("name") == it["name"]
+                                      and str(h.get("where", "")).startswith("equipped") and h.get("key")])
             if len(worn) > 1 and any(w in words for w in ("both", "all", "every", "each")):
                 return [Step("item_remove", {"owner": who, "key": h["key"]},
                              f"Delete {h['name']} from {who}'s {h['where'].replace('equipped ', 'equipped, ')} "
                              "(a backup is kept)") for h in worn]   # "delete both sojs"
             if len(worn) > 1 and not any(w in self._said.split() for w in ("left", "right")):
                 # two rings of one name and no side said: which?
-                return Ask(f"{who} wears {len(worn)} of {it['name']}. Which one should go?",
-                           [h["where"].replace("equipped ", "the one on the ") for h in worn])
+                return self._ask(f"{who} wears {len(worn)} of {it['name']}. Which one should go?",
+                                 [(h["where"].replace("equipped ", "the one on the "), self._pin_cmd(cmd, h)) for h in worn])
+            alike = self._worn_and_spare(who, self._mine(who, re.sub(r" [(][^)]*[)]$", "", it["name"]), stash=True), it["name"])
+            if alike:
+                return self._which_copy(f"{who} has {len(alike)} of {it['name']}. Which one should go?", alike, cmd, who)
             return Step("item_remove", {"owner": who, "key": it["key"]},
                         f"Delete {it['name']} from {who}'s {it['place']} (a backup is kept)")
         if any(not h.get("key") for h in mine):
@@ -1794,18 +1906,34 @@ class Resolver:
             return [Step("item_remove", {"owner": h["owner"], "key": h["key"]},
                          f"Delete {h['name']} from {self._from(who, h)}"
                          + (f" ({h['slot']})" if h.get("slot") else "") + " (a backup is kept)") for h in mine[:40]]
+        alike = self._worn_and_spare(who, mine, mine[0]["name"]) if len({h["name"] for h in mine}) == 1 else []
+        if alike:
+            return self._which_copy(f"{who} has {len(alike)} of {mine[0]['name']}. Which one should go?", alike, cmd, who)
         if len({h["name"] for h in mine}) == 1:   # "remove a ber rune" with three alike: any one of them
             mine = mine[:1]
         if len(mine) > 1:
-            return Ask(f"{who} has {len(mine)} items matching \"{cmd['item']}\". Which one?",
-                       [f"{h['name']} ({h['container']}{', ' + h['slot'] if h.get('slot') else ''})" for h in mine[:8]])
+            return self._which_copy(f"{who} has {len(mine)} items matching \"{cmd['item']}\". Which one?", mine, cmd, who)
         h = mine[0]
         return Step("item_remove", {"owner": h["owner"], "key": h["key"]},
                     f"Delete {h['name']} from {self._from(who, h)} (a backup is kept)")
 
+    def _worn_and_spare(self, who: str, hits: list[dict], name: str) -> list[dict]:
+        """For a delete: the copies of `name` when one is worn and another is not ("remove my shako" with one on
+        the head and one in the stash), so the player says which goes; empty when the request already says
+        where, when a choice was clicked, or when the copies are all alike in that (three Ber Runes: any one)."""
+        words = self._said.split()
+        if self._pin or _OWNED_PLACE.search(self._said) or any(w in words for w in (
+                "worn", "wearing", "wears", "equipped", "spare", "left", "right", "both", "all", "every", "each")):
+            return []
+        got = [h for h in hits if h.get("key") and h.get("container") != "mercenary" and h.get("name") == name]
+        worn = [h for h in got if h.get("container") == "equipped"]
+        return got if worn and len(worn) < len(got) else []
+
     def _worn_many(self, cmd: dict, who: str) -> list[dict]:
         """The worn items a command means when it names several ("my rings", "both sojs", "all my charms" is not
         worn): empty when it means one."""
+        if self._pin:
+            return []
         words = self._said.split()
         name = catalog.fold(cmd["item"])
         one = catalog._singular(name)
@@ -1831,7 +1959,7 @@ class Resolver:
         where = cmd["where"]
         to = who
         if cmd.get("to"):
-            to = self._who({"character": cmd["to"]}, None)
+            to = self._who(cmd, None, "to")
             if isinstance(to, Ask):
                 return to
         many = self._worn_many(cmd, who)
