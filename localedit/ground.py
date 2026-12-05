@@ -528,6 +528,27 @@ def _char_one(value: str, toks: list[str], chars: list[dict]) -> str | None:
     return cands[0] if len(cands) == 1 and cands[0] in _named_characters(toks, chars) else None
 
 
+# "a sorc torch", "a paladin hellfire torch": the class word right before "torch" is the class of the Hellfire
+# Torch (its +3 to one class's skills), not the character who gets it ("give my sorc a torch" is still the
+# sorceress's). Not after "my"/"his"/"her" or with "'s" ("my sorc's torch" is one the sorceress has).
+_CLASS_WORD_RE = "|".join(sorted({re.escape(w) for ws in CLASS_WORDS.values() for w in ws if " " not in w},
+                                 key=len, reverse=True))
+_TORCH_CLASS = re.compile(rf"(?<!\bmy )(?<!\bhis )(?<!\bher )(?<!\bour )\b({_CLASS_WORD_RE})\s+(?=(?:hellfire\s+)?torch(?:es)?\b)",
+                          re.I)
+TORCH_ITEM = re.compile(r"\b(?:hellfire|torch(?:es)?)\b", re.I)
+
+
+def torch_class(request: str) -> tuple[str | None, str]:
+    """(the class a "<class> torch" in the request names, the request without that word); (None, request)
+    when it names none."""
+    m = _TORCH_CLASS.search(request)
+    if not m:
+        return None, request
+    w = m.group(1).lower()
+    cls = next(c for c, ws in CLASS_WORDS.items() if w in ws)
+    return cls, request[:m.start()] + request[m.end():]
+
+
 def _gold_pairs(raw: str, chars: list[dict]) -> list[tuple[str, int]]:
     """(character, amount) for a request that gives each character it names an amount of its own, the name
     first ("my sorc 2m and my barb 1m") or the amount first ("2m for my sorc, 1m for my barb")."""
@@ -734,6 +755,7 @@ def fill_request(request: str) -> tuple[str, list[str]] | None:
 
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
+    torch_cls, request = torch_class(request)   # "a sorc torch": the item's class, not who gets it
     toks = tokens(request)
     itoks = name_tokens(toks)
     raw = request.lower()
@@ -1608,4 +1630,14 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 c["do"] = "give"
                 c.pop("slot", None)
                 notes.append("equip -> give (nothing in the request says to wear it)")
+    # the class a Hellfire Torch is made for: only one the request names right before "torch" ("a sorc torch")
+    for c in out:
+        if c.get("do") in ("give", "equip") and "item" in c:
+            if torch_cls and TORCH_ITEM.search(str(c["item"])):
+                item = " ".join(w for w in str(c["item"]).split() if fold(w) not in CLASS_WORDS[torch_cls]
+                                and fold(w).rstrip("s") not in CLASS_WORDS[torch_cls]) or c["item"]
+                c.update(item=item, **{"class": torch_cls})
+                notes.append(f"{c['do']}: a {torch_cls} torch (the class word is the item's, not who gets it)")
+            elif "class" in c:
+                notes.append(f"{c['do']}: dropped class={c.pop('class')!r} (no class word before the item)")
     return out, notes

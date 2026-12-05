@@ -63,10 +63,12 @@ COMMANDS: dict[str, dict] = {
                                     "waypoint": _NAME}, ("difficulty", "on")),
     "give": _cmd("give", {"item": _NAME, "base": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": GIVE_MAX},
                           "where": {"enum": WHERE}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
-                          "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
+                          "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS,
+                          "class": {"enum": CLASSES}}, ("item",)),   # a Hellfire Torch's class ("a sorc torch")
     "equip": _cmd("equip", {"item": _NAME, "base": _NAME, "merc": {"type": "boolean"}, "slot": {"enum": SLOTS},
                             "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
-                            "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS}, ("item",)),
+                            "ethereal": {"type": "boolean"}, "rolls": {"enum": ROLLS}, "corrupt": _WORDS,
+                            "class": {"enum": CLASSES}}, ("item",)),
     "remove": _cmd("remove", {"item": _NAME}, ("item",)),
     # an item the character already has: corrupt it (a slam), or change what it rolled
     "corrupt": _cmd("corrupt", {"item": _NAME, "outcome": _WORDS}, ("item",)),

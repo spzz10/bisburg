@@ -1290,7 +1290,7 @@ class Resolver:
         if kind == "forge":
             out = []
             for i in range(n):   # each its own rolls when they are random
-                d = self._dress(what, cmd, label)
+                d = self._dress(what, cmd, label, cls)
                 if isinstance(d, Ask):
                     return d
                 words = d[1] + (f"; {sock}" if sock else "")
@@ -1371,7 +1371,7 @@ class Resolver:
         what, sock, cmd = sk
         made = f" (new, {sock})" if sock else " (new)"
         if kind == "forge":
-            d = self._dress(what, cmd, label)
+            d = self._dress(what, cmd, label, cls)
             if isinstance(d, Ask):
                 return d
             what, made = d[0], f" (new, {d[1]}" + (f"; {sock})" if sock else ")")
@@ -1449,13 +1449,23 @@ class Resolver:
                 rolls[r["key"]] = hit[0]
         return c, rolls
 
-    def _dress(self, spec: dict, cmd: dict, label: str):
+    def _dress(self, spec: dict, cmd: dict, label: str, cls: str | None = None):
         """A new item's rolls and corruption as the player asked: (spec, words for the plan's line). Left to
-        itself the forge makes perfect rolls and no corruption."""
+        itself the forge makes perfect rolls and no corruption. `cls`: the class a random-class-skills roll
+        (Hellfire Torch) picks: the one the request names ("a sorc torch"), else the receiving character's;
+        None (a mercenary's) leaves that roll as the forge makes it."""
         mode, want, chosen = cmd.get("rolls"), cmd.get("corrupt"), cmd.get("set") or []
+        cls = cmd.get("class") or cls
+        named = ""
+        if cls in CLASSES:
+            pv = self.mgr.run("forge_preview", {"spec": dict(spec, **{"class": CLASSES.index(cls)})})
+            if (pv.get("spec") or {}).get("class") is not None:   # the item has such a roll
+                spec = dict(spec, **{"class": CLASSES.index(cls)})
+                named = f"{cls} skills, "
         if want is None and mode in (None, "perfect") and not chosen:
-            return spec, "perfect rolls"
+            return spec, named + "perfect rolls"
         spec = dict(spec)
+        keep = self._class_keys(spec) if named else set()
         pv = self.mgr.run("forge_preview", {"spec": spec})
         said = {"random": "random rolls", "low": "lowest rolls"}.get(mode, "perfect rolls")
         fixed: dict = {}
@@ -1481,7 +1491,7 @@ class Resolver:
             said += ", corrupted: " + _outcome_lines(c, fixed)
         rolls = dict(fixed)
         for r in pv.get("rolls") or []:
-            if r["key"] in rolls:
+            if r["key"] in rolls or r["key"] in keep:   # the class asked for, not a random or low one
                 continue
             lo, hi = sorted((r["min"], r["max"]))
             if mode == "random":
@@ -1490,7 +1500,17 @@ class Resolver:
                 rolls[r["key"]] = lo if r.get("value") == hi else hi
         if rolls:
             spec["rolls"] = rolls
-        return spec, said
+        return spec, named + said
+
+    def _class_keys(self, spec: dict) -> set:
+        """The roll keys of `spec`'s random-class-skills properties (func 36): the roll that picks the class."""
+        pv = self.mgr.run("forge_preview", {"spec": spec})
+        out = set()
+        for r in pv.get("rolls") or []:
+            row = self.t.properties.get(str(r.get("property", "")).strip().lower()) or {}
+            if any(str(row.get(f"func{i}", "")).strip() == "36" for i in range(1, 8)):
+                out.add(r["key"])
+        return out
 
     def _with_stats(self, cmd: dict, e, kind: str, label: str):
         """The command with the rolls its request chooses (in "set"), or an Ask for a plain item asked for

@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.30.0: a Hellfire Torch for the class you ask for, or your own
+
+- A new item whose roll picks a class (the game's random-class-skills property: the Hellfire Torch) is made
+  for the receiving character's class: "give me a torch" on a paladin gives +Paladin Skill Levels, every time.
+  Before, a perfect roll was always the top of the range, the same class whatever the character.
+- A class word right before "torch" ("a sorc torch", "a paladin hellfire torch") is the torch's class, and
+  the torch goes to the character the request is for. "give my sorc a torch" still goes to the sorceress (the
+  class word is not next to "torch"), and "my sorc's torch" / "my sorc torch" stay an item that character has.
+- Random or low rolls ("a torch with random rolls") still roll the rest; the class stays the one asked for.
+- A torch for the mercenary keeps the forge's own roll unless a class is named: the mercenary has no class
+  skills for it to match.
+- The plan line names the class ("Make Hellfire Torch (Paladin skills, perfect rolls) ...").
+
 ## 0.29.0: two items for weapon set II in one request
 
 - A request that puts two items on weapon set II ("a cta and a spirit shield on my swap") pairs them: the

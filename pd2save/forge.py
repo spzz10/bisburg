@@ -23,6 +23,8 @@ Spec fields (all but `quality` optional):
   desecration  amulets: CubeMain row of the desecration outcome (see `plan(...)["desecrations"]`);
              needs a corruption (D288.1)
   rolls      {roll key: value}; every roll left out is perfect
+  class      0-6 (Amazon..Assassin): the class a random-class-skills roll (func 36, Hellfire Torch) picks
+             when `rolls` leaves that roll out
   gfx        picture id 0-7 for rings, amulets, charms and jewels
   automagic  the base's automagic affix as items carry it (AutoMagic.txt row + 1); 0 = none; left out:
              the legal one with the highest level, on bases with an "auto prefix" group (not unique/set)
@@ -1567,7 +1569,7 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
     if not isinstance(spec, dict):
         raise ForgeError("the item spec must be an object")
     known = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "prefixes", "suffixes",
-             "rare_name", "corruption", "desecration", "rolls", "gfx", "automagic", "superior"}
+             "rare_name", "corruption", "desecration", "rolls", "gfx", "automagic", "superior", "class"}
     extra = set(spec) - known
     if extra:
         raise ForgeError(f"unknown spec field(s): {', '.join(sorted(extra))}")
@@ -1801,6 +1803,13 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
 
     state: dict = {}
     vals = _rolls_from(props + [p for lst in bonus_props for p in lst] + rw_props, given, used)
+    cls = spec.get("class")
+    if cls is not None:   # the class a random-class-skills roll (func 36, Hellfire Torch) picks, unless rolled
+        cls = _int_arg(cls, "class")
+        for p in props + [p for lst in bonus_props for p in lst] + rw_props:
+            if p.key not in vals and p.rolls() and any(f == 36 for f, _, _ in p.funcs) and p.lo <= cls <= p.hi:
+                vals[p.key] = cls
+                norm["class"] = cls
     stats = _apply(t, props, vals, bdef, is_weapon, ilvl, state, pl)
     bonus = [_apply(t, lst, vals, bdef, is_weapon, ilvl, state, pl) for lst in bonus_props]
     rw_stats = _apply(t, rw_props, vals, bdef, is_weapon, ilvl, state, pl)
