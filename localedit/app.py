@@ -459,6 +459,29 @@ class App:
                 else {"op": "item_add", "args": {"owner": owner, "code": what, "where": where}})
         return {"steps": [step], "label": label}
 
+    def build_bases(self, q, quality) -> dict:
+        """Bases for a magic, rare or crafted item with chosen affixes (the tab's builder)."""
+        if not self.rv:
+            return {"bases": []}
+        text = " ".join(str(q or "").split())[:40]
+        if len(text) < 2:
+            return {"bases": []}
+        with self.work:
+            try:
+                return {"bases": charview.build_bases(self.mgr, text, str(quality or ""))}
+            except Refused as e:
+                return {"error": str(e)}
+
+    def build_options(self, quality, base, recipe, ilvl) -> dict:
+        """What the builder offers for one base: affixes, counts by item level, names, recipes, automagic."""
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        with self.work:
+            try:
+                return {"build": charview.build_options(self.mgr, str(quality or ""), base, recipe, ilvl)}
+            except Refused as e:
+                return {"error": str(e)}
+
     def images(self, names) -> dict:
         """Item pictures from the install (base64 PNG by name); none when there is no install to read."""
         if not self.mgr:
@@ -820,6 +843,9 @@ def make_handler(app: App):
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
                      "/api/find_items": lambda: app.find_items(body.get("q")),
                      "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where")),
+                     "/api/build/bases": lambda: app.build_bases(body.get("q"), body.get("quality")),
+                     "/api/build/options": lambda: app.build_options(body.get("quality"), body.get("base"),
+                                                                     body.get("recipe"), body.get("ilvl")),
                      "/api/images": lambda: app.images(body.get("names")),
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),

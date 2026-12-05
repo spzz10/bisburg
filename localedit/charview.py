@@ -401,6 +401,91 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
             "runewords": _runewords(t, before.get("code") or "") if plain else []}
 
 
+# ------------------------------------------------ a magic, rare or crafted item with chosen affixes (issue #10)
+BUILD_QUALITIES = ("magic", "rare", "crafted")
+
+
+def _recipe_label(r: dict) -> str:
+    """'magic ring + jewel + rune 11 + perfect sapphire -> hitpower ring' -> 'Hitpower ring'."""
+    out = r.get("label", "").rsplit("->", 1)[-1].strip() or f"recipe {r['id']}"
+    return out[:1].upper() + out[1:] + (" (ethereal)" if r.get("ethereal") else "")
+
+
+def build_bases(mgr: SaveManager, query: str, quality: str) -> list[dict]:
+    """The bases whose name has every word of `query` that the forge makes items of this quality from; for
+    crafted, only bases some crafting recipe takes."""
+    if quality not in BUILD_QUALITIES:
+        raise Refused("magic, rare or crafted?")
+    res = mgr.run("forge_options", {"kind": "base", "query": query, "quality": quality, "limit": 80})["results"]
+    if quality == "crafted":
+        res = [b for b in res if forge.craft_recipes(mgr.tables, b["code"])]
+    return [{"code": b["code"], "name": b["name"]} for b in res[:14]]
+
+
+def _lines(t, props, code: str, ilvl: int) -> list[str]:
+    st = forge._apply(t, props, {}, t.item(code), t.is_type(code, "weap"), ilvl, {}, forge.Plan())
+    return tooltip.stat_lines(t, [{"id": k[0], "stat": t.stat(k[0]).name, "value": v,
+                                   "param": k[1] if t.stat(k[0]).param_bits else None} for k, v in st.items()])
+
+
+def build_options(mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=None) -> dict:
+    """What a magic, rare or crafted item of this base can have, as the game's tables and PD2's roll allow it:
+    every prefix and suffix that can roll at the item level (with its perfect lines and group), how many
+    affixes the item level allows and the highest item level that allows each count, the rare names, the
+    automagic affixes of class bases, and for crafted the recipes that take the base with their fixed lines.
+    The forge checks the finished choice again (forge_preview / forge_item)."""
+    t = mgr.tables
+    if quality not in BUILD_QUALITIES:
+        raise Refused("magic, rare or crafted?")
+    if not isinstance(base, str) or t.item(base) is None or not forge.forgeable_base(t, base):
+        raise Refused("which base?")
+    if quality != "magic" and not forge.can_be_rare(t, base):
+        raise Refused(f"{tooltip.clean(t.item_name(base))} cannot be {quality}")
+    out: dict = {"quality": quality, "base": base, "base_name": tooltip.clean(t.item_name(base))}
+    top = forge.MAX_LEVEL
+    if quality == "crafted":
+        recs = forge.craft_recipes(t, base)
+        if not recs:
+            raise Refused(f"no crafting recipe takes a {out['base_name']}")
+        rec = next((r for r in recs if r["id"] == recipe), recs[0])
+        row = forge._cube(t)[rec["id"]]
+        top = forge.craft_max_ilvl(row)
+        props = [p for p in forge._cube_props(t, row, "c", rec["label"]) if not any(f == 23 for f, _, _ in p.funcs)]
+        try:
+            fixed = _lines(t, props, base, top)
+        except forge.ForgeError:
+            fixed = []
+        out.update(recipe=rec["id"], recipes=[{"id": r["id"], "name": _recipe_label(r)} for r in recs], fixed=fixed)
+    lv = top if isinstance(ilvl, bool) or not isinstance(ilvl, int) else max(1, min(top, ilvl))
+    out.update(ilvl=lv, ilvl_max=top)
+
+    def count(at: int) -> tuple[int, int]:
+        if quality == "magic":
+            forced = forge.magic_forced_level(t, base)
+            return (2 if forced is not None and at >= forced else 1), 2
+        return forge.rare_affix_range(t, base, at) if quality == "rare" else forge.crafted_affix_range(at)
+    out["count"] = list(count(lv))
+    # the highest item level at which n affixes can roll (the page offers it when the choice needs another level)
+    out["level_for"] = {n: next((L for L in range(top, 0, -1) if count(L)[0] <= n <= count(L)[1]), None)
+                        for n in range(1, 7 if quality != "magic" else 3)}
+    out["each"] = 1 if quality == "magic" else 3
+    aff = mgr.run("forge_options", {"kind": "affix", "base": base, "quality": quality, "ilvl": lv, "limit": 500})
+    out["prefixes"], out["suffixes"] = [], []
+    for a in aff["results"]:
+        out["suffixes" if a["suffix"] else "prefixes"].append(
+            {"id": a["id"], "name": a["name"], "group": a["group"], "lines": a["perfect_lines"], "level": a["level"]})
+    if quality != "magic":
+        pre, suf = forge.rare_names(t, base)
+        out["names"] = [[{"id": i, "name": tooltip.clean(t.rare_name(i))} for i in ids] for ids in (pre, suf)]
+    if t.item(base).auto_prefix:
+        am = mgr.run("forge_options", {"kind": "automagic", "base": base, "quality": quality, "ilvl": lv, "limit": 100})
+        out["automagic"] = [{"id": a["id"], "name": a["name"], "group": a["group"], "lines": a["perfect_lines"]}
+                            for a in am["results"]]
+        if out["automagic"]:
+            out["automagic_best"] = forge.best_automagic(t, [a["id"] for a in out["automagic"]])
+    return out
+
+
 def _progress(s: dict) -> dict:
     """Quests done and waypoints on, per difficulty (the tab's Progress card), and each act's quests and
     waypoints for its per-quest and per-waypoint toggles."""

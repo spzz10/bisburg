@@ -183,3 +183,24 @@
 .cv .bk-t { color:var(--dim); font-variant-numeric:tabular-nums; min-width:120px; }
 .cv .bk-l { flex:1; min-width:0; } .cv .bk-row button { margin-left:auto; }
 .cv .bk-warn { margin:6px 0 2px; display:flex; flex-direction:column; gap:6px; }
+
+/* the magic / rare / crafted builder (issue #10) */
+.cv .cv-build-open { align-self:flex-start; font-size:13px; padding:4px 10px; margin-top:4px; }
+.cv .bld .fgrid { margin:10px 0 6px; align-items:end; }
+.cv .bld .f.wide { grid-column:span 2; }
+.cv .bld select { max-width:100%; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:5px 6px; font:inherit; font-size:13px; }
+.cv .bld .bld-name { display:flex; gap:6px; } .cv .bld .bld-name select { flex:1 1 0; min-width:0; }
+.cv .bld .act-row { margin:6px 0; }
+.cv .bld .bld-filter { width:100%; box-sizing:border-box; margin:8px 0; font:inherit; font-size:13px; color:var(--text); background:#12161c; border:1px solid #2a313c; border-radius:6px; padding:6px 9px; }
+.cv .bld .bld-filter:focus { outline:none; border-color:#3b5578; }
+.cv .bld-cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.cv .bld-col { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.cv .bld-list { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:8px; max-height:340px; overflow:auto; }
+.cv .bld-a { display:flex; flex-direction:column; align-items:flex-start; gap:1px; text-align:left; border:0; border-radius:0; border-bottom:1px solid var(--line);
+  background:none; padding:6px 10px; font-size:13px; color:inherit; cursor:pointer; }
+.cv .bld-a:last-child { border-bottom:0; }
+.cv .bld-a:hover:not(:disabled) { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.cv .bld-a.on { background:color-mix(in srgb, var(--accent) 22%, transparent); box-shadow:inset 3px 0 0 var(--accent); }
+.cv .bld-a:disabled { opacity:.4; cursor:default; }
+.cv .bld-a .bld-n { font-weight:600; color:#7f8cff; } .cv .bld-a .bld-l { color:var(--dim); font-size:12.5px; }
+.cv .bld .card-foot .hint button { font-size:12.5px; padding:2px 8px; margin:0 2px; }

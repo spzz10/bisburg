@@ -329,7 +329,164 @@ const CV = (() => {
     q.addEventListener("input", () => { clearTimeout(addTimer); addTimer = setTimeout(find, 180); });
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const b = list.querySelector("button"); if (b) b.click(); } });
     return h("div", { class: "cv-add" }, q, list,
-      h("div", { class: "hint", text: "Uniques, set items, runewords (in the best base the character can use) and plain items. Made with perfect rolls: select it to change them." }));
+      h("div", { class: "hint", text: "Uniques, set items, runewords (in the best base the character can use) and plain items. Made with perfect rolls: select it to change them." }),
+      h("button", { type: "button", class: "ghost cv-build-open", onclick: () => openBuild() }, "Magic, rare or crafted: choose the affixes…"));
+  }
+
+  /* ---- a magic, rare or crafted item with the affixes the player picks (issue #10): only what the game's
+     tables let roll on the base at the item level, the count PD2 gives at that level; the forge checks it again */
+  const QWORD = { magic: "magic", rare: "rare", crafted: "crafted" };
+  let buildTimer = null;
+  function openBuild() {
+    if (!S.build) S.build = { quality: "rare", base: null, q: "", hits: null, opts: null, recipe: null, ilvl: null, pre: [], suf: [], name: null, am: null, filter: "", err: null };
+    render();
+    const c = $("#cv-build"); if (c) c.scrollIntoView({ block: "nearest" });
+  }
+  async function buildLoad(keepIlvl) {
+    const b = S.build;
+    if (!b || !b.base) return;
+    const ask = { quality: b.quality, base: b.base.code, recipe: b.recipe, ilvl: keepIlvl ? b.ilvl : null };
+    b.loading = true; render();
+    let r;
+    try { r = await api("/api/build/options", ask); } catch (e) { r = { error: "BISburg did not answer." }; }
+    if (S.build !== b || b.quality !== ask.quality || !b.base || b.base.code !== ask.base) return;
+    b.loading = false;
+    if (r.error) { b.opts = null; b.err = r.error; render(); return; }
+    const o = r.build;
+    b.opts = o; b.err = null; b.recipe = o.recipe ?? null; b.ilvl = o.ilvl;
+    const ids = (list) => new Set(list.map((a) => a.id));
+    const pi = ids(o.prefixes), si = ids(o.suffixes);
+    const lost = b.pre.filter((i) => !pi.has(i)).length + b.suf.filter((i) => !si.has(i)).length;
+    b.pre = b.pre.filter((i) => pi.has(i)).slice(0, o.each); b.suf = b.suf.filter((i) => si.has(i)).slice(0, o.each);
+    b.dropped = lost ? `${lost} chosen affix${lost > 1 ? "es" : ""} cannot roll at item level ${o.ilvl} and ${lost > 1 ? "were" : "was"} taken off.` : null;
+    if (o.names) {
+      const pick = (list, cur) => (list.some((n) => n.id === cur) ? cur : list.length ? list[Math.floor(Math.random() * list.length)].id : null);
+      b.name = [pick(o.names[0], b.name && b.name[0]), pick(o.names[1], b.name && b.name[1])];
+    } else b.name = null;
+    if (!(o.automagic || []).some((a) => a.id === b.am)) b.am = null;
+    render();
+  }
+  async function buildFind(text) {
+    const b = S.build;
+    if (text.length < 2) { b.hits = null; render(); return; }
+    let r;
+    try { r = await api("/api/build/bases", { q: text, quality: b.quality }); } catch (e) { r = { bases: [] }; }
+    if (S.build !== b || b.q !== text) return;
+    b.hits = r.error ? [] : r.bases || [];
+    render();
+    const inp = $("#cv-build-q"); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }
+  function buildCard(v) {
+    const b = S.build;
+    if (!b) return null;
+    const owner = S.place.startsWith("shared:") ? stashOwner() : v.name;
+    const where = S.place.startsWith("shared:") ? `shared stash tab ${S.place.slice(7)}` : `${v.name}'s ${S.place}`;
+    const body = [];
+    body.push(h("div", { class: "act-row" }, h("span", { class: "seg-k", text: "Quality" }),
+      h("div", { class: "seg" }, Object.keys(QWORD).map((k) => h("button", { type: "button", class: b.quality === k ? "on" : "",
+        onclick: () => { if (b.quality === k) return; b.quality = k; b.hits = null; b.recipe = null; if (b.base) buildLoad(true); else render(); } }, k[0].toUpperCase() + k.slice(1))))));
+    if (!b.base || b.changing) {
+      const q = h("input", { type: "search", id: "cv-build-q", value: b.q, placeholder: `The base: type its name (ring, monarch, grand charm…)`, autocomplete: "off", spellcheck: "false" });
+      q.addEventListener("input", () => { b.q = q.value.trim(); clearTimeout(buildTimer); buildTimer = setTimeout(() => buildFind(b.q), 180); });
+      q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const x = (b.hits || [])[0]; if (x) choose(x); } });
+      const choose = (x) => { b.base = x; b.changing = false; b.hits = null; b.opts = null; b.pre = []; b.suf = []; b.recipe = null; b.am = null; b.name = null; buildLoad(false); };
+      body.push(h("div", { class: "cv-add" }, q, b.hits ? h("div", { class: "cv-add-list" },
+        b.hits.length ? b.hits.map((x) => h("button", { type: "button", onclick: () => choose(x) }, x.name))
+          : h("div", { class: "hint", text: `No base of that name can be ${QWORD[b.quality]}.` })) : null));
+    } else body.push(h("div", { class: "act-row" }, h("span", { class: "seg-k", text: "Base" }), h("b", { text: b.base.name }),
+      h("button", { type: "button", class: "ghost", onclick: () => { b.changing = true; b.hits = null; render(); } }, "Change")));
+    if (b.err) body.push(h("div", { class: "cv-note err", text: b.err }));
+    const o = b.base && !b.changing ? b.opts : null;
+    if (b.base && !b.changing && !o && !b.err) body.push(h("div", { class: "hint", text: "Reading what this base can roll…" }));
+    if (o) body.push(...buildBody(b, o, owner, where));
+    return h("div", { class: "card bld", id: "cv-build" },
+      h("div", { class: "cv-p-head" }, h("h3", { text: "Make a magic, rare or crafted item" }),
+        h("button", { type: "button", class: "ghost", onclick: () => { S.build = null; render(); } }, "Close")),
+      h("div", { class: "hint", text: `Goes into ${where} (the grid open above). Only affixes the game can roll on the base at the item level are listed, with perfect rolls: select the item afterwards to change them.` }),
+      body);
+  }
+  function buildBody(b, o, owner, where) {
+    const out = [];
+    const top = h("div", { class: "fgrid" });
+    if (o.recipes) {
+      const sel = h("select", { "aria-label": "Recipe" }, o.recipes.map((r) => h("option", { value: String(r.id), text: r.name })));
+      sel.value = String(o.recipe);
+      sel.addEventListener("change", () => { b.recipe = Number(sel.value); buildLoad(false); });
+      top.append(h("label", { class: "f" }, h("span", { text: "Crafting recipe" }), sel));
+    }
+    const lv = h("input", { type: "number", min: 1, max: o.ilvl_max, value: o.ilvl });
+    lv.addEventListener("change", () => { const n = Math.round(Number(lv.value)); if (!Number.isFinite(n)) return; b.ilvl = Math.max(1, Math.min(o.ilvl_max, n)); buildLoad(true); });
+    top.append(h("label", { class: "f" }, h("span", { text: `Item level (1 to ${o.ilvl_max})` }), lv));
+    if (o.names && o.names[0].length && o.names[1].length) {
+      const mk = (i, label) => {
+        const s = h("select", { "aria-label": label }, o.names[i].map((n) => h("option", { value: String(n.id), text: n.name })));
+        s.value = String(b.name[i]); s.addEventListener("change", () => { b.name[i] = Number(s.value); });
+        return s;
+      };
+      top.append(h("label", { class: "f" }, h("span", { text: "Name" }), h("div", { class: "bld-name" }, mk(0, "First name word"), mk(1, "Second name word"))));
+    }
+    const chosen = [...b.pre.map((i) => o.prefixes.find((a) => a.id === i)), ...b.suf.map((i) => o.suffixes.find((a) => a.id === i))].filter(Boolean);
+    const groups = new Map(chosen.filter((a) => a.group).map((a) => [a.group, a.name]));
+    let am = null;
+    if (o.automagic && o.automagic.length) {
+      const fits = o.automagic.filter((a) => !a.group || !groups.has(a.group));
+      am = fits.find((a) => a.id === b.am) || fits.find((a) => a.id === o.automagic_best) || fits[0] || null;
+      if (am) {
+        const s = h("select", { "aria-label": "Automod" }, fits.map((a) => h("option", { value: String(a.id), text: `${clean(a.name)}: ${a.lines.map(clean).join(", ")}` })));
+        s.value = String(am.id); s.addEventListener("change", () => { b.am = Number(s.value); render(); });
+        top.append(h("label", { class: "f wide" }, h("span", { text: "Automod (this base always rolls one)" }), s));
+      }
+    }
+    out.push(top);
+    if (o.fixed && o.fixed.length) out.push(h("div", { class: "hint", text: `The recipe adds: ${o.fixed.map(clean).join("; ")}.` }));
+    const [lo, hi] = o.count, n = chosen.length;
+    const cnt = lo === hi ? String(lo) : `${lo} to ${hi}`;
+    out.push(h("div", { class: "hint", text: `A ${QWORD[b.quality]} ${o.base_name} at item level ${o.ilvl} has ${cnt} affix${hi > 1 ? "es" : ""}${o.each === 1 ? " (one prefix, one suffix)" : " (at most 3 prefixes and 3 suffixes)"}.` }));
+    if (b.dropped) out.push(h("div", { class: "hint warn", text: b.dropped }));
+    const filt = h("input", { type: "search", class: "bld-filter", value: b.filter, placeholder: "Find an affix by its name or stat (life, resist, skills, faster…)", autocomplete: "off", spellcheck: "false" });
+    const cols = h("div", { class: "bld-cols" });
+    const words = () => b.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const col = (title, list, mine, suffix) => {
+      const ws = words();
+      const rows = list.filter((a) => mine.includes(a.id) || ws.every((w) => `${a.name} ${a.lines.join(" ")}`.toLowerCase().includes(w)));
+      rows.sort((x, y) => (mine.includes(y.id) - mine.includes(x.id)));
+      return h("div", { class: "bld-col" }, h("div", { class: "seg-k", text: `${title} ${mine.length}/${o.each}` }),
+        h("div", { class: "bld-list" }, rows.length ? rows.map((a) => {
+          const on = mine.includes(a.id);
+          const clash = !on && a.group && groups.has(a.group) ? groups.get(a.group) : null;
+          const full = !on && (mine.length >= o.each || n >= hi);
+          const btn = h("button", { type: "button", class: `bld-a${on ? " on" : ""}`, "aria-pressed": on ? "true" : "false",
+            title: clash ? `Cannot roll together with ${clean(clash)}` : full ? "No room for another one" : `Affix level ${a.level}`,
+            onclick: () => { const arr = suffix ? b.suf : b.pre; const i = arr.indexOf(a.id); if (i >= 0) arr.splice(i, 1); else arr.push(a.id); b.dropped = null; render(); } },
+            h("span", { class: "bld-n", text: clean(a.name) }), h("span", { class: "bld-l", text: a.lines.map(clean).join(", ") || "–" }));
+          btn.disabled = !!clash || full;
+          return btn;
+        }) : h("div", { class: "hint", text: "None that fits." })));
+    };
+    const draw = () => cols.replaceChildren(col("Prefixes", o.prefixes, b.pre, false), col("Suffixes", o.suffixes, b.suf, true));
+    filt.addEventListener("input", () => { b.filter = filt.value; draw(); });
+    draw();
+    out.push(filt, cols);
+    let status = null, ok = n >= lo && n <= hi;
+    if (!n) status = h("span", { class: "hint", text: "Choose the affixes." });
+    else if (!ok) {
+      const L = o.level_for[n];
+      status = h("span", { class: "hint warn" }, n < lo ? `You chose ${n}: choose ${lo - n} more` : `You chose ${n}`,
+        L ? h("span", {}, ", or ", h("button", { type: "button", style: { marginLeft: "4px", marginRight: "2px" }, onclick: () => { b.ilvl = L; buildLoad(true); } }, `Use item level ${L}`), ` (it allows ${n}).`) : ".");
+    } else status = h("span", { class: "hint", text: `${n} affix${n > 1 ? "es" : ""} chosen.` });
+    const make = async () => {
+      const spec = { quality: b.quality, base: o.base, ilvl: o.ilvl, prefixes: b.pre.slice(), suffixes: b.suf.slice() };
+      if (o.recipes) spec.id = o.recipe;
+      if (b.name && b.name[0] != null && b.name[1] != null) spec.rare_name = b.name.slice();
+      if (am) spec.automagic = am.id;
+      const before = S.pending.length;
+      await push({ op: "forge_item", args: { owner, spec, where: S.place } });
+      if (S.pending.length > before && S.build === b) { S.build = null; render(); }
+    };
+    const go = h("button", { type: "button", class: "primary", onclick: make }, "Make it");
+    go.disabled = !ok || b.loading;
+    out.push(h("div", { class: "card-foot" }, status, go));
+    return out;
   }
 
   /* ---- paper doll, belt, mercenary */
@@ -1040,7 +1197,7 @@ const CV = (() => {
     }
     const v = S.view;
     r.replaceChildren(head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(),
-      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), statsCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
+      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
     r.scrollTop = top;
   }
 
