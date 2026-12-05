@@ -31,6 +31,33 @@ from pathlib import Path
 from . import winsys
 
 PORT = 18571
+PORTS_TRIED = 10     # 18571 taken by another program or reserved by Windows (Hyper-V, WSL, Docker): the next free one
+# llama-server's log when it cannot listen on its port: "couldn't bind HTTP server socket, hostname: ..., port: ..."
+BIND_FAILED = re.compile(r"couldn't bind|failed to bind|address already in use|access permissions", re.I)
+
+
+def reserved_ports_help(again: str) -> str:
+    """What to do when Windows has reserved the ports (the app's page and the model say the same)."""
+    return ("Restart the PC (Windows picks its reserved ports again when it starts) and " + again + ". To see the "
+            "reserved ports, run this in a command prompt:\nnetsh interface ipv4 show excludedportrange protocol=tcp")
+
+
+def free_port(first: int, last: int, notes: list[str]) -> int:
+    """The first local port from `first` to `last` that no program listens on and Windows lets us bind; 0 = none."""
+    for port in range(first, last + 1):
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                notes.append(f"127.0.0.1:{port}: in use by another program")
+                continue
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))
+        except OSError as e:     # WinError 10013: reserved (Hyper-V, WSL, Docker)
+            notes.append(f"127.0.0.1:{port}: {e}")
+            continue
+        return port
+    return 0
 CTX = 8192
 LLAMA_BUILD = "b12977"
 # A first load can take minutes (slow disk, no graphics card, the 9B model, antivirus scanning the file): the
@@ -117,8 +144,8 @@ class ModelServer:
     def __init__(self, data: Path, llama_dir: Path | None, model_id: str | None = None, port: int = PORT):
         self.dir = data / "model"
         self.llama_dir = llama_dir
+        self.first_port = port   # llama-server listens on the first free one of PORTS_TRIED ports from here
         self.port = port
-        self.url = f"http://127.0.0.1:{port}"
         self.proc: subprocess.Popen | None = None
         self.model = MODELS.get(model_id or "", MODELS[DEFAULT])
         self.state = "missing"   # missing | downloading | checking | ready | starting | running | asleep | error
@@ -134,6 +161,26 @@ class ModelServer:
         self._lock = threading.Lock()
         if self.have(self.model):
             self.state = "ready"
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def _last_port(self) -> int:
+        return self.first_port + PORTS_TRIED - 1
+
+    def _no_port(self, notes: list[str], logf: Path | None = None) -> None:
+        """Every port tried is taken or reserved: say so plainly (not "out of memory"), and why in the log."""
+        try:
+            with open(self.dir / "llama-server.log", "a" if logf else "w") as f:
+                f.write("--- BISburg: no free local port for the model ---\n" + "\n".join(notes) + "\n")
+        except OSError:
+            pass
+        self.state, self.offload, self.slower = "error", "", False
+        self.error = (f"The model could not start: the local ports {self.first_port} to {self._last_port} on this PC "
+                      "are all taken by other programs or reserved by Windows (Hyper-V, WSL and Docker reserve blocks "
+                      "of ports). " + reserved_ports_help("press Start the model again").replace("\n", " "))
 
     # ------------------------------------------------------------ files
     def path(self, m: Model) -> Path:
@@ -318,6 +365,12 @@ class ModelServer:
                     "antivirus quarantine and allow it, or the install is broken: install BISburg again from the "
                     "Releases page. Your saves and the downloaded model are kept.")
                 return
+            notes: list[str] = []
+            port = free_port(self.first_port, self._last_port, notes)
+            if not port:
+                self._no_port(notes)
+                return
+            self.port = port
             self.state, self.error, self.help_url = "starting", "", ""
             self.load_started = time.time()
         self._launch(exe, self._first_try(), first=True)
@@ -329,7 +382,7 @@ class ModelServer:
                 "-c", str(CTX), "--parallel", "1", *OFFLOAD_ARGS[how], "--jinja", "--no-webui", "-fa", "on"]
         logf = self.dir / "llama-server.log"
         log = open(logf, "w" if first else "a")
-        log.write(f"--- BISburg: starting with {' '.join(OFFLOAD_ARGS[how])} ---\n")
+        log.write(f"--- BISburg: starting on port {self.port} with {' '.join(OFFLOAD_ARGS[how])} ---\n")
         log.flush()
         flags = winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0
         self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -346,7 +399,21 @@ class ModelServer:
         while True:
             if self.proc is not proc:   # stopped (or replaced) by the app: nothing to report
                 return
-            if proc.poll() is not None:   # it died on its own while loading: most often the memory ran out
+            if proc.poll() is not None:   # it died on its own while loading
+                try:
+                    this = logf.read_text(errors="replace").rsplit("--- BISburg: starting", 1)[-1]
+                except OSError:
+                    this = ""
+                if BIND_FAILED.search(this):   # its port was taken in the meantime: the next free one, same placement
+                    notes = [f"127.0.0.1:{self.port}: llama-server could not listen on it"]
+                    port = free_port(self.port + 1, self._last_port, notes)
+                    if not port:
+                        self._no_port(notes, logf)
+                        return
+                    self.port = port
+                    self._launch(exe, how, first=False)
+                    return
+                # otherwise most often the memory ran out: a smaller placement
                 rest = OFFLOAD[OFFLOAD.index(how) + 1:]
                 if rest and self.gpus != []:
                     self._launch(exe, rest[0], first=False)

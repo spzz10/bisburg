@@ -45,7 +45,7 @@ from pathlib import Path
 from pd2save.ops import HC_SHARED, GameRunning, Refused, SaveManager
 
 from . import __version__, armory, catalog, charview, commands, engine, rehearse, winsys
-from .modelsrv import ModelServer
+from .modelsrv import ModelServer, reserved_ports_help
 from .resolve import Ask, Resolver
 from .update import Updates
 
@@ -1007,9 +1007,7 @@ def _run(a, data: Path | None) -> int:
         log = startup_log(data, "no local port to listen on", "\n".join(notes))
         tell(f"BISburg could not open its page: the local ports {a.port} to {a.port + PORTS_TRIED - 1} on this PC "
              "are all taken by other programs or reserved by Windows (Hyper-V, WSL and Docker reserve blocks of "
-             "ports).\n\nRestart the PC (Windows picks its reserved ports again when it starts) and start BISburg "
-             "again. To see the reserved ports, run this in a command prompt:\n"
-             "netsh interface ipv4 show excludedportrange protocol=tcp\n\n" + _where(log))
+             "ports).\n\n" + reserved_ports_help("start BISburg again") + "\n\n" + _where(log))
         return 1
     try:
         app = App(port, a.save_dir, a.game_dir, a.llama_dir, a.model_url, a.data_dir, a.tables)

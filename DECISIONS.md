@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.30.4: the model takes a free local port, and a port problem is not called low memory
+
+- Start the model picks its port the way the app picks its page's: 18571, or the next of 10 ports that no
+  program listens on and Windows lets BISburg use (Hyper-V, WSL and Docker reserve blocks of ports). Before,
+  llama-server always took 18571 and exited at once when that port was taken or reserved.
+- When llama-server exits, its log is read first: "couldn't bind" means its port was taken in the meantime,
+  so it starts again on the next free port with the same placement. Only other exits step down the
+  graphics-card placement. Before, a port failure loaded the 3 GB model twice more and then said to close the
+  game for lack of memory, which never helped.
+- When none of the 10 ports works, the message names them and gives the same restart / netsh step as the
+  app's own page message. llama-server.log then says why and shows no start.
+
 ## 0.30.3: "trav" and "chaos" are quests, and an unknown quest name is asked about
 
 - "trav" and "travincal" are The Blackened Temple; "chaos" and "chaos sanctuary" are Terror's End. "do trav
