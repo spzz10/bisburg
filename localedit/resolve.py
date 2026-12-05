@@ -164,6 +164,11 @@ def _pinned(name: str, key: str | None) -> str | None:
     return f"{name} @{pin}" if pin and len(name) + len(pin) + 2 <= 60 else None
 
 
+def on_swap(c: dict) -> bool:
+    """A command that puts an item on the character's weapon set II."""
+    return c.get("do") == "equip" and c.get("slot") == "weapon swap" and not c.get("merc")
+
+
 class Resolver:
     def __init__(self, mgr: SaveManager, cat: catalog.Catalog | None = None):
         self.mgr = mgr
@@ -173,6 +178,9 @@ class Resolver:
         self._info: list[dict] = []
         self._pin: str | None = None
         self._raw = ""
+        # the hand of weapon set II that this request's earlier set II item left free (rehearse sets it): "a cta
+        # and a spirit shield on my swap" is one weapon and one shield, side by side
+        self._swap_hand: str | None = None
 
     def _ask(self, question: str, opts: list) -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
@@ -314,6 +322,31 @@ class Resolver:
             return self._offer(f"I don't know an item called \"{text}\". Did you mean one of these?", m.near, cmd)
         return Ask(f"I don't know an item called \"{text}\". Try its full name, or a part of it.")
 
+    def swap_order(self, cmds: list[dict]) -> list[dict]:
+        """The request's weapon set II items in the order they are put on: a runeword that can be a weapon or a
+        shield (a bare "spirit") after the others, so it takes the hand they leave free."""
+        at = [i for i, c in enumerate(cmds) if on_swap(c)]
+        if len(at) < 2:
+            return cmds
+
+        def flex(c: dict) -> bool:
+            if c.get("base"):
+                return False
+            m = self.cat.find(str(c.get("item") or ""))
+            if not (m.ok and m.entry.kind == "runeword"):
+                return False
+            own = set(catalog.fold(m.entry.name).split())
+            if self.cat.kinds_in(" ".join(w for w in catalog.fold(c["item"]).split() if w not in own)):
+                return False   # "spirit shield", "spirit sword": the player chose
+            r = baserank.rank_bases(self.t, m.entry.name, None, "auto", None, None, 10)
+            codes = [b["code"] for g in r.get("groups", []) for b in g.get("ranked", [])]
+            return any(self.t.is_type(x, "shld") for x in codes) and any(self.t.is_type(x, "weap") for x in codes)
+        swap = sorted((cmds[i] for i in at), key=flex)
+        out = list(cmds)
+        for i, c in zip(at, swap):
+            out[i] = c
+        return out
+
     def _runeword_spec(self, e: catalog.Entry, base_text: str | None, char_class: str | None,
                        slot: str | None, ethereal: bool | None, max_str: int | None,
                        merc_act: int | None = None, reach: int | None = None,
@@ -358,9 +391,12 @@ class Resolver:
             if said:
                 codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
             elif slot == "weapon swap":
-                # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it
+                # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it;
+                # a shield when this request already put a weapon there ("a cta and a spirit on my swap")
                 weap = {b["code"] for g in groups if g["kind"] == "weapons" for b in g["ranked"]}
-                codes = [c for c in codes if c in weap and not getattr(self.t.item(c), "twohanded", True)] or codes
+                one = [c for c in codes if c in weap and not getattr(self.t.item(c), "twohanded", True)]
+                shields = [c for c in codes if self.t.is_type(c, "shld")] if self._swap_hand == "left hand" else []
+                codes = shields or one or codes
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]
@@ -1346,7 +1382,9 @@ class Resolver:
             args["ethereal"] = True
         where = ""
         if cmd.get("slot") == "weapon swap" and not merc:
-            args["weapon_set"] = 2   # weapon set II: the item's own hand (a weapon the right, a shield the left)
+            args["weapon_set"] = 2
+            if self._swap_hand:   # the hand an earlier set II item of this request left free
+                args["slot"] = self._swap_hand   # weapon set II: the item's own hand (a weapon the right, a shield the left)
             where = " (weapon set II)"
         elif cmd.get("slot") and not merc:
             args["slot"] = cmd["slot"]
@@ -1745,6 +1783,8 @@ class Resolver:
         where = ""
         if cmd.get("slot") == "weapon swap" and not merc:
             args["weapon_set"] = 2
+            if self._swap_hand:   # the hand an earlier set II item of this request left free
+                args["slot"] = self._swap_hand
             where = " (weapon set II)"
         elif cmd.get("slot") and not merc:
             args["slot"] = cmd["slot"]

@@ -24,7 +24,8 @@ from pathlib import Path
 from pd2save.ops import Refused, SaveManager
 from pd2save.tooltip import clean
 
-from .resolve import Ask, Resolver, Step
+from .commands import check
+from .resolve import Ask, Resolver, Step, on_swap
 
 SAVE_GLOBS = ("*.d2s", "*.stash")
 # the requirement check's words (pd2save.sheet._reqs_ok, the game's own test with gear counted)
@@ -79,8 +80,12 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
         sb = _copy(real, Path(d))
         srv = Resolver(sb, rv.cat)
         cur = selected
-        for cmd in srv.expand(commands, request):
+        cmds = srv.swap_order(srv.expand(commands, request))
+        placed: list[dict] = []   # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
+        for cmd in cmds:
+            srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
             res = srv.resolve([cmd], cur, request)
+            srv._swap_hand = None
             plan.asks += res.asks
             plan.info += res.info
             for s in res.steps:
@@ -101,12 +106,55 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
                     plan.refused.append((s, f"{type(e).__name__}: {e}"))
                     plan.asks.append(Ask(f"I can't do this: {s.line}. The save tool could not make it."))
                     break
+                if on_swap(cmd) and s.op == "equip_item":
+                    clash = _swap_clash(sb, s.args["name"], cmd, placed, cmds)
+                    if clash:   # two items of this request for one hand of set II: the player picks, nothing is done
+                        return Plan(asks=[clash])
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
                     cur = s.args["name"]          # what follows without a name is about the new character
                     plan.created.append(cur)
         _finish(plan, real, sb, before)
     return plan
+
+
+def _set2(sb: SaveManager, who: str) -> dict:
+    """What `who` holds on weapon set II: {key: (where, name)}."""
+    return {h["key"]: (h["where"], h.get("name") or "") for h in sb.run("items", {"owner": who})["items"]
+            if h.get("key") and h.get("where") in ("equipped swap right", "equipped swap left")}
+
+
+def _free_hand(placed: list[dict]) -> str | None:
+    """The hand of weapon set II this request's earlier set II items left free; None when none or both are taken."""
+    taken = {p["where"] for p in placed}
+    if taken == {"equipped swap right"}:
+        return "left hand"
+    if taken == {"equipped swap left"}:
+        return "right hand"
+    return None
+
+
+def _swap_clash(sb: SaveManager, who: str, cmd: dict, placed: list[dict], cmds: list[dict]) -> Ask | None:
+    """After a set II step ran on the copy: record what it put there, or, when it took off an item this request
+    put there a step before (two weapons for a character that holds one, a two-handed weapon and a shield), the
+    question which of the two goes on set II. Each choice is the request without the other item."""
+    now = _set2(sb, who)
+    lost = [p for p in placed if p["who"] == who and p["key"] not in now]
+    known = {p["key"] for p in placed}
+    new = [{"who": who, "key": k, "where": w, "name": n, "cmd": cmd} for k, (w, n) in now.items() if k not in known]
+    if not lost:
+        placed += new
+        return None
+    a, b = lost[0], (new[0] if new else {"name": cmd.get("item", ""), "cmd": cmd})
+    q = (f"{a['name']} and {b['name']} can't both go on weapon set II: it holds a weapon and a shield (two weapons "
+         "only for a Barbarian, or an Assassin with two claws), and a two-handed weapon takes both hands. "
+         "Which one goes there?")
+    picks = []
+    for keep, drop in ((a, b), (b, a)):
+        rest = [c for c in cmds if c is not drop["cmd"]]
+        if 0 < len(rest) <= 4 and not any(check(c) for c in rest):
+            picks.append({"label": keep["name"], "commands": rest})
+    return Ask(q, [a["name"], b["name"]], picks if len(picks) == 2 else [])
 
 
 def _finish(plan: Plan, real: SaveManager, sb: SaveManager, before: dict) -> None:
