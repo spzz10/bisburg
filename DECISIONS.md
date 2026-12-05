@@ -2,7 +2,7 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
-## 0.31.2: perfect, change and corrupt an item in the shared stash from the chat
+## 0.31.3 (numbered 0.31.2 on main): perfect, change and corrupt an item in the shared stash from the chat
 
 - "make the shako in the shared stash perfect", "corrupt the soj in the shared stash", "give the shako in the
   shared stash 2 sockets with a ber" change that item where it lies: the shared stash the character opens in
