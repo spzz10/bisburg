@@ -2884,8 +2884,8 @@ class SaveManager:
         if it is None:
             raise Refused(f"the mercenary wears nothing in the {slot}")
         worn.remove(it)
-        if c.in_stash_file:
-            sp, stash, titems, _ = self._owner_for_write("shared")
+        if c.in_stash_file:   # the shared stash the character opens: the hardcore one for hardcore (D664.1)
+            sp, stash, titems, _ = self._owner_for_write(HC_SHARED if ch.hardcore else "shared")
         else:
             titems = ch.items.items
         self._place(titems, it, c, ch.class_id, x, y, c.in_stash_file)

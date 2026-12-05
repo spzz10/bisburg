@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.31.1: a hardcore mercenary's item taken off into a shared stash tab goes to the hardcore stash
+
+- Taking an item off a hardcore character's mercenary into a shared stash tab (chat or Character tab) writes
+  pd2_hc_shared.stash, the stash that character opens in the game, as equip and giving the mercenary an item
+  already do since 0.25.0. A softcore character's still goes to pd2_shared.stash. The plan says "hardcore
+  shared stash tab N". Why: before, it always went to the softcore stash, where the hardcore character never
+  sees it.
+
 ## 0.31.0: one skill tree from the chat
 
 - "max my cold tree", "all lightning skills to 20", "max my warcries" set every skill on that one tree (the

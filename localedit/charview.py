@@ -204,7 +204,10 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         it = next((i for i in merc.get("items", []) if i.get("where") == f"equipped {a['slot']}"), None)
         if it is None:
             raise Refused(f"the mercenary wears nothing in the {a['slot']}")
-        return f"{a['name']}'s mercenary: take off {_name(it)} into {_to(a['where'], a.get('x'), a.get('y'))}"
+        to = _to(a['where'], a.get('x'), a.get('y'))
+        if to.startswith("shared ") and mgr.load_char(a["name"])[1].hardcore:   # it goes where the game opens it
+            to = "hardcore " + to
+        return f"{a['name']}'s mercenary: take off {_name(it)} into {to}"
     if op == "item_copy":
         it = _item(mgr, a["owner"], a["key"])
         to = a.get("to_owner") or a["owner"]
