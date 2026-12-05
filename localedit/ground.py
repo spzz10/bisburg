@@ -644,6 +644,22 @@ _FIELD_WORDS = {"strength": ("str", "strength", "strenght"), "dexterity": ("dex"
                 "vitality": ("vit", "vitality", "vita"), "energy": ("ene", "eng", "energy", "nrg")}
 
 
+# "put everything into vitality", "dump the rest in str", "all my stat points into energy"
+_ALL_INTO = re.compile(r"\b(?:all|everything|every\s+(?:stat\s+)?point|(?:the\s+)?rest|remaining|leftover|what(?:ever)?"
+                       r"(?:'s|\s+is)\s+left)\b(?:\s+(?:of\s+)?(?:my\s+|the\s+|his\s+|her\s+)?(?:stat\s+|attribute\s+"
+                       r"|unspent\s+|free\s+|remaining\s+|other\s+)*(?:points?|pts)?)?\s+(?:goes\s+|go\s+)?(?:in|into|to|on)\s+"
+                       r"(?:my\s+|his\s+|her\s+)?(?P<a>[a-z]+)\b")
+
+
+def rest_into(raw: str) -> str | None:
+    """The attribute a request puts every stat point still to spend into, or None."""
+    m = _ALL_INTO.search(raw)
+    if not m:
+        return None
+    return next((f for f, ws in _FIELD_WORDS.items() if m.group("a") in ws or m.group("a") == "life" and f == "vitality"),
+                None)
+
+
 def _lowered_fields(raw: str) -> set:
     """The attributes named in the request's lowering clauses ("lower dex by 5 and add 10 str" -> dexterity)."""
     out = set()
@@ -1536,6 +1552,18 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             elif len(named) == 1 and not _item_word_only(c, named[0], toks, chars):
                 c["character"] = named[0]
                 notes.append(f"{c['do']}: character {named[0]} from the request")
+
+    # "reset my stats and put everything into vitality": every point still to spend, after what comes before it
+    rest = rest_into(raw)
+    if rest and not any(c.get("do") in ("ask", "new_character") for c in out):
+        for c in out:
+            if c.get("do") == "stats":
+                c.pop(rest, None)
+        out = [c for c in out if c.get("do") != "stats" or any(k in c for k in (
+            "strength", "dexterity", "vitality", "energy", "stat_points", "skill_points"))]
+        who = next((c["character"] for c in out if c.get("character")), None)
+        out.append({"do": "stats", rest: "rest", **({"character": who} if who else {})})
+        notes.append(f"stats: every stat point still to spend into {rest}")
 
     # "equip 2 sojs": one for each hand
     equips = [c for c in out if c.get("do") == "equip"]

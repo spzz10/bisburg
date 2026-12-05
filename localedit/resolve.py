@@ -22,7 +22,7 @@ from pd2save.ops import Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import armory, catalog, charview, itemwords
-from .commands import CLASSES, MAX_GOLD, MAX_SOCKETS, check
+from .commands import CLASSES, MAX_GOLD, MAX_SOCKETS, REST_POINTS, check
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
@@ -693,6 +693,15 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         want = {_STAT_KEYS[k]: v for k, v in cmd.items() if k in _STAT_KEYS}
+        into = [k for k, v in want.items() if v == REST_POINTS]
+        if into:   # "put everything into vitality": the stat points the character has to spend now, all of them
+            now = self._summary(who)["stats"]
+            pts = int(now.get("statpts") or 0)
+            if pts <= 0:
+                return Ask(f"{who} has no stat points left to spend.")
+            new = int(now.get(into[0], 0)) + pts
+            return [Step("set_stats", {"name": who, into[0]: new, "statpts": 0},
+                         f"{who}: {into[0]} {new} (all {pts} stat points still to spend)")]
         if not want:
             read = self._skills_said(who)   # "20 in whirlwind" read as an attribute: a skill's name is a skill
             if read:
@@ -706,6 +715,12 @@ class Resolver:
         # an attribute brought down is a respec of that attribute: the points come back (never below the base)
         down = {k: have.get(k, 0) - v for k, v in want.items() if k in _ATTRS and v < have.get(k, 0)}
         want = {k: v for k, v in want.items() if k not in down and not (k in _ATTRS and v == have.get(k, 0))}
+        from .ground import rest_into
+        if rest_into(self._said) and "statpts" not in want:
+            # "156 str and the rest into vitality": beside "the rest", a raise is paid from the points to spend
+            up = sum(v - have.get(k, 0) for k, v in want.items() if k in _ATTRS and v > have.get(k, 0))
+            if up:
+                want["statpts"] = max(int(have.get("statpts") or 0) - up, 0)
         out = []
         if down:
             out.append(self._respec_step(who, {"lower": down}))
