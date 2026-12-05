@@ -1653,8 +1653,10 @@ class Resolver:
                 why = (f"has {free} free socket{'s' if free > 1 else ''}, not {len(names)}"
                        + (f" (the others hold {held})" if held else ""))
             return Ask(f"{it['name']} {why}.")
-        mine = [i for i in self.mgr.run("items", {"owner": who})["items"]
-                if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != it["key"]
+        held = [i for i in self.mgr.run("items", {"owner": who})["items"]
+                if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != it["key"]]
+        stacks = {s["key"]: s for s in (charview._rune_stack(self.t, i) for i in held) if s}   # one off a stack per rune
+        mine = [i for i in held if i["key"] not in stacks
                 and (i["code"].strip() in self.t.gems or self.t.is_type(i["code"], "jewl"))]
         fillers: list = [{"from": j} for j in range(len(now))]
         words: list[str] = []
@@ -1682,7 +1684,13 @@ class Resolver:
                     new, label = None, "jewel"
             else:
                 return Ask(f"{e.name} cannot go in a socket: only gems, runes and jewels do.")
-            if cands:
+            st = next((x for x in stacks.values() if x["code"] == code and x["most"] > 0), None) \
+                if not cands and e.kind == "item" else None
+            if st:
+                st["most"] -= 1
+                fillers.append({"key": st["key"]})
+                words.append(f"{label} (one off your stack of {st['quantity']}, {st['where'] or 'grids'})")
+            elif cands:
                 h = cands[0]
                 mine.remove(h)
                 fillers.append({"key": h["key"]})

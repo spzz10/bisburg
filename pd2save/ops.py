@@ -2553,18 +2553,19 @@ class SaveManager:
             new = itemedit.build(self.tables, it, pl)
         except (itemedit.EditError, forger.ForgeError) as e:
             raise Refused(str(e)) from e
-        return p, obj, items, store, cid, it, pl, new, level, {k: stored[k] for k in pl.taken}
+        return (p, obj, items, store, cid, it, pl, new, level, {k: stored[k] for k in pl.taken},
+                {k: stored[k] for k in pl.unstacked})
 
     def _edit_result(self, it: Item, pl, new: Item, level: int | None) -> dict:
         t = self.tables
         return {"before": it.describe(t, level), "after": new.describe(t, level), "changes": pl.changes,
                 "rolls": pl.rolls, "options": pl.options, "notes": pl.notes,
-                "removed": [c.describe(t)["name"] for c in pl.removed]}
+                "removed": [c.describe(t)["name"] for c in pl.removed], "unstacked": dict(pl.unstacked)}
 
     def op_item_edit_preview(self, owner: str, key: str, changes: dict | None = None, merc: bool = False) -> dict:
         """The item as it is and as `changes` would make it, its rolls (range, value, perfect, editable)
         and what else can be changed. Writes nothing; `changes` in the answer is what item_edit takes."""
-        _, _, _, _, _, it, pl, new, level, _ = self._edit(owner, key, changes, merc, write=False)
+        _, _, _, _, _, it, pl, new, level, _, _ = self._edit(owner, key, changes, merc, write=False)
         res = self._edit_result(it, pl, new, level)
         res["key"] = key
         return res
@@ -2572,12 +2573,24 @@ class SaveManager:
     def op_item_edit(self, owner: str, key: str, changes: dict, merc: bool = False) -> dict:
         """Change an item in place: rolls, sockets and fillers, ethereal, identify, repair, recharge,
         quantity, personalize (pd2save/itemedit.py). One write, backup first."""
-        p, obj, items, store, cid, it, pl, new, level, taken = self._edit(owner, key, changes, merc, write=True)
+        p, obj, items, store, cid, it, pl, new, level, taken, stacks = self._edit(owner, key, changes, merc,
+                                                                                  write=True)
         if not pl.changes:
             raise Refused("nothing to change: the item already is like that")
         items[items.index(it)] = new
         for o in taken.values():
             store.remove(o)
+        for k, n in pl.unstacked.items():   # one off a stack per filler taken from it (itemedit.stack_of)
+            o = stacks[k]
+            left = (itemedit.decode(o, self.tables).quantity or 0) - n
+            if left <= 0:
+                store.remove(o)
+            else:
+                try:
+                    store[store.index(o)] = itemedit.build(self.tables, o,
+                                                           itemedit.plan(self.tables, o, {"quantity": left}))
+                except itemedit.EditError as e:
+                    raise Refused(f"the stack could not be lowered to {left}: {e}") from e
         if pl.removed and pl.changes.get("unsocket_to"):
             c = parse_where(pl.changes["unsocket_to"])
             for ch in pl.removed:

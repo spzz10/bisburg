@@ -320,6 +320,11 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
     if "fillers" in ch:
         put = [tooltip.clean(x) for x in after.get("socketed") or []]
         said.append("sockets: " + ", ".join(put) if put else "sockets emptied")
+        for k, n in (pv.get("unstacked") or {}).items():   # runes or gems taken one by one off a stack
+            st = _item(mgr, a["owner"], k)
+            q = st.get("quantity") or 0
+            said.append(f"{n} taken off the stack of {q} {_stack_name(mgr.tables, st)} ({st.get('where') or '?'}), "
+                        f"{q - n} left" + (" (an empty stack is gone)" if q - n <= 0 else ""))
         if pv.get("removed") and ch.get("unsocket_to"):
             said.append(f"{', '.join(tooltip.clean(x) for x in pv['removed'])} to the {ch['unsocket_to']}")
         rw = _spelled(mgr.tables, after)
@@ -392,13 +397,41 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
         return {}
     t, before = mgr.tables, pv.get("before") or {}
     gems = [{"code": c, "name": tooltip.clean(t.item_name(c))} for c in t.gems if t.item(c) is not None]
+    held = [i for i in mgr.run("items", {"owner": owner})["items"]
+            if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != pv.get("key")]
+    stacks = [s for s in (_rune_stack(t, i) for i in held) if s]
+    stacked = {s["key"] for s in stacks}
     own = [{"key": i["key"], "name": tooltip.clean(i.get("name") or i["code"]), "where": i.get("where") or ""}
-           for i in mgr.run("items", {"owner": owner})["items"]
-           if i.get("mode") == 0 and not i.get("socketed") and i.get("key")
-           and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))]
+           for i in held if i["key"] not in stacked and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))]
     plain = before.get("quality") in ("normal", "superior") and not before.get("runeword")
     return {"socketed": [tooltip.clean(x) for x in before.get("socketed") or []], "gems": gems, "owned": own,
-            "runewords": _runewords(t, before.get("code") or "") if plain else []}
+            "stacks": stacks, "runewords": _runewords(t, before.get("code") or "") if plain else []}
+
+
+def _stack_name(t, i: dict) -> str:
+    """The name of what a stack holds: an old stack item ("El Rune (old)", r01s) holds its code's first three
+    letters' item, as PD2's own conversion maps it (pd2save itemedit.stack_of)."""
+    c = i["code"].strip()
+    one = c[:3] if len(c) == 4 and c.endswith("s") and c[:3] in t.gems else c
+    return tooltip.clean(t.item_name(one) or i.get("name") or c)
+
+
+def _rune_stack(t, i: dict) -> dict | None:
+    """A rune stack the owner holds, as the socket pickers offer it: a rune holding 2 or more (all of them can
+    go in sockets), or an old rune stack item (ItemTypes runs, r01s-r33s) holding 2 or more, which gives all
+    but its last one (PD2's unstack leaves a stack of one as it is). pd2save's itemedit.stack_of is the rule
+    the save follows; this is what the picker lists. Gem stacks are not offered here (card #1602)."""
+    c, q = i["code"].strip(), i.get("quantity") or 0
+    if q < 2 or i.get("quality") not in (None, "normal"):
+        return None
+    if c in t.gems and t.is_type(c, "rune"):
+        one, most = c, q
+    elif t.is_type(c, "runs") and c.endswith("s") and c[:3] in t.gems:
+        one, most = c[:3], q - 1
+    else:
+        return None
+    return {"key": i["key"], "code": one, "name": tooltip.clean(t.item_name(one)), "quantity": q, "most": most,
+            "where": i.get("where") or ""}
 
 
 # ------------------------------------------------ a magic, rare or crafted item with chosen affixes (issue #10)

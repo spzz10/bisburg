@@ -28,7 +28,14 @@ Changes (plain JSON, all optional):
   fillers    what sits in the sockets, in order: a gem/rune code (made new), a jewel spec (a forge spec
              with a jewel base, made new as the forge makes it; D307.3), {"from": n} = the item's own n-th
              filler (0-based), {"key": item key} = a gem, rune or jewel from the same owner's grids. Left
-             out: the current fillers stay.
+             out: the current fillers stay. A key that names a stack (quantity 2 or more, or an old
+             rune or gem stack item, code ending in "s") gives one off it, as PD2's unstack does (brain
+             unstack-one-to-a-place): a new item of quantity 1, the stack's quantity minus one; the same
+             key may come again, once per item taken. An old stack (ItemTypes runs, gsm: no socket item
+             itself) gives the item of its first three letters, as PD2's own conversion maps it
+             (character-save-old-pd-version-converts-stacks), and keeps its last one (the game leaves a
+             stack of one as it is); a socketable stack's last one goes in whole. Plan.unstacked holds
+             {key: how many} for the caller to lower the quantities.
   unsocket_to  where removed fillers go (inventory, stash, cube, shared:<tab>); left out: they are gone
   ethereal   true / false (weapons and armour with durability, set items too as in PD2; never inferior items)
   identify   true
@@ -1027,6 +1034,29 @@ class Plan:
     rolls: list                   # roll views after the change
     notes: list
     options: dict
+    unstacked: dict = field(default_factory=dict)   # {stack key: items taken off it} (fillers by key)
+
+
+def stack_of(t: Tables, s: Item) -> tuple[str | None, int]:
+    """(the code of the one a stored item gives per filler, how many it gives) when `s` is a stack of gems or
+    runes, else (None, 0). A stack: a normal-quality gem or rune holding 2 or more (all of them can go: the
+    last one is itself a socket item), or an old rune or gem stack item (ItemTypes runs, gsm; PD2 maps it to
+    its code's first three letters, 1037F100) holding 2 or more, which gives all but its last one."""
+    code = s.code.strip()
+    if s.children or not t.item(code) or not t.item(code).stackable:
+        return None, 0
+    try:
+        d = decode(s, t)
+    except Exception:
+        return None, 0
+    q = d.quantity or 0
+    if d.quality != 2 or q < 2:   # quality 2 = normal (PD2's unstack splits normal quality only)
+        return None, 0
+    if code in t.gems:
+        return code, q
+    if (t.is_type(code, "runs") or t.is_type(code, "gsm")) and code.endswith("s") and code[:3] in t.gems:
+        return code[:3], q - 1
+    return None, 0
 
 
 def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
@@ -1297,6 +1327,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     kids = list(it.children)
     removed: list = []
     taken: list = []
+    unstacked: dict = {}
     if "sockets" in changes or "fillers" in changes:
         if runeword:
             raise EditError("a runeword's sockets and runes make the runeword; they are not changed")
@@ -1342,6 +1373,16 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 if not isinstance(k, str) or not stored or k not in stored or k in taken:
                     raise EditError(f"item {k} is not stored on this owner (list items again)")
                 s = stored[k]
+                one, most = stack_of(t, s)
+                if one is not None:
+                    if unstacked.get(k, 0) >= most:
+                        raise EditError(f"the stack of {tooltip.clean(t.item_name(one))} gives at most {most} "
+                                        f"(it holds {decode(s, t).quantity}"
+                                        + ("; the game keeps a stack's last one" if most < decode(s, t).quantity
+                                           else "") + ")")
+                    unstacked[k] = unstacked.get(k, 0) + 1
+                    new_kids.append(build_item(t, one, quantity=1, guid=rnd.getrandbits(32)))
+                    continue
                 if not (s.code.strip() in t.gems or t.is_type(s.code, "jewl")):
                     raise EditError("only gems, runes and jewels go in sockets")
                 if s.children:
@@ -1456,7 +1497,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         norm.pop("unsocket_to")
 
     if not view:
-        return Plan(dec, kids, removed, taken, norm, [], notes, {})
+        return Plan(dec, kids, removed, taken, norm, [], notes, {}, unstacked)
     # ---- what can be changed (for forms and the chat)
     options = {
         "sockets": {"current": dec.sockets, "max": 0 if runeword else mxs, "changeable": not runeword and mxs > 0,
@@ -1512,7 +1553,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             nr = Roll(r.key, r.source, r.prop, r.list, r.value, r.why, r.split, dict(r.old), r.outside, list(r.shares))
         after.append(nr)
     after += added_rolls
-    return Plan(dec, kids, removed, taken, norm, roll_view(t, after, dec, level), notes, options)
+    return Plan(dec, kids, removed, taken, norm, roll_view(t, after, dec, level), notes, options, unstacked)
 
 
 def _rare_label(t: Tables, ids) -> str:

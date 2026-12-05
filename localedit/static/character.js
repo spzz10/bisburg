@@ -713,9 +713,10 @@ const CV = (() => {
         h("button", { type: "submit", class: "primary" }, "Try this")));
   }
 
-  /* one picker per socket: keep what is in it, a new gem or rune by name, or one the owner holds */
+  /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune stack */
   function fillPicker(o, sock) {
-    const now = o.socketed || [];
+    const now = o.socketed || [], stacks = o.stacks || [];
+    const stackOf = (v) => stacks.find((x) => `stack:${x.key}` === v);
     const box = h("div", { class: "ed-socks" }), hint = h("div", { class: "hint" });
     let sels = [];
     const choices = (i) => {
@@ -724,6 +725,8 @@ const CV = (() => {
       if (i < now.length) sel.append(h("option", { value: "", text: "Empty (it goes to the inventory)" }));
       if (o.owned.length) sel.append(h("optgroup", { label: "Yours (taken from where it is)" },
         o.owned.map((x) => h("option", { value: `key:${x.key}`, text: `${x.name} (${x.where})` }))));
+      if (stacks.length) sel.append(h("optgroup", { label: "One off your rune stacks" },
+        stacks.map((x) => h("option", { value: `stack:${x.key}`, text: `${x.name}, from your stack of ${x.quantity} (${x.where})` }))));
       sel.append(h("optgroup", { label: "New gem or rune" }, o.gems.map((g) => h("option", { value: `code:${g.code}`, text: g.name }))));
       sel.addEventListener("change", spell);
       return sel;
@@ -732,6 +735,7 @@ const CV = (() => {
       const n = sels.length, picked = sels.map((s) => s.value);
       const codes = picked.map((v) => v.startsWith("code:") ? v.slice(5)
         : v.startsWith("key:") ? (o.gems.find((g) => g.name === (o.owned.find((x) => `key:${x.key}` === v) || {}).name) || {}).code
+        : v.startsWith("stack:") ? (stackOf(v) || {}).code
         : v.startsWith("from:") ? (o.gems.find((g) => g.name === clean(now[Number(v.slice(5))])) || {}).code : null);
       const rw = n && codes.every(Boolean) ? (o.runewords || []).find((w) => w.runes.length === n && w.runes.every((c, i) => c === codes[i])) : null;
       hint.textContent = rw ? `These runes spell ${rw.name}. Put in here they make no runeword: it stays a plain item with the runes' own stats. Ask the chat for ${rw.name} to have the runeword.` : "";
@@ -747,6 +751,12 @@ const CV = (() => {
     sock.addEventListener("input", draw);
     draw();
     const all = (v) => {   // one of the owner's: the others of that name first, then new ones of it
+      const st = stackOf(v);
+      if (st) {   // one off the same stack in each socket while it gives, then new ones of that rune
+        sels.forEach((s, i) => { const w = i < st.most ? v : `code:${st.code}`; if ([...s.options].some((x) => x.value === w)) s.value = w; });
+        spell();
+        return;
+      }
       const own = (o.owned.find((x) => `key:${x.key}` === v) || {}).name;
       const gem = own && o.gems.find((g) => g.name === own);
       const spare = own ? o.owned.filter((x) => x.name === own && `key:${x.key}` !== v).map((x) => `key:${x.key}`) : [];
@@ -763,10 +773,14 @@ const CV = (() => {
       const picked = sels.map((s) => s.value).filter((v) => v !== "");
       const keys = picked.filter((v) => v.startsWith("key:"));
       if (new Set(keys).size !== keys.length) return { error: "One of your gems, runes or jewels is picked for two sockets." };
+      for (const x of stacks) {
+        const n = picked.filter((v) => v === `stack:${x.key}`).length;
+        if (n > x.most) return { error: `Your stack of ${x.quantity} ${x.name} gives at most ${x.most}` + (x.most < x.quantity ? " (the game keeps a stack's last one)" : "") + `; ${n} sockets take from it.` };
+      }
       const kept = picked.filter((v) => v.startsWith("from:"));
       const same = kept.length === now.length && picked.length === now.length && picked.every((v, i) => v === `from:${i}`);
       if (same) return {};
-      const fillers = picked.map((v) => v.startsWith("from:") ? { from: Number(v.slice(5)) } : v.startsWith("key:") ? { key: v.slice(4) } : v.slice(5));
+      const fillers = picked.map((v) => v.startsWith("from:") ? { from: Number(v.slice(5)) } : v.startsWith("key:") ? { key: v.slice(4) } : v.startsWith("stack:") ? { key: v.slice(6) } : v.slice(5));
       return { fillers, out: kept.length < now.length };
     } };
   }
