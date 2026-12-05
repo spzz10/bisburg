@@ -11,6 +11,7 @@ for a runeword, the item a "remove" names, a min-max plan), all on the same Save
 
 from __future__ import annotations
 
+import json
 import random
 import re
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ _NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal
                "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
+# A line whose number grows with the character's level, as a character shows it and as the shared stash does.
+_PER_LEVEL = re.compile(r"based on character level|per (?:character )?level", re.I)
 # an item the player has, named by where it is: "the shako in my stash", "the insight from the shared stash"
 _OWNED_PLACE = re.compile(r"\b(?:in|from|out of|inside)\s+(?:my|the|his|her)\s+(?P<p>shared stash|stash|inventory|inv"
                           r"|bags?|backpack|cube)\b")
@@ -1875,8 +1878,11 @@ class Resolver:
             stash = charview._of(h["owner"])   # "the shared stash", "the hardcore shared stash"
             return f"{stash} (tab {h['tab']})" if h.get("container") == "shared" and h.get("tab") else \
                 (stash if h.get("container") == "shared" else f"the {h.get('container')}")
+        if len(got) > 1 and len({h["name"] for h in got}) == 1 and self._alike(got):
+            got = got[:1]   # copies the same in everything but where they lie (two SoJs): any one goes on
         if len(got) > 1:
-            q = f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?"
+            q = (f"{who} has {len(got)} of {got[0]['name']}, and they differ (rolls, sockets or ethereal). Which one?"
+                 if len({h["name"] for h in got}) == 1 else f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?")
             ask = self._which_copy(q, got, cmd, who)
             if ask.picks:   # each choice takes that copy, wherever it lies
                 return ask
@@ -2181,6 +2187,9 @@ class Resolver:
         merc_said = any(w in words for w in ("merc", "mercs", "mercenary", "hireling"))
         if not merc_said:   # "my helm" is the character's, not the mercenary's (whose items are not deleted here)
             mine = [h for h in mine if h.get("container") != "mercenary" and h.get("key")]
+        places = {_PLACE_WORD.get(m.group("p"), "stash") for m in _OWNED_PLACE.finditer(self._said)} - {"shared"}
+        if places and [h for h in mine if h.get("container") in places]:   # "remove the shako in my cube": that one
+            mine = [h for h in mine if h.get("container") in places]
         if not mine:   # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
             it = self._own_item(cmd, who, stash=True)
             if isinstance(it, Ask):
@@ -2215,8 +2224,11 @@ class Resolver:
         alike = self._worn_and_spare(who, mine, mine[0]["name"]) if len({h["name"] for h in mine}) == 1 else []
         if alike:
             return self._which_copy(f"{who} has {len(alike)} of {mine[0]['name']}. Which one should go?", alike, cmd, who)
-        if len({h["name"] for h in mine}) == 1:   # "remove a ber rune" with three alike: any one of them
+        if len({h["name"] for h in mine}) == 1 and self._alike(mine):   # "remove a ber rune" with three alike: any one
             mine = mine[:1]
+        if len(mine) > 1 and len({h["name"] for h in mine}) == 1:   # one name, copies that differ: which one goes
+            return self._which_copy(f"{who} has {len(mine)} of {mine[0]['name']}, and they differ (rolls, sockets or "
+                                    "ethereal). Which one should go?", mine, cmd, who)
         if len(mine) > 1:
             return self._which_copy(f"{who} has {len(mine)} items matching \"{cmd['item']}\". Which one?", mine, cmd, who)
         h = mine[0]
@@ -2234,6 +2246,36 @@ class Resolver:
         got = [h for h in hits if h.get("key") and h.get("container") != "mercenary" and h.get("name") == name]
         worn = [h for h in got if h.get("container") == "equipped"]
         return got if worn and len(worn) < len(got) else []
+
+    # Where an item lies and how worn it is: not what tells two copies apart.
+    _PLACE_FIELDS = frozenset(("where", "mode", "page", "x", "y", "location", "key", "index", "owner", "container",
+                               "tab", "slot", "durability", "ilvl"))
+
+    def _alike(self, hits: list[dict]) -> bool:
+        """Are these copies the same item in all a player sees on them (lines, defense, ethereal, sockets and
+        what fills them), only lying in other places? Then any one of them will do (three Ber Runes). Copies
+        whose rolls, sockets or ethereal state differ are not: the player says which."""
+        if len(hits) < 2:
+            return True
+        rows: dict[str, dict] = {}
+        for owner in {h.get("owner") for h in hits}:
+            try:
+                for r in self.mgr.run("items", {"owner": owner})["items"]:
+                    if r.get("key"):
+                        rows[f"{owner}\0{r['key']}"] = r
+            except Exception:   # an owner the listing cannot read: do not call the copies alike
+                return False
+        seen = set()
+        for h in hits:
+            r = rows.get(f"{h.get('owner')}\0{h.get('key')}")
+            if r is None:
+                return False
+            r = {k: v for k, v in r.items() if k not in self._PLACE_FIELDS}
+            # A per-level line reads "+75 to Life (Based on Character Level)" on a character and "+1 to Life per
+            # character level" in the shared stash: the same roll, so compare it by its place in the list only.
+            r["lines"] = ["per level" if _PER_LEVEL.search(ln) else ln for ln in r.get("lines") or []]
+            seen.add(json.dumps(r, sort_keys=True, default=str))
+        return len(seen) == 1
 
     def _worn_many(self, cmd: dict, who: str) -> list[dict]:
         """The worn items a command means when it names several ("my rings", "both sojs", "all my charms" is not

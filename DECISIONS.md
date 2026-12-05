@@ -2,6 +2,24 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.31.5: two copies of one item are asked about only when they differ
+
+- "wear my shako" or "remove my shako" with one Harlequin Crest in the stash and one in the cube asks "Which
+  one?" with a button per copy, labelled with where it lies ("(stash)", "(cube)"), when the copies differ in
+  anything the player sees on them: their rolls (defense included), sockets and what fills them, ethereal.
+  A button wears or deletes exactly that copy. Why: two shakos are not the same item when one rolled 141
+  defense and the other 98; picking one silently can put on, or delete, the one the player did not mean.
+- Copies that are the same in all of that, only lying in other places, are interchangeable: any one is worn
+  or deleted with no question (three Ber Runes, two Stones of Jordan). Before, wear asked about these too.
+  Where a copy lies, its durability and its item level do not count as a difference. A line that grows with
+  the character's level is shown differently on a character and in the shared stash, so it is compared by
+  its place in the list, not its text.
+- Before, remove treated every copy of one name as interchangeable and deleted the first found (the stash
+  copy), whatever its rolls; wear already asked whenever there were two.
+- Unchanged: no question when the request says where ("the shako in my cube"), says both or all, or a
+  button was clicked. "remove the shako in my cube" now deletes the cube copy; before, it deleted the stash
+  copy when both had the same name.
+
 ## 0.31.3 (numbered 0.31.2 on main): perfect, change and corrupt an item in the shared stash from the chat
 
 - "make the shako in the shared stash perfect", "corrupt the soj in the shared stash", "give the shako in the
