@@ -1707,7 +1707,7 @@ class Resolver:
             return Ask(f"{it['name']} {why}.")
         held = [i for i in self.mgr.run("items", {"owner": who})["items"]
                 if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != it["key"]]
-        stacks = {s["key"]: s for s in (charview._rune_stack(self.t, i) for i in held) if s}   # one off a stack per rune
+        stacks = {s["key"]: s for s in (charview._stack(self.t, i) for i in held) if s}   # one off a stack per rune or gem
         mine = [i for i in held if i["key"] not in stacks
                 and (i["code"].strip() in self.t.gems or self.t.is_type(i["code"], "jewl"))]
         fillers: list = [{"from": j} for j in range(len(now))]

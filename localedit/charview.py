@@ -427,7 +427,7 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
     gems = [{"code": c, "name": tooltip.clean(t.item_name(c))} for c in t.gems if t.item(c) is not None]
     held = [i for i in mgr.run("items", {"owner": owner})["items"]
             if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != pv.get("key")]
-    stacks = [s for s in (_rune_stack(t, i) for i in held) if s]
+    stacks = [s for s in (_stack(t, i) for i in held) if s]
     stacked = {s["key"] for s in stacks}
     own = [{"key": i["key"], "name": tooltip.clean(i.get("name") or i["code"]), "where": i.get("where") or ""}
            for i in held if i["key"] not in stacked and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))]
@@ -444,22 +444,23 @@ def _stack_name(t, i: dict) -> str:
     return tooltip.clean(t.item_name(one) or i.get("name") or c)
 
 
-def _rune_stack(t, i: dict) -> dict | None:
-    """A rune stack the owner holds, as the socket pickers offer it: a rune holding 2 or more (all of them can
-    go in sockets), or an old rune stack item (ItemTypes runs, r01s-r33s) holding 2 or more, which gives all
-    but its last one (PD2's unstack leaves a stack of one as it is). pd2save's itemedit.stack_of is the rule
-    the save follows; this is what the picker lists. Gem stacks are not offered here (card #1602)."""
+def _stack(t, i: dict) -> dict | None:
+    """A rune or gem stack the owner holds, as the socket pickers offer it: a rune or gem (Gems.txt, skulls too)
+    holding 2 or more (all of them can go in sockets, the last one goes in whole and the item is gone), or an
+    old stack item (ItemTypes runs: "El Rune (old)", r01s-r33s; gsm: "Perfect Amethyst (old)", gpvs) holding 2
+    or more, which gives all but its last one (PD2's unstack leaves a stack of one as it is). pd2save's
+    itemedit.stack_of is the rule the save follows; this is what the picker lists. kind = rune or gem."""
     c, q = i["code"].strip(), i.get("quantity") or 0
     if q < 2 or i.get("quality") not in (None, "normal"):
         return None
-    if c in t.gems and t.is_type(c, "rune"):
+    if c in t.gems:
         one, most = c, q
-    elif t.is_type(c, "runs") and c.endswith("s") and c[:3] in t.gems:
+    elif (t.is_type(c, "runs") or t.is_type(c, "gsm")) and c.endswith("s") and c[:3] in t.gems:
         one, most = c[:3], q - 1
     else:
         return None
     return {"key": i["key"], "code": one, "name": tooltip.clean(t.item_name(one)), "quantity": q, "most": most,
-            "where": i.get("where") or ""}
+            "where": i.get("where") or "", "kind": "rune" if t.is_type(one, "rune") else "gem"}
 
 
 # ------------------------------------------------ a magic, rare or crafted item with chosen affixes (issue #10)

@@ -717,7 +717,7 @@ const CV = (() => {
         h("button", { type: "submit", class: "primary" }, "Try this")));
   }
 
-  /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune stack */
+  /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune or gem stack */
   function fillPicker(o, sock) {
     const now = o.socketed || [], stacks = o.stacks || [];
     const stackOf = (v) => stacks.find((x) => `stack:${x.key}` === v);
@@ -729,8 +729,11 @@ const CV = (() => {
       if (i < now.length) sel.append(h("option", { value: "", text: "Empty (it goes to the inventory)" }));
       if (o.owned.length) sel.append(h("optgroup", { label: "Yours (taken from where it is)" },
         o.owned.map((x) => h("option", { value: `key:${x.key}`, text: `${x.name} (${x.where})` }))));
-      if (stacks.length) sel.append(h("optgroup", { label: "One off your rune stacks" },
-        stacks.map((x) => h("option", { value: `stack:${x.key}`, text: `${x.name}, from your stack of ${x.quantity} (${x.where})` }))));
+      for (const [kind, label] of [["rune", "One off your rune stacks"], ["gem", "One off your gem stacks"]]) {
+        const of = stacks.filter((x) => (x.kind || "rune") === kind);
+        if (of.length) sel.append(h("optgroup", { label },
+          of.map((x) => h("option", { value: `stack:${x.key}`, text: `${x.name}, from your stack of ${x.quantity} (${x.where})` }))));
+      }
       sel.append(h("optgroup", { label: "New gem or rune" }, o.gems.map((g) => h("option", { value: `code:${g.code}`, text: g.name }))));
       sel.addEventListener("change", spell);
       return sel;
@@ -756,7 +759,7 @@ const CV = (() => {
     draw();
     const all = (v) => {   // one of the owner's: the others of that name first, then new ones of it
       const st = stackOf(v);
-      if (st) {   // one off the same stack in each socket while it gives, then new ones of that rune
+      if (st) {   // one off the same stack in each socket while it gives, then new ones of that rune or gem
         sels.forEach((s, i) => { const w = i < st.most ? v : `code:${st.code}`; if ([...s.options].some((x) => x.value === w)) s.value = w; });
         spell();
         return;
@@ -1247,8 +1250,9 @@ const CV = (() => {
       return;
     }
     const v = S.view;
-    r.replaceChildren(head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(),
-      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null);
+    r.replaceChildren(...[head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(),
+      h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null]
+      .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;
   }
 
