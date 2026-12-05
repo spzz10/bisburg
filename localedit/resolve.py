@@ -36,6 +36,15 @@ _NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal
                "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
 
 _PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
+# an item the player has, named by where it is: "the shako in my stash", "the insight from the shared stash"
+_OWNED_PLACE = re.compile(r"\b(?:in|from|out of|inside)\s+(?:my|the|his|her)\s+(?P<p>shared stash|stash|inventory|inv"
+                          r"|bags?|backpack|cube)\b")
+_PLACE_WORD = {"stash": "stash", "inventory": "inventory", "inv": "inventory", "bag": "inventory",
+               "bags": "inventory", "backpack": "inventory", "cube": "cube"}
+_PLACE_WORD["shared stash"] = "shared"
+# words between "my" and an item's name that keep it the player's: "my spare soj", "my other shako"
+_SPARE_WORDS = ("spare", "extra", "other", "own", "old", "second", "2nd", "backup")
+_FILLER = {"the", "a", "an", "of", "my"}
 # levels on top of the ones the character has: "5 more levels", "level up once", "gain 3 levels"
 _LEVELS_UP = re.compile(
     r"\b(?P<a>\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|another|couple)\s+(?:more|extra|additional)"
@@ -1120,10 +1129,13 @@ class Resolver:
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
+        merc = bool(cmd.get("merc"))
+        spare = self._spare(cmd, who, merc)
+        if spare is not None:
+            return spare
         e = self._item(cmd["item"], cmd)
         if isinstance(e, Ask):
             return e
-        merc = bool(cmd.get("merc"))
         # A mercenary's runeword base is ranked for no class and no strength (those are the character's).
         sm = self._summary(who)
         cls = None if merc else sm["summary"]["class"]
@@ -1329,6 +1341,100 @@ class Resolver:
         if h.get("slot") and not merc and len(got) > 1:
             place += f", {h['slot']}"
         return {"key": key, "merc": merc, "name": h["name"], "place": place}
+
+    def _says_item(self, ws: list[str], item: str, entry) -> bool:
+        """Do the words `ws` start with the item's name: one of its own words, or a name the tables give the
+        same item ("soj" for The Stone of Jordan)."""
+        own = set(catalog.fold(item).split()) - _FILLER
+        if ws and ws[0] in own:
+            return True
+        for n in (3, 2, 1):
+            if len(ws) >= n:
+                m = self.cat.find(" ".join(ws[:n]))
+                if m.ok and m.how in ("exact", "alias") and entry is not None and m.entry.name == entry.name:
+                    return True
+        return False
+
+    def _spare(self, cmd: dict, who: str, merc: bool):
+        """An item the player already has, to be put on as it is: only when the request says it is theirs ("my
+        shako", "my spare soj", "the shako in my stash", "the insight from the shared stash"). A Step when one
+        item in the character's inventory, stash or cube or the shared stash matches, an Ask when several do,
+        None (a new item is made) otherwise or when the request changes the item (sockets, rolls, a corruption)."""
+        if any(cmd.get(k) for k in ("sockets", "corrupt", "rolls", "ethereal", "base")):
+            return None
+        said = self._said.split()
+        full = self.cat.find(cmd["item"])
+        entry = full.entry if full.ok and full.how in ("exact", "alias") else None
+        place = None
+        owned = False
+        for i, w in enumerate(said):
+            if w in ("my", "spare"):   # "my shako", "my spare soj", "the spare shako"; not "my merc an insight"
+                j = i + 1
+                while j < len(said) and said[j] in _SPARE_WORDS:
+                    j += 1
+                if self._says_item(said[j:j + 3], cmd["item"], entry):
+                    owned = True
+        for m in _OWNED_PLACE.finditer(self._said):   # "the shako in my stash": the item's name just before it
+            before = self._said[:m.start()].split()[-4:]
+            if any(self._says_item(before[k:], cmd["item"], entry) for k in range(len(before))):
+                owned = True
+                place = _PLACE_WORD.get(m.group("p"), "stash")
+        if not owned:
+            return None
+        hard = bool(self._summary(who)["summary"].get("hardcore"))
+        owners = (who,) if hard else (who, "shared")   # the shared stash a search reads is the softcore one
+
+        def mine(q: str) -> list[dict]:
+            hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
+            if not hits and q.strip().lower() != catalog.fold(q):   # the search reads "Trang-Oul's" as its own words
+                hits = self.mgr.run("find", {"query": " ".join(q.lower().split())[:60], "limit": 50})["results"]
+            return [h for h in hits if h.get("owner") in owners and not h.get("socketed_in") and h.get("key")
+                    and h.get("container") in ("inventory", "stash", "cube", "shared")
+                    and (place is None or h.get("container") == place)]
+        ws = catalog.fold(cmd["item"]).split()
+        named = entry is not None and entry.kind != "item"
+        got: list[dict] = []
+        for n in range(len(ws), 0, -1):   # the longest start of the name the character has
+            if named and n < len(ws):
+                break
+            text = " ".join(ws[:n])
+            got = mine(text)
+            if not got:
+                m = self.cat.find(text)
+                if m.ok and m.how in ("exact", "alias"):
+                    got = mine(m.entry.name)
+            if got:
+                break
+        if not got:
+            return None
+        whom = f"{who}'s mercenary" if merc else who
+
+        def at(h: dict) -> str:
+            return f"the shared stash (tab {h['tab']})" if h.get("container") == "shared" and h.get("tab") else \
+                ("the shared stash" if h.get("container") == "shared" else f"the {h.get('container')}")
+        if len(got) > 1:
+            verb = "give my merc" if merc else "wear"
+            places = {}
+            for h in got:
+                places.setdefault((h["name"], h.get("container")), []).append(h)
+            choices = [f"{verb} the {re.sub(r' [(][^)]*[)]$', '', n)} from " + ("the shared stash" if c == "shared" else f"my {c}")
+                       for (n, c), hs in places.items() if len(hs) == 1]
+            return Ask(f"{who} has {len(got)} items matching \"{cmd['item']}\": "
+                       + "; ".join(f"{h['name']} in {at(h)}" for h in got[:8]) + ". Which one?"
+                       + (" Where two are in the same place, click the one you want in the Character tab and use "
+                          + ("Give to mercenary." if merc else f"Put on {who}.") if len(choices) < len(places) or len(places) < len(got) else ""),
+                       choices[:8])
+        h = got[0]
+        args = {"name": who, "owner": h["owner"], "key": h["key"]}
+        where = ""
+        if cmd.get("slot") == "weapon swap" and not merc:
+            args["weapon_set"] = 2
+            where = " (weapon set II)"
+        elif cmd.get("slot") and not merc:
+            args["slot"] = cmd["slot"]
+            where = f" ({cmd['slot']})"
+        return Step("merc_equip" if merc else "equip_item", args,
+                    f"Put {h['name']} from {at(h)} on {whom}{where}; what was there goes to {at(h)}")
 
     def _edit_step(self, who: str, it: dict, changes: dict, line: str) -> Step:
         args = {"owner": who, "key": it["key"], "changes": changes}
