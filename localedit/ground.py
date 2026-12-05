@@ -141,6 +141,10 @@ _MOVE = re.compile(r"\b(?:move|put|store|stash|place|transfer|send|keep|stick|th
                    r"(?:my|his|her|their)\s+(?P<x>.+?)\s+(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?"
                    rf"{_PLACES}$")
 _STASH_IT = re.compile(r"^(?:please\s+|pls\s+)?stash\s+(?:my|his|her|their)\s+(?P<x>.+)$")
+# "move lore to my stash": moving is never making, with or without a "my"
+_MOVE_ANY = re.compile(r"\b(?:move|transfer|relocate|shift)\s+(?:my\s+|the\s+|his\s+|her\s+|their\s+)?(?P<x>.+?)\s+"
+                       rf"(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?{_PLACES}$")
+_OWNER = re.compile(r"^(?:my\s+|the\s+)?([\w-]+)['’]s\s+(.+)$")
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
                 "ten": 10, "twenty": 20, "forty": 40, "couple": 2, "pair": 2, "dozen": 12, "dual": 2, "twin": 2}
 _COUNT_SKIP = ("eth", "ethereal", "perfect", "flawless", "full", "more", "extra", "x", "of", "the", "each", "every",
@@ -336,7 +340,8 @@ def move_request(request: str) -> tuple[str, str] | None:
     my boots" (to the inventory), "move my amulet to my stash", "stash my torch". None for a new item ("put a
     shako in my stash") and for wearing one ("put my shako on")."""
     text = _TAIL.sub("", " ".join(request.lower().split()))
-    for rx, place in ((_UNEQUIP, "inventory"), (_TAKE_OFF, "inventory"), (_MOVE, None), (_STASH_IT, "stash")):
+    for rx, place in ((_UNEQUIP, "inventory"), (_TAKE_OFF, "inventory"), (_MOVE, None), (_MOVE_ANY, None),
+                      (_STASH_IT, "stash")):
         m = rx.search(text)
         if not m:
             continue
@@ -494,6 +499,13 @@ def _item_word_only(cmd: dict, who: str, toks: list[str], chars: list[dict]) -> 
     part = [t for t in toks if len(t) >= 4 and n.startswith(t)]
     own = set(fold(f"{cmd.get('item', '')} {cmd.get('base', '')}").split())
     return bool(part) and all(t in own for t in part)
+
+
+def _owner_off(x: str, chars: list[dict]) -> tuple[str, str | None]:
+    """("torch", the sorceress) for "sorc's torch": an item's text without the character it is said to be of."""
+    m = _OWNER.match(x.strip())
+    who = _named_characters([fold(m.group(1))], chars) if m else []
+    return (m.group(2).strip(), who[0]) if len(who) == 1 else (x, None)
 
 
 def _char_one(value: str, toks: list[str], chars: list[dict]) -> str | None:
@@ -780,6 +792,14 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 notes.append(f"{do}: dropped {k}={cmd[k]!r} ({why})")
                 del cmd[k]
 
+        if do == "merc" and not merc_said and len(commands) > 1:
+            notes.append("merc: dropped (no mercenary in the request)")
+            continue
+        if do == "unlock" and re.search(r"\b(?:re-?lock|lock|close|seal)\b", raw) and not re.search(
+                r"\b(?:unlock\w*|open\w*)\b", raw):
+            out.append({"do": "ask", "question": "I can unlock a difficulty, but I cannot lock one again."})
+            notes.append("unlock -> a question (the request locks, which the app cannot do)")
+            continue
         if do == "level" and len(commands) > 1 and str(cmd.get("level")) not in toks and not re.search(
                 r"\b(?:levels?|lvl?|lv)\b|\b(?:lvl?|lv|level)\d", raw):
             notes.append("level: dropped (no level in the request)")   # "max out frozen orb" is not level 99
@@ -1112,7 +1132,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             who = next((c["character"] for c in hit if c.get("character")), None)
             at = next((i for i, c in enumerate(out) if c is hit[0]), 0) if hit else 0
             out = [c for c in out if not any(c is h for h in hit) and (hit or c.get("do") != "ask")]
-            out[at:at] = [{"do": "move", "item": p, "where": where, **({"character": who} if who else {})} for p in xs]
+            owned = [_owner_off(p, chars) for p in xs]   # "my sorc's torch": the torch, of the sorceress
+            out[at:at] = [{"do": "move", "item": p, "where": where, **({"character": o or who} if o or who else {})}
+                          for p, o in owned]
             notes.append(f"move {x!r} to the {where} (an item the character has, not a new one)")
     gt = None if fr or deleting or mv else _GIVE_TO.search(_TAIL.sub("", " ".join(raw.split())))
     if gt and not any(c.get("do") == "move" for c in out):
@@ -1124,7 +1146,9 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if hit or all(c.get("do") == "ask" for c in out):
                 at = next((i for i, c in enumerate(out) if c is hit[0]), 0) if hit else 0
                 out = [c for c in out if not any(c is h for h in hit) and (hit or c.get("do") != "ask")]
-                out.insert(at, {"do": "move", "item": x, "where": "inventory", "to": to[0]})
+                x, owner = _owner_off(x, chars)
+                out.insert(at, {"do": "move", "item": x, "where": "inventory", "to": to[0],
+                                **({"character": owner} if owner and owner != to[0] else {})})
                 notes.append(f"move {x!r} to {to[0]} (an item the character has, not a new one)")
     # "replace my metalgrid with a maras", "swap my cta for a hoto": the one new item is worn; the old one comes
     # off to the inventory (wearing does that), it is not deleted
@@ -1468,6 +1492,14 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             elif len(named) == 1 and not _item_word_only(c, named[0], toks, chars):
                 c["character"] = named[0]
                 notes.append(f"{c['do']}: character {named[0]} from the request")
+
+    # "equip 2 sojs": one for each hand
+    equips = [c for c in out if c.get("do") == "equip"]
+    if len(equips) == 1 and not equips[0].get("merc") and "slot" not in equips[0] \
+            and re.search(r"\b(?:2|two|both|dual|twin)\s+(?!sockets?\b|os\b|sox\b|soc\b|open\b|levels?\b|points?\b"
+                          r"|hand(?:ed)?\b)(?:[\w']+\s+){0,3}?[\w']+s\b", raw):
+        out.insert(next(i for i, c in enumerate(out) if c is equips[0]) + 1, dict(equips[0]))
+        notes.append("equip: two of them, as the request says")
 
     # "put an eth reapers toll on my hireling": the request's one equip is the mercenary's
     equips = [c for c in out if c.get("do") == "equip"]

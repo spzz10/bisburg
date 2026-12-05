@@ -479,6 +479,8 @@ class Resolver:
         from . import ground
         self._said = catalog.fold(request)
         parts = [p.strip() for p in re.split(r"[,;]|\band\b|\bplus\b|\bthen\b|\balso\b|&|\+", request.lower()) if p.strip()]
+        if any(c.get("do") == "new_character" for c in commands):   # "a new amazon called Javvy with a titans"
+            parts = [q.strip() for p in parts for q in re.split(r"\bwith\b", p) if q.strip()]
         if len(parts) < 2 or ground.fill_request(request) or _RUNES_FOR.search(request.lower()):
             return []
 

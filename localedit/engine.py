@@ -55,8 +55,11 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
     more = rv.unclaimed(request, rv.expand(g, request)) if g and not any(
         c.get("do") in ("ask", "import") for c in g) else []
     if more:   # an item a part of the request names and no command covers
-        who = {c.get("character") for c in g}
-        g = g + [dict(c, **({"character": w} if (w := next(iter(who))) and len(who) == 1 else {})) for c in more]
+        who = {c.get("character") for c in g if c.get("do") != "new_character"}
+        # the character this request makes, else the one every command is for
+        w = next((c.get("name") for c in g if c.get("do") == "new_character"), None) or (
+            next(iter(who)) if len(who) == 1 else None)
+        g = g + [dict(c, **({"character": w} if w else {})) for c in more]
         notes = notes + [f"an item the request names and the reading left out: {c['item']!r}" for c in more]
     plan = rehearse(rv, g, selected, request, strict)
     if not plan.steps:
