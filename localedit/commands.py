@@ -11,7 +11,8 @@ from __future__ import annotations
 DIFFS = ["normal", "nightmare", "hell"]
 UNLOCK = ["nightmare", "hell", "all"]   # "all" = every difficulty finished (pd2save's "done")
 WHERE = ["inventory", "stash", "cube", "shared stash"]
-SLOTS = ["head", "neck", "torso", "right hand", "left hand", "right ring", "left ring", "belt", "feet", "gloves"]
+SLOTS = ["head", "neck", "torso", "right hand", "left hand", "right ring", "left ring", "belt", "feet", "gloves",
+         "weapon swap"]   # weapon swap = weapon set II (the switch key), either hand
 CLASSES = ["Amazon", "Sorceress", "Necromancer", "Paladin", "Barbarian", "Druid", "Assassin"]
 
 _CHAR = {"type": "string", "maxLength": 40}

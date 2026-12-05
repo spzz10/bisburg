@@ -40,10 +40,17 @@ FINISH_WORDS = ("finish", "finished", "beat", "complete", "completed", "done", "
 SLOT_WORDS = {
     "head": ("head", "helm", "helmet", "hat", "circlet"), "neck": ("neck", "amulet", "ammy", "amu"),
     "torso": ("torso", "armor", "armour", "chest", "body"), "right hand": ("right", "main", "weapon", "mainhand"),
-    "left hand": ("left", "off", "offhand", "shield", "swap"), "right ring": ("ring", "rings", "right"),
+    "left hand": ("left", "off", "offhand", "shield"), "right ring": ("ring", "rings", "right"),
     "left ring": ("ring", "rings", "left"), "belt": ("belt", "waist"), "feet": ("feet", "boots", "boot", "foot"),
     "gloves": ("gloves", "glove", "hands", "gauntlets"),
+    "weapon swap": ("swap", "switch", "set", "second", "ii", "2nd"),
 }
+# weapon set II, the one the switch key brings up: "a cta on my swap", "spirit on weapon switch", "weapon set 2",
+# "my second set"; not the verb ("swap my cta for a hoto", "i want to switch my weapon")
+SWAP_SET = re.compile(r"\b(?:on|in|into|onto|for)\s+(?:(?:my|the|his|her|their|[\w']+'s)\s+)?(?:weapons?\s+)?(?:swap|switch)\b"
+                      r"|\bto\s+(?:(?:my|the|his|her|their|[\w']+'s)\s+(?:weapons?\s+)?|weapons?\s+)(?:swap|switch)\b"
+                      r"|\bweapons?\s+(?:swap|switch)\b|\b(?:swap|switch)\s+(?:set|slot|hand|side|weapons?)\b"
+                      r"|\b(?:weapons?\s+)?set\s+(?:2|two|ii)\b|\b(?:second|2nd|other)\s+(?:weapons?\s+)?set\b")
 # "an amulet with +3 to all skills", "a ring with 20 fcr": an item with stats the player picks (not a forge spec
 # the chat can build) -> ask
 CUSTOM_STATS = re.compile(r"\bwith\s+(\+|\d+(?!\s*(?:os|soc|sox|sockets?|socketed)\b)|perfect\s+\w+\s+and|max\s+res|all\s+res|life\b|fcr\b|ias\b|mf\b)")
@@ -719,7 +726,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     equip_said = EQUIP_RE.search(raw) is not None or EACH_RING.search(raw) is not None or any(
         a == "on" and (b in MERC_WORDS or _named_characters([b], chars)) for a, b in zip(words_on, words_on[1:])
     ) or re.search(r"\b(?:in|on)\s+(?:my|his|her|the|\w+s)\s+(?:[\w'’]+\s+)?(?:hands?|head|fingers?|neck|feet|offhand"
-                   r"|mainhand)\b", raw) is not None
+                   r"|mainhand)\b", raw) is not None or SWAP_SET.search(raw) is not None
     merc_said = _any(toks, MERC_WORDS) or ("act" in toks and any(t in ("guy", "girl", "dude") for t in toks))
     respec = _respec_what(toks)
     lower_said = (_any(toks, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", raw) is not None) and not respec
@@ -981,6 +988,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             drop("where", "the word is in the item's name")   # "horadric cube" is not "in the cube"
         if "slot" in cmd and not _any(toks, SLOT_WORDS.get(cmd["slot"], ())):
             drop("slot", "the slot is not in the request")
+        elif cmd.get("slot") == "weapon swap" and not SWAP_SET.search(raw):
+            drop("slot", "no weapon swap in the request (a swap of one item for another is not it)")
         if cmd.get("merc") is True and not merc_said:
             drop("merc", "no mercenary in the request")
         if cmd.get("merc") is False and not (merc_said and _any(toks, NEG_WORDS)):
@@ -1520,6 +1529,15 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         one = {k: v for k, v in its[0].items() if k not in ("count", "where", "slot")}
         out[i:i + 1] = [dict(one, do="equip", slot="right ring"), dict(one, do="equip", slot="left ring")]
         notes.append("one for each ring slot")
+    # "put a cta on my swap", "spirit on weapon switch": worn on weapon set II, whichever hand the item takes
+    if SWAP_SET.search(raw):
+        for c in out:
+            if c.get("do") in ("equip", "give") and "item" in c and not c.get("merc") and "where" not in c \
+                    and c.get("slot") in (None, "right hand", "left hand", "weapon swap"):
+                if c.get("slot") != "weapon swap" or c["do"] != "equip":
+                    notes.append(f"{c['do']} -> equip on weapon set II (the request says swap)")
+                c.update(do="equip", slot="weapon swap")
+                c.pop("count", None)
     # a new item is worn only when the request says so ("wear", "put on", "on my sorc", the mercenary's, a new
     # character's "with ..."); "give my sorc a shako", "enigma in a dusk shroud please" go to the inventory
     if not equip_said and not any(c.get("do") == "new_character" for c in out):

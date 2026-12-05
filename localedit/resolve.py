@@ -96,6 +96,12 @@ class Result:
     info: list[dict] = field(default_factory=list)   # an import's report: {"head", "lines", ["bad"]} sections
 
 
+def _worn_in(h: dict, slot: str) -> bool:
+    """Is item `h` (an items listing row) worn in `slot`; "weapon swap" is either hand of weapon set II."""
+    where = str(h.get("where") or "")
+    return where in ("equipped swap right", "equipped swap left") if slot == "weapon swap" else where == f"equipped {slot}"
+
+
 class Resolver:
     def __init__(self, mgr: SaveManager, cat: catalog.Catalog | None = None):
         self.mgr = mgr
@@ -260,6 +266,10 @@ class Resolver:
                                               if w not in own))
             if said:
                 codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
+            elif slot == "weapon swap":
+                # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it
+                weap = {b["code"] for g in groups if g["kind"] == "weapons" for b in g["ranked"]}
+                codes = [c for c in codes if c in weap and not getattr(self.t.item(c), "twohanded", True)] or codes
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]
@@ -1145,11 +1155,16 @@ class Resolver:
             args["sockets"] = cmd["sockets"]
         if kind == "code" and cmd.get("ethereal"):
             args["ethereal"] = True
-        if cmd.get("slot") and not merc:
+        where = ""
+        if cmd.get("slot") == "weapon swap" and not merc:
+            args["weapon_set"] = 2   # weapon set II: the item's own hand (a weapon the right, a shield the left)
+            where = " (weapon set II)"
+        elif cmd.get("slot") and not merc:
             args["slot"] = cmd["slot"]
+            where = f" ({cmd['slot']})"
         whom = f"{who}'s mercenary" if merc else who
         return Step("merc_equip" if merc else "equip_item", args,
-                    f"Put {label}{made} on {whom}" + (f" ({cmd['slot']})" if args.get("slot") else "")
+                    f"Put {label}{made} on {whom}{where}"
                     + "; what was there goes to the inventory")
 
     # ------------------------------------------------------------ rolls and corruptions
@@ -1260,7 +1275,7 @@ class Resolver:
         if len(slot1) == 1 and not merc_said:
             # "my helm", "my boots": what the character wears there, whatever else has that word in its name
             got = [h for h in self.mgr.run("items", {"owner": who})["items"]
-                   if h.get("where") == f"equipped {slot1[0]}" and h.get("key")]
+                   if _worn_in(h, slot1[0]) and h.get("key")]
             for h in got:
                 h.update(container="equipped", slot=slot1[0])
             if got:
@@ -1287,7 +1302,7 @@ class Resolver:
                 slots = [catalog.fold(cmd["item"])]
             if len(slots) == 1:
                 got = [h for h in self.mgr.run("items", {"owner": who})["items"]
-                       if h.get("where") == f"equipped {slots[0]}" and h.get("key")]
+                       if _worn_in(h, slots[0]) and h.get("key")]
                 for h in got:
                     h.update(container="equipped", slot=slots[0])
         if not got:
@@ -1579,7 +1594,7 @@ class Resolver:
                 if h.get("key") and str(h.get("where") or "").startswith("equipped ")]
         slots = [sl for sl, ws in SLOT_WORDS.items() if one in ws or name in ws]
         if len(slots) > 1:
-            got = [h for h in worn if h["where"][len("equipped "):] in slots]
+            got = [h for h in worn if any(_worn_in(h, sl) for sl in slots)]
         else:
             m = self.cat.find(one)
             full = catalog.fold(m.entry.name) if m.ok and m.how in ("exact", "alias") else None
