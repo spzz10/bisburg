@@ -2325,6 +2325,8 @@ class Resolver:
             return out
         it = self._own_item(cmd, who, stash=True)
         if isinstance(it, Ask):
+            if "no item matching" in it.question and where != "shared stash" and to == who:
+                return self._off_counter(who, cmd["item"], where) or it
             return it
         if it["merc"]:
             return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab; from here I move "
@@ -2340,6 +2342,27 @@ class Resolver:
             args["to_owner"] = to
         dest = charview._of(shared) if shared else f"{to}'s {where}"
         return Step("item_move", args, f"Move {it['name']} from {it['from']} to {dest}")
+
+    def _off_counter(self, who: str, name: str, where: str):
+        """A move of an item no grid holds, when the shared stash `who` opens in the game (the hardcore one for a
+        hardcore character) keeps it on a counter ("move the ber from the shared stash to my inventory"): one
+        off that counter into `who`'s `where`. None when the name is no counted item or its counter is 0."""
+        m = self.cat.find(name)
+        if not (m.ok and m.how in ("exact", "alias", "words") and m.entry.kind == "item" and m.entry.code):
+            return None
+        hc = self._shared(who) == HC_SHARED
+        try:
+            _, st = self.mgr.load_stash(hc)
+        except Refused:
+            return None
+        code = m.entry.code
+        old = st.currency().get(code, 0) if st.has_counter(code) else 0
+        if old < 1:
+            return None
+        stash = charview._of(HC_SHARED if hc else "shared")
+        label = charview._counter_name(self.t, code)
+        return Step("stash_take", {"owner": who, "code": code, "where": _PLACE[where], "hardcore": hc},
+                    f"Move 1 {label} from {stash}'s counter ({old:,} -> {old - 1:,}) to {who}'s {where}")
 
     def _c_merc(self, cmd, selected):
         who = self._who(cmd, selected)

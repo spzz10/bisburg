@@ -95,7 +95,7 @@ WRITE_OPS = {
     "set_waypoints", "set_progress", "item_add", "item_remove", "item_move", "item_copy", "clone", "restore",
     "stash_gold", "stash_currency", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
-    "fix_socketed_gems", "respec",
+    "fix_socketed_gems", "respec", "stash_take",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
@@ -3932,4 +3932,31 @@ class SaveManager:
                            {"code": code, "count": count, **({"add": True} if add else {}),
                             **({"hardcore": True} if hc else {})})
         res.update(old=old, new=new, capped=add and old + count > new)
+        return res
+
+    def op_stash_take(self, owner: str, code: str, where: str = "inventory", hardcore: bool = False) -> dict:
+        """One item off a shared-stash counter (a rune, gem, key... kept as a number) into a character's
+        inventory, stash or cube: the counter drops by one and a plain item is placed, both files written in
+        one step, so the item is never made without the counter paying for it."""
+        hc = _bool(hardcore, "hardcore")
+        if stash_owner(owner) is not None:
+            raise Refused("a counter's item goes to a character, not into a shared stash")
+        sp, st = self.load_stash(hc)
+        st.require_mapped()
+        if not st.has_counter(code):
+            raise Refused(f"{code!r} has no counter in this shared stash")
+        old = st.currency().get(code, 0)
+        if old < 1:
+            raise Refused(f"the {'hardcore ' if hc else ''}shared stash's counter of that item is 0")
+        p, obj, items, cid = self._owner_for_write(owner)
+        try:
+            it = build_item(self.tables, code, guid=random.getrandbits(32))
+        except ValueError as e:
+            raise Refused(str(e)) from e
+        self._place(items, it, parse_where(where), cid, None, None, False)
+        items.append(it)
+        st.set_currency(code, old - 1)
+        res = self._commit([(p, obj.to_bytes()), (sp, st.to_bytes())], "stash_take",
+                           {"owner": owner, "code": code, "where": where, **({"hardcore": True} if hc else {})})
+        res.update(old=old, new=old - 1, item=item_keys(items)[items.index(it)])
         return res

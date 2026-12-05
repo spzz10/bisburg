@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.32.0: a rune moved off the shared stash's counter from the chat
+
+- "move the ber from the shared stash to my inventory" when the Ber is only on the shared stash's rune counter
+  (no Ber on the grid) takes one off that counter and puts one Ber Rune in the inventory (or stash or cube, as
+  asked): the counter of the stash the character opens in the game, the hardcore one for a hardcore character.
+  The other stash is not touched. The plan says "Move 1 Ber Rune from the shared stash's counter (5 -> 4)".
+- Grid items still come first: the counter is used only when no item matches on the character or the shared
+  stash's grid, the move is to the character's own inventory, stash or cube, and the counter holds at least one.
+  Any counted item works the same way (gems, keys, essences), as they share the counter.
+- One step (stash_take) lowers the counter and places the item, both files written together, so an item is
+  never made without the counter paying for it, nor a counter lowered for an item that did not fit.
+
 ## 0.31.5: two copies of one item are asked about only when they differ
 
 - "wear my shako" or "remove my shako" with one Harlequin Crest in the stash and one in the cube asks "Which
