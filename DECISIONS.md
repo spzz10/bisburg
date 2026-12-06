@@ -2,6 +2,23 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Release tooling: the tag goes on the commit that was built, and a used version is refused
+
+- build.sh records the full SHA of HEAD next to the installer (`out/BISburg-Setup-<version>.commit`);
+  tools/release.py tags exactly that SHA. Before, it tagged "main" at publish time, so when two sessions
+  released at once a tag landed on the other session's commit (v0.31.2 and v0.31.3 did; those two releases
+  are left as they are).
+- A build with uncommitted changes in pd2save/ or localedit/ records no commit, so it cannot be released: its
+  installer matches no commit.
+- build.sh and release.py both stop when tag v<version> exists in the checkout or on GitHub (`git ls-remote`).
+  If GitHub cannot be asked, they stop too, rather than guess.
+- release.py creates the tag ref by itself first (`POST git/refs`) and only then the release. GitHub refuses
+  a second ref with the same name, so of two releases of one version racing past the check only one is
+  published. (A release created with `tag_name` alone would quietly reuse an existing tag.)
+- release.py also refuses when the built commit is not on GitHub's main yet, or when that commit's
+  `__version__` differs from the installer's: a clear message instead of a tag on the wrong code.
+- Not a version bump and no release: nothing in the installed app changes.
+
 ## 0.35.0: a "Which one?" click carries the request on for socket fillers, forge bases and runeword bases
 
 - A filler question ("put a perfect in my shako") offers each gem as the same edit with that one fill entry

@@ -14,6 +14,12 @@ LLAMA_SHA=7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f
 
 ROOT=$(pwd)
 W=$ROOT/localedit/windows
+# a version whose tag exists (here or on GitHub) was released already: stop before building it again
+python3 "$ROOT/tools/release.py" --check "$VERSION"
+# the commit this build is made from: tools/release.py tags exactly this one
+COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+DIRTY=$(git -C "$ROOT" status --porcelain -- pd2save localedit)
+rm -f "$W/out/BISburg-Setup-$VERSION.commit"
 CACHE=$W/cache
 B=$W/build
 mkdir -p "$CACHE"
@@ -37,5 +43,10 @@ du -sh "$B"
 
 podman run --rm --userns=keep-id:uid=1000,gid=101 -v "$W":/work docker.io/amake/innosetup:latest \
     "/DAppVersion=$VERSION" installer.iss
+if [ -z "$DIRTY" ]; then
+    echo "$COMMIT" > "$W/out/BISburg-Setup-$VERSION.commit"
+else
+    echo "uncommitted changes in pd2save/ or localedit/: this build records no commit and cannot be released" >&2
+fi
 ls -la "$W/out"
 sha256sum "$W"/out/*.exe
