@@ -981,6 +981,16 @@ class Resolver:
         best = max((n for n, _ in own), default=0)
         return [x for n, x in own if n == best], [x for _, x in other]
 
+    def _tree_only(self, words: str, cid: int) -> bool:
+        """Every word of `words` is a word of the one tree of the class it names ("cold", "fire" for Fire
+        Skills; not "meteor fireball")."""
+        own, _ = self._trees_named(words, cid)
+        if len(own) != 1:
+            return False
+        tws = [w for w in catalog.fold(own[0][1]).split() if w not in self._TREE_FILLER]
+        ws = [w for w in catalog.fold(words).split() if w not in self._TREE_FILLER]
+        return bool(ws) and all(any(self._tree_word(w, t) for t in tws) for w in ws)
+
     def _tree_said(self, cid: int) -> str | None:
         """A tree the request names beside "skills", "spells" or "tree" ("all my lightning skills", "my cold
         tree", "combat skills"), of any class: read when the model wrote every skill of the class instead."""
@@ -1032,10 +1042,13 @@ class Resolver:
                 cmd = dict({k: v for k, v in cmd.items() if k != "all_to"}, tree=tree)
         if not isinstance(tree, dict):
             # "max my cold tree" written as a skill called "cold tree": the tree, when no skill has that name
+            # "max cold" (a tree's bare name, which ground writes as a skill when no tree word is beside it): the
+            # class's one tree of that name, when it is no skill of any class
             for s in cmd.get("skills", []):
-                if self.cat.skill(s["skill"], cid) is None and any(
-                        x in s["skill"].lower().split() for x in ("tree", "trees", "skills", "spells", "tab")) \
-                        and any(self._trees_named(s["skill"], cid)):
+                if self.cat.skill(s["skill"], cid) is None and (any(
+                        x in s["skill"].lower().split() for x in ("tree", "trees", "skills", "spells", "tab"))
+                        and any(self._trees_named(s["skill"], cid)) or not self.cat.skill_elsewhere(s["skill"], cid)
+                        and self._tree_only(s["skill"], cid)):
                     tree = {"tree": s["skill"], "points": s["points"]}
                     cmd = dict(cmd, skills=[x for x in cmd["skills"] if x is not s], tree=tree)
                     break

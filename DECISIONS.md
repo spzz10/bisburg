@@ -2,6 +2,40 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.43.3: the reader repairs what the 4B model drops or repeats with the 0.43.2 prompt (prompt unchanged)
+
+The model's fresh answers to the recorded sentences (0.43.2 entry below) lost values that the request writes
+in plain words. Each is now read back from the request in `ground.py` after the model, the way gold, counts and
+sockets already were; the prompt and the grammar are not changed, so nothing new is asked of the model.
+- Level: a level the model wrote that the request does not contain ("bonelord to 88" -> 8, "my sorc is level
+  99" -> 3) is replaced by the request's one level number ("level 99", "lvl 95", "to 88"). Left alone when the
+  model's number is in the request ("+5 levels") or the request has two level numbers.
+- Skill written as a tree: a tree the request does not name as one (no "skills"/"tree"/"tab" after it, no
+  "all"/"every" before it) is the skill of that name: "max zeal", "max frozen orb", "max bo and ww", "max bone
+  spear and 1 into bone armor". Two such commands for one character are one skills command. A tree word with
+  no points for it in the request is dropped when the request asks for other things ("2 sojs" written as a
+  maxed tree "soj"). The resolver takes a tree's bare name written as a skill ("max cold") as that tree when
+  no class has a skill of that name. Skills commands whose every skill the request does not name are dropped
+  once another names one ("max blizzard" was written with seven more skills).
+- Gold: a gold command without an amount takes the request's one amount ("give whirly 3m gold", "i want 1m
+  gold on Phasinghydravid"); one amount that the request puts in the stash ("put 20m in my stash", "10m in the
+  shared stash") is the stash's gold.
+- Repeats: a new item the model wrote word for word again counts once, unless the request names the item that
+  many times ("3 of each key" was three gives of 3 keys of each kind, "the full trang set" six sets).
+- Refusals: "roll me a new zon called Jabby" answered with a refusal is the new character (a create word, one
+  class, "called/named" a name not taken). A request that is a heading and a list ("high runes: ber, jah,
+  cham, zod") is read as the list when the model asks back.
+- Smaller ones from the same recordings: "equip spirit in my off hand" takes the left hand; "the ancients
+  quest" beside "all waypoints in nightmare" is that quest (the "all" is the waypoints'); "reset larzuk on all
+  difficulties" read part by part is every difficulty; "strength 200 and dex 150 on bonelord, vit 300 on
+  whirly" gives each attribute to the character its clause names; "20 corpse explosion on bonelord" reads the
+  skill for the character named; "insight eth thresher" is an ethereal base; "all stats to 500" sets the four
+  attributes; "take off my rings" takes off both; "two 4os monarchs" counts two.
+- Check: the kit's recordings with the 0.43.2 prompt, replayed through this code: 1,174 of 1,176 (0.43.2 code
+  1,132), nothing that passed before fails. Left: m-054 ("max smite and holy shield, 1 point in charge", card
+  #1723) and s-067 "two 4os monarchs": the plan makes both monarchs with 4 sockets as one "Add 2 x" step, the
+  same form the kit expects for "6os pb x2", while that sentence's expectation lists two separate gives.
+
 ## 0.43.2 (checked, no change): the 4B model on forge and copy requests; every recording made again
 
 - The real 4B model (Qwen3.5 4B Q4_K_M, temperature 0) answered the 0.36.0 requests the way the app expects:

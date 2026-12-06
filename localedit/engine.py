@@ -63,11 +63,15 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         notes = notes + [f"an item the request names and the reading left out: {c['item']!r}" for c in more]
     plan = rehearse(rv, g, selected, request, strict)
     if not plan.steps:
-        if rv.skills_named(selected, request):   # "i might max zeal": skills by name with their points
-            p2 = rehearse(rv, [{"do": "skills"}], selected, request, strict)
+        # "i might max zeal", "20 corpse explosion on bonelord": skills by name with their points, of the one
+        # character the request names, else the selected one
+        named = ground._named_characters(ground.tokens(request), chars)
+        who = named[0] if len(named) == 1 else selected
+        if who and rv.skills_named(who, request):
+            sk = [{"do": "skills", **({"character": who} if who != selected else {})}]
+            p2 = rehearse(rv, sk, selected, request, strict)
             if p2.steps and not p2.asks:
-                return Understood(p2, cmds, [{"do": "skills"}], notes + ["skills read from the request"],
-                                  info.get("seconds", 0.0))
+                return Understood(p2, cmds, sk, notes + ["skills read from the request"], info.get("seconds", 0.0))
         # The model's reading gives nothing to do: it asked back, or wrote a command that came to nothing. A
         # request that is nothing but an item ("max roll max sockets trang armor", "20 full rejuvs", "i want
         # hoto") has no verb for the model to go by, and "delete the anni" it takes for a character. Read it
