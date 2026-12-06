@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.35.0: a "Which one?" click carries the request on for socket fillers, forge bases and runeword bases
+
+- A filler question ("put a perfect in my shako") offers each gem as the same edit with that one fill entry
+  swapped for the chosen name, the item pinned, so the click plans the socketing; a Rainbow Facet's rows too.
+- A forge base question ("magic charm with 20 life") offers each base as the forge command with that base, so
+  the affixes and the character stay.
+- "Enigma in a Shako" offers up to 8 bases the runeword's rows take, best first by the base ranking (armour
+  before weapons, as for a bare name; a mercenary's request only bases that mercenary can use), each with the
+  request. The ranking ignores the character's strength here: the player named a base, so all are shown.
+- "Rare charm" still says it can't be rare: the game's tables have no rare charms, so there is no base to offer.
+
 ## 0.34.0: an item edited in place is one Changed card, old line to new line
 
 - A plan that perfects, rerolls, corrupts, sockets or fills an item already there shows it once under "Changed":

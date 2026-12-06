@@ -264,10 +264,15 @@ class Resolver:
         es = [e for e in self.cat.entries if e.kind in kinds and catalog.fold(e.name).startswith(q)]
         return self._spelled(es)
 
-    def _offer(self, question: str, entries: list, cmd: dict | None = None, key: str = "item") -> Ask:
+    def _offer(self, question: str, entries: list, cmd: dict | None = None, key: str = "item",
+               make=None) -> Ask:
         """A question with the names to choose from. With `cmd`, each choice is that command with the name in
-        it: the page sends it back as it is, so the choice is not read by the model a second time."""
+        it: the page sends it back as it is, so the choice is not read by the model a second time. `make`
+        (name -> command) builds each choice's command instead, for a name that sits elsewhere in it (a
+        socket filler in "fill")."""
         es = entries[:8]
+        if make:
+            return self._ask(question, [(e.label(), make(e.name)) for e in es])
         picks = [{"label": e.label(), "commands": [self._keep_rolls(dict(cmd, **{key: e.name}), cmd, e)]}
                  for e in es] if cmd else []
         return Ask(question, [e.label() for e in es], picks)
@@ -285,7 +290,7 @@ class Resolver:
         shared = set.intersection(*(set(v) for v in lines.values())) if lines else set()
         return {i: [x for x in v if x not in shared] for i, v in lines.items()}
 
-    def _variant(self, text: str, es: list, cmd: dict | None) -> catalog.Entry | Ask:
+    def _variant(self, text: str, es: list, cmd: dict | None, make=None) -> catalog.Entry | Ask:
         """One of the rows of one name: the one the request's words beside the name tell ("cold die facet",
         "leoric with archers"), else a question whose choices say what each row has."""
         own = self._variant_lines(es)
@@ -311,11 +316,15 @@ class Resolver:
         if len(left) == 1:
             return left[0]
         labels = [f"{e.name}: {(own[e.id] or [e.note])[0]}" for e in left]
+        if make:
+            return self._ask(f"Which {es[0].name}? The game has {len(es)} of that name.",
+                             [(lab, make(f"{e.name} #{e.id}")) for e, lab in zip(left, labels)])
         picks = [{"label": lab, "commands": [self._keep_rolls(dict(cmd, item=f"{e.name} #{e.id}"), cmd, e)]}
                  for e, lab in zip(left, labels)] if cmd else []
         return Ask(f"Which {es[0].name}? The game has {len(es)} of that name.", labels, picks)
 
-    def _item(self, text: str, cmd: dict | None = None) -> catalog.Entry | Ask:
+    def _item(self, text: str, cmd: dict | None = None, make=None) -> catalog.Entry | Ask:
+        """The entry `text` names, or a question whose choices carry `cmd` (or `make`'s command, see _offer)."""
         m = self.cat.find(text)
         if m.ok:
             return m.entry
@@ -325,18 +334,19 @@ class Resolver:
                 for i in range(len(ws) - n + 1):
                     m2 = self.cat.find(" ".join(ws[i:i + n]))
                     if m2.choices and m2.how in ("exact", "alias") and _one_name(m2.choices):
-                        return self._variant(text, m2.choices, cmd)
+                        return self._variant(text, m2.choices, cmd, make)
         if len(m.choices) > 1 and _one_name(m.choices):
-            return self._variant(text, m.choices, cmd)
+            return self._variant(text, m.choices, cmd, make)
         hit = self._spelled(m.choices) or self._in_request(text, ("unique", "set", "runeword", "item"))
         if len({e.name for e in hit}) == 1:
             m2 = self.cat.find(hit[0].name)
             if m2.ok:
                 return m2.entry
         if m.choices:
-            return self._offer(f"\"{text}\" could be several items. Which one?", m.choices, cmd)
+            return self._offer(f"\"{text}\" could be several items. Which one?", m.choices, cmd, make=make)
         if m.near:
-            return self._offer(f"I don't know an item called \"{text}\". Did you mean one of these?", m.near, cmd)
+            return self._offer(f"I don't know an item called \"{text}\". Did you mean one of these?", m.near, cmd,
+                               make=make)
         return Ask(f"I don't know an item called \"{text}\". Try its full name, or a part of it.")
 
     def swap_order(self, cmds: list[dict]) -> list[dict]:
@@ -420,7 +430,16 @@ class Resolver:
         rows = [x["id"] for x in forge.options(self.t, "runeword", "", base=code, limit=500)["results"]]
         rid = next((i for i in e.ids if i in rows), None)
         if rid is None:
-            return Ask(f"{e.name} cannot be made in a {catalog.clean(self.t.item_name(code))}. Which base?")
+            # the bases its rows take, best first (the ranking above), each choice the request with that base
+            r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, None, 10)
+            groups = sorted((g for g in r.get("groups", []) if g.get("ranked")), key=lambda g: g["kind"] == "weapons")
+            alts: list[str] = []
+            for b in (b for g in groups for b in g["ranked"]):
+                n = catalog.clean(self.t.item_name(b["code"]))
+                if b["code"] != code and n not in alts and (merc_act is None or merc_can_use(self.t, merc_act, b["code"])):
+                    alts.append(n)
+            q = f"{e.name} cannot be made in a {catalog.clean(self.t.item_name(code))}. Which base?"
+            return self._ask(q, [(n, dict(cmd, base=n) if cmd and cmd.get("do") else None) for n in alts])
         spec = {"quality": "runeword", "id": rid, "base": code}
         if ethereal:
             spec["ethereal"] = True
@@ -2140,11 +2159,21 @@ class Resolver:
             c = dict(cmd, fill=[f"{name} @{pin}" if k == ni else x for k, x in enumerate(cmd["fill"])])
             item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
             return dict(c, item=item) if item else c
+
+        def fill_name(ni: int, name: str) -> dict | None:
+            """`cmd` with fill entry `ni` swapped for the chosen name ("perfect" -> "Perfect Ruby"): the click
+            plans the same socketing of the same item."""
+            if not cmd:
+                return None
+            c = dict(cmd, fill=[name if k == ni else x for k, x in enumerate(cmd["fill"])])
+            item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
+            c = dict(c, item=item) if item and len(item) <= 60 else c
+            return None if check(c) else c
         for ni, name in enumerate(names):
             jpin = _PIN.search(name)   # a jewel the player clicked: that one of theirs
             if jpin:
                 name = name[:jpin.start()]
-            e = self._item(name)
+            e = self._item(name, make=lambda n, ni=ni: fill_name(ni, n))
             if isinstance(e, Ask):
                 return e
             code = e.code
@@ -2451,7 +2480,7 @@ class Resolver:
                     f"level {ch['level']} {cls}, {armory.PROGRESS_WORDS[diff]}")
 
     # ------------------------------------------------------------ a magic or rare item with named affixes
-    def _forge_base(self, said: str, quality: str):
+    def _forge_base(self, said: str, quality: str, cmd: dict | None = None):
         """The base a forge request names ("amulet", "ammy", "grand charm"): an item code, or a question."""
         said = affixes.BASE_WORDS.get(catalog.fold(said), said)
         m = self.cat.find(said, ("item",))
@@ -2465,7 +2494,9 @@ class Resolver:
         if len(bases) == 1 or (bases and catalog.fold(bases[0]["name"]) == catalog.fold(said)):
             return bases[0]["code"]
         if bases:
-            return Ask(f"Which base for the {quality} item?", [b["name"] for b in bases[:8]])
+            # each choice is the forge command with that base, so the click keeps the affixes and the character
+            return self._ask(f"Which base for the {quality} item?",
+                             [(b["name"], dict(cmd, base=b["name"]) if cmd else None) for b in bases])
         return Ask(f"I don't know a base called \"{said}\" that can be {quality}. Name its base the way the game "
                    "does (Amulet, Ring, Jewel, Grand Charm, Shako...).")
 
@@ -2474,7 +2505,7 @@ class Resolver:
         The affixes are those the Character tab's builder offers for that base (charview.build_options); the
         item level is the highest at which PD2 rolls that many affixes and every one of them can roll."""
         quality = cmd["quality"]
-        code = self._forge_base(cmd["base"], quality)
+        code = self._forge_base(cmd["base"], quality, cmd)
         if isinstance(code, Ask):
             return code
         t = self.t
