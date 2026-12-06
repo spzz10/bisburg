@@ -183,9 +183,11 @@
   .item .b { color:var(--text-3); font-size:12px; margin-top:2px; }
   .item .ih { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
   .item .ipic { flex:none; max-width:46px; max-height:58px; object-fit:contain; margin:-2px -2px 0 0; filter:drop-shadow(0 2px 3px rgba(0,0,0,.55)); }
-  .item ul { margin:8px 0 0; padding:8px 0 0; border-top:1px solid var(--line-1); }
+  .item ul { list-style:none; margin:8px 0 0; padding:8px 0 0; border-top:1px solid var(--line-1); }
   .item ul > li { margin:2px 0; padding:0; color:var(--mod); line-height:1.4; } .item ul > li::before { content:none; }
   .item .rq { color:var(--text-4); font-size:12px; margin-top:8px; }
+  .item ul > li.was { color:var(--text-4); text-decoration:line-through; } .item ul > li.now { color:var(--ok); font-weight:600; }
+  .item ul > li.now::before { content:"→ "; font-weight:400; }
   .item.gone { opacity:.55; } .item.gone .n { text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--c) 50%, transparent); }
   .q-unique { color:var(--q-unique); } .q-runeword { color:var(--q-runeword); } .q-set { color:var(--q-set); } .q-rare { color:var(--q-rare); }
   .q-magic { color:var(--q-magic); } .q-crafted { color:var(--q-crafted); }
@@ -564,6 +566,17 @@ function itemCard(it, gone) {
   return c;
 }
 
+function changedCard(ch) {   // an item edited in place: its new card, each differing line old (struck) then new
+  const c = itemCard(ch.new, false), ul = el("ul");
+  const was = ch.old || {}, sub = c.querySelector(".b");
+  if (sub && was.sockets && ch.new.sockets && was.sockets !== ch.new.sockets)
+    sub.textContent = sub.textContent.replace(`${ch.new.sockets} sockets`, `${was.sockets} → ${ch.new.sockets} sockets`);
+  (ch.lines || []).forEach(([m, l]) => ul.append(el("li", m === "-" ? "was" : m === "+" ? "now" : "", l)));
+  const old = c.querySelector("ul");
+  if (old) old.replaceWith(ul); else c.querySelector(".ih").after(ul);
+  return c;
+}
+
 function detailsBlock(details) {
   const wrap = el("details", "more"); wrap.open = true;
   wrap.append(el("summary", "", "What changes, from what to what"));
@@ -577,6 +590,8 @@ function detailsBlock(details) {
     }
     const sect = (label, list, gone) => { if (!list || !list.length) return; wrap.append(el("div", "tag", label));
       const g = el("div", "items"); list.forEach((it) => g.append(itemCard(it, gone))); wrap.append(g); };
+    if (d.changed && d.changed.length) { wrap.append(el("div", "tag", "Changed"));
+      const g = el("div", "items"); d.changed.forEach((ch) => g.append(changedCard(ch))); wrap.append(g); }
     sect("New items", d.added, false);
     sect("Removed", d.removed, true);
     if (d.moved && d.moved.length) { wrap.append(el("div", "tag", "Moved"));

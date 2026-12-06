@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.34.0: an item edited in place is one Changed card, old line to new line
+
+- A plan that perfects, rerolls, corrupts, sockets or fills an item already there shows it once under "Changed":
+  its lines in the new order, each differing line's old value struck and its new value marked right after it.
+  Before, the item stood in full under New items and again under Removed with its lines hidden, so the old
+  values were nowhere.
+- Paired in the preview's diff after the move pairing: an item that left and one that came with the same name
+  and the same place but other lines. A plain give, remove or move is unchanged. The chat and the Character
+  tab's item editor share the block, so both show it.
+- Changed lines are matched with difflib; a block of equal length is paired line for line, otherwise the old
+  lines come first, then the new. A socket count that changes shows as "1 → 3 sockets".
+- Item cards in the Character tab lost the stray list bullets they showed (the chat's list style did not reach
+  them).
 ## 0.33.1: a "Which one?" click keeps the rolls the request chose
 
 - "give me a hellfire with 20 all res and 50 vitality" asks Hellfire Torch or Hellfire Ashes; the button sends

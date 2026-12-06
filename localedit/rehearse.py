@@ -19,6 +19,7 @@ import shutil
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from pd2save.ops import Refused, SaveManager
@@ -332,7 +333,7 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
     stash = b["kind"] == "stash"
     who = ("Hardcore shared stash" if "_hc_" in file else "Shared stash") if stash else file[:-4]
     out = {"who": who, "new": a is None, "class": b.get("class"), "rows": [], "skills": [],
-           "added": [], "removed": [], "moved": []}
+           "added": [], "removed": [], "moved": [], "changed": []}
     if stash:
         if not a or a["gold"] != b["gold"]:
             out["rows"].append(["Gold", f"{a['gold']:,}" if a else "", f"{b['gold']:,}"])
@@ -360,8 +361,30 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
             out["moved"].append({"name": k[0], "from": k[2], "to": m[2]})
             removed.remove(k)
             added.remove(m)
+    for k in list(removed):          # same item, same place, other lines: edited in place (perfect, reroll, socket...)
+        m = next((x for x in added if x[0] == k[0] and x[2] == k[2]), None)
+        if m:
+            out["changed"].append({"name": k[0], "where": k[2], "old": byk[k], "new": byk[m],
+                                   "lines": _line_diff(list(k[1]), list(m[1]))})
+            removed.remove(k)
+            added.remove(m)
     out["added"] = [byk[k] for k in added]
     out["removed"] = [byk[k] for k in removed]
+    return out
+
+
+def _line_diff(a: list, b: list) -> list:
+    """The lines of an edited item in the new order, each [mark, text]: "" kept, "-" gone, "+" new; a changed
+    line's old text comes right before its new one."""
+    out = []
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out += [["", l] for l in a[i1:i2]]
+        elif op == "replace" and i2 - i1 == j2 - j1:   # line for line: each old value next to its new one
+            for x, y in zip(a[i1:i2], b[j1:j2]):
+                out += [["-", x], ["+", y]]
+        else:
+            out += [["-", l] for l in a[i1:i2]] + [["+", l] for l in b[j1:j2]]
     return out
 
 
