@@ -13,7 +13,7 @@ SYSTEM = """You turn a Project Diablo 2 player's request into edit commands for 
 Reply with JSON only: {"commands": [...]}, one command per change, in the order asked.
 
 Commands (fields in [] are optional):
-- level: {"do":"level","level":N}
+- level: {"do":"level","level":N}  N is the level asked for; for levels on top of the current one ("+5 levels", "give me 5 levels", "level up 5") N is that number
 - stats: {"do":"stats",[strength],[dexterity],[vitality],[energy],[stat_points],[skill_points],[add],[lower]}  values are the new totals; "add":true when the player says add/more/+N; "lower":true when the player says lower/reduce/minus/take off N, and the values are what comes off
 - skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N],["tree":{"tree":NAME,"points":N}],[add]}  points are the new totals; "add":true when the player says +N/add/more ("+5 to blizzard"); "tree" only when the player names one skill tree ("cold tree", "all lightning skills"); "all_to" only for every skill of the class
 - respec: {"do":"respec","what":"skills"|"stats"|"both"}  reset / respec / redo skills or stats: the points come back to spend again
@@ -52,6 +52,7 @@ Rules:
 # (request, commands) pairs shown before the player's request
 EXAMPLES: list[tuple[str, list[dict]]] = [
     ("set me to level 85", [{"do": "level", "level": 85}]),
+    ("+5 levels", [{"do": "level", "level": 5}]),
     ("give me 3 ber runes and a jah", [{"do": "give", "item": "ber runes", "count": 3}, {"do": "give", "item": "jah"}]),
     ("i need 2 perfect topazes", [{"do": "give", "item": "perfect topazes", "count": 2}]),
     ("put an enigma in an archon plate on me", [{"do": "equip", "item": "enigma", "base": "archon plate"}]),

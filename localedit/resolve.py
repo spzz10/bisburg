@@ -49,12 +49,17 @@ _PLACE_WORD["shared stash"] = "shared"
 # words between "my" and an item's name that keep it the player's: "my spare soj", "my other shako"
 _SPARE_WORDS = ("spare", "extra", "other", "own", "old", "second", "2nd", "backup")
 _FILLER = {"the", "a", "an", "of", "my"}
-# levels on top of the ones the character has: "5 more levels", "level up once", "gain 3 levels"
+# levels on top of the ones the character has: "5 more levels", "level up once", "gain 3 levels", "give me 5 levels",
+# "get me 5 lvls", "level up 5" (read from the folded request, where "+" is gone)
+_LVL = r"(?:levels?|lvls?)"
 _LEVELS_UP = re.compile(
     r"\b(?P<a>\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|another|couple)\s+(?:more|extra|additional)"
-    r"\s+levels?\b|\banother\s+(?P<b>\d{1,2}\s+)?levels?\b"
-    r"|\blevels?\s+up\s+(?:(?P<c>once|twice)|(?P<d>\d{1,2})\s+times?|by\s+(?P<e>\d{1,2}))\b"
-    r"|\b(?:gain|add|up|raise)\s+(?P<f>\d{1,2})\s+levels?\b|\b(?P<g>\d{1,2})\s+levels?\s+(?:higher|up|more)\b")
+    rf"\s+{_LVL}\b|\banother\s+(?P<b>\d{{1,2}}\s+)?{_LVL}\b"
+    rf"|\b{_LVL}\s+up\s+(?:(?P<c>once|twice)|(?P<d>\d{{1,2}})(?:\s+times?)?|by\s+(?P<e>\d{{1,2}}))\b"
+    rf"|\b(?:gain|add|up|raise)\s+(?P<f>\d{{1,2}})\s+{_LVL}\b|\b(?P<g>\d{{1,2}})\s+{_LVL}\s+(?:higher|up|more)\b"
+    rf"|\b(?:give|get|grant)\s+(?:me|him|her|them|us|it|my\s+\w+)?\s*(?P<h>\d{{1,2}})\s+{_LVL}\b")
+# "+5 levels", "+3 lvls": read from the request as typed
+_PLUS_LEVELS = re.compile(r"(?<![\w+])\+\s*(?P<i>\d{1,2})\s*(?:levels?|lvls?)\b")
 _FEW = {"a": 1, "an": 1, "one": 1, "another": 1, "once": 1, "two": 2, "twice": 2, "couple": 2, "three": 3, "four": 4,
         "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 # words that may stand between a runeword's name and its base ("insight in an eth 4os thresher")
@@ -862,7 +867,7 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         level = cmd["level"]
-        up = _LEVELS_UP.search(self._said)
+        up = _LEVELS_UP.search(self._said) or _PLUS_LEVELS.search(getattr(self, "_raw", "") or "")
         if up:   # "5 more levels": on top of the level the character has, once
             if who in getattr(self, "_raised", set()):
                 return []
@@ -871,7 +876,11 @@ class Resolver:
             cur = int(self._summary(who)["summary"]["level"])
             if cur >= 99:
                 return Ask(f"{who} is level 99 already, the highest there is.")
-            level = min(cur + (int(word) if word.isdigit() else _FEW.get(word, 1)), 99)
+            n = int(word) if word.isdigit() else _FEW.get(word, 1)
+            level = min(cur + n, 99)
+            cut = f" (not {cur + n}: 99 is the highest level)" if cur + n > 99 else ""
+            return Step("set_level", {"name": who, "level": level, "grant_points": True},
+                        f"{who}: level {cur} + {n} = {level}{cut}, with the stat and skill points of the new levels")
         return Step("set_level", {"name": who, "level": level, "grant_points": True},
                     f"{who}: level {level} (with the stat and skill points of the new levels)")
 
