@@ -195,6 +195,36 @@ class Resolver:
         picks = [{"label": lab, "commands": [c]} for lab, c in opts if c and not check(c)]
         return Ask(question, [lab for lab, _ in opts], picks if len(picks) == len(opts) else [])
 
+    def _to_range(self, what: str, out: list, cmd: dict, item: str | None = None) -> Ask:
+        """Rolls asked outside their range ("torch with 30 all res"), `out` = [(roll line, lo, hi, the "set"
+        entry)]: each range, and one choice that sends the same command with each such roll at the top of its
+        range (the bottom, for a number under it), the other rolls as they were asked. `item`: the pinned name
+        of the copy an edit changes."""
+        to: dict = {}
+        said, lab = [], []
+        for line, lo, hi, s in out:
+            n, name = s["value"], _stat_name(line)
+            to[id(s)] = v = hi if n > hi else lo
+            said.append(f"{name} on {what} can be {lo} to {hi}, not {n}")
+            lab.append(f"{name} {v}")
+        c = dict(cmd, set=[dict(x, value=to[id(x)]) if id(x) in to else x for x in cmd["set"]])
+        if item:
+            c["item"] = item
+        word = ("the most it can roll" if all(s["value"] > hi for _, _, hi, s in out) else
+                "the least it can roll" if all(s["value"] < lo for _, lo, _, s in out) else "the nearest it can roll")
+        return self._ask(". ".join(said) + f". Make it with {word}?", [("Yes, with " + ", ".join(lab), c)])
+
+    def _to_sockets(self, what: str, mx: int, cmd: dict, item: str | None = None) -> Ask:
+        """More sockets asked than an item can have: the most, and one choice that sends the same command with
+        that many."""
+        if not mx:
+            return Ask(f"{what} cannot have sockets.")
+        c = dict(cmd, sockets=mx)
+        if item:
+            c["item"] = item
+        return self._ask(f"{what} can have at most {mx} sockets, not {cmd['sockets']}. Make it with {mx}?",
+                         [(f"Yes, with {_socks(mx)}", c)])
+
     def _keep_rolls(self, pick: dict, cmd: dict, entry) -> dict:
         """A choice's command for a new item, with the rolls the request chose for it (in "set"): the click sends
         the command alone, not the player's words, so "a hellfire with 20 all res" keeps its 20 after "Hellfire
@@ -1380,7 +1410,7 @@ class Resolver:
                     return what, "no sockets: it cannot have any", none
                 return what, f"{_socks(mx)} (the most it can have)", dict(cmd, sockets=mx)
             if n > mx:
-                return Ask(f"{label} can have at most {mx} sockets." if mx else f"{label} cannot have sockets.")
+                return self._to_sockets(label, mx, cmd)
             return what, _socks(n), cmd
         if what.get("quality") == "runeword":
             got = self.mgr.run("forge_preview", {"spec": what})["spec"].get("sockets")
@@ -1643,7 +1673,7 @@ class Resolver:
         said = {"random": "random rolls", "low": "lowest rolls"}.get(mode, "perfect rolls")
         fixed: dict = {}
         if chosen:
-            c = self._chosen_rolls(chosen, pv.get("rolls") or [], label)
+            c = self._chosen_rolls(chosen, pv.get("rolls") or [], label, cmd)
             if isinstance(c, Ask):
                 return c
             fixed = c
@@ -1736,13 +1766,15 @@ class Resolver:
             return []
         return [{"stat": stat, "value": nums[0]}]
 
-    def _chosen_rolls(self, chosen: list[dict], rolls: list[dict], label: str):
+    def _chosen_rolls(self, chosen: list[dict], rolls: list[dict], label: str, cmd: dict):
         """{roll key: value} for the stats the player chose on a new item, each matched to the item's own rolls
         as the edit command matches them (itemwords.pick). A stat the item does not roll, a tie, or a number
-        out of the roll's range is an Ask naming what it can be; nothing is clamped. A class-skill roll (the
+        out of the roll's range is an Ask naming what it can be, with one choice: the same request at the range's
+        end (_to_range); nothing is clamped without that click. A class-skill roll (the
         Hellfire Torch's class) is not a number a player chooses."""
         rolls = [r for r in rolls if not str(r.get("property", "")).startswith("randclassskill")]
         fixed: dict = {}
+        out: list = []
         for s in chosen:
             stat, n = str(s["stat"]), s["value"]
             ids = itemwords.pick(stat, [(r["key"], [r.get("line") or ""]) for r in rolls])
@@ -1764,9 +1796,9 @@ class Resolver:
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
             if not lo <= n <= hi:
-                return Ask(f"{_stat_name(r['line'])} on {label} can be {lo} to {hi}, not {n}.")
+                out.append((r["line"], lo, hi, s))
             fixed[r["key"]] = n
-        return fixed
+        return self._to_range(label, out, cmd) if out else fixed
 
     def _mine(self, who: str, q: str, stash: bool = False) -> list[dict]:
         """The items of `who` (the mercenary's too) whose name matches `q`; with `stash` the items of the shared
@@ -2065,6 +2097,7 @@ class Resolver:
         elif mode == "low":
             changes["rolls"] = {r["key"]: (r["min"] if r.get("perfect_value") == r["max"] else r["max"]) for r in rolls}
             said.append("every roll at its lowest")
+        wide: list = []   # rolls asked outside their range: one question for all of them
         for s in cmd.get("set", []):
             pin = _ROLL_PIN.search(s["stat"])
             ids = [rolls[int(pin.group(1))]["key"]] if pin and int(pin.group(1)) < len(rolls) else \
@@ -2087,9 +2120,11 @@ class Resolver:
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
             if not lo <= s["value"] <= hi:
-                return Ask(f"{r['line']} on {it['name']} can be {lo} to {hi}, not {s['value']}.")
+                wide.append((r["line"], lo, hi, s))
             changes.setdefault("rolls", {})[r["key"]] = s["value"]
             said.append(f"{r['line']} -> {s['value']}")
+        if wide:
+            return self._to_range(it["name"], wide, cmd, _pinned(it["name"], it["key"]) if not it["merc"] else None)
         if "sockets" in cmd:
             so = opt.get("sockets") or {}
             if not so.get("changeable"):
@@ -2097,7 +2132,8 @@ class Resolver:
             most = cmd["sockets"] == MAX_SOCKETS
             want = so.get("max", 0) if most else cmd["sockets"]
             if want > so.get("max", 0):
-                return Ask(f"{it['name']} can have at most {so.get('max', 0)} sockets.")
+                return self._to_sockets(it["name"], so.get("max", 0), cmd,
+                                        _pinned(it["name"], it["key"]) if not it["merc"] else None)
             if want != so.get("current"):
                 changes["sockets"] = want
                 said.append(f"sockets {so.get('current', 0)} -> {want}" + (", the most it can have" if most else ""))

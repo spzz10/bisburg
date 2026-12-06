@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.38.0: a roll or socket count out of range asks with one button instead of refusing
+
+- "a torch with 30 all res", "set my torch res to 30", "a cap with 6 sockets" and "give my shako 6 sockets" said
+  the range and stopped. Now the same answer carries one button, "Yes, with All Resistances 20" or "Yes, with 2
+  sockets", that sends the same request with that roll at the end of its range (or the most sockets), every
+  other roll as asked. Nothing changes without the click, as with the magic/rare affix ask.
+- A number under the range offers the bottom the same way ("2 all res" -> 10).
+- Several rolls out of range in one request get one question and one button that fixes all of them, not one
+  question after another.
+- An owned item's button is pinned to that copy, so the click changes the item the question was about.
+- A new unique or set item asked for more sockets than it can have is still made without them, with the counts
+  it can have on the plan's line (unchanged): that path never refused.
+
 ## 0.37.1: one name, several rows (Rainbow Facet): the choices and the plan say which
 
 - "give me a rainbow facet" and "put a rainbow facet in my shako" both ask with one button per row, each
