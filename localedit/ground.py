@@ -163,7 +163,9 @@ NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, 
                 "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "couple": 2, "pair": 2, "dozen": 12, "dual": 2, "twin": 2}
 _COUNT_SKIP = ("eth", "ethereal", "perfect", "flawless", "full", "more", "extra", "x", "of", "the", "each", "every",
                "new", "fresh")
-_AMOUNT = r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand|grand)?\b"
+_AMOUNT = r"(\d+(?:,\d{3})+(?![\d.])|\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand|grand)?\b"
+_THOUSANDS = re.compile(r"\d+(?:,\d{3})+")   # "1,000,000": commas between groups of three digits
+_COMMA = r"(?<!\d),|,(?!\d{3}(?![\d.]))"   # a comma that splits a request (not one inside "1,000,000")
 _UNITS = r"(?:k|m|mil|mill|million|millions|thousand|grand)"
 _WORD_AMOUNT = re.compile(r"\b(half\s+an?|quarter\s+of\s+an?|a\s+quarter|an?|one|two|three|four|five|six|seven|eight|nine|ten"
                           r"|twenty|thirty|forty|fifty|hundred|(?:one|two|three|four|five|six|seven|eight|nine)\s+hundred"
@@ -351,7 +353,8 @@ def amount(text: str) -> int | None:
 def amounts(text: str) -> list[int]:
     """Every amount in the request, in its order."""
     mult = {"k": 1e3, "thousand": 1e3, "grand": 1e3, "m": 1e6, "mil": 1e6, "mill": 1e6, "million": 1e6}
-    return [int(float(n.replace(",", ".")) * mult.get(u or "", 1)) for n, u in re.findall(_AMOUNT, number_words(text))]
+    return [int(float(n.replace(",", "" if _THOUSANDS.fullmatch(n) else ".")) * mult.get(u or "", 1))
+            for n, u in re.findall(_AMOUNT, number_words(text))]
 
 
 def move_request(request: str) -> tuple[str, str] | None:
@@ -561,12 +564,12 @@ def torch_class(request: str) -> tuple[str | None, str]:
 def _gold_pairs(raw: str, chars: list[dict]) -> list[tuple[str, int]]:
     """(character, amount) for a request that gives each character it names an amount of its own, the name
     first ("my sorc 2m and my barb 1m") or the amount first ("2m for my sorc, 1m for my barb")."""
-    ws = re.findall(r"[\w'’.]+", raw)
+    ws = re.findall(r"\d+(?:,\d{3})+(?![\d.])\w*|[\w'’.]+", raw)
     def read(order):
         got, cur, held = {}, None, None
         for w in order:
             who = _named_characters(tokens(w), chars)
-            amt = amounts(w) if re.fullmatch(rf"\d+(?:[.,]\d+)?{_UNITS}?", w) else []
+            amt = amounts(w) if re.fullmatch(rf"\d+(?:(?:,\d{{3}})+|[.,]\d+)?{_UNITS}?", w) else []
             if len(who) == 1:
                 cur = who[0]
             elif amt and (amt[0] >= 1000) and cur and cur not in got:
@@ -629,7 +632,7 @@ def simple_parts(request: str, chars: list[dict]) -> list[dict]:
     if _any(tokens(raw), QUESTION_WORDS):
         return []
     out: list[dict] = []
-    for part in re.split(r",|;|\band\b|\bn\b|&|\+|\bplus\b|\bthen\b|\balso\b", raw):
+    for part in re.split(rf"{_COMMA}|;|\band\b|\bn\b|&|\+|\bplus\b|\bthen\b|\balso\b", raw):
         if not part.strip():
             continue
         ptoks = tokens(part)
@@ -773,7 +776,7 @@ _LEVEL_TALK = ("level", "lvl", "lv", "levels", "lvls", "exp", "xp", "experience"
 def _adds_to(raw: str, gold: bool) -> bool:
     """Whether the request's part about gold (gold=True) or about skills says to add to what is there: an add
     word, a "+" or points put in, and no "set" or "to <number>" (a new total) beside it."""
-    for part in re.split(r",|;|\band\b|\bthen\b|\balso\b", raw):
+    for part in re.split(rf"{_COMMA}|;|\band\b|\bthen\b|\balso\b", raw):
         toks = tokens(part)
         if _any(toks, GOLD_TALK) != gold or (not gold and _any(toks, _LEVEL_TALK)):
             continue
@@ -792,7 +795,7 @@ def _lowers_from(raw: str, gold: bool) -> bool:
     """Whether the request's part about gold (gold=True) or about skills says to take an amount off what is
     there: a lowering word ("take 3 out of blizzard", "remove 1m gold") or a "-N", and no "set" or "to <number>"
     (a new total) beside it. "spend" is left out: spending points is putting them in."""
-    for part in re.split(r",|;|\band\b|\bthen\b|\balso\b", raw):
+    for part in re.split(rf"{_COMMA}|;|\band\b|\bthen\b|\balso\b", raw):
         toks = tokens(part)
         if _any(toks, GOLD_TALK) != gold or (not gold and _any(toks, _LEVEL_TALK)):
             continue
