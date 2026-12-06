@@ -15,9 +15,9 @@ Reply with JSON only: {"commands": [...]}, one command per change, in the order 
 Commands (fields in [] are optional):
 - level: {"do":"level","level":N}
 - stats: {"do":"stats",[strength],[dexterity],[vitality],[energy],[stat_points],[skill_points],[add],[lower]}  values are the new totals; "add":true when the player says add/more/+N; "lower":true when the player says lower/reduce/minus/take off N, and the values are what comes off
-- skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N],["tree":{"tree":NAME,"points":N}]}  "tree" only when the player names one skill tree ("cold tree", "all lightning skills"); "all_to" only for every skill of the class
+- skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N],["tree":{"tree":NAME,"points":N}],[add]}  points are the new totals; "add":true when the player says +N/add/more ("+5 to blizzard"); "tree" only when the player names one skill tree ("cold tree", "all lightning skills"); "all_to" only for every skill of the class
 - respec: {"do":"respec","what":"skills"|"stats"|"both"}  reset / respec / redo skills or stats: the points come back to spend again
-- gold: {"do":"gold",[gold],[stash_gold]}
+- gold: {"do":"gold",[gold],[stash_gold],[add]}  amounts are the new totals; "add":true when the player says more/add/+N ("1m more gold")
 - unlock: {"do":"unlock","difficulty":"nightmare"|"hell"|"all"}  open a difficulty / finish the game
 - quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false,[act],[quest]}  "done":false resets quests; act = 1-5 for one act's quests; quest = ONE quest by the player's words ("den of evil", "radament", "anya")
 - waypoints: {"do":"waypoints","difficulty":"normal"|"nightmare"|"hell"|"all","on":true|false,[waypoint]}  waypoint = ONE waypoint, the area in the player's words ("durance", "arcane sanctuary")

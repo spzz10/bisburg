@@ -767,6 +767,27 @@ _FORGE_SAID = re.compile(r"\b(?:magic|blue|rare|yellow)\b")
 _COPY_SAID = re.compile(r"\b(?:cop(?:y|ies|ied)|duplicat\w*|dup(?:e|es|ed|ing)?|clone\w*|dupli)\b")
 
 
+_LEVEL_TALK = ("level", "lvl", "lv", "levels", "lvls", "exp", "xp", "experience")
+
+
+def _adds_to(raw: str, gold: bool) -> bool:
+    """Whether the request's part about gold (gold=True) or about skills says to add to what is there: an add
+    word, a "+" or points put in, and no "set" or "to <number>" (a new total) beside it."""
+    for part in re.split(r",|;|\band\b|\bthen\b|\balso\b", raw):
+        toks = tokens(part)
+        if _any(toks, GOLD_TALK) != gold or (not gold and _any(toks, _LEVEL_TALK)):
+            continue
+        # "add 10 str and give me 20 blizzard": the add is the attribute's ("energy shield" is a skill)
+        if not gold and (_any(toks, ("stat", "stats", "attribute", "attributes"))
+                         or (any(_any(toks, w) for w in _FIELD_WORDS.values()) and "shield" not in toks)):
+            continue
+        if "set" in toks or re.search(r"\bto\s+\d", part):
+            continue
+        if _any(toks, ADD_WORDS) or "+" in part or POINTS_INTO.search(part):
+            return True
+    return False
+
+
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     torch_cls, request = torch_class(request)   # "a sorc torch": the item's class, not who gets it
@@ -1055,6 +1076,15 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if do == "stats" and not cmd.get("add") and not cmd.get("lower") and (add_said or "by" in toks):
             cmd["add"] = True
             notes.append("stats: add from the request")
+        if do in ("skills", "gold"):
+            # "+5 to blizzard", "1m more gold": the number goes on top of what the character has. Read in the
+            # request's own part for it, so "level me up and give me 500k gold" stays a total
+            if _adds_to(raw, gold=do == "gold"):
+                if not cmd.get("add"):
+                    cmd["add"] = True
+                    notes.append(f"{do}: add from the request")
+            elif "add" in cmd:
+                drop("add", f"no add word beside the {do} in the request")
         if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
             drop("ethereal", "no 'eth' in the request")
         if "sockets" in cmd and not (any(t.startswith("sock") or t.startswith("soc") or re.fullmatch(r"\d+os", t)
