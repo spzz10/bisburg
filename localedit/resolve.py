@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pd2save import forge
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import HC_SHARED, Refused, SaveManager
+from pd2save.ops import HC_SHARED, SHARED_TABS, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import affixes, armory, catalog, charview, itemwords
@@ -37,7 +37,9 @@ _RUNES_FOR = re.compile(r"\brunes?\s+(?:for|of|to\s+make|to\s+build|needed\s+for
 _NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal", "with", "in", "on", "for", "to",
                "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
 
-_PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube", "shared stash": "shared:1"}
+# "shared stash": its tabs in order, the item going to the first with room (the trial pins the tab, rehearse._pin_tab)
+_PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube",
+          "shared stash": ",".join(f"shared:{i}" for i in range(1, SHARED_TABS + 1))}
 # A line whose number grows with the character's level, as a character shows it and as the shared stash does.
 _PER_LEVEL = re.compile(r"based on character level|per (?:character )?level", re.I)
 # an item the player has, named by where it is: "the shako in my stash", "the insight from the shared stash"

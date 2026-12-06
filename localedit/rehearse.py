@@ -91,7 +91,7 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
             plan.info += res.info
             for s in res.steps:
                 try:
-                    sb.run(s.op, s.args)
+                    _pin_tab(s, sb.run(s.op, s.args))
                 except Refused as e:
                     fix = _with_points(sb, s, e)
                     if fix:
@@ -99,7 +99,7 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
                     else:
                         plan.refused.append((s, str(e)))
                         if strict:
-                            plan.asks.append(Ask(f"I can't do this: {s.line}. {_reason(e)}"))
+                            plan.asks.append(_full(s, e, cmd, cmds) or Ask(f"I can't do this: {s.line}. {_reason(e)}"))
                             break
                 except (EOFError, ValueError, KeyError, IndexError, TypeError) as e:
                     # the save tool tripped on the trial copy (nothing of the player's is touched): a question,
@@ -261,6 +261,38 @@ def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:
             e = e2
     path.write_bytes(keep)        # not enough: the copy goes back to how it was
     return None
+
+
+def _pin_tab(s: Step, res) -> None:
+    """A step that tried the shared stash's tabs in order (resolve._PLACE): pinned to the tab(s) the copy put the
+    item in, so the write uses those and the plan line names them ("in the shared stash (tab 2)")."""
+    where = s.args.get("where", "")
+    placed = res.get("placed") if isinstance(res, dict) else None
+    if "," not in where or not placed or not all(k.startswith("shared tab ") for k in placed):
+        return
+    tabs = [k.rsplit(" ", 1)[1] for k in placed]
+    s.args["where"] = ",".join(f"shared:{t}" for t in tabs)
+    i = s.line.rfind("shared stash")
+    if i >= 0:
+        j = i + len("shared stash")
+        s.line = s.line[:j] + (f" (tab {tabs[0]})" if len(tabs) == 1 else f" (tabs {', '.join(tabs)})") + s.line[j:]
+
+
+def _full(s: Step, e: Exception, cmd: dict, cmds: list) -> Ask | None:
+    """An item for the inventory (none named) that has no room there: the question whether it goes to the
+    stash or the shared stash instead, each choice the request with that place in it."""
+    if s.op not in ("item_add", "forge_item", "item_copy") or s.args.get("where") != "inventory" \
+            or cmd.get("where") or not str(e).startswith("no room") or cmd.get("do") not in ("give", "forge", "copy"):
+        return None
+    opts = [("Put it in the stash", "stash"), ("Put it in the shared stash", "shared stash")]
+    picks = []
+    for label, where in opts:
+        rest = [dict(c, where=where) if c is cmd else c for c in cmds]
+        if 0 < len(rest) <= 4 and not any(check(c) for c in rest):
+            picks.append({"label": label, "commands": rest})
+    return Ask(f"I can't do this: {s.line}. {s.args.get('owner', 'The')}'s inventory has no room for it. Put it "
+               "in the stash or the shared stash instead?",
+               [label for label, _ in opts], picks if len(picks) == len(opts) else [])
 
 
 def _reason(e: Exception) -> str:

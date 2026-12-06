@@ -2,6 +2,20 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.41.0: items for the shared stash go to the first shared tab with room; a full inventory offers the stash
+
+- "Shared stash" in give, make, forge, move and copy now means tabs 1 to 9 in order (`shared:1,...,shared:9`),
+  and the item goes to the first tab with room. It used to always mean tab 1, so a full tab 1 refused the request
+  even when the other tabs were empty. The trial pins the step to the tab it used, so the write goes to that same
+  tab and the plan line names it ("in the shared stash (tab 2)").
+- When no tab has room the reply says so once ("no room for a 2x2 item in any shared stash tab (1-9)"), instead
+  of listing all nine tabs.
+- An item the request puts in the inventory without naming a place (give, forge, copy) that does not fit there
+  gets a question with "Put it in the stash" / "Put it in the shared stash" buttons. Each button sends the same
+  request with that place in it. A request that names the inventory itself is still refused as before, because
+  the player chose that place.
+- The Character tab's "make" names its tab itself and is unchanged.
+
 ## 0.40.3: "a torch with 15 all res on pal" ends the rolls at the character
 
 - The "with ..." rolls ended only at "on/for my ..." (or the/his/her/<name>'s), so "put a hellfire torch with 15

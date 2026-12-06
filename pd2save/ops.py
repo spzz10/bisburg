@@ -252,6 +252,11 @@ def parse_where(where: str) -> Container:
     raise Refused(f"unknown place {where!r} (inventory, belt, stash, cube, shared:<1-{SHARED_TABS}>)")
 
 
+def parse_places(where: str) -> list[Container]:
+    """One place, or several separated by commas ("shared:1,shared:2"): an item goes to the first with room."""
+    return [parse_where(w) for w in str(where or "inventory").split(",") if w.strip()] or [parse_where("inventory")]
+
+
 def _want(**checks) -> None:
     """Refuse an argument of the wrong JSON type (bool is not an int here)."""
     for name, (value, types) in checks.items():
@@ -2447,8 +2452,7 @@ class SaveManager:
         the places have room for (at least one), instead of `count`. The result says where each went
         (`placed`: place -> copies), so a reply never names a place an item did not go to (D444.4)."""
         p, obj, items, cid = self._owner_for_write(owner)
-        places = [parse_where(w) for w in str(where or "inventory").split(",") if w.strip()] or \
-            [parse_where("inventory")]
+        places = parse_places(where)
         if self.tables.item(code) is None:
             raise Refused(f"unknown item code {code!r} (use item_codes to search)")
         fill = _bool(fill, "fill")
@@ -2519,17 +2523,19 @@ class SaveManager:
 
     def op_forge_item(self, owner: str, spec: dict, where: str = "inventory",
                       x: int | None = None, y: int | None = None) -> dict:
-        """Forge an item from a spec and put it in owner's inventory / stash / cube or a shared tab."""
+        """Forge an item from a spec and put it in owner's inventory / stash / cube or a shared tab. `where`: one
+        place, or several separated by commas, the item going to the first with room (`placed` says which)."""
         p, obj, items, cid = self._owner_for_write(owner)
-        c = parse_where(where)
+        places = parse_places(where)
         it, plan, _ = self._forge(spec)
-        self._place(items, it, c, cid, x, y, stash_owner(owner) is not None)
+        c = self._place_first(items, it, places, cid, x, y, stash_owner(owner) is not None)
         items.append(it)
         res = self._commit([(p, obj.to_bytes())], "forge_item", {"owner": owner, "spec": plan["spec"]})
         level = None if isinstance(obj, SharedStash) else obj.level
         res["added"] = item_keys(items)[items.index(it)]
         res["item"] = it.describe(self.tables, level)
         res["spec"] = plan["spec"]
+        res["placed"] = {c.label: 1}
         self._charm_notes(res, [it])
         return res
 
@@ -2634,7 +2640,7 @@ class SaveManager:
         to_owner = to_owner or owner
         p, obj, items, cid = self._owner_for_write(owner)
         it = self._find(items, key)
-        c = parse_where(where)
+        places = parse_places(where)
         same = to_owner.lower() == owner.lower()
         if same:
             tp, tobj, titems, tcid = p, obj, items, cid
@@ -2647,7 +2653,7 @@ class SaveManager:
             self._new_guid(moved)
         if same and not copy:
             titems.remove(it)
-        self._place(titems, moved, c, tcid, x, y, stash_owner(to_owner) is not None)
+        c = self._place_first(titems, moved, places, tcid, x, y, stash_owner(to_owner) is not None)
         titems.append(moved)
         if not same and not copy:
             items.remove(it)
@@ -2657,6 +2663,7 @@ class SaveManager:
         res = self._commit(writes, "item_copy" if copy else "item_move",
                            {"owner": owner, "key": key, "to": to_owner, "where": where})
         res["item"] = item_keys(titems)[titems.index(moved)]
+        res["placed"] = {c.label: 1}
         self._charm_notes(res, [moved])
         return res
 
@@ -3937,6 +3944,27 @@ class SaveManager:
         res.update(old=old, new=new, capped=add and old + count > new)
         return res
 
+    def _place_first(self, items: list[Item], it: Item, places: list[Container], class_id: int,
+                     x: int | None, y: int | None, owner_is_stash: bool) -> Container:
+        """Place `it` in the first of `places` with room; the place it went to. Refused when none has room."""
+        if (x is not None or y is not None) and len(places) > 1:
+            raise Refused("x/y go with one place")
+        why = []
+        for c in places:
+            try:
+                self._place(items, it, c, class_id, x, y, owner_is_stash)
+                return c
+            except Refused as e:
+                if str(e) not in why:
+                    why.append(str(e))
+        if len(places) > 1 and all(c.in_stash_file for c in places) and all(w.startswith("no room") for w in why):
+            first = why[0].split(" in the ")[0]
+            tabs = [c.location for c in places]
+            why_all = f"{first} in any shared stash tab ({tabs[0]}-{tabs[-1]})" if tabs == list(
+                range(tabs[0], tabs[-1] + 1)) else f"{first} in shared tabs {', '.join(map(str, tabs))}"
+            raise Refused(why_all)
+        raise Refused("; ".join(why) if why else "no room")
+
     def op_stash_take(self, owner: str, code: str, where: str = "inventory", hardcore: bool = False) -> dict:
         """One item off a shared-stash counter (a rune, gem, key... kept as a number) into a character's
         inventory, stash or cube: the counter drops by one and a plain item is placed, both files written in
@@ -3956,10 +3984,10 @@ class SaveManager:
             it = build_item(self.tables, code, guid=random.getrandbits(32))
         except ValueError as e:
             raise Refused(str(e)) from e
-        self._place(items, it, parse_where(where), cid, None, None, False)
+        c = self._place_first(items, it, parse_places(where), cid, None, None, False)
         items.append(it)
         st.set_currency(code, old - 1)
         res = self._commit([(p, obj.to_bytes()), (sp, st.to_bytes())], "stash_take",
                            {"owner": owner, "code": code, "where": where, **({"hardcore": True} if hc else {})})
-        res.update(old=old, new=old - 1, item=item_keys(items)[items.index(it)])
+        res.update(old=old, new=old - 1, item=item_keys(items)[items.index(it)], placed={c.label: 1})
         return res
