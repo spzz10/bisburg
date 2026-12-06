@@ -1035,15 +1035,15 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                     cmd["fill"] = fl
                 else:
                     del cmd["fill"]
-            m = re.search(r"\b([0-6])\s*(?:os|soc|sox|sockets?|socketed)\b", raw)
+            m = re.search(rf"\b([0-6])\s*{_SOCK}\b", raw)
             if m and "sockets" not in cmd and "fill" not in cmd:
                 cmd["sockets"] = int(m.group(1))
                 notes.append("edit: sockets from the request")
         if do in ("give", "equip") and "sockets" not in cmd and "corrupt" not in cmd and not corrupt_said \
-                and len(re.findall(r"\b[0-6]\s*(?:os|soc|sox|sockets?|socketed)\b", raw)) > sum(
+                and len(re.findall(rf"\b[0-6]\s*{_SOCK}\b", raw)) > sum(
                     1 for c in commands if isinstance(c, dict) and "sockets" in c):
             # "a monarch with 4 sockets": the count the request says, when the model left it out
-            m = re.search(r"\b([0-6])\s*(?:os|soc|sox|sockets?|socketed)\b", raw)
+            m = re.search(rf"\b([0-6])\s*{_SOCK}\b", raw)
             if m:
                 cmd["sockets"] = int(m.group(1))
                 notes.append(f"{do}: sockets from the request")
@@ -1116,8 +1116,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 drop("add", f"no add word beside the {do} in the request")
         if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
             drop("ethereal", "no 'eth' in the request")
-        if "sockets" in cmd and not (any(t.startswith("sock") or t.startswith("soc") or re.fullmatch(r"\d+os", t)
-                                         or t in ("os", "sox") for t in toks)):
+        if "sockets" in cmd and not (any(t.startswith("sock") or t.startswith("soc") or re.fullmatch(rf"\d*{_SOCK}", t)
+                                         for t in toks)):
             drop("sockets", "no sockets in the request")
         if "add" in cmd and not (cmd["add"] and (add_said or "by" in toks)):
             drop("add", "no 'add' in the request")
