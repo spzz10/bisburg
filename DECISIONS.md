@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.43.2 (checked, no change): the 4B model reads one quest, act or waypoint right; the prompt stays
+
+- The real 4B model (Qwen3.5 4B Q4_K_M) was asked the 0.13.0 requests: "do den of evil on normal", "give me
+  the Durance waypoint", "reset act 2 quests on nightmare", "redo anya on nm", and seven more like them
+  ("give me the durance wp on nm", "redo radament on hell", "finish act 3 quests on normal", "all hell
+  waypoints", "reset all quests on nightmare", "do the countess on normal", "turn off the arcane sanctuary
+  waypoint"). Every answer was the expected command and gave the expected plan line, so the quest and
+  waypoint prompt lines are not changed.
+- For a waypoint with no difficulty word the model writes `"difficulty": "all"`; the resolver already makes
+  that the character's highest opened difficulty ("Durance of Hate Level 2 waypoint (hell) on"), so the
+  prompt is not changed for it.
+
 ## 0.43.2: a socket fill uses the player's own unique jewel of the same row, not only the same name
 
 - "put a rainbow facet in my shako" (once a row is chosen) takes a Rainbow Facet the character holds in its
