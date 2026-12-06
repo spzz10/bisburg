@@ -132,6 +132,20 @@ DEFAULT = next(m.id for m in MODELS.values() if m.default)
 DEVICE = re.compile(r"^\s*(\w+\d+):\s+(.+?)\s+\((\d+) MiB,\s+(\d+) MiB free\)", re.M)
 # llama-server's log once the weights are placed: "load_tensors: offloaded 20/33 layers to GPU"
 OFFLOADED = re.compile(r"offloaded (\d+)/(\d+) layers to GPU")
+# llama-server's log when memory ran out ("cudaMalloc failed: out of memory", "failed to allocate ... buffer",
+# Vulkan "ErrorOutOfDeviceMemory", "std::bad_alloc"): only then is "not enough memory" the reason we give
+ALLOC_FAILED = re.compile(r"out of (device |host )?memory|OutOf\w*Memory|failed to allocate|unable to allocate|"
+                          r"alloc\w* (buffer )?failed|cudaMalloc failed|bad_alloc|not enough memory", re.I)
+# Windows error numbers Popen raises when the program is not allowed to run
+BLOCKED_WHY = {5: "access was denied", 225: "Windows Defender or another antivirus program flagged it as a threat",
+               1260: "a Windows policy (AppLocker or Software Restriction) blocks it",
+               4551: "Windows' application control (WDAC / Smart App Control) blocks it"}
+# exit codes of a llama-server that dies at once on Windows, and what they mean
+CRASH_WHY = {0xC0000135: "a DLL it needs is missing (often the Microsoft Visual C++ Redistributable or a graphics driver file)",
+             0xC000007B: "a DLL it needs is the wrong version or broken (reinstall BISburg or update the graphics driver)",
+             0xC000001D: "this processor lacks an instruction it needs",
+             0xC0000005: "it crashed (access violation), most often in the graphics driver: update the graphics driver",
+             0xC0000409: "it crashed (stack buffer overrun), most often in the graphics driver: update the graphics driver"}
 
 # How llama-server places the model, tried in this order until one loads:
 #   gpu = every layer on the graphics card; fit = llama.cpp's --fit puts what fits there and the rest on the
@@ -181,6 +195,10 @@ class ModelServer:
         self.error = (f"The model could not start: the local ports {self.first_port} to {self._last_port} on this PC "
                       "are all taken by other programs or reserved by Windows (Hyper-V, WSL and Docker reserve blocks "
                       "of ports). " + reserved_ports_help("press Start the model again").replace("\n", " "))
+
+    def _blocked(self, msg: str) -> None:
+        """llama-server could not even be launched: say why, and leave the state where Start the model works again."""
+        self.state, self.offload, self.slower, self.error = "error", "", False, msg
 
     # ------------------------------------------------------------ files
     def path(self, m: Model) -> Path:
@@ -381,12 +399,36 @@ class ModelServer:
         args = [str(exe), "-m", str(self.path(self.model)), "--host", "127.0.0.1", "--port", str(self.port),
                 "-c", str(CTX), "--parallel", "1", *OFFLOAD_ARGS[how], "--jinja", "--no-webui", "-fa", "on"]
         logf = self.dir / "llama-server.log"
-        log = open(logf, "w" if first else "a")
-        log.write(f"--- BISburg: starting on port {self.port} with {' '.join(OFFLOAD_ARGS[how])} ---\n")
-        log.flush()
-        flags = winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0
-        self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     cwd=str(exe.parent), creationflags=flags)
+        try:
+            log = open(logf, "w" if first else "a")
+        except OSError as e:   # Controlled Folder Access, a read-only folder, a full disk
+            self._blocked(f"BISburg could not write its model log {logf} ({e.strerror or e}). Windows' Controlled "
+                          "folder access or an antivirus program may be blocking BISburg there: allow BISburg in "
+                          "Windows Security (Virus & threat protection > Ransomware protection > Allow an app "
+                          "through Controlled folder access), make sure the disk has free space, then press Start the model.")
+            return
+        try:
+            log.write(f"--- BISburg: starting on port {self.port} with {' '.join(OFFLOAD_ARGS[how])} ---\n")
+            log.flush()
+            flags = winsys.CREATE_NO_WINDOW if winsys.WINDOWS else 0
+            self.proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         cwd=str(exe.parent), creationflags=flags)
+        except OSError as e:   # WinError 5 / 225 / 1260 / 4551: an antivirus, Defender, AppLocker or WDAC said no
+            self.proc = None
+            code = getattr(e, "winerror", None) or e.errno
+            why = BLOCKED_WHY.get(code, e.strerror or str(e))
+            try:
+                log.write(f"--- BISburg: llama-server could not be started: {e} ---\n")
+            except OSError:
+                pass
+            log.close()
+            self._blocked(f"Windows would not run {exe} ({why}; error {code}). It is part of BISburg; it is not "
+                          "code-signed, so antivirus programs sometimes block it by mistake. Allow it: in Windows "
+                          "Security open Virus & threat protection > Protection history, pick the llama-server.exe "
+                          "entry and choose Allow (or Restore), or add the BISburg folder "
+                          f"{exe.parent} as an exclusion in your antivirus; a work PC's AppLocker or app control rules "
+                          "need the PC's admin. Then press Start the model.")
+            return
         log.close()   # the child keeps its own handle
         try:
             winsys.tie_to_app(self.proc)
@@ -420,9 +462,17 @@ class ModelServer:
                     return
                 self.state, self.offload, self.slower = "error", "", False
                 m = self.model
-                self.error = (f"The model could not start on this PC. It needs about {m.vram_gb:g} GB of graphics memory, "
-                              f"or about {m.bytes / 1e9 + 1.5:.0f} GB of free memory to run on the processor. "
-                              "Close the game and other programs, then press Start the model.")
+                if ALLOC_FAILED.search(this):
+                    self.error = (f"The model could not start on this PC. It needs about {m.vram_gb:g} GB of graphics "
+                                  f"memory, or about {m.bytes / 1e9 + 1.5:.0f} GB of free memory to run on the processor. "
+                                  "Close the game and other programs, then press Start the model.")
+                    return
+                rc = proc.returncode
+                code = f"0x{rc & 0xFFFFFFFF:08X}" if rc < 0 and winsys.WINDOWS or rc > 0xFFFF else str(rc)
+                why = CRASH_WHY.get(rc & 0xFFFFFFFF)
+                self.error = (f"The model stopped while loading (llama-server exit code {code}" +
+                              (f": {why}" if why else "") + f"). What it wrote before it stopped is in {logf}. "
+                              "Press Start the model to try again.")
                 return
             try:
                 with urllib.request.urlopen(self.url + "/health", timeout=2) as r:
