@@ -788,6 +788,25 @@ def _adds_to(raw: str, gold: bool) -> bool:
     return False
 
 
+def _lowers_from(raw: str, gold: bool) -> bool:
+    """Whether the request's part about gold (gold=True) or about skills says to take an amount off what is
+    there: a lowering word ("take 3 out of blizzard", "remove 1m gold") or a "-N", and no "set" or "to <number>"
+    (a new total) beside it. "spend" is left out: spending points is putting them in."""
+    for part in re.split(r",|;|\band\b|\bthen\b|\balso\b", raw):
+        toks = tokens(part)
+        if _any(toks, GOLD_TALK) != gold or (not gold and _any(toks, _LEVEL_TALK)):
+            continue
+        if not gold and (_any(toks, ("stat", "stats", "attribute", "attributes"))
+                         or (any(_any(toks, w) for w in _FIELD_WORDS.values()) and "shield" not in toks)):
+            continue
+        if "set" in toks or (re.search(r"\bto\s+\d", part) and not re.search(r"\bby\s+\d", part)) \
+                or POINTS_INTO.search(part) or _respec_what(toks):
+            continue   # "drop 5 into blizzard" puts points in
+        if _any(toks, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", part):
+            return True
+    return False
+
+
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     torch_cls, request = torch_class(request)   # "a sorc torch": the item's class, not who gets it
@@ -1071,7 +1090,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 cmd["lower"] = True
                 notes.append("stats: lower from the request")
             cmd.pop("add", None)
-        elif cmd.get("lower"):
+        elif cmd.get("lower") and do not in ("skills", "gold"):
             drop("lower", "no lowering by an amount in the request")
         if do == "stats" and not cmd.get("add") and not cmd.get("lower") and (add_said or "by" in toks):
             cmd["add"] = True
@@ -1079,7 +1098,17 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if do in ("skills", "gold"):
             # "+5 to blizzard", "1m more gold": the number goes on top of what the character has. Read in the
             # request's own part for it, so "level me up and give me 500k gold" stays a total
-            if _adds_to(raw, gold=do == "gold"):
+            if _lowers_from(raw, gold=do == "gold"):
+                # "take 3 out of blizzard", "remove 1m gold": the number comes off what the character has
+                if not cmd.get("lower"):
+                    cmd["lower"] = True
+                    notes.append(f"{do}: lower from the request")
+                cmd.pop("add", None)
+            elif "lower" in cmd:
+                drop("lower", f"no lowering word beside the {do} in the request")
+            if cmd.get("lower"):
+                pass
+            elif _adds_to(raw, gold=do == "gold"):
                 if not cmd.get("add"):
                     cmd["add"] = True
                     notes.append(f"{do}: add from the request")

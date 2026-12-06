@@ -15,9 +15,9 @@ Reply with JSON only: {"commands": [...]}, one command per change, in the order 
 Commands (fields in [] are optional):
 - level: {"do":"level","level":N}  N is the level asked for; for levels on top of the current one ("+5 levels", "give me 5 levels", "level up 5") N is that number
 - stats: {"do":"stats",[strength],[dexterity],[vitality],[energy],[stat_points],[skill_points],[add],[lower]}  values are the new totals; "add":true when the player says add/more/+N; "lower":true when the player says lower/reduce/minus/take off N, and the values are what comes off
-- skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N],["tree":{"tree":NAME,"points":N}],[add]}  points are the new totals; "add":true when the player says +N/add/more ("+5 to blizzard"); "tree" only when the player names one skill tree ("cold tree", "all lightning skills"); "all_to" only for every skill of the class
+- skills: {"do":"skills",["skills":[{"skill":NAME,"points":N}]],["all_to":N],["tree":{"tree":NAME,"points":N}],[add],[lower]}  points are the new totals; "add":true when the player says +N/add/more ("+5 to blizzard"); "lower":true when the player takes points off ("take 3 out of blizzard", "-3 blizzard"), and points are what comes off; "tree" only when the player names one skill tree ("cold tree", "all lightning skills"); "all_to" only for every skill of the class
 - respec: {"do":"respec","what":"skills"|"stats"|"both"}  reset / respec / redo skills or stats: the points come back to spend again
-- gold: {"do":"gold",[gold],[stash_gold],[add]}  amounts are the new totals; "add":true when the player says more/add/+N ("1m more gold")
+- gold: {"do":"gold",[gold],[stash_gold],[add],[lower]}  amounts are the new totals; "add":true when the player says more/add/+N ("1m more gold"); "lower":true when the player takes gold off ("remove 1m gold"), and the amount is what comes off
 - unlock: {"do":"unlock","difficulty":"nightmare"|"hell"|"all"}  open a difficulty / finish the game
 - quests: {"do":"quests","difficulty":"normal"|"nightmare"|"hell"|"all","done":true|false,[act],[quest]}  "done":false resets quests; act = 1-5 for one act's quests; quest = ONE quest by the player's words ("den of evil", "radament", "anya")
 - waypoints: {"do":"waypoints","difficulty":"normal"|"nightmare"|"hell"|"all","on":true|false,[waypoint]}  waypoint = ONE waypoint, the area in the player's words ("durance", "arcane sanctuary")
@@ -62,6 +62,8 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("lower vit by 50", [{"do": "stats", "vitality": 50, "lower": True}]),
     ("reset my skills", [{"do": "respec", "what": "skills"}]),
     ("respec my stats", [{"do": "respec", "what": "stats"}]),
+    ("take 3 points out of blizzard", [{"do": "skills", "skills": [{"skill": "blizzard", "points": 3}], "lower": True}]),
+    ("remove 1m gold", [{"do": "gold", "gold": 1000000, "lower": True}]),
     ("max blizzard and cold mastery on my sorc", [{"do": "skills", "character": "sorc", "skills": [
         {"skill": "blizzard", "points": 20}, {"skill": "cold mastery", "points": 20}]}]),
     ("max all my lightning skills", [{"do": "skills", "tree": {"tree": "lightning", "points": 20}}]),

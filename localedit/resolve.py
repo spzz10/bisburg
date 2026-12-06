@@ -1088,6 +1088,28 @@ class Resolver:
                 if isinstance(hit, tuple) and skills.get(str(hit[0])) not in (None, s["points"]):
                     said = [f"{hit[1]} {s['points']}" if x == f"{hit[1]} {skills[str(hit[0])]}" else x for x in said]
                     skills[str(hit[0])] = s["points"]
+        if cmd.get("lower") and (skills or "all_to" in cmd):
+            # "take 3 out of blizzard": the points come off what the character has, down to 0
+            view = self.mgr.run("show", {"name": who, "section": "skills"})["skills"]
+            have = {str(s["id"]): int(s["points"] or 0) for s in view}
+            names = {str(s["id"]): s["name"] for s in view}
+            minus = {sid: cmd["all_to"] for sid in have} if "all_to" in cmd else {}
+            minus.update(skills)
+            new, said = {}, []
+            for sid, n in minus.items():
+                old = have.get(sid, 0)
+                to = max(old - int(n), 0)
+                name = names.get(sid, sid)
+                if to == old:
+                    if "all_to" not in cmd or sid in skills:
+                        said.append(f"{name} {old} (nothing to take off)" if n else f"{name} {old}")
+                    continue
+                new[sid] = to
+                said.append(f"{name} {old} - {n} = {to}" + (
+                    f" (not {old - int(n)}: 0 is the fewest a skill has)" if to > old - int(n) else ""))
+            if not new:
+                return Ask(f"{who}'s skills are already that: " + ", ".join(said) + ".")
+            return Step("set_skills", {"name": who, "skills": new}, f"{who}: " + ", ".join(said))
         if cmd.get("add") and (skills or "all_to" in cmd):
             # "+5 to blizzard": the points go on top of what the character has, up to 99 a skill
             view = self.mgr.run("show", {"name": who, "section": "skills"})["skills"]
@@ -1201,6 +1223,24 @@ class Resolver:
         args = {"name": who, **{k: cmd[k] for k in ("gold", "stash_gold") if k in cmd}}
         if len(args) == 1:
             return Ask("How much gold?")
+        if cmd.get("lower"):
+            # "remove 1m gold": off what the character (or the shared stash) has, down to 0
+            have = self._summary(who)["summary"]
+            said = []
+            for k, label in (("gold", "gold"), ("stash_gold", "stash gold")):
+                if k not in args:
+                    continue
+                old = int(have.get(k) or 0)
+                n = old if most[k] else int(args[k])
+                to = max(old - n, 0)
+                args[k] = to
+                line = f"{label} {old:,} - {n:,} = {to:,}"
+                if to > old - n:
+                    line += f" (not {old - n:,}: 0 is the least gold there can be)"
+                if k == "stash_gold":
+                    line += " (shared by every character)"
+                said.append(line)
+            return Step("set_gold", args, f"{who}: " + ", ".join(said))
         if cmd.get("add"):
             # "1m more gold": on top of what the character (or the shared stash) has, up to the game's limit
             have = self._summary(who)["summary"]

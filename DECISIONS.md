@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.40.0: "take 3 out of blizzard" and "remove 1m gold" take the amount off
+
+- Skills and gold have a "lower" flag, like attributes: take/remove/minus/reduce/drop/... wording or a "-3"
+  beside the skill or gold, with no "set" and no "to <number>", takes the number off what the character has
+  ("Blizzard 10 - 3 = 7", "gold 3,000,000 - 1,000,000 = 2,000,000"). Before, the number became the new total,
+  so "remove 1m gold" with 500k gold was an increase.
+- It stops at 0 and says so ("not -500,000: 0 is the least gold there can be").
+- "spend" is not a lowering word: spending points is putting them in. "drop 5 points into blizzard" stays an
+  add (points put in), and "set blizzard to 3" / "lower blizzard to 3" stay a new total.
+
 ## 0.38.1: a fall back to the processor is not kept forever; the Speed line says why it fell back
 
 - When the model's start failed on the graphics card and it fell back to the processor (or to part card, part

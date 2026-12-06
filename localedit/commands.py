@@ -59,12 +59,12 @@ COMMANDS: dict[str, dict] = {
         # one skill tree in the player's words ("cold", "lightning skills"): every skill on it gets the points
         "tree": {"type": "object", "properties": {"tree": _NAME, "points": {"type": "integer", "minimum": 0, "maximum": 99}},
                  "required": ["tree", "points"], "additionalProperties": False},
-        # "+5 to blizzard": the points go on top of what the skills have
-        "add": {"type": "boolean"}}),
+        # "+5 to blizzard": the points go on top of what the skills have; "take 3 out of blizzard": they come off
+        "add": {"type": "boolean"}, "lower": {"type": "boolean"}}),
     "gold": _cmd("gold", {"gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000},
                           "stash_gold": {"type": "integer", "minimum": 0, "maximum": 2_000_000_000},
-                          # "1m more gold": on top of what is there
-                          "add": {"type": "boolean"}}),
+                          # "1m more gold": on top of what is there; "remove 1m gold": off it
+                          "add": {"type": "boolean"}, "lower": {"type": "boolean"}}),
     "unlock": _cmd("unlock", {"difficulty": {"enum": UNLOCK}}, ("difficulty",)),
     # one act's quests, or one quest by its name in the player's words ("den of evil", "radament")
     "quests": _cmd("quests", {"difficulty": {"enum": DIFFS + ["all"]}, "done": {"type": "boolean"},
