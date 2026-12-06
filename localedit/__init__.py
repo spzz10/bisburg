@@ -10,5 +10,5 @@ Imports pd2save (allowed: this is not discordbot/ or webui/). Standard library o
 with an embedded Python and nothing else.
 """
 
-__version__ = "0.37.0"
+__version__ = "0.37.1"
 REPO = "spzz10/bisburg"   # where releases (and the update check) are

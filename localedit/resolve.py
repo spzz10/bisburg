@@ -310,6 +310,8 @@ class Resolver:
                     near.add(x)
         left = list(es)
         for w in sorted(near - name):
+            if w.isdigit():   # a count ("put 2 rainbow facets"), not a row's number ("over 2 seconds")
+                continue
             w = _VARIANT_WORDS.get(w, w)
             fits = [e for e in left if any(x == w or (len(w) >= 4 and x.startswith(w)) for x in words[e.id])]
             if fits and len(fits) < len(left):
@@ -317,12 +319,13 @@ class Resolver:
         if len(left) == 1:
             return left[0]
         labels = [f"{e.name}: {(own[e.id] or [e.note])[0]}" for e in left]
+        q = f"Which {es[0].name}? The game has {len(es)} of that name" + (
+            "." if len(left) == len(es) else f"; these {len(left)} fit what you said.")
         if make:
-            return self._ask(f"Which {es[0].name}? The game has {len(es)} of that name.",
-                             [(lab, make(f"{e.name} #{e.id}")) for e, lab in zip(left, labels)])
+            return self._ask(q, [(lab, make(f"{e.name} #{e.id}")) for e, lab in zip(left, labels)])
         picks = [{"label": lab, "commands": [self._keep_rolls(dict(cmd, item=f"{e.name} #{e.id}"), cmd, e)]}
                  for e, lab in zip(left, labels)] if cmd else []
-        return Ask(f"Which {es[0].name}? The game has {len(es)} of that name.", labels, picks)
+        return Ask(q, labels, picks)
 
     def _item(self, text: str, cmd: dict | None = None, make=None) -> catalog.Entry | Ask:
         """The entry `text` names, or a question whose choices carry `cmd` (or `make`'s command, see _offer)."""
@@ -2229,6 +2232,9 @@ class Resolver:
                     cands = [i for i in mine if self.t.is_type(i["code"], "jewl")
                              and catalog.fold(catalog.clean(i.get("name") or "")) == catalog.fold(e.name)]
                     new, label = {"quality": "unique", "id": e.id}, e.name
+                    rows = [x for x in self.cat.by_name.get(catalog.fold(e.name), []) if x.kind == "unique"]
+                    tell = (self._variant_lines(rows).get(e.id) or [""])[0] if len(rows) > 1 else ""
+                    label += f" [{tell}]" if tell else ""   # which of its rows: the plan says what the click chose
                 else:
                     cands = [i for i in mine if self.t.is_type(i["code"], "jewl")]
                     if jpin:

@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.37.1: one name, several rows (Rainbow Facet): the choices and the plan say which
+
+- "give me a rainbow facet" and "put a rainbow facet in my shako" both ask with one button per row, each
+  naming the line that tells it apart (the skill it casts and when). A row the request's words settle
+  ("cold die facet") is made at once, as before.
+- A number in the request no longer narrows the rows: "put 2 rainbow facets in my shako" offered only the two
+  poison facets, because their line "+37 poison damage over 2 seconds" holds a 2. Players write counts there,
+  not a row's numbers; the skill and element words tell the rows apart.
+- When the request's words narrow the rows, the question says so ("these 2 fit what you said") instead of
+  only "the game has 8 of that name" above two buttons.
+- A filled socket's plan line names the row, as a give's line already did: "socket 1: Rainbow Facet [100%
+  Chance to cast level 37 Blizzard when you Die] (new)". Before, every choice planned the same-looking line.
+
 ## 0.36.0: resist shorthand, magic and rare items inside longer requests, and copies of items
 
 - In a named affix, "fr", "cr", "pr" and "lr" are the fire, cold, poison and lightning resist lines, and
