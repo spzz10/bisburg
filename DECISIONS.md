@@ -2,6 +2,35 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.43.2 (checked, no change): the 4B model on forge and copy requests; every recording made again
+
+- The real 4B model (Qwen3.5 4B Q4_K_M, temperature 0) answered the 0.36.0 requests the way the app expects:
+  "level me to 90 and give me a rare ring with 30 fr, 20 cr and 20 life" -> level 90 + forge rare ring
+  ["30 fr", "20 cr", "20 life"]; "duplicate my shako", "dupe my helm", "clone my shako and put the copy in the
+  cube", "2 copies of my amulet in the stash" (count 2, where stash), "dupe my amulet 3 times" -> copy; "give me
+  5m gold and a magic amulet with 30 lr" and "max gold and a blue ring with 30 pr" -> gold + forge magic. The
+  guards hold: "give me a shako" and "level 99 and give me a shako" stay a plain give of Harlequin Crest, "give
+  me a ring" stays a give (the app asks for stats). All 14 pass; the plans match the ones checked for 0.36.0.
+  (A third stat of "10 dex" needs item level 56, where a rare ring has 4+ affixes: the app asks for one more,
+  as decided in 0.33.0, so the recorded sentence uses "20 life".)
+- No prompt, grammar or guard change from this check.
+- Every recorded sentence (1,189) was asked again with the 0.43.2 prompt and grammar (they had changed in
+  0.36.0, 0.37.0, 0.39.0 and 0.40.0). The fresh answers are worse on requests this card did not touch:
+  with the 0.43.2 code they pass 1,132 of 1,176 graded sentences, the old answers 1,175. Seen in the answers:
+  - a level next to a character name loses digits: "bonelord to 88" -> level 8, "Whirly lvl 95" -> 5,
+    "my sorc is level 99" -> 3, "level up bonelord to 90" -> 10 (the "+5 levels" example is the likely pull);
+  - "max <skill>" is written as a skill *tree* ("max zeal" -> tree "zeal"), so the app asks which tree;
+  - gold for a named character or the stash loses the amount or the character (`add`/`lower` instead of
+    `stash_gold`): "give whirly 3m gold" asks how much;
+  - one command repeated: "3 of each key" -> 9 of each, "full trang set" -> six sets, "max blizzard" twice;
+  - "roll me a new zon called Jabby" and "high runes: ber, jah, cham, zod" get a refusal.
+  These need prompt or guard changes, which the owner decides; they are not made here.
+- One app miss on the old answers too: "max smite and holy shield, 1 point in charge" plans Smite 1 + 20 = 21,
+  the "point in" of charge making the whole request an add.
+- Eval expectations brought up to decided behaviour: holdout h-sk-1 "20 points into zeal and fanaticism" is an
+  add (0.37.0: points put in go on top). The private kit's sets got the same for its "N points in" sentences,
+  "copy my torch" (a copy since 0.36.0) and "magic amulet with +3 fire skills" (a forge since 0.36.0).
+
 ## 0.43.2 (checked, no change): the 4B model reads one quest, act or waypoint right; the prompt stays
 
 - The real 4B model (Qwen3.5 4B Q4_K_M) was asked the 0.13.0 requests: "do den of evil on normal", "give me

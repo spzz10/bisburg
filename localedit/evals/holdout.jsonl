@@ -7,7 +7,7 @@
 {"id": "h-st-3", "q": "i need 40 more strength", "expect": [{"do": "stats", "strength": 40, "add": true}]}
 {"id": "h-st-4", "q": "give the necro 300 energy", "expect": [{"do": "stats", "energy": 300, "character": "Bonelord"}]}
 {"id": "h-st-5", "q": "set unspent skill points to 50", "expect": [{"do": "stats", "skill_points": 50}]}
-{"id": "h-sk-1", "q": "20 points into zeal and fanaticism", "expect": [{"do": "skills", "skills": [{"skill": "Zeal", "points": 20}, {"skill": "Fanaticism", "points": 20}]}]}
+{"id": "h-sk-1", "q": "20 points into zeal and fanaticism", "expect": [{"do": "skills", "skills": [{"skill": "Zeal", "points": 20}, {"skill": "Fanaticism", "points": 20}], "add": true}]}
 {"id": "h-sk-2", "q": "max frozen orb on Phasinghydravid", "expect": [{"do": "skills", "character": "Phasinghydravid", "skills": [{"skill": "Frozen Orb", "points": 20}]}]}
 {"id": "h-sk-3", "q": "set battle orders to 20 and battle command 1 for my barb", "expect": [{"do": "skills", "character": "Whirly", "skills": [{"skill": "Battle Orders", "points": 20}, {"skill": "Battle Command", "points": 1}]}]}
 {"id": "h-sk-4", "q": "put 10 in amplify damage", "sel": "Bonelord", "expect": [{"do": "skills", "skills": [{"skill": "Amplify Damage", "points": 10}]}]}
