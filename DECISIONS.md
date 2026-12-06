@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.40.2: "rare charm with 20 life" says charms are only magic and offers "Make it magic"
+
+- When a rare (or crafted) request names a base word that matches no base of that quality but does match magic
+  bases ("charm"), the chat says "A charm can only be magic, not rare." with one "Make it magic" button. The
+  button sends the same forge command with quality magic, so it keeps the affixes and the character and goes on
+  to "Which base for the magic item?" exactly like "magic charm with 20 life".
+- Crafted is included as well: the same line handles it and the answer is just as true (no crafted charms).
+- A word that names no base at all still gets "I don't know a base called ...". A named rare-less base
+  ("rare grand charm") keeps the existing "I can't make that: ... It can be magic." reply.
+
 ## 0.40.0: "take 3 out of blizzard" and "remove 1m gold" take the amount off
 
 - Skills and gold have a "lower" flag, like attributes: take/remove/minus/reduce/drop/... wording or a "-3"

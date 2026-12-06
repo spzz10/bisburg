@@ -2656,6 +2656,10 @@ class Resolver:
             # each choice is the forge command with that base, so the click keeps the affixes and the character
             return self._ask(f"Which base for the {quality} item?",
                              [(b["name"], dict(cmd, base=b["name"]) if cmd else None) for b in bases])
+        if quality != "magic" and cmd and charview.build_bases(self.mgr, said, "magic"):
+            # "rare charm": the word names bases that are only ever magic; the button sends the same request as
+            # magic, so it keeps the affixes and the character and goes on to "Which base?" like "magic charm"
+            return self._ask(f"A {said} can only be magic, not {quality}.", [("Make it magic", dict(cmd, quality="magic"))])
         return Ask(f"I don't know a base called \"{said}\" that can be {quality}. Name its base the way the game "
                    "does (Amulet, Ring, Jewel, Grand Charm, Shako...).")
 
