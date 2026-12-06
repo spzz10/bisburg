@@ -2388,8 +2388,9 @@ class Resolver:
                 new, label = code, catalog.clean(self.t.item_name(code))
             elif self.t.is_type(code, "jewl") and e.kind in ("item", "unique"):
                 if e.kind == "unique":
-                    cands = [i for i in mine if self.t.is_type(i["code"], "jewl")
-                             and catalog.fold(catalog.clean(i.get("name") or "")) == catalog.fold(e.name)]
+                    # a held one of the same UniqueItems row, not only the same name: the eight Rainbow Facets
+                    # (and Arm of King Leoric, Cyclopean Roar, Akarat's Devotion) share a name across rows
+                    cands = [i for i in mine if self.t.is_type(i["code"], "jewl") and i.get("unique_id") == e.id]
                     new, label = {"quality": "unique", "id": e.id}, e.name
                     rows = [x for x in self.cat.by_name.get(catalog.fold(e.name), []) if x.kind == "unique"]
                     tell = (self._variant_lines(rows).get(e.id) or [""])[0] if len(rows) > 1 else ""
@@ -2416,7 +2417,8 @@ class Resolver:
                 h = cands[0]
                 mine.remove(h)
                 fillers.append({"key": h["key"]})
-                words.append(f"{catalog.clean(h.get('name') or label)} (yours, from the {h.get('where') or 'grids'})")
+                mark = label if e.kind == "unique" else catalog.clean(h.get('name') or label)   # which row's
+                words.append(f"{mark} (yours, from the {h.get('where') or 'grids'})")
             elif new is None:
                 return Ask(f"{holder} holds no jewel to put in {it['name']}. Name a unique jewel to have a new "
                            "one made, or put a jewel in its inventory, stash or cube first.")

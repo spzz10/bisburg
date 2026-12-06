@@ -2,6 +2,20 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.43.2: a socket fill uses the player's own unique jewel of the same row, not only the same name
+
+- "put a rainbow facet in my shako" (once a row is chosen) takes a Rainbow Facet the character holds in its
+  inventory, stash or cube when it is that same row, and makes a new one only when none is held. Before, a held
+  facet was never used: the items listing names it "Rainbow Facet (Jewel)", which never equalled "Rainbow Facet".
+- The match is by the UniqueItems row (`unique_id`), not the name, so a held cold-on-death facet is never put in
+  for a chosen poison-on-level-up one. The same holds for every name with several rows (Arm of King Leoric,
+  Cyclopean Roar, Akarat's Devotion). The save library's item listing now carries `unique_id` for unique items
+  (an added field; the app's copy of pd2save only, bisburg.com has no socket fill that needs it).
+- The plan line names the row and says it is the player's own: "socket 1: Rainbow Facet [100% Chance to cast
+  level 37 Blizzard when you Die] (yours, from the stash (0,10))".
+- The choice list (one line per row, numbers do not narrow it, "these N fit what you said") is unchanged: a
+  held facet does not settle which row the player means.
+
 ## 0.42.0: "Which one?" buttons show where each copy lies and how it differs
 
 - Each copy's button says where it lies and how it differs from the other copies of its name:

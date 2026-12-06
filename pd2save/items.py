@@ -438,6 +438,8 @@ class Item:
             "mode": self.mode, "page": self.page, "x": self.x, "y": self.y,
             "location": self.location,
         }
+        if self.quality == 7 and self.unique_id >= 0:
+            d["unique_id"] = self.unique_id   # the UniqueItems row: names with several rows (Rainbow Facet) tell apart
         if not self.compact:
             d["ilvl"] = self.ilvl
         if self.flag(FLAG_ETHEREAL):
