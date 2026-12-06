@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.38.1: a fall back to the processor is not kept forever; the Speed line says why it fell back
+
+- When the model's start failed on the graphics card and it fell back to the processor (or to part card, part
+  processor), offload.json kept that placement for that card for good: a driver crash once, or memory another
+  program held, meant slow answers from then on. Now the fallback is saved with its time and a start count;
+  after 5 starts or 3 days the card is tried again. A success saves "gpu" again; a card that still fails goes
+  straight back to the placement that worked, so a retry costs one failed load and no more.
+- Placements saved before this version carry no time, so they are retried at the next start.
+- A placement that is the usual one for the card (part card, part processor for a card smaller than the model
+  needs) is not a fallback and is never retried.
+- The Speed line no longer says "too big for your card's memory" when the card crashed: it names a driver
+  crash or a card that ran out of memory (from llama-server's log), and that BISburg tries the card again.
 ## 0.38.0: a roll or socket count out of range asks with one button instead of refusing
 
 - "a torch with 30 all res", "set my torch res to 30", "a cap with 6 sockets" and "give my shako 6 sockets" said

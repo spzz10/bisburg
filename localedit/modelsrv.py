@@ -152,6 +152,9 @@ CRASH_WHY = {0xC0000135: "a DLL it needs is missing (often the Microsoft Visual 
 #   processor; cpu = all on the processor (-ngl 0). A small card starts at "fit"; what worked is remembered.
 OFFLOAD = ("gpu", "fit", "cpu")
 OFFLOAD_ARGS = {"gpu": ["-ngl", "999"], "fit": ["--fit", "on"], "cpu": ["-ngl", "0"]}
+# a placement below the usual one is remembered only for a while: a driver crash or memory another program held
+# can be gone by then, so after this many starts or days the card is tried again (a real failure costs one load)
+RETRY_STARTS, RETRY_DAYS = 5, 3
 
 
 class ModelServer:
@@ -170,6 +173,9 @@ class ModelServer:
         self.gpus: list[dict] | None = None
         self.offload = ""        # the OFFLOAD step of the server that is starting or running
         self.slower = False      # running with part or all of the model on the processor
+        self.fell = ""           # why it runs below the usual placement: "crash" | "memory" | "" (not known / not fallen)
+        self._kept = False       # this start is on the remembered lower placement, already counted in offload.json
+        self._back_to = ""       # a retry of the card: if it fails, the placement that worked before (one extra try)
         self.load_started = 0.0  # when the server that is starting was launched (the page shows how long)
         self.help_url = ""       # a page the error's next step points to (the app's Releases when llama-server is gone)
         self._lock = threading.Lock()
@@ -220,7 +226,8 @@ class ModelServer:
                 "models": [{"id": x.id, "name": f"{x.name} {x.quant}", "size_gb": round(x.bytes / 1e9, 2),
                             "vram_gb": x.vram_gb, "score": x.score, "downloaded": self.have(x),
                             "selected": x.id == m.id, "fits": self._fits(x)} for x in MODELS.values()],
-                "gpus": self.gpus, "offload": self.offload, "slower": self.slower, "help_url": self.help_url,
+                "gpus": self.gpus, "offload": self.offload, "slower": self.slower, "fell": self.fell,
+                "help_url": self.help_url,
                 "load_seconds": round(time.time() - self.load_started) if self.state == "starting" else 0}
 
     def _fits(self, m: Model) -> bool | None:
@@ -342,30 +349,46 @@ class ModelServer:
     def _gpu_key(self) -> str:
         return ",".join(f"{g['name']}:{g['total_mb']}" for g in self.gpus or [])
 
-    def _remembered(self) -> str | None:
+    def _remembered(self) -> dict | None:
         try:
             v = json.loads((self.dir / "offload.json").read_text()).get(self.model.id) or {}
         except (OSError, ValueError, AttributeError):
             return None
-        return v.get("offload") if v.get("gpus") == self._gpu_key() and v.get("offload") in OFFLOAD else None
+        return v if v.get("gpus") == self._gpu_key() and v.get("offload") in OFFLOAD else None
 
-    def _remember(self, how: str) -> None:
+    def _remember(self, how: str, starts: int = 0, at: float | None = None) -> None:
         f = self.dir / "offload.json"
         try:
             d = json.loads(f.read_text()) if f.exists() else {}
             d = d if isinstance(d, dict) else {}
         except (OSError, ValueError):
             d = {}
-        d[self.model.id] = {"offload": how, "gpus": self._gpu_key()}
+        d[self.model.id] = {"offload": how, "gpus": self._gpu_key(), "at": round(time.time() if at is None else at),
+                            "starts": starts, "why": self.fell if how != "gpu" else ""}
         try:
             f.write_text(json.dumps(d))
         except OSError:
             pass
 
     def _first_try(self) -> str:
+        self.fell, self._back_to, self._kept = "", "", False
         if self.gpus == []:          # no graphics card llama.cpp can use: the processor it is
             return "cpu"
-        return self._remembered() or ("fit" if self._fits(self.model) is False else "gpu")
+        usual = "fit" if self._fits(self.model) is False else "gpu"
+        v = self._remembered()
+        how = v and v["offload"]
+        if not how or OFFLOAD.index(how) <= OFFLOAD.index(usual):
+            return how or usual
+        # below the usual placement since a failed start: keep it a while, then try the card again
+        starts = (v.get("starts") if isinstance(v.get("starts"), int) else 0) + 1
+        at = v.get("at") if isinstance(v.get("at"), (int, float)) else 0   # saved before 0.38.1: retry now
+        self.fell = v.get("why") if v.get("why") in ("crash", "memory") else ""
+        if starts >= RETRY_STARTS or time.time() - at >= RETRY_DAYS * 86400:
+            self._back_to = how
+            return usual
+        self._remember(how, starts, at)
+        self._kept = True
+        return how
 
     def start(self) -> None:
         with self._lock:
@@ -455,10 +478,13 @@ class ModelServer:
                     self.port = port
                     self._launch(exe, how, first=False)
                     return
-                # otherwise most often the memory ran out: a smaller placement
+                # otherwise the memory ran out or the driver crashed: a smaller placement (on a retry of the
+                # card, straight back to the one that worked before, so a card that still fails costs one load)
                 rest = OFFLOAD[OFFLOAD.index(how) + 1:]
                 if rest and self.gpus != []:
-                    self._launch(exe, rest[0], first=False)
+                    self.fell = "memory" if ALLOC_FAILED.search(this) else "crash"
+                    nxt, self._back_to, self._kept = self._back_to or rest[0], "", False
+                    self._launch(exe, nxt, first=False)
                     return
                 self.state, self.offload, self.slower = "error", "", False
                 m = self.model
@@ -484,6 +510,12 @@ class ModelServer:
                                 got = []
                             self.slower = bool(got) and int(got[-1][0]) < int(got[-1][1])
                         self.state = "running"
+                        self._back_to = ""
+                        if self._kept:   # the remembered placement, counted when it was picked: keep its count
+                            return
+                        if how == "gpu" or OFFLOAD.index(how) <= OFFLOAD.index(
+                                "fit" if self._fits(self.model) is False else "gpu"):
+                            self.fell = ""
                         self._remember(how)
                         return
             except Exception:

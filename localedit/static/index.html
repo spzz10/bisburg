@@ -349,6 +349,12 @@ function showTab(t) {
 }
 
 const slowerWhy = (m) => (m.gpus && !m.gpus.length ? "No graphics card was found, so the model runs on the processor. " :
+  m.fell === "crash" ? "The model crashed on your graphics card when it last started there (most often a graphics " +
+    "driver problem, or another program holding the card), so part or all of it runs on the processor. BISburg " +
+    "tries the card again by itself after a few starts; updating the graphics driver helps. " :
+  m.fell === "memory" ? "Your graphics card ran out of memory when the model last started there (the game or another " +
+    "program may have held it), so part or all of it runs on the processor. BISburg tries the card again by itself " +
+    "after a few starts. " :
   "The model is too big for your graphics card's memory, so part or all of it runs on the processor. ") +
   "The chat works the same, its answers just take longer.";
 
