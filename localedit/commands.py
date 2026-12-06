@@ -38,6 +38,11 @@ def _cmd(do: str, props: dict, required: tuple = ()) -> dict:
             "required": ["do", *required], "additionalProperties": False}
 
 
+# stats with a number each: an edit's changes, or the rolls chosen for a new item
+_SET = {"type": "array", "maxItems": 8, "items": {
+    "type": "object", "properties": {"stat": _WORDS, "value": {"type": "integer", "minimum": -999, "maximum": 99999}},
+    "required": ["stat", "value"], "additionalProperties": False}}
+
 COMMANDS: dict[str, dict] = {
     "level": _cmd("level", {"level": {"type": "integer", "minimum": 1, "maximum": 99}}, ("level",)),
     "stats": _cmd("stats", {
@@ -75,9 +80,7 @@ COMMANDS: dict[str, dict] = {
     "remove": _cmd("remove", {"item": _NAME}, ("item",)),
     # an item the character already has: corrupt it (a slam), or change what it rolled
     "corrupt": _cmd("corrupt", {"item": _NAME, "outcome": _WORDS}, ("item",)),
-    "edit": _cmd("edit", {"item": _NAME, "set": {"type": "array", "maxItems": 8, "items": {
-        "type": "object", "properties": {"stat": _WORDS, "value": {"type": "integer", "minimum": -999, "maximum": 99999}},
-        "required": ["stat", "value"], "additionalProperties": False}},
+    "edit": _cmd("edit", {"item": _NAME, "set": _SET,
         "rolls": {"enum": ROLLS}, "sockets": {"type": "integer", "minimum": 0, "maximum": 6},
         "ethereal": {"type": "boolean"},
         # what goes in its empty sockets: gems, runes or jewels in the player's words, one name per socket
@@ -115,6 +118,11 @@ PAGE_COMMANDS: dict[str, dict] = {
         "required": ["do", "from"], "additionalProperties": False},
 }
 
+# Fields only the app's own "Which one?" buttons put in a command, never the model (not in SCHEMA): a new unique,
+# set item or runeword's rolls the request chose ("a hellfire with 20 all res"), read from the player's words
+# when the question was raised, as the click does not send those words again.
+PICK_FIELDS: dict[str, dict] = {"give": {"set": _SET}, "equip": {"set": _SET}}
+
 SCHEMA: dict = {
     "type": "object",
     "properties": {"commands": {"type": "array", "minItems": 1, "maxItems": 12,
@@ -130,7 +138,7 @@ def check(cmd: dict) -> str | None:
     if not isinstance(cmd, dict) or (cmd.get("do") not in COMMANDS and cmd.get("do") not in PAGE_COMMANDS):
         return f"unknown command {cmd.get('do') if isinstance(cmd, dict) else cmd!r}"
     sch = COMMANDS.get(cmd["do"]) or PAGE_COMMANDS[cmd["do"]]
-    props = sch["properties"]
+    props = {**sch["properties"], **PICK_FIELDS.get(cmd["do"], {})}
     for k in sch["required"]:
         if k not in cmd:
             return f"{cmd['do']}: {k} missing"
@@ -157,4 +165,8 @@ def check(cmd: dict) -> str | None:
         if k == "affixes" and (not isinstance(v, list) or not 1 <= len(v) <= p["maxItems"]
                                or not all(isinstance(x, str) and x.strip() and len(x) <= 60 for x in v)):
             return f"{cmd['do']}: affixes must be a list of 1 to {p['maxItems']} affixes"
+        if k == "set" and (not isinstance(v, list) or len(v) > p["maxItems"] or not all(
+                isinstance(x, dict) and set(x) == {"stat", "value"} and isinstance(x["stat"], str) and x["stat"].strip()
+                and isinstance(x["value"], int) and not isinstance(x["value"], bool) for x in v)):
+            return f"{cmd['do']}: set must be a list of up to {p['maxItems']} stats with a number each"
     return None

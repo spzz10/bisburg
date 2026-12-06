@@ -194,6 +194,15 @@ class Resolver:
         picks = [{"label": lab, "commands": [c]} for lab, c in opts if c and not check(c)]
         return Ask(question, [lab for lab, _ in opts], picks if len(picks) == len(opts) else [])
 
+    def _keep_rolls(self, pick: dict, cmd: dict, entry) -> dict:
+        """A choice's command for a new item, with the rolls the request chose for it (in "set"): the click sends
+        the command alone, not the player's words, so "a hellfire with 20 all res" keeps its 20 after "Hellfire
+        Torch" is clicked. They are checked against the chosen item's rolls when the click is planned."""
+        if pick.get("do") not in ("give", "equip") or pick.get("set") or self._pin:
+            return pick
+        chosen = self._asked_stats(cmd, entry)
+        return dict(pick, set=chosen) if chosen else pick
+
     def _only_pinned(self, hs: list[dict]) -> list[dict]:
         """The copy a clicked choice pinned, when there is a pin."""
         return [h for h in hs if _pin_of(h.get("key")) == self._pin] if self._pin else hs
@@ -210,7 +219,10 @@ class Resolver:
         whole = cmd if whole is None else whole
 
         def ask(q: str, names: list[str]) -> Ask:
-            return self._ask(q, [(n, dict(whole, **{field: n}) if whole.get("do") else None) for n in names])
+            full = self.cat.find(whole["item"]) if whole.get("item") else None
+            entry = full.entry if full and full.ok else None
+            return self._ask(q, [(n, self._keep_rolls(dict(whole, **{field: n}), whole, entry) if whole.get("do")
+                                  else None) for n in names])
         said = cmd.get(field)
         if said:
             hit = catalog.character(said, listed)
@@ -256,7 +268,8 @@ class Resolver:
         """A question with the names to choose from. With `cmd`, each choice is that command with the name in
         it: the page sends it back as it is, so the choice is not read by the model a second time."""
         es = entries[:8]
-        picks = [{"label": e.label(), "commands": [dict(cmd, **{key: e.name})]} for e in es] if cmd else []
+        picks = [{"label": e.label(), "commands": [self._keep_rolls(dict(cmd, **{key: e.name}), cmd, e)]}
+                 for e in es] if cmd else []
         return Ask(question, [e.label() for e in es], picks)
 
     def _variant_lines(self, es: list) -> dict[int, list[str]]:
@@ -298,7 +311,7 @@ class Resolver:
         if len(left) == 1:
             return left[0]
         labels = [f"{e.name}: {(own[e.id] or [e.note])[0]}" for e in left]
-        picks = [{"label": lab, "commands": [dict(cmd, item=f"{e.name} #{e.id}")]}
+        picks = [{"label": lab, "commands": [self._keep_rolls(dict(cmd, item=f"{e.name} #{e.id}"), cmd, e)]}
                  for e, lab in zip(left, labels)] if cmd else []
         return Ask(f"Which {es[0].name}? The game has {len(es)} of that name.", labels, picks)
 

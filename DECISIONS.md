@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.33.1: a "Which one?" click keeps the rolls the request chose
+
+- "give me a hellfire with 20 all res and 50 vitality" asks Hellfire Torch or Hellfire Ashes; the button sends
+  its command alone, not the player's words, so the plan after the click showed perfect rolls. Each choice's
+  command (an item name, a row of one name like Arm of King Leoric's two, or a character) now carries the rolls
+  read from the request when the question was raised, as a `set` list like the edit's.
+- `set` on give and equip is a field only those buttons write (`commands.PICK_FIELDS`): the model's grammar and
+  prompt are unchanged, so the recorded answers stay valid. `check` accepts it and checks its shape.
+- The rolls are matched to the chosen item when the click is planned, by the same code as a request with no
+  question: out of range, a stat the item lacks, or a plain item chosen (Hellfire Ashes) give the same replies as
+  in 0.28.0 and nothing is written.
+
 ## 0.33.0: a magic or rare item with named affixes from the chat
 
 - "rare amulet with +2 skills and 20 strength", "give my sorc a magic grand charm with +1 cold skills and 40
