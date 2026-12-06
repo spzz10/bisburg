@@ -85,6 +85,15 @@ COMMANDS: dict[str, dict] = {
         "ethereal": {"type": "boolean"},
         # what goes in its empty sockets: gems, runes or jewels in the player's words, one name per socket
         "fill": {"type": "array", "minItems": 1, "maxItems": 6, "items": _NAME}}, ("item",)),
+    # a magic or rare item with the affixes the player names ("rare amulet with +2 skills and 20 strength"): the
+    # app's own code reads a request that is only that (affixes.spot); inside a longer one the model writes it.
+    # Each affix stays in the player's words and is matched to the tables' lines by code (Resolver._c_forge).
+    "forge": _cmd("forge", {"quality": {"enum": ["magic", "rare"]}, "base": _NAME,
+                            "affixes": {"type": "array", "minItems": 1, "maxItems": 8, "items": _NAME},
+                            "where": {"enum": WHERE}}, ("quality", "base", "affixes")),
+    # a copy of an item the character already has ("duplicate my shako"), into its inventory or `where`
+    "copy": _cmd("copy", {"item": _NAME, "count": {"type": "integer", "minimum": 1, "maximum": 10},
+                          "where": {"enum": WHERE}}, ("item",)),
     "merc": _cmd("merc", {"level": {"type": "integer", "minimum": 1, "maximum": 98}, "revive": {"type": "boolean"}}),
     "minmax": _cmd("minmax", {"merc": {"type": "boolean"}}),
     "new_character": {"type": "object", "properties": {
@@ -105,12 +114,6 @@ PAGE_COMMANDS: dict[str, dict] = {
         "do": {"const": "move"}, "character": _CHAR, "item": _NAME, "where": {"enum": WHERE},
         "to": _CHAR},   # another character it goes to ("give my torch to my barb"), into that one's `where`
         "required": ["do", "item", "where"], "additionalProperties": False},
-    # a magic or rare item with the affixes the player names ("rare amulet with +2 skills and 20 strength"): read
-    # by the app's own code (affixes.spot), each affix in the player's words, matched to the tables' by code
-    "forge": {"type": "object", "properties": {
-        "do": {"const": "forge"}, "character": _CHAR, "quality": {"enum": ["magic", "rare"]}, "base": _NAME,
-        "affixes": {"type": "array", "minItems": 1, "maxItems": 8, "items": _NAME}, "where": {"enum": WHERE}},
-        "required": ["do", "quality", "base", "affixes"], "additionalProperties": False},
     "import": {"type": "object", "properties": {
         "do": {"const": "import"}, "from": {"type": "string", "minLength": 2, "maxLength": 300},
         "name": {"type": "string", "minLength": 2, "maxLength": 15},

@@ -762,6 +762,11 @@ def fill_request(request: str) -> tuple[str, list[str]] | None:
     return (y, names) if names else None
 
 
+# the words that make a model's "forge" or "copy" stand (else it is a give of the item it names)
+_FORGE_SAID = re.compile(r"\b(?:magic|blue|rare|yellow)\b")
+_COPY_SAID = re.compile(r"\b(?:cop(?:y|ies|ied)|duplicat\w*|dup(?:e|es|ed|ing)?|clone\w*|dupli)\b")
+
+
 def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     torch_cls, request = torch_class(request)   # "a sorc torch": the item's class, not who gets it
@@ -786,6 +791,18 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     for cmd in commands:
         cmd = dict(cmd)
         do = cmd.get("do")
+        who_k = {"character": cmd["character"]} if cmd.get("character") else {}
+        if do == "forge" and not _FORGE_SAID.search(raw):
+            # no magic or rare word: the model's forge of a named item ("give me a shako") is that item
+            cmd = {"do": "give", "item": str(cmd.get("base") or "")[:60] or "?", **who_k}
+            do = "give"
+            notes.append("forge -> give (no magic or rare in the request)")
+        if do == "copy" and not _COPY_SAID.search(raw):
+            cmd = {"do": "give", "item": cmd["item"], **who_k}
+            do = "give"
+            notes.append("copy -> give (no copy word in the request)")
+        if do == "copy" and cmd.get("count", 1) > 1 and not count_said(cmd["count"], toks):
+            notes.append(f"copy: dropped count={cmd.pop('count')!r} (that number is not in the request)")
         if do == "new_character" and not classes_said(toks):
             # the grammar makes the model name a class; one the player did not is a guess ("make me a spirit
             # monarch" is not a necromancer called Spirit Monarch)
@@ -897,8 +914,8 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                     notes.append(f"{do}: {k} {cmd[k]!r} -> {kept!r} (the player's words)")
                     cmd[k] = kept
                     continue
-                if k == "item":
-                    cmd = {"do": "ask", "question": f"Which item do you mean? I read \"{cmd['item']}\", which is "
+                if k == "item" or do == "forge":   # a forge's base is its item
+                    cmd = {"do": "ask", "question": f"Which item do you mean? I read \"{cmd[k]}\", which is "
                                                     "not in your message."}
                     notes.append(f"{do}: item not in the request")
                     break
@@ -906,7 +923,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if cmd.get("do") == "ask":
             out.append(cmd)
             continue
-        if "base" in cmd and set(fold(cmd["base"]).split()) <= set(fold(cmd["item"]).split()):
+        if "base" in cmd and "item" in cmd and set(fold(cmd["base"]).split()) <= set(fold(cmd["item"]).split()):
             drop("base", "the item's own name again")
         if "item" in cmd:   # "6 ohm runes", "eth insight", "a shako": count and ethereal belong in their fields
             words = bare_item(cmd["item"]).split()

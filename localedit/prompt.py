@@ -26,6 +26,8 @@ Commands (fields in [] are optional):
 - remove: {"do":"remove","item":NAME}  delete an item the character has
 - corrupt: {"do":"corrupt","item":NAME,[outcome]}  slam / corrupt an item the character already HAS; outcome = the result the player names, in their words ("+1 skills", "all res", "2 sockets"); leave it out when they name none (the app asks which one: it never rolls a slam)
 - edit: {"do":"edit","item":NAME,["set":[{"stat":WORDS,"value":N}]],[rolls],[sockets],[ethereal],["fill":[NAME,...]]}  change an item the character already HAS: set stats it rolled, re-roll it, sockets, ethereal; "fill" = the gems, runes or jewels to put in its empty sockets, one name per socket
+- forge: {"do":"forge","quality":"magic"|"rare","base":NAME,"affixes":[WORDS,...],[where]}  a NEW magic (blue) or rare (yellow) item with the stats the player names, each affix in their words with its number ("30 fr", "+2 skills"); base = the item type in their words ("ring", "grand charm", "circlet")
+- copy: {"do":"copy","item":NAME,[count],[where]}  copy / duplicate / dupe an item the character already HAS ("duplicate my shako")
 - merc: {"do":"merc",[level],[revive]}
 - minmax: {"do":"minmax",[merc]}  make ALL worn items perfect at once ("min max my gear"); "merc":false leaves the mercenary out. One named item ("make my shako perfect") is edit, not minmax
 - new_character: {"do":"new_character","name":NAME,"class":CLASS,[level]}
@@ -44,7 +46,7 @@ Rules:
 - "4os", "4 socket", "with 4 sockets" = "sockets":4 on a give or equip. Sockets are not stats the player chooses.
 - After a new_character, the commands about that new character carry its name as "character".
 - Numbers like 5k = 5000, 1m = 1000000, "max level" = 99, "max a skill" = 20 points.
-- These are NOT edits you can make, answer with ask: renaming, changing class, copying or duplicating items, deleting a character, rare/magic/crafted items with chosen stats, and any question about the game.
+- These are NOT edits you can make, answer with ask: renaming, changing class, deleting a character, crafted items, and any question about the game.
 """
 
 # (request, commands) pairs shown before the player's request
@@ -81,6 +83,10 @@ EXAMPLES: list[tuple[str, list[dict]]] = [
     ("give me a shako and wear it", [{"do": "equip", "item": "shako"}]),
     ("my merc should wear a 4os eth giant thresher", [{"do": "equip", "item": "giant thresher", "merc": True,
                                                        "sockets": 4, "ethereal": True}]),
+    ("level me to 80 and make me a rare ring with 10 fcr and 30 lr", [
+        {"do": "level", "level": 80},
+        {"do": "forge", "quality": "rare", "base": "ring", "affixes": ["10 fcr", "30 lr"]}]),
+    ("dupe my arach", [{"do": "copy", "item": "arach"}]),
     ("make a necromancer named Bones and unlock hell for him", [
         {"do": "new_character", "name": "Bones", "class": "Necromancer"},
         {"do": "unlock", "difficulty": "hell", "character": "Bones"}]),

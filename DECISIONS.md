@@ -2,6 +2,25 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.36.0: resist shorthand, magic and rare items inside longer requests, and copies of items
+
+- In a named affix, "fr", "cr", "pr" and "lr" are the fire, cold, poison and lightning resist lines, and
+  "max life" / "max mana" are the "+N to Life" / "+N to Mana" lines. "lr" used to mean light radius: players
+  write lr for lightning resist in item talk ("30 lr"), so it means that now. Light radius is still found
+  when it is spelled out ("light radius").
+- A request that is only one magic or rare item is still read in code (affixes.spot). A longer one ("level me
+  to 90 and give me a rare ring with 30 fr, 20 cr and 10 dex") goes to the model, which can now write
+  `forge` itself. Each affix stays in the player's words and code matches it to the tables' lines, as before.
+  When the request has no magic, rare, blue or yellow word, a model's forge becomes a plain give of the item
+  it names, so "give me a shako" cannot turn into a rare cap.
+- New command `copy` (the model writes it, the resolver makes one pd2save `item_copy` step per copy): "duplicate
+  my shako", "dupe my arach", "2 copies of my amulet in the stash". It goes to the grid the item is in, or the
+  inventory for a worn item, unless a place is named. When the request has no copy, duplicate, dupe or clone
+  word, a model's copy becomes a give. An item the mercenary wears is not copied from the chat: the chat says
+  to drag it off in the Character tab first, as the chat's move does.
+- These came off the prompt's "NOT edits" line. Crafted items stay on it.
+- The prompt and grammar changed, so the recorded model answers in the dev kit are stale for these requests.
+
 ## Release tooling: the tag goes on the commit that was built, and a used version is refused
 
 - build.sh records the full SHA of HEAD next to the installer (`out/BISburg-Setup-<version>.commit`);

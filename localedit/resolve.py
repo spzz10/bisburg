@@ -2386,6 +2386,31 @@ class Resolver:
         dest = charview._of(shared) if shared else f"{to}'s {where}"
         return Step("item_move", args, f"Move {it['name']} from {it['from']} to {dest}")
 
+    def _c_copy(self, cmd, selected):
+        """A copy of an item the character has ("duplicate my shako"), the same item with a new id, into the
+        `where` named, else the grid the item is in, else (worn) the inventory. One item_copy step per copy."""
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return who
+        it = self._own_item(cmd, who, stash=True)
+        if isinstance(it, Ask):
+            return it
+        if it["merc"]:
+            return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab first; from here I "
+                       "copy only what the character holds.")
+        src = it["owner"]   # the character, or the shared stash the item is in
+        here = it["place"].split(",")[0]
+        where = cmd.get("where") or ("shared stash" if src != who else here if here in _PLACE else "inventory")
+        shared = self._shared(who) if where == "shared stash" else None
+        to = shared or who
+        args = {"owner": src, "key": it["key"], "where": _PLACE[where]}
+        if to != src:
+            args["to_owner"] = to
+        dest = charview._of(shared) if shared else f"{who}'s {where}"
+        n = cmd.get("count", 1)
+        return [Step("item_copy", dict(args), f"Copy {it['name']} ({it['from']}) into {dest}"
+                     + (f" ({i + 1} of {n})" if n > 1 else "")) for i in range(n)]
+
     def _off_counter(self, who: str, name: str, where: str):
         """A move of an item no grid holds, when the shared stash `who` opens in the game (the hardcore one for a
         hardcore character) keeps it on a counter ("move the ber from the shared stash to my inventory"): one

@@ -39,9 +39,13 @@ _PHRASES = (
     (r"\bll\b|\blife ?leech\b|\blifesteal\b", "life stolen"), (r"\bml\b|\bmana ?leech\b", "mana stolen"),
     (r"\bar\b", "attack rating"), (r"\bcb\b", "crushing blow"), (r"\bds\b", "deadly strike"),
     (r"\bow\b", "open wounds"), (r"\bdr\b", "damage reduced"), (r"\bmdr\b", "magic damage reduced"),
-    (r"\bed\b", "enhanced"), (r"\blr\b", "light radius"), (r"\bpsn\b", "poison"), (r"\blite\b|\blight\b(?! radius)", "lightning"),
+    (r"\bed\b", "enhanced"),
+    # resist shorthand ("30 fr", "20 cr"): lr is lightning resist, as players write it; light radius is spelled out
+    (r"\bfr\b", "fire resist"), (r"\bcr\b", "cold resist"), (r"\bpr\b", "poison resist"),
+    (r"\blr\b", "lightning resist"), (r"\bpsn\b", "poison"), (r"\blite\b|\blight\b(?! radius)", "lightning"),
     (r"\bmax dmg\b|\bmax damage\b", "maximum damage"), (r"\bmin dmg\b|\bmin damage\b", "minimum damage"),
     (r"\bhp\b", "life"), (r"\bmp\b", "mana"), (r"\bregen\b", "replenish"),
+    (r"\bmax(?:imum)? (?=life\b|mana\b)", ""),   # "20 max life" is the "+20 to Life" line
 )
 _WORD = {"str": "strength", "dex": "dexterity", "vit": "vitality", "vita": "vitality", "ene": "energy",
          "enr": "energy", "nrg": "energy", "dmg": "damage", "def": "defense", "res": "resist", "resists": "resist",
