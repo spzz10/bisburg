@@ -2,6 +2,21 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.40.3: "a torch with 15 all res on pal" ends the rolls at the character
+
+- The "with ..." rolls ended only at "on/for my ..." (or the/his/her/<name>'s), so "put a hellfire torch with 15
+  all res on pal" read the stat as "all res on pal" and refused it, with or without a "Which one?" question.
+  Now "on", "for" or "onto" followed by a character of the Save folder ends them too. One place
+  (`_asked_stats`), so a "Which one?" choice carries the same rolls as a request with no question.
+- A character word here is strict: the whole name, the start of it (3 letters or more), or a class word
+  ("pal", "sorc") of a class the Save folder has. Not the chat's close-spelling or part-of-a-name matching,
+  so a stat word cannot pass for a name.
+- Clash between a stat and a character name (the card said to ask; nobody reads questions on it, so the
+  conservative rule): a word a game stat line ends with after "on"/"for" ("on striking", "on attack", "when
+  struck", "per kill", ...) never ends the rolls, even when a character is called that. Such a character is
+  still found as the receiver by the model's "character" field; only the clause end ignores the name.
+- The model's grammar and prompt are unchanged.
+
 ## 0.40.2: "rare charm with 20 life" says charms are only magic and offers "Make it magic"
 
 - When a rare (or crafted) request names a base word that matches no base of that quality but does match magic

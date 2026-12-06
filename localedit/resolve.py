@@ -138,6 +138,10 @@ _ITEM_CUT = re.compile(r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|anot
 _CLAUSE_END = re.compile(r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one)\b"
                          r"|\b(?:for|on|onto|in|into|to|from)\s+(?:my|me|the|his|her|their|[a-z]+'s)\b"
                          r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b")
+# the words that end a game stat line after "on" or "for" ("chance to cast ... on striking", "on attack", "when
+# struck"): a character with one of these names does not end the clause, the stat does
+_STAT_TAILS = frozenset(("striking", "attack", "attacking", "kill", "kills", "hit", "block", "blocking", "struck",
+                         "death", "level", "levelup", "each", "every", "melee", "casting", "cast"))
 _NOT_A_ROLL = ("socket", "ethereal", "eth", "perfect", "maximum", "random", "low", "lowest")
 _ATTR_WORDS = {"all", "attribute"}
 _ATTR_LINE = re.compile(r"\b(?:strength|dexterity|vitality|energy)\b", re.I)
@@ -1795,6 +1799,10 @@ class Resolver:
                 continue
             after = raw[m.end():]
             end = _CLAUSE_END.search(after)
+            named = self._names_end(after)
+            if named is not None and (end is None or named < end.start()):
+                end = None
+                after = after[:named]
             clause = after[:end.start()] if end else after
             for piece in re.split(r",|/|&|\band\b|\bplus\b", clause):
                 group: list[str] = []
@@ -1805,6 +1813,27 @@ class Resolver:
                     group.append(t)
                 out += self._stat_piece(group)
         return out
+
+    def _names_end(self, after: str) -> int | None:
+        """Where "on/for/onto <character>" starts in a "with ..." clause ("with 15 all res on pal"), so a name
+        without "my" ends the rolls like "on my sorc" does. The word must be a character of the Save folder: its
+        whole name, the start of it (3 letters or more), or a class word ("pal", "sorc") of a class it has. Not
+        a close spelling or a part inside a name, and not a word a stat line itself ends with ("on striking")."""
+        try:
+            chars = self.characters()
+        except Exception:
+            return None
+        names = [catalog.fold(str(c.get("name") or "")) for c in chars]
+        classes = {c.get("class") for c in chars}
+        words = {w for cls, ws in catalog.CLASS_WORDS.items() if cls in classes for w in ws}
+        for m in re.finditer(r"\b(?:for|on|onto)\s+((?:[a-z][\w-]*)(?:\s+[a-z]+)?)", after):
+            two = m.group(1)
+            for q in (two, two.split()[0]):
+                if q in _STAT_TAILS:
+                    continue
+                if q in words or any(n == q or (len(q) >= 3 and n.startswith(q)) for n in names if n):
+                    return m.start()
+        return None
 
     @staticmethod
     def _stat_piece(group: list[str]) -> list[dict]:
