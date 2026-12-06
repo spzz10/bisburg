@@ -1715,7 +1715,7 @@ class SaveManager:
         to statpts; `lower` ({stat: n}) takes n off a stat, never below its base, and adds what came off to statpts.
         Life, mana and stamina lose what the removed vitality and energy gave (CharStats LifePerVitality,
         StaminaPerVitality, ManaPerMagic, as in the armory import). Returns {"skill_points", "stat_points",
-        "stats": {stat: (old, new)}}."""
+        "stats": {stat: (old, new)}, "life": (old, new), "mana": (old, new)}: max life and mana, whole numbers."""
         lower = lower or {}
         names = {s for s, _ in self._RESPEC_BASE}
         bad = set(lower) - names
@@ -1724,6 +1724,7 @@ class SaveManager:
         if not (skills or stats or lower):
             raise Refused("say skills, stats or what to lower")
         out: dict = {"skill_points": 0, "stat_points": 0, "stats": {}}
+        was = (ch.get_stat("maxhp"), ch.get_stat("maxmana"))
         if skills:
             got = sum(int(s["points"]) for s in ch.skills_view())
             for s in ch.skills_view():
@@ -1751,6 +1752,7 @@ class SaveManager:
                 ch._set_raw(now, min(ch._raw(now), raw))
         if out["stat_points"]:
             ch.set_stat("statpts", ch.get_stat("statpts") + out["stat_points"])
+        out["life"], out["mana"] = (was[0], ch.get_stat("maxhp")), (was[1], ch.get_stat("maxmana"))
         return out
 
     def op_respec(self, name: str, skills: bool = False, stats: bool = False, lower: dict | None = None) -> dict:

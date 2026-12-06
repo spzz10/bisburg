@@ -17,6 +17,20 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   pick one of those, click it in the Character tab."). It does not suggest typing a roll: a roll in a
   request makes a new item, not the one the player has.
 
+## 0.43.0: the Character tab lowers attributes the game's way; Reset stats and Reset skills buttons
+
+- A Strength, Dexterity, Vitality or Energy number brought down in "Level, attributes, gold" is sent as the
+  game's respec of that attribute (`respec {lower: ...}`), the same operation the chat's "take 20 out of vit"
+  uses: the points come back to spend and max life, mana and stamina drop with Vitality or Energy (CharStats
+  LifePerVitality, StaminaPerVitality, ManaPerMagic). Raised numbers and the points to spend stay `set_stats`.
+- The class's starting attributes (CharStats) are the inputs' minimum. A number below it is refused on the page
+  with the class's base named, and pd2save refuses it too. A save that already holds an attribute below the base
+  (edited elsewhere) keeps its number untouched; it is only refused when lowered further.
+- "Reset stats" (in the attributes card) and "Reset skills" (in the skill tree card) push `respec {stats}` and
+  `respec {skills}`. The preview line is worded by one function (`charview.respec_words`) for the chat and the
+  tab, so both say the same refund; it now also names the max life or mana change ("max life 935 -> 875").
+- The trial on a copy, the preview, "Do it" and Undo are unchanged.
+
 ## 0.41.0: items for the shared stash go to the first shared tab with room; a full inventory offers the stash
 
 - "Shared stash" in give, make, forge, move and copy now means tabs 1 to 9 in order (`shared:1,...,shared:9`),

@@ -36,6 +36,8 @@ ALLOWED: dict[str, dict[str, tuple]] = {
                   "vitality": (int, False), "energy": (int, False), "statpts": (int, False),
                   "newskills": (int, False)},
     "set_skills": {"name": (str, True), "skills": (dict, True)},
+    # the game's respec: every skill or stat point back to spend, or some attributes lowered ({stat: by how much})
+    "respec": {"name": (str, True), "skills": (bool, False), "stats": (bool, False), "lower": (dict, False)},
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
     # an item changed in place (pd2save's item editor checks every part against the game's tables)
     "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
@@ -62,6 +64,7 @@ _SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers",
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
 _STAT_WORDS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
                "statpts": "stat points to spend", "newskills": "skill points to spend"}
+_ATTR_BASE = {"strength": "str", "dexterity": "dex", "vitality": "vit", "energy": "int"}   # CharStats columns
 _MERC_KEYS = ("present", "dead", "act", "hireling", "variant", "difficulty", "level", "name", "items", "panel",
               "note", "types", "max_level", "type")
 
@@ -91,6 +94,11 @@ def check(raw) -> list[tuple[str, dict]] | str:
                     isinstance(k, str) and k.isdigit() and len(k) <= 4 and isinstance(v, int)
                     and not isinstance(v, bool) and 0 <= v <= 99 for k, v in sk.items()):
                 return "set_skills: skill ids with 0-99 points"
+        if op == "respec":
+            lo = args.get("lower", {})
+            if not (args.get("skills") or args.get("stats") or lo) or len(lo) > 4 or not all(
+                    k in _ATTR_BASE and _int(v) and 0 < v <= 1023 for k, v in lo.items()):
+                return "respec: skills, stats, or attributes to lower by a whole number above 0"
         if op in ("set_stats", "set_gold", "set_mercenary") and len(args) < 2:
             return f"{op}: nothing to set"
         bad = (_changes_bad(args["changes"]) if op == "item_edit" else _spec_bad(args["spec"]) if op == "forge_item"
@@ -262,6 +270,11 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     if op == "set_progress":
         return (f"{a['name']}: every difficulty finished" if a["difficulty"] == "done"
                 else f"{a['name']}: {a['difficulty']} unlocked") + _reward_words(mgr, op, a)
+    if op == "respec":
+        said, got = respec_words(mgr, a["name"], a)
+        if not got["skill_points"] and not got["stat_points"]:
+            raise Refused(f"{a['name']} has no points spent there to give back")
+        return f"{a['name']}: " + "; ".join(said)
     s = mgr.run("show", {"name": a["name"], "section": "skills" if op == "set_skills" else "stats"})
     if op == "set_level":
         return (f"{a['name']}: level {s['summary'].get('level')} -> {a['level']}"
@@ -280,6 +293,43 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     said = ([f"gold {sm.get('gold', 0):,} -> {a['gold']:,}"] if "gold" in a else []) + (
         [f"stash gold {sm.get('stash_gold') or 0:,} -> {a['stash_gold']:,}"] if "stash_gold" in a else [])
     return f"{a['name']}: " + ", ".join(said)
+
+
+def respec_words(mgr: SaveManager, who: str, how: dict) -> tuple[list[str], dict]:
+    """What a respec gives back, in words, worked out on the character as it is now (the chat's plan line and the
+    Character tab's preview say the same), and pd2save's refund."""
+    how = {k: how[k] for k in ("skills", "stats", "lower") if k in how}
+    got = mgr.run("respec_preview", {"name": who, **how})["refund"]
+    said = []
+    if how.get("skills"):
+        said.append(f"every skill to 0, {got['skill_points']} skill points back")
+    if how.get("stats"):
+        cls = mgr.run("show", {"name": who, "section": "stats"})["summary"]["class"]
+        base = ", ".join(f"{k} {new}" for k, (_, new) in got["stats"].items())
+        said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
+                    + f", {got['stat_points']} stat points back")
+    for k, n in (how.get("lower") or {}).items():
+        if k in got["stats"]:
+            old, new = got["stats"][k]
+            said.append(f"{k} {old} -> {new}" + (" (the class's base)" if old - new < n else "")
+                        + f", {old - new} stat points back")
+        else:
+            said.append(f"{k} is already at the class's base, nothing to lower")
+    for k in ("life", "mana"):
+        old, new = got.get(k) or (0, 0)
+        if new != old:
+            said.append(f"max {k} {old} -> {new}")
+    return said, got
+
+
+def class_base(mgr: SaveManager, name: str) -> dict:
+    """The class's starting attributes (CharStats): the lowest a respec brings them to."""
+    try:
+        ch = mgr.load_char(name)[1]
+        cs = ch.tables.charstat(ch.class_id)
+        return {k: int(cs[col]) for k, col in _ATTR_BASE.items()}
+    except (KeyError, ValueError, Refused, OSError):
+        return {}
 
 
 _REWARD_WORDS = (("skill_points", "skill point"), ("stat_points", "stat point"),
@@ -609,7 +659,8 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
            "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],
            "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
-           "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s)}
+           "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s),
+           "base": class_base(mgr, sm["name"])}
     if stats:
         out["sheet"] = sheet(mgr, sm["name"])
     return out

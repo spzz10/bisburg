@@ -944,22 +944,7 @@ class Resolver:
 
     def _respec_step(self, who: str, how: dict):
         """A respec step whose line says what comes back, worked out on the character as it is now."""
-        got = self.mgr.run("respec_preview", {"name": who, **how})["refund"]
-        said = []
-        if how.get("skills"):
-            said.append(f"every skill to 0, {got['skill_points']} skill points back")
-        if how.get("stats"):
-            cls = self._summary(who)["summary"]["class"]
-            base = ", ".join(f"{k} {new}" for k, (_, new) in got["stats"].items())
-            said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
-                        + f", {got['stat_points']} stat points back")
-        for k, n in how.get("lower", {}).items():
-            if k in got["stats"]:
-                old, new = got["stats"][k]
-                said.append(f"{k} {old} -> {new}" + (" (the class's base)" if old - new < n else "")
-                            + f", {old - new} stat points back")
-            else:
-                said.append(f"{k} is already at the class's base, nothing to lower")
+        said, got = charview.respec_words(self.mgr, who, how)
         if not got["skill_points"] and not got["stat_points"]:
             return Ask(f"{who} has no points spent there to give back."
                        + ("" if not how.get("lower") else " " + "; ".join(said).capitalize() + "."))
