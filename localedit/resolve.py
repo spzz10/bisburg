@@ -198,10 +198,13 @@ class Resolver:
         self._swap_hand: str | None = None
         self._forge_class: str | None = None   # the class of the character a forge request is for
 
-    def _ask(self, question: str, opts: list) -> Ask:
+    def _ask(self, question: str, opts: list, more: str = "") -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
         its command as it is, so the request is not typed or read again. A command that does not fit the schema
-        (or a choice with none) leaves every choice a bare label."""
+        (or a choice with none) leaves every choice a bare label. Past 8 choices the question says how many were
+        left out, and `more` how to reach one of those."""
+        if len(opts) > 8:
+            question += f" The first 8 are below, and {len(opts) - 8} more are not" + (f": {more}." if more else ".")
         opts = opts[:8]
         picks = [{"label": lab, "commands": [c]} for lab, c in opts if c and not check(c)]
         return Ask(question, [lab for lab, _ in opts], picks if len(picks) == len(opts) else [])
@@ -1982,19 +1985,71 @@ class Resolver:
         return dict(cmd, item=item) if item and cmd.get("do") else None
 
     def _which_copy(self, question: str, got: list[dict], cmd: dict, who: str, labels: list | None = None) -> Ask:
-        """Which of the player's items: one choice per copy, saying where it is ("Harlequin Crest (Bob's stash)",
-        "(equipped, head)"), each the command for that copy. A copy without a key (the mercenary's, from the
-        search) leaves every choice a bare label (`labels`, else the same words)."""
+        """Which of the player's items: one choice per copy, saying where it lies ("Harlequin Crest (stash 3,1)",
+        "(the shared stash, tab 2 at 0,4)", "(equipped, head)") and, among copies of one name, how it differs from
+        the others: defense, the first two lines not on every copy, sockets, ethereal ("141 def, eth"). Each
+        choice is the command for that copy. Past 8 copies the question says how many were left out and that a
+        click in the Character tab reaches them (a roll typed in the chat would make a new item). A copy without
+        a key (the mercenary's, from the search) leaves every choice a bare label (`labels`, else the same words)."""
         def where(h: dict) -> str:
+            at = f" {h['x']},{h['y']}" if h.get("x") is not None and h.get("y") is not None \
+                and h.get("container") not in ("equipped", "belt", "mercenary") else ""
             if h.get("owner") and h["owner"] != who:
-                return self._from(who, h)
+                if h.get("container") == "shared":
+                    return charview._of(h["owner"]) + (f", tab {h['tab']}" if h.get("tab") else "") + (" at" + at if at else "")
+                return self._from(who, h) + at
             c = h.get("container") or h.get("where") or "?"
-            return f"{c}, {h['slot']}" if h.get("slot") else str(c)
-        opts = [(f"{catalog.clean(h.get('name') or '')} ({where(h)})", self._pin_cmd(cmd, h)) for h in got[:8]]
-        ask = self._ask(question, opts)
+            return f"{c}, {h['slot']}" if h.get("slot") else f"{c}{at}"
+        diff = self._differences(got)
+        opts = [(f"{catalog.clean(h.get('name') or '')} ({where(h)})" + (f": {d}" if d else ""), self._pin_cmd(cmd, h))
+                for h, d in zip(got, diff)]
+        ask = self._ask(question, opts, "to pick one of those, click it in the Character tab")
         if not ask.picks and labels is not None:
-            return Ask(question, labels)
+            return Ask(ask.question, labels)
         return ask
+
+    def _differences(self, got: list[dict]) -> list[str]:
+        """For each copy, what sets it apart from the other copies of its name, in a few words: its defense when
+        theirs differs, the first two of its lines that not every copy has (one after a defense), its sockets and
+        "eth" when those differ (a copy with none, or not ethereal, says nothing of it). Empty for a copy alone of its name, or when the listing cannot be read."""
+        rows: dict[str, dict] = {}
+        for owner in {h.get("owner") for h in got if h.get("owner")}:
+            try:
+                for r in self.mgr.run("items", {"owner": owner})["items"]:
+                    if r.get("key"):
+                        rows[f"{owner}\0{r['key']}"] = r
+            except Exception:   # an owner the listing cannot read: its copies are told apart by place only
+                continue
+        row = [rows.get(f"{h.get('owner')}\0{h.get('key')}") for h in got]
+
+        def norm(ln: str) -> str:   # a per-level line reads differently on a character and in the shared stash
+            return "per level" if _PER_LEVEL.search(ln) else ln
+
+        def short(ln: str) -> str:
+            ln = catalog.clean(ln)
+            return ln if len(ln) <= 40 else ln[:39].rstrip() + "\u2026"
+        out = []
+        for i, h in enumerate(got):
+            r = row[i]
+            peers = [row[j] for j, g in enumerate(got) if g.get("name") == h.get("name") and row[j] is not None]
+            if r is None or len(peers) < 2:
+                out.append("")
+                continue
+            parts = []
+            if len({p.get("defense") for p in peers}) > 1 and r.get("defense") is not None:
+                parts.append(f"{r['defense']} def")
+            common = set.intersection(*(set(map(norm, p.get("lines") or [])) for p in peers))
+            parts += [short(ln) for ln in r.get("lines") or [] if norm(ln) not in common][:1 if parts else 2]
+            if len({p.get("sockets") or 0 for p in peers}) > 1:
+                n = r.get("sockets") or 0
+                if n:   # a copy without sockets says nothing of them, as one not ethereal says nothing of that
+                    parts.append(f"{n} socket{'' if n == 1 else 's'}")
+            elif len({tuple(p.get("socketed") or []) for p in peers}) > 1 and r.get("socketed"):
+                parts.append("with " + ", ".join(catalog.clean(x) for x in r["socketed"][:2]))
+            if len({bool(p.get("ethereal")) for p in peers}) > 1 and r.get("ethereal"):
+                parts.append("eth")
+            out.append(", ".join(parts))
+        return out
 
     def _says_item(self, ws: list[str], item: str, entry) -> bool:
         """Do the words `ws` start with the item's name: one of its own words, or a name the tables give the
@@ -2084,7 +2139,8 @@ class Resolver:
             choices = [f"{verb} the {re.sub(r' [(][^)]*[)]$', '', n)} from " + ("the shared stash" if c == "shared" else f"my {c}")
                        for (n, c), hs in places.items() if len(hs) == 1]
             return Ask(f"{who} has {len(got)} items matching \"{cmd['item']}\": "
-                       + "; ".join(f"{h['name']} in {at(h)}" for h in got[:8]) + ". Which one?"
+                       + "; ".join(f"{h['name']} in {at(h)}" for h in got[:8])
+                       + (f", and {len(got) - 8} more" if len(got) > 8 else "") + ". Which one?"
                        + (" Where two are in the same place, click the one you want in the Character tab and use "
                           + ("Give to mercenary." if merc else f"Put on {who}.") if len(choices) < len(places) or len(places) < len(got) else ""),
                        choices[:8])

@@ -2,6 +2,21 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.42.0: "Which one?" buttons show where each copy lies and how it differs
+
+- Each copy's button says where it lies and how it differs from the other copies of its name:
+  "Harlequin Crest (Shako) (stash 2,10): 133 def, Physical Damage Taken Reduced by 4%, eth". The place is
+  the container with the item's grid position, the same 0-based x,y the save library's listing uses, so
+  the numbers match the rest of the app; a shared-stash copy reads "(the shared stash, tab 2 at 0,4)".
+- What differs: the defense when the copies' defenses differ, then the first lines not on every copy (two,
+  or one after a defense), then the sockets and "eth" when those differ. A copy without sockets or not
+  ethereal says nothing of it, to keep the buttons short. A per-level line ("+75 to Life (Based on
+  Character Level)") is the same roll on a character and in the shared stash, so it never counts as a
+  difference. A copy alone of its name gets no stat part.
+- Past 8 copies the question says how many were left out ("The first 8 are below, and 2 more are not: to
+  pick one of those, click it in the Character tab."). It does not suggest typing a roll: a roll in a
+  request makes a new item, not the one the player has.
+
 ## 0.41.0: items for the shared stash go to the first shared tab with room; a full inventory offers the stash
 
 - "Shared stash" in give, make, forge, move and copy now means tabs 1 to 9 in order (`shared:1,...,shared:9`),
