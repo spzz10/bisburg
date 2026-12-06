@@ -166,16 +166,20 @@ def _public(e: dict) -> dict:
 
 
 def search(entries: list[dict], query: str, limit: int = MAX_RESULTS, t=None, sort: str = "match",
-           rolls: str = "any") -> dict:
+           rolls: str = "any", owners=None) -> dict:
     """Matches, best first; equal scores keep owner, then the order the items are stored in. With
     tables `t` the matches carry their roll lines; `sort` "best"/"worst" orders by roll quality (items
-    without a variable roll last), `rolls` filters (see the module doc)."""
+    without a variable roll last), `rolls` filters (see the module doc). `owners`: only these owners'
+    items, chosen before the sort, and up to `limit` of each owner (a character's own charms are not
+    crowded out by the dozens its mules or the shared stash hold)."""
     q = _words(query)
     if not q and rolls == "any":
         return {"query": query, "results": [], "total": 0}
     qs = " ".join(q)
     hits = []
     for n, e in enumerate(entries):
+        if owners is not None and e["owner"] not in owners:
+            continue
         s = _score(e, q, qs) if q else 3
         if s is None:
             continue
@@ -189,7 +193,16 @@ def search(entries: list[dict], query: str, limit: int = MAX_RESULTS, t=None, so
         hits.sort(key=lambda h: ("roll_quality" not in h[3], sign * h[3].get("roll_quality", 0)) + h[:3])
     else:
         hits.sort(key=lambda h: h[:3])
-    top = [h[3] for h in hits[:limit]]
+    if owners is None:
+        top = [h[3] for h in hits[:limit]]
+    else:
+        kept: dict[str, int] = {}
+        top = []
+        for h in hits:
+            o = h[3]["owner"]
+            if kept.get(o, 0) < limit:
+                kept[o] = kept.get(o, 0) + 1
+                top.append(h[3])
     if t is not None:
         for e in top:
             _rolls(t, e)

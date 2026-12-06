@@ -1853,7 +1853,8 @@ class Resolver:
         """The items of `who` (the mercenary's too) whose name matches `q`; with `stash` the items of the shared
         stash the character opens in the game too (the hardcore one for a hardcore character): only the ones
         there when the request says "in/from the shared stash", else only when the character has none."""
-        hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
+        hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50,
+                                     "owners": [who, self._shared(who)] if stash else [who]})["results"]
         own = self._only_pinned([h for h in hits if h.get("owner") == who and not h.get("socketed_in")])
         if not stash:
             return own
@@ -2008,9 +2009,10 @@ class Resolver:
         owners = (who, self._shared(who))   # the shared stash the character opens: the hardcore one for hardcore
 
         def mine(q: str) -> list[dict]:
-            hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50})["results"]
+            hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50, "owners": list(owners)})["results"]
             if not hits and q.strip().lower() != catalog.fold(q):   # the search reads "Trang-Oul's" as its own words
-                hits = self.mgr.run("find", {"query": " ".join(q.lower().split())[:60], "limit": 50})["results"]
+                hits = self.mgr.run("find", {"query": " ".join(q.lower().split())[:60], "limit": 50,
+                                             "owners": list(owners)})["results"]
             return self._only_pinned([h for h in hits if h.get("owner") in owners and not h.get("socketed_in")
                                       and h.get("key") and h.get("container") in ("inventory", "stash", "cube", "shared")
                                       and (place is None or h.get("container") == place)])

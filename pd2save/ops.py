@@ -795,14 +795,17 @@ class SaveManager:
                 "grids": self._grids(None), "tabs": SHARED_TABS}
 
     def op_find(self, query: str = "", limit: int = finder.MAX_RESULTS, sort: str = "match",
-                rolls: str = "any") -> dict:
+                rolls: str = "any", owners: list | None = None) -> dict:
         """Find anywhere: items matching `query` on every character (inventory, personal stash,
         cube, worn, belt, mercenary, corpse; socketed items too) and in the shared stashes (the hardcore one
         as owner "hc shared"), plus the softcore one's non-zero currency counters. Read-only, so it works while the game runs; a file
         that does not parse right now (the game may be writing it) is listed in `skipped`.
         Results carry their rolls' ranges; `sort` ("match", "best", "worst") and `rolls` ("any",
         "variable", "perfect", "worst") use the roll quality (DECISIONS 49). The query may be empty
-        only with a roll filter."""
+        only with a roll filter. `owners` (character names, "shared", "hc shared"): only their items,
+        chosen before the cut, and up to `limit` of each."""
+        if owners is not None and (not isinstance(owners, list) or not all(isinstance(o, str) for o in owners)):
+            raise Refused("owners must be a list of names")
         if sort not in finder.SORTS:
             raise Refused(f"sort must be one of {', '.join(finder.SORTS)}")
         if rolls not in finder.ROLL_FILTERS:
@@ -842,7 +845,7 @@ class SaveManager:
                 entries += finder.index_items(t, HC_SHARED, items, item_keys(items), shared=True)
             except Exception as e:  # noqa: BLE001
                 skipped.append({"file": HC_STASH_FILE, "error": str(e)[:200]})
-        out = finder.search(entries, query, limit, t, sort, rolls)
+        out = finder.search(entries, query, limit, t, sort, rolls, None if owners is None else set(owners))
         out.update(characters=searched, skipped=skipped, sort=sort, rolls=rolls)
         return out
 
