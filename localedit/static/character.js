@@ -145,7 +145,16 @@ const CV = (() => {
     S.busy = false;
     if (r.error) {
       if (r.failed !== undefined && r.failed < kept) {
-        S.note = { text: `${r.error} The changes that were not saved yet are dropped.`, cls: "err" };
+        const k = r.failed, prev = S.note && S.note.cls === "done" ? S.note.text + " " : "";
+        if (k > 0) {   // keep the changes before the one that fails; it and the ones after it may depend on each other
+          await replan(steps.slice(0, k), k);
+          if (S.plan && S.plan.id && S.pending.length === k) {
+            S.note = { text: `${prev}${r.error} That change no longer works on the files as they are now, so it and the changes after it are dropped; the ones before it still work and are kept below.`, cls: "err" };
+            render();
+          }
+          return;
+        }
+        S.note = { text: `${prev}${r.error} The changes that were not saved yet are dropped.`, cls: "err" };
         return load();
       }
       S.note = { text: r.error, cls: "err" }; S.skillEdit = null; render(); return;
@@ -174,8 +183,12 @@ const CV = (() => {
     const n = (res.done || []).length;
     if (!n && (res.stale || /no longer waiting/.test(res.error || ""))) {   // the game saved, or a chat request took the plan's place
       const said = res.stale ? res.error + " " : "", old = S.plan.id;
+      const before = S.pending.length;
       await replan(S.pending, S.pending.length);
-      if (S.plan && S.plan.id && S.plan.id !== old) S.note = { text: said + "The plan was worked out again on the files as they are now. Check it and press Do it once more.", cls: "warn" };
+      if (S.plan && S.plan.id && S.plan.id !== old) {
+        if (S.pending.length === before) S.note = { text: said + "The plan was worked out again on the files as they are now. Check it and press Do it once more.", cls: "warn" };
+        else S.note = { text: said + (S.note && S.note.text ? S.note.text : "") + " Check the plan and press Do it once more.", cls: "err" };
+      }
       render(); return;
     }
     if (res.error && Number.isInteger(res.unsaved_from) && res.unsaved_from >= 0 && res.unsaved_from < S.pending.length) {
@@ -187,7 +200,10 @@ const CV = (() => {
       S.pending = rest; S.plan = null;
       const said = (n ? `${n} saved, then: ` : "") + res.error;
       await replan(rest, rest.length);
-      if (S.plan && S.plan.id) S.note = { text: said + ` The ${rest.length} change${rest.length === 1 ? "" : "s"} not saved yet ${rest.length === 1 ? "is" : "are"} kept below: press Do it again once that is sorted out.`, cls: "err" };
+      if (S.plan && S.plan.id) {
+        if (S.pending.length === rest.length) S.note = { text: said + ` The ${rest.length} change${rest.length === 1 ? "" : "s"} not saved yet ${rest.length === 1 ? "is" : "are"} kept below: press Do it again once that is sorted out.`, cls: "err" };
+        else S.note = { text: said + " " + (S.note && S.note.text ? S.note.text : "") + " Press Do it again once that is sorted out.", cls: "err" };
+      }
       else S.note = { text: said + (S.note && S.note.text ? " " + S.note.text : ""), cls: "err" };
       render(); poll(); return;
     }
