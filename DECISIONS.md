@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: an unexpected error keeps Undo for what was saved and is written to errors.log
+
+A bug in the middle of a plan used to lose the record of the steps already written, so Undo was gone for
+them. Now `apply()` remembers the saved steps first, says "BISburg hit a bug (Type: message)" with what was
+saved (the same "Already saved ... Undo puts those back" wording), and writes the traceback (never the request)
+to `errors.log` in the data folder (else %TEMP%, 256 KB rotation) for a bug report. Undo treats an unexpected
+error on one file like a locked file: it stays for what is not back yet. A failing request or `/api/state`
+answers a 500 with the same pointer to the log. The page no longer stops polling when BISburg does not
+answer: it shows "BISburg stopped", retries every 5 s and recovers (not after Quit); a state error shows a
+"BISburg error" chip; Undo with no answer says "BISburg did not answer."
+
 ## Unreleased: the Character tab keeps what you typed until you try it; an empty number box changes nothing
 
 Every redraw of the tab (clicking an item, another stash tab, a refused "Try this") rebuilt the page and threw

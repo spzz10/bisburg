@@ -543,8 +543,20 @@ function setupCard() {
 }
 
 async function poll() {
-  try { st = await api("/api/state?tab=" + TAB); renderState(); }
-  catch (e) { $("#model").textContent = "BISburg stopped"; $("#model").className = "chip bad"; return; }
+  if (poll.quit) return;   // the Quit button replaced the page: nothing to bring back
+  let r;
+  try { r = await api("/api/state?tab=" + TAB); }
+  catch (e) {   // BISburg did not answer: say so, and keep trying until it does
+    $("#model").textContent = "BISburg stopped"; $("#model").className = "chip bad";
+    clearTimeout(poll.t); if (!poll.quit) poll.t = setTimeout(poll, 5000);
+    return;
+  }
+  if (r.error && !r.model) {   // an unexpected error on the server: show it, keep the page and keep polling slowly
+    $("#model").textContent = "BISburg error"; $("#model").className = "chip bad"; $("#model").title = r.error;
+    clearTimeout(poll.t); poll.t = setTimeout(poll, 5000);
+    return;
+  }
+  st = r; renderState();
   const m = st.model;
   const fast = st.tables === "loading" || ["downloading", "checking", "starting"].includes(m.state) ||
                ["downloading", "installing"].includes((st.updates || {}).state);
@@ -704,7 +716,9 @@ $("#imp").onsubmit = async (ev) => {   // the same plan card as a chat request: 
   busy = false; $("#send").disabled = $("#imp-go").disabled = false; poll();
 };
 async function undo(force) {
-  const r = await api("/api/undo", force ? { force: true } : {});
+  let r;
+  try { r = await api("/api/undo", force ? { force: true } : {}); }
+  catch (e) { $("#log").append(el("div", "msg bot err", "BISburg did not answer.")); scroll(); return; }
   const c = el("div", "msg bot");
   if (r.undone) c.append(el("div", "done", "Undone: " + r.undone.join("; ")));
   if (r.warn) {   // the game wrote those files since the change: Undo would wipe that play too
@@ -724,6 +738,7 @@ $("#undo").onclick = () => undo(false);
 $("#gear").onclick = () => { if (tab !== "chat") showTab("chat"); settingsPanel(); };
 for (const b of $("#tabs").children) b.onclick = () => showTab(b.dataset.tab);
 $("#quit").onclick = async () => {
+  poll.quit = true; clearTimeout(poll.t);
   await api("/api/quit", {});
   document.body.replaceChildren(el("div", "msg bot", "BISburg has stopped and the model is unloaded. You can close this tab."));
 };

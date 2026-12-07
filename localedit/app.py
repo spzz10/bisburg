@@ -570,6 +570,13 @@ class App:
                     saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
                              + ". Undo puts those back." if done else "Nothing was written.")
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {_os_reason(e)}. {saved}"}
+                except Exception as e:   # a bug: keep Undo for what was saved, and leave the traceback for a report
+                    self._remember(first_backup, done, p.get("created", []))
+                    log = error_log(self.data, f"applying the step \"{s.op}\"")
+                    saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
+                             + ". Undo puts those back." if done else "Nothing was written.")
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": BISburg hit a bug "
+                                                   f"({type(e).__name__}: {e}). {saved} {_bug_where(log)}"}
                 finally:
                     random.seed()
                 for f in r.get("files", []):
@@ -640,6 +647,10 @@ class App:
                     left.append((name, b))
                 except OSError as e:   # locked by another program or the disk full: the same, in plain words
                     errs.append(f"{name}: {_os_reason(e)}")
+                    left.append((name, b))
+                except Exception as e:   # a bug: the file is not back, so Undo stays for it
+                    log = error_log(self.data, f"undoing {name}")
+                    errs.append(f"{name}: BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}")
                     left.append((name, b))
             self._note_writes(wrote)
             if left:   # Undo stays until every file is back; the warning compares only the files still to put back
@@ -849,7 +860,11 @@ def make_handler(app: App):
                 if not self._authed():
                     return self._json({"error": "forbidden"}, 403)
                 app.seen(urllib.parse.parse_qs(u.query).get("tab", [None])[0])
-                return self._json(app.state())
+                try:
+                    return self._json(app.state())
+                except Exception as e:
+                    log = error_log(app.data, "reading the state for the page")
+                    return self._json({"error": f"BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}"}, 500)
             self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
@@ -893,14 +908,15 @@ def make_handler(app: App):
             try:
                 return self._json(route())
             except Exception as e:   # shown on the page, never a stack trace
-                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+                log = error_log(app.data, f"the request {self.path}")
+                return self._json({"error": f"BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}"}, 500)
 
     return H
 
 
-def startup_log(data: Path | None, what: str, detail: str | None = None) -> Path | None:
+def startup_log(data: Path | None, what: str, detail: str | None = None, name: str = "startup.log") -> Path | None:
     """Write what went wrong (the error being handled, with its traceback, unless `detail` says it) to
-    startup.log in the app's data folder, else in %TEMP%: the file a player attaches to a GitHub issue."""
+    startup.log (or `name`) in the app's data folder, else in %TEMP%: the file a player attaches to a GitHub issue."""
     text = (f"{time.strftime('%Y-%m-%d %H:%M:%S')}  BISburg {__version__}, {sys.platform}, "
             f"Python {sys.version.split()[0]}: {what}\n{detail or traceback.format_exc()}\n\n")
     for folder in (data, Path(tempfile.gettempdir())):
@@ -908,7 +924,7 @@ def startup_log(data: Path | None, what: str, detail: str | None = None) -> Path
             continue
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            p = folder / "startup.log"
+            p = folder / name
             if p.exists() and p.stat().st_size > 256 * 1024:   # only the recent starts
                 p.unlink()
             with p.open("a", encoding="utf-8") as f:
@@ -917,6 +933,17 @@ def startup_log(data: Path | None, what: str, detail: str | None = None) -> Path
         except OSError:
             continue
     return None
+
+
+def error_log(data: Path | None, what: str) -> Path | None:
+    """errors.log: what failed and the traceback being handled, never a request body."""
+    return startup_log(data, what, name="errors.log")
+
+
+def _bug_where(log: Path | None) -> str:
+    if not log:
+        return f"The error could not be written to a log (is the disk full?). Please report it at {ISSUES}"
+    return f"Details are in {log}: please attach that file to a new issue at {ISSUES}"
 
 
 def tell(message: str) -> None:
