@@ -1241,11 +1241,12 @@ const CV = (() => {
   function head(v) {
     const sm = v.summary;
     return h("div", { class: "cv-head" },
-      h("div", {}, h("h2", { text: sm.name }), h("span", { class: "hint", text: `Level ${sm.level} ${sm.class} · ${sm.difficulty_unlocked || ""}${sm.hardcore ? " · hardcore" : ""}${sm.died ? " · has died" : ""}` })),
+      h("div", {}, h("h2", { text: sm.name }), h("span", { class: "hint", text: `Level ${sm.level} ${sm.class} · ${sm.difficulty_unlocked || ""}${sm.hardcore ? " · hardcore" : ""}${sm.died ? (sm.hardcore ? " · dead (hardcore)" : " · has died") : ""}` })),
       h("div", { class: "kvs" }, h("span", {}, "Gold ", h("b", { text: fmt(sm.gold) })), h("span", {}, "Stash gold ", h("b", { text: fmt(sm.stash_gold) })),
         h("span", {}, "Items ", h("b", { text: fmt(sm.items) }))),
       h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
       h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character and of the shared stash, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
+      sm.hardcore && sm.died ? h("button", { type: "button", class: "ghost", title: "Make this dead hardcore character playable again", onclick: () => push({ op: "revive_character", args: { name: v.name } }) }, "Revive") : null,
       h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; if (S.pending.length) replan(S.pending, S.pending.length); else load(); } }, "Reload"));
   }
   function pendingBar() {

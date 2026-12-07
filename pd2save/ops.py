@@ -95,7 +95,7 @@ WRITE_OPS = {
     "set_waypoints", "set_progress", "item_add", "item_remove", "item_move", "item_copy", "clone", "restore",
     "stash_gold", "stash_currency", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
-    "fix_socketed_gems", "respec", "stash_take",
+    "fix_socketed_gems", "respec", "stash_take", "revive_character",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
@@ -1722,6 +1722,18 @@ class SaveManager:
         p, ch = self.load_char(name)
         ch.set_level(int(level), grant_points=_bool(grant_points, "grant_points"))
         return self._save_char(p, ch, "set_level", {"name": name, "level": level})
+
+    def op_revive_character(self, name: str) -> dict:
+        """Make a dead hardcore character playable again: clear the 'died' bit and refill life, mana and stamina."""
+        p, ch = self.load_char(name)
+        if not ch.hardcore:
+            raise Refused(f"{name} is softcore: only a hardcore character stays dead")
+        if not ch.died:
+            raise Refused(f"{name} is not dead")
+        ch.died = False
+        for cur, top in (("hitpoints", "maxhp"), ("mana", "maxmana"), ("stamina", "maxstamina")):
+            ch.set_stat(cur, ch.get_stat(top))
+        return self._save_char(p, ch, "revive_character", {"name": name})
 
     def op_set_stats(self, name: str, **stats: int) -> dict:
         """Set stats. Raising or lowering vitality or energy moves max life, stamina and mana by what the game's

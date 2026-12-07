@@ -327,7 +327,7 @@ class App:
         chars = []
         if self.rv:
             with self.work:
-                chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "mercenary")},
+                chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "died", "mercenary")},
                           "editable": c.get("editable") is not False, **_why_not(c)}
                          for c in self.rv.characters()]
         if self.selected not in [c["name"] for c in chars if c["editable"]]:
@@ -670,7 +670,7 @@ class App:
 
     # ------------------------------------------------------------ backups of one character, kept across restarts
     _OP_WORDS = {"set_level": "Level changed", "set_stats": "Stats changed", "set_skills": "Skills changed",
-                 "respec": "Points given back", "set_gold": "Gold changed", "set_quests": "Quests changed",
+                 "respec": "Points given back", "revive_character": "Revived", "set_gold": "Gold changed", "set_quests": "Quests changed",
                  "set_waypoints": "Waypoints changed",
                  "set_progress": "Progress changed", "item_add": "Item added", "item_remove": "Item removed",
                  "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",

@@ -362,6 +362,14 @@ class Character:
     def died(self) -> bool:
         return bool(self.status & 0x08)
 
+    @died.setter
+    def died(self, v: bool) -> None:
+        """Set or clear only the 'died' bit (0x08) of the status byte."""
+        if v:
+            self.prefix[OFF_STATUS] |= 0x08
+        else:
+            self.prefix[OFF_STATUS] &= ~0x08 & 0xFF
+
     @property
     def progression(self) -> int:
         return self.prefix[OFF_PROGRESSION]

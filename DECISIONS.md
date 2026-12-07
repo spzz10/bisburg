@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a dead hardcore character shows as dead and can be revived from the Character tab
+
+A hardcore character that died (status byte bit 0x08 with the hardcore bit 0x04) used to be listed like any other and
+nothing could bring it back. The Character tab head now says "dead (hardcore)" and has a **Revive** button; the
+character list adds " · dead" after the hardcore tag. Revive clears only bit 0x08 (the well-known way to make the
+save playable again; a save edit, not a game mechanic) and refills current life, mana and stamina to their maximums,
+as a fresh start in town has. Everything else, including the corpse and mercenary data, is left as it is. A softcore
+character is refused ("only a hardcore character stays dead"), as is one that is not dead. This is the Character
+tab only: the chat's "revive" stays the mercenary's and prompt.py is unchanged.
+
 ## Unreleased: putting back a copy puts back every file its change wrote; the shared stash has its own Backups list
 
 A change that moves an item between two files (from the shared stash to a character, or from one character to

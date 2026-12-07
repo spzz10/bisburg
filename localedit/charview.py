@@ -38,6 +38,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "set_skills": {"name": (str, True), "skills": (dict, True)},
     # the game's respec: every skill or stat point back to spend, or some attributes lowered ({stat: by how much})
     "respec": {"name": (str, True), "skills": (bool, False), "stats": (bool, False), "lower": (dict, False)},
+    "revive_character": {"name": (str, True)},
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
     # an item changed in place (pd2save's item editor checks every part against the game's tables)
     "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
@@ -270,6 +271,13 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     if op == "set_progress":
         return (f"{a['name']}: every difficulty finished" if a["difficulty"] == "done"
                 else f"{a['name']}: {a['difficulty']} unlocked") + _reward_words(mgr, op, a)
+    if op == "revive_character":
+        sm = mgr.run("show", {"name": a["name"], "section": "summary"})["summary"]
+        if not sm.get("hardcore"):
+            raise Refused(f"{a['name']} is softcore: only a hardcore character stays dead")
+        if not sm.get("died"):
+            raise Refused(f"{a['name']} is not dead")
+        return f"{a['name']}: revived (a dead hardcore character, playable again)"
     if op == "respec":
         said, got = respec_words(mgr, a["name"], a)
         if not got["skill_points"] and not got["stat_points"]:
