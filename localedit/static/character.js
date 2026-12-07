@@ -857,15 +857,15 @@ const CV = (() => {
     draft(q, `cnt:${v.summary.hardcore ? "hc" : ""}:q`, "");
     q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(); rows.forEach((r) => { r.el.hidden = !!t && !r.x.name.toLowerCase().includes(t); }); });
     const apply = () => {
-      const steps = [];
+      const counts = {};
       for (const { x, inp } of rows) {
         const n = Number(inp.value);
         if (inp.value === "" || !Number.isInteger(n)) continue;
         const m = Math.max(0, Math.min(c.max, n));
-        if (m !== x.count) steps.push({ op: "stash_currency", args: { code: x.code, count: m, ...(v.summary.hardcore ? { hardcore: true } : {}) } });
+        if (m !== x.count) counts[x.code] = m;
       }
-      if (!steps.length) { S.note = { text: "No counter changed.", cls: "warn" }; render(); return; }
-      push(...steps);
+      if (!Object.keys(counts).length) { S.note = { text: "No counter changed.", cls: "warn" }; render(); return; }
+      push({ op: "stash_counters", args: { counts, ...(v.summary.hardcore ? { hardcore: true } : {}) } });
     };
     const have = c.list.filter((x) => x.count).length;
     return h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); if (!ro) apply(); } },

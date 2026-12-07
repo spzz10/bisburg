@@ -2,6 +2,12 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the shared stash's counters card sets every changed counter in one change
+
+"Try these counts" is now one change however many counters you typed a number into. It writes the shared stash once and
+keeps one backup, so the Backups list shows one row per Try, and filling many counters is no longer refused as more
+than 40 changes.
+
 ## Unreleased: unsaved Character-tab changes are not lost to an accidental tab close, reload or Quit
 
 Closing the tab, pressing F5 or pressing Quit used to drop tried-but-unsaved Character-tab steps (and a pending skill

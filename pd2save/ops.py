@@ -93,7 +93,7 @@ SHARED_TABS = 9  # PD2 shared stash tabs (PD2Smithy); grid per tab = Big Bank Pa
 WRITE_OPS = {
     "create", "set_level", "set_stats", "set_skills", "set_gold", "set_quests", "set_quest_states",
     "set_waypoints", "set_progress", "item_add", "item_remove", "item_move", "item_copy", "clone", "restore",
-    "stash_gold", "stash_currency", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
+    "stash_gold", "stash_currency", "stash_counters", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
     "fix_socketed_gems", "respec", "stash_take", "revive_character",
 }
@@ -4026,6 +4026,33 @@ class SaveManager:
                            {"code": code, "count": count, **({"add": True} if add else {}),
                             **({"hardcore": True} if hc else {})})
         res.update(old=old, new=new, capped=add and old + count > new)
+        return res
+
+    def op_stash_counters(self, counts: dict, hardcore: bool = False) -> dict:
+        """Set several shared-stash counters to a number each, in one write and one backup (the same rule as
+        op_stash_currency: a number per counter, up to the most the game keeps in one counter)."""
+        hc = _bool(hardcore, "hardcore")
+        p, st = self.load_stash(hc)
+        st.require_mapped()
+        if not isinstance(counts, dict) or not counts:
+            raise Refused("counts must be a counter code with a number for each counter to set")
+        top = st.counter_max()
+        for code, n in counts.items():
+            if not st.has_counter(code):
+                raise Refused(f"{code!r} has no counter in this shared stash")
+            if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= top:
+                raise Refused(f"{code!r}: a whole number from 0 to {top:,}")
+        cur = st.currency()
+        changes = {}
+        for code, n in counts.items():
+            changes[code] = [cur.get(code, 0), n]
+            try:
+                st.set_currency(code, n)
+            except ValueError as e:
+                raise Refused(str(e)) from e
+        res = self._commit([(p, st.to_bytes())], "stash_counters",
+                           {"counts": counts, **({"hardcore": True} if hc else {})})
+        res.update(changes=changes)
         return res
 
     def _place_first(self, items: list[Item], it: Item, places: list[Container], class_id: int,

@@ -56,6 +56,8 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "set_progress": {"name": (str, True), "difficulty": (str, True)},
     # a shared-stash counter (runes, gems, keys...) set to a number; pd2save refuses a code with no counter
     "stash_currency": {"code": (str, True), "count": (int, True), "hardcore": (bool, False)},
+    # several shared-stash counters set at once: one write, one backup
+    "stash_counters": {"counts": (dict, True), "hardcore": (bool, False)},
 }
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
@@ -121,6 +123,10 @@ def check(raw) -> list[tuple[str, dict]] | str:
             return f"{op}: which difficulty?"
         if op == "stash_currency" and not (0 <= args["count"] <= 65535 and len(args["code"]) <= 4):
             return f"{op}: a count of 0 or more"
+        if op == "stash_counters" and not (0 < len(args["counts"]) <= 200 and all(
+                isinstance(k, str) and 1 <= len(k) <= 4 and _int(v) and 0 <= v <= 65535
+                for k, v in args["counts"].items())):
+            return f"{op}: counts are counter codes with a number of 0 or more"
         if op in ("forge_item", "item_add") and not _PLACES.match(args["where"]):
             return f"{op}: where?"
         out.append((op, dict(args)))
@@ -236,6 +242,15 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         old = mgr.load_stash(hc)[1].currency().get(a["code"], 0)
         return (f"{'Hardcore shared' if hc else 'Shared'} stash: {_counter_name(mgr.tables, a['code'])} "
                 f"{old:,} -> {a['count']:,}")
+    if op == "stash_counters":
+        hc = bool(a.get("hardcore"))
+        cur = mgr.load_stash(hc)[1].currency()
+        new = a["counts"]
+        said = [f"{_counter_name(mgr.tables, c)} {n:,} -> {new[c]:,}" for c, n in cur.items()
+                if c in new and new[c] != n]
+        if not said:
+            raise Refused("nothing to change: the counters already hold those numbers")
+        return f"{'Hardcore shared' if hc else 'Shared'} stash: " + ", ".join(said)
     if op == "set_mercenary":
         merc = mgr.run("show", {"name": a["name"], "section": "mercenary"}).get("mercenary") or {}
         said = []
