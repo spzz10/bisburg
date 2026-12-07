@@ -98,8 +98,9 @@ const CV = (() => {
     let r;
     try { r = await api("/api/character", { name: S.name, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
     S.busy = false; S.stale = false;
+    S.pending = []; S.groups = []; S.plan = null; S.skillEdit = null;
     if (r.error) { S.view = null; S.note = { text: r.error, cls: "err" }; render(); return; }
-    S.view = r.view; S.pending = []; S.groups = []; S.plan = null; S.skillEdit = null;
+    S.view = r.view;
     if (wantSheet()) return load();
     render();
   }
@@ -1384,5 +1385,10 @@ const CV = (() => {
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
   function tick() { const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running; }
-  return { show, select, stale, tick, pic };   // pic: the chat's item cards show the same pictures
+  // How many change lines are tried or clicked but not saved yet (0 when nothing is pending).
+  function unsaved() {
+    const n = S.pending.length ? (S.plan ? S.plan.lines.length : S.pending.length) : 0;
+    return n + (S.skillEdit && Object.keys(S.skillEdit).length ? 1 : 0);
+  }
+  return { show, select, stale, tick, pic, unsaved };   // pic: the chat's item cards show the same pictures
 })();

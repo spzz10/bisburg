@@ -2,6 +2,13 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: unsaved Character-tab changes are not lost to an accidental tab close, reload or Quit
+
+Closing the tab, pressing F5 or pressing Quit used to drop tried-but-unsaved Character-tab steps (and a pending skill
+click) silently. The browser's own leave dialog now appears while any are pending, and Quit asks first. The
+self-update's automatic reload is never blocked, and cancelling the leave keeps BISburg running. The chat's own plan
+cards are deliberately not guarded: asking again is cheap and nothing was tried by hand. Discard all and a save drop the unsaved steps even when reading the character again fails.
+
 ## Unreleased: a dead hardcore character shows as dead and can be revived from the Character tab
 
 A hardcore character that died (status byte bit 0x08 with the hardcore bit 0x04) used to be listed like any other and
