@@ -12,8 +12,10 @@ import unittest
 from pathlib import Path
 
 from localedit import catalog, commands, ground, prompt
+from localedit import charview
 from localedit.charview import describe
 from localedit.resolve import Resolver, merc_can_use
+from pd2save.d2s import OFF_STATUS
 from pd2save.ops import Refused
 
 from . import support as names
@@ -531,3 +533,33 @@ class StatPools(Sandbox):
         a = self.pools()
         said = describe(self.mgr, "set_stats", {"name": self.name, "vitality": a["vitality"] + 8})
         self.assertRegex(said, r"max life \d+ -> \d+")
+
+
+class Revive(Sandbox):
+    """A dead hardcore character is made playable again: only the died bit changes, current pools = maxes."""
+
+    def test_revive_a_dead_hardcore_character(self):
+        p, ch = self.mgr.load_char(self.name)
+        ch.prefix[OFF_STATUS] = 0x2C
+        ch._set_raw("maxhp", 0x3740)
+        ch._set_raw("hitpoints", 0)
+        p.write_bytes(ch.to_bytes())
+        step = {"op": "revive_character", "args": {"name": self.name}}
+        self.assertEqual(charview.check([step]), [("revive_character", {"name": self.name})])
+        bad = {"op": "revive_character", "args": {"name": self.name, "extra": 1}}
+        self.assertIn("revive_character: unknown field", charview.check([bad]))
+        self.mgr.run("revive_character", {"name": self.name})
+        c = self.char()
+        self.assertEqual(c.prefix[OFF_STATUS], 0x24)
+        self.assertEqual(c._raw("hitpoints"), 0x3740)
+        self.assertEqual(c._raw("maxhp"), 0x3740)
+        self.assertEqual(c._raw("mana"), c._raw("maxmana"))
+        self.assertEqual(c._raw("stamina"), c._raw("maxstamina"))
+        with self.assertRaises(Refused) as r:
+            self.mgr.run("revive_character", {"name": self.name})
+        self.assertIn("is not dead", str(r.exception))
+
+    def test_softcore_is_refused(self):
+        with self.assertRaises(Refused) as r:
+            self.mgr.run("revive_character", {"name": self.name})
+        self.assertIn("only a hardcore character stays dead", str(r.exception))

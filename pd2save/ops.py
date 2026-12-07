@@ -1732,7 +1732,9 @@ class SaveManager:
             raise Refused(f"{name} is not dead")
         ch.died = False
         for cur, top in (("hitpoints", "maxhp"), ("mana", "maxmana"), ("stamina", "maxstamina")):
-            ch.set_stat(cur, ch.get_stat(top))
+            raw = ch._raw(top)
+            if ch._raw(cur) != raw:   # a pool the file lacks gets no zero entry
+                ch._set_raw(cur, raw)
         return self._save_char(p, ch, "revive_character", {"name": name})
 
     def op_set_stats(self, name: str, **stats: int) -> dict:
