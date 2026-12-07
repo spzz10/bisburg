@@ -2,6 +2,28 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a request that mixes a total and an add adds only where its own clause says so
+
+The reader used to decide add or lower once per command: one add clause anywhere ("1 point in teleport") made
+every skill or attribute of the command an add, so "max blizzard" became "+20". Now the request is cut into
+clauses (at a comma, ";", "and", "then", "also") and each is read on its own: a total ("max", "maxed", "set",
+"= N", "to <number>"), an add (an add word, a "+", points put in) or a lowering; a clause that says none takes
+the mode of the clause before it ("max smite and holy shield"), else of the one after it. A skills or stats
+command is split, one command for each mode, only when the request has a total clause and an add or lowering
+clause, every skill or attribute of the command is found in one clause, and it does not put "the rest" of the
+points anywhere; otherwise it is read as before. When the model writes both gold and stash gold, each amount
+is read only in its own clauses (those naming the stash, bank or shared are the stash's). While the plan is
+tried, a skills command no longer fills in a skill that another skills command of the request names.
+
+- "max smite and holy shield, 1 point in charge": "Smite 20, Holy Shield 20" and "Charge 0 + 1 = 1".
+- "max blizzard, 1 point in teleport", "max blizzard and put 1 point in teleport", "set blizzard to 20 and
+  +1 teleport": "Blizzard 20" and "Teleport 0 + 1 = 1".
+- "max bo, 1 point in each warcry" (written as Battle Orders 20): "Battle Orders 20", no add.
+- "set str to 156, put 50 points into vit": "strength 156" and vitality 50 added.
+- "give me 5m gold and 1m more in the stash": "gold 5,000,000" and "stash gold 0 + 1,000,000 = 1,000,000".
+
+"dex 150 and 100 more vit" is left as it is (both added): it has no clause that says a total.
+
 ## Unreleased: raising Vitality or Energy adds max life, stamina and mana, as spending stat points does
 
 `set_stats` (the Character tab and the chat) now moves max life and stamina by CharStats LifePerVitality and

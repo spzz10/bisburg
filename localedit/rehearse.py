@@ -82,6 +82,7 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
         srv = Resolver(sb, rv.cat)
         cur = selected
         cmds = srv.swap_order(srv.expand(commands, request))
+        srv._cmds = cmds   # "max blizzard, 1 point in teleport": each skills command sees the others
         placed: list[dict] = []   # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
         for cmd in cmds:
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None

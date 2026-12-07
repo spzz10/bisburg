@@ -792,12 +792,18 @@ _COPY_SAID = re.compile(r"\b(?:cop(?:y|ies|ied)|duplicat\w*|dup(?:e|es|ed|ing)?|
 _LEVEL_TALK = ("level", "lvl", "lv", "levels", "lvls", "exp", "xp", "experience")
 
 
-def _adds_to(raw: str, gold: bool) -> bool:
+_STASH_WORDS = ("stash", "bank", "shared")
+
+
+def _adds_to(raw: str, gold: bool, stash: bool | None = None) -> bool:
     """Whether the request's part about gold (gold=True) or about skills says to add to what is there: an add
-    word, a "+" or points put in, and no "set" or "to <number>" (a new total) beside it."""
+    word, a "+" or points put in, and no "set" or "to <number>" (a new total) beside it. `stash` True or False:
+    only the gold parts that name the stash, or only the ones that do not."""
     for part in re.split(rf"{_COMMA}|;|\band\b|\bthen\b|\balso\b", raw):
         toks = tokens(part)
         if _any(toks, GOLD_TALK) != gold or (not gold and _any(toks, _LEVEL_TALK)):
+            continue
+        if stash is not None and _any(toks, _STASH_WORDS) != stash:
             continue
         # "add 10 str and give me 20 blizzard": the add is the attribute's ("energy shield" is a skill)
         if not gold and (_any(toks, ("stat", "stats", "attribute", "attributes"))
@@ -810,13 +816,15 @@ def _adds_to(raw: str, gold: bool) -> bool:
     return False
 
 
-def _lowers_from(raw: str, gold: bool) -> bool:
+def _lowers_from(raw: str, gold: bool, stash: bool | None = None) -> bool:
     """Whether the request's part about gold (gold=True) or about skills says to take an amount off what is
     there: a lowering word ("take 3 out of blizzard", "remove 1m gold") or a "-N", and no "set" or "to <number>"
-    (a new total) beside it. "spend" is left out: spending points is putting them in."""
+    (a new total) beside it. "spend" is left out: spending points is putting them in. `stash` as for _adds_to."""
     for part in re.split(rf"{_COMMA}|;|\band\b|\bthen\b|\balso\b", raw):
         toks = tokens(part)
         if _any(toks, GOLD_TALK) != gold or (not gold and _any(toks, _LEVEL_TALK)):
+            continue
+        if stash is not None and _any(toks, _STASH_WORDS) != stash:
             continue
         if not gold and (_any(toks, ("stat", "stats", "attribute", "attributes"))
                          or (any(_any(toks, w) for w in _FIELD_WORDS.values()) and "shield" not in toks)):
@@ -827,6 +835,58 @@ def _lowers_from(raw: str, gold: bool) -> bool:
         if _any(toks, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", part):
             return True
     return False
+
+
+def _clause_mode(part: str) -> str | None:
+    """What one clause of a request says its number is: "lower" (a lowering word or a "-N", read as
+    _lowers_from reads it), "total" ("max", "maxed", "set", "= N", "to <number>"), "add" (an add word, a "+"
+    or points put in), else None."""
+    toks = tokens(part)
+    to_n = re.search(r"\bto\s+\d", part) is not None
+    if not ("set" in toks or (to_n and not re.search(r"\bby\s+\d", part)) or POINTS_INTO.search(part)
+            or _respec_what(toks)) and (_any(toks, LOWER_WORDS) or re.search(r"(?:^|\s)-\s*\d", part)):
+        return "lower"
+    if _any(toks, ("max", "maxed", "set")) or to_n or re.search(r"=\s*\d", part):
+        return "total"
+    if _any(toks, ADD_WORDS) or "+" in part or POINTS_INTO.search(part):
+        return "add"
+    return None
+
+
+def _has_run(ws: list[str], run: list[str]) -> bool:
+    return bool(run) and any(ws[i:i + len(run)] == run for i in range(len(ws) - len(run) + 1))
+
+
+def _skill_forms(name: str) -> list[list[str]]:
+    """The ways a request writes a skill: its words ("frozen orb"), its words as one ("frozenorb"), a nickname
+    ("fo"). A short name the model wrote as it is ("bo") is its own words."""
+    ws = fold(name).split()
+    return [ws, ["".join(ws)], *[fold(n).split() for n in skill_nicknames(name)]]
+
+
+def _modes_by_clause(raw: str, forms: list[list[list[str]]]) -> list[str] | None:
+    """"max blizzard, 1 point in teleport": the mode ("total", "add" or "lower") of each of a command's skills
+    or attributes (`forms`: the ways the request may write each one), read in the clause that names it. A
+    clause that says none takes the mode of the nearest one before it that says one ("max smite and holy
+    shield"), else of the one after it. None, to read the request as a whole as before: it says no total, or
+    no add and no lowering, it puts the rest of the points somewhere, or a name is in no clause or in clauses
+    that say different things."""
+    if rest_into(raw):
+        return None
+    parts = [p for p in re.split(rf"{_COMMA}|;|\band\b|\bthen\b|\balso\b", raw) if p and p.strip()]
+    own = [_clause_mode(p) for p in parts]
+    if "total" not in own or not ("add" in own or "lower" in own):
+        return None
+    mode = [m or next((own[j] for j in range(i - 1, -1, -1) if own[j]), None)
+            or next((own[j] for j in range(i + 1, len(own)) if own[j]), None) for i, m in enumerate(own)]
+    words = [fold(p).split() for p in parts]
+    out = []
+    for fs in forms:
+        ms = {mode[i] for i, ws in enumerate(words) if any(_has_run(ws, f) for f in fs)}
+        if len(ms) != 1:
+            return None
+        out.append(ms.pop())
+    return out
 
 
 _NEW_NAMED = re.compile(r"\b(?:new|create|make|roll|start)\b.*?\b(?:called|named)\s+([A-Za-z][\w-]{1,15})\b", re.I)
@@ -913,8 +973,13 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     commands = _repeats_once(commands, request)
     tree_made: list[dict] = []   # skills commands made from a skill the model wrote as a tree
     emptied: list[dict] = []     # skills commands whose every skill the request does not name
+    # "give me 5m gold and 1m more in the stash": the model wrote both amounts, each is read in its own clauses
+    # ("max gold" and "remove all my gold" are rewritten after the loop, as before)
+    gold_both = _any(toks, _STASH_WORDS) and not GOLD_MOST.search(raw) and not _GOLD_NONE.search(raw) and all(
+        any(isinstance(c, dict) and c.get("do") == "gold" and k in c for c in commands) for k in ("gold", "stash_gold"))
     for cmd in commands:
         cmd = dict(cmd)
+        more: list[dict] = []   # the commands this one is split into, after it
         do = cmd.get("do")
         who_k = {"character": cmd["character"]} if cmd.get("character") else {}
         if do == "forge" and not _FORGE_SAID.search(raw):
@@ -1172,6 +1237,20 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             if not had and len(commands) > 1 and not any(_attr_said(f, toks) for f in _FIELD_WORDS):
                 notes.append("stats: dropped (the request names no attribute)")
                 continue
+            fs = [f for f in _FIELD_WORDS if f in cmd]
+            modes = _modes_by_clause(raw, [[[w] for w in _FIELD_WORDS[f]] for f in fs]) \
+                if fs and "stat_points" not in cmd and "skill_points" not in cmd else None
+            if modes:
+                # "set str to 156, put 50 points into vit": each attribute is a total, an add or a lowering as
+                # its own clause says, one command for each (a total has no add and no lower)
+                groups: dict[str, list] = {}
+                for f, m in zip(fs, modes):
+                    groups.setdefault(m, []).append(f)
+                base = {k: v for k, v in cmd.items() if k not in fs and k not in ("add", "lower")}
+                out += [{**base, **{f: cmd[f] for f in gf}, **({m: True} if m != "total" else {})}
+                        for m, gf in groups.items()]
+                notes.append(f"stats: {', '.join(groups)} as each attribute's own clause says")
+                continue
         if do == "stats" and lower_said and _any(toks, ADD_WORDS) and not cmd.get("lower"):
             # "lower dex by 5 and add 10 str": the attributes a lowering clause names come off, the rest are added
             down = _lowered_fields(raw)
@@ -1196,10 +1275,25 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if do == "stats" and not cmd.get("add") and not cmd.get("lower") and (add_said or "by" in toks):
             cmd["add"] = True
             notes.append("stats: add from the request")
+        stash = None   # gold: read only in the parts that name the stash (True), or only in the others (False)
+        if do == "gold" and gold_both and ("gold" in cmd or "stash_gold" in cmd):
+            # "give me 5m gold and 1m more in the stash": the stash's amount in the parts that name the stash, the
+            # character's in the other gold parts, each command (one for each, if the two read differently)
+            # from its own
+            def gmode(st):
+                return "lower" if _lowers_from(raw, True, st) else "add" if _adds_to(raw, True, st) else "total"
+            if "gold" in cmd and "stash_gold" in cmd and gmode(False) != gmode(True):
+                m = gmode(True)
+                more.append({**{k: v for k, v in cmd.items() if k not in ("gold", "add", "lower")},
+                             **({m: True} if m != "total" else {})})
+                del cmd["stash_gold"]
+                notes.append(f"gold: the stash's amount is a command of its own ({m}, as its clause says)")
+            if ("gold" in cmd) != ("stash_gold" in cmd):
+                stash = "stash_gold" in cmd
         if do in ("skills", "gold"):
             # "+5 to blizzard", "1m more gold": the number goes on top of what the character has. Read in the
             # request's own part for it, so "level me up and give me 500k gold" stays a total
-            if _lowers_from(raw, gold=do == "gold"):
+            if _lowers_from(raw, gold=do == "gold", stash=stash):
                 # "take 3 out of blizzard", "remove 1m gold": the number comes off what the character has
                 if not cmd.get("lower"):
                     cmd["lower"] = True
@@ -1209,7 +1303,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 drop("lower", f"no lowering word beside the {do} in the request")
             if cmd.get("lower"):
                 pass
-            elif _adds_to(raw, gold=do == "gold"):
+            elif _adds_to(raw, gold=do == "gold", stash=stash):
                 if not cmd.get("add"):
                     cmd["add"] = True
                     notes.append(f"{do}: add from the request")
@@ -1324,7 +1418,31 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 if had_skills and "tree" not in cmd and "all_to" not in cmd:
                     emptied.append(cmd)
                 cmd.pop("skills", None)
-        out.append(cmd)
+        modes = _modes_by_clause(raw, [_skill_forms(s["skill"]) for s in cmd["skills"]]) \
+            if do == "skills" and cmd.get("skills") and "tree" not in cmd and "all_to" not in cmd else None
+        if modes:
+            # "max smite and holy shield, 1 point in charge": each skill is a total, an add or a lowering as
+            # its own clause says, one command for each (a total has no add and no lower)
+            groups: dict[str, list] = {}
+            for s, m in zip(cmd["skills"], modes):
+                groups.setdefault(m, []).append(s)
+            was = "lower" if cmd.get("lower") else "add" if cmd.get("add") else "total"
+            for n, (m, ss) in enumerate(groups.items()):
+                if n == 0 and len(groups) == 1 and m == was:
+                    break   # read as before
+                c = cmd if n == 0 else {k: v for k, v in cmd.items() if k not in ("add", "lower")}
+                c["skills"] = ss
+                c.pop("add", None)
+                c.pop("lower", None)
+                if m != "total":
+                    c[m] = True
+                if n:
+                    more.append(c)
+            else:
+                notes.append(f"skills: {', '.join(groups)} as each skill's own clause says")
+            if more and any(cmd is t for t in tree_made):
+                tree_made.extend(more)   # each still joins a skill written as a tree, of its own mode
+        out += [cmd, *more]
 
     # "roll me a new zon called Jabby" answered with a refusal: the request makes a character of one class with
     # the name it gives

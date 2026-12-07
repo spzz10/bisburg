@@ -197,6 +197,8 @@ class Resolver:
         # and a spirit shield on my swap" is one weapon and one shield, side by side
         self._swap_hand: str | None = None
         self._forge_class: str | None = None   # the class of the character a forge request is for
+        # every command of the request (rehearse sets it while it resolves them one at a time)
+        self._cmds: list[dict] = []
 
     def _ask(self, question: str, opts: list, more: str = "") -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
@@ -1027,11 +1029,26 @@ class Resolver:
         return self._ask(f"{who} is {cls} and has no skill tree called \"{words}\". {who}'s trees are "
                          f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?", choices)
 
+    def _skills_elsewhere(self, cmd: dict, who: str, cid: int, selected) -> set:
+        """The ids of the skills another skills command of the request names for the same character: "max
+        blizzard, 1 point in teleport" is a total and an add, and neither takes the other's skill again."""
+        out: set = set()
+        for c in self._cmds:
+            if c is cmd or not isinstance(c, dict) or c.get("do") != "skills" or not c.get("skills") \
+                    or self._who(c, selected) != who:
+                continue
+            for s in c["skills"]:
+                hit = self.cat.skill(str(s.get("skill", "")), cid)
+                if isinstance(hit, tuple):
+                    out.add(str(hit[0]))
+        return out
+
     def _c_skills(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
         cid = self._class_id(who)
+        elsewhere = self._skills_elsewhere(cmd, who, cid, selected)   # before `cmd` is a copy of itself below
         skills, said = {}, []
         tree = cmd.get("tree")
         if not isinstance(tree, dict) and not cmd.get("skills"):
@@ -1085,16 +1102,18 @@ class Resolver:
             said.append(f"{hit[1]} {s['points']}")
         if skills and not any(w in self._said.split() for w in ("not", "except", "without", "but", "dont")) \
                 and not (isinstance(tree, dict) and not cmd.get("skills")):
-            # "max ww bo and shout" written without the bo: a skill the request names with its points
+            # "max ww bo and shout" written without the bo: a skill the request names with its points (not one
+            # another skills command of the request names)
             for s in self._skills_said(who):
                 hit = self.cat.skill(s["skill"], cid)
-                if isinstance(hit, tuple) and str(hit[0]) not in skills:
+                if isinstance(hit, tuple) and str(hit[0]) not in skills and str(hit[0]) not in elsewhere:
                     skills[str(hit[0])] = s["points"]
                     said.append(f"{hit[1]} {s['points']}")
             # "20 blizzard, 1 cold mastery" written as 20 for both: the number written beside a skill is its own
             for s in self._skills_said(who, digits=True):
                 hit = self.cat.skill(s["skill"], cid)
-                if isinstance(hit, tuple) and skills.get(str(hit[0])) not in (None, s["points"]):
+                if isinstance(hit, tuple) and str(hit[0]) not in elsewhere \
+                        and skills.get(str(hit[0])) not in (None, s["points"]):
                     said = [f"{hit[1]} {s['points']}" if x == f"{hit[1]} {skills[str(hit[0])]}" else x for x in said]
                     skills[str(hit[0])] = s["points"]
         if cmd.get("lower") and (skills or "all_to" in cmd):
