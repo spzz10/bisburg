@@ -133,8 +133,9 @@ const CV = (() => {
     return null;
   }
   /* Try `steps` on a copy. `kept`: how many of them the last good trial already held; when a later one is
-     refused the tab stays as it was and says why, when an earlier one is (the files changed underneath)
-     everything unsaved is dropped. */
+     refused the tab stays as it was and says why. When an earlier one is (the files changed underneath), the
+     steps before it are kept and tried again, and it and the ones after it are dropped; if the first step is
+     the one refused, everything unsaved is dropped. */
   async function replan(steps, kept) {
     if (!steps.length) return load();
     if (S.busy) return;
