@@ -2,6 +2,12 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a Character-tab Do it that stops partway keeps the changes it did not save
+
+When a Do it from the Character tab stops partway (a refused step, a locked file, the game started, a bug), the changes
+that were not saved stay in the tab and are tried again on the files as they are now, instead of being thrown away with
+the plan. Press Do it again once the cause is sorted out. Undo still puts back what was saved.
+
 ## Unreleased: the shared stash's counters card sets every changed counter in one change
 
 "Try these counts" is now one change however many counters you typed a number into. It writes the shared stash once and

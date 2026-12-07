@@ -178,6 +178,19 @@ const CV = (() => {
       if (S.plan && S.plan.id && S.plan.id !== old) S.note = { text: said + "The plan was worked out again on the files as they are now. Check it and press Do it once more.", cls: "warn" };
       render(); return;
     }
+    if (res.error && Number.isInteger(res.unsaved_from) && res.unsaved_from >= 0 && res.unsaved_from < S.pending.length) {
+      // stopped partway: keep what was not saved and try it again on the files as they are now
+      const k = res.unsaved_from, rest = S.pending.slice(k);
+      let drop = k;
+      while (drop > 0 && S.groups.length && S.groups[0] <= drop) drop -= S.groups.shift();
+      if (drop > 0 && S.groups.length) S.groups[0] -= drop;
+      S.pending = rest; S.plan = null;
+      const said = (n ? `${n} saved, then: ` : "") + res.error;
+      await replan(rest, rest.length);
+      if (S.plan && S.plan.id) S.note = { text: said + ` The ${rest.length} change${rest.length === 1 ? "" : "s"} not saved yet ${rest.length === 1 ? "is" : "are"} kept below: press Do it again once that is sorted out.`, cls: "err" };
+      else S.note = { text: said + (S.note && S.note.text ? " " + S.note.text : ""), cls: "err" };
+      render(); poll(); return;
+    }
     S.note = res.error ? { text: (n ? `${n} saved, then: ` : "") + res.error, cls: "err" }
       : { text: `Saved ${n} change${n === 1 ? "" : "s"}. A backup was kept: "Undo last change" puts it back.`, cls: "done" };
     forget = true; await load(); poll();

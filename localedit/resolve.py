@@ -80,6 +80,7 @@ class Step:
     line: str
     seed: str | None = None   # the Character tab: what the random ids of a new item come from, so the item
     #                           has the same key in every trial and when it is written (later steps name it)
+    page: int | None = None   # the index of the Character-tab step it came from; chat plans leave it None
 
     def key(self) -> tuple:
         """What two steps must share to be the same change (the eval's comparison)."""

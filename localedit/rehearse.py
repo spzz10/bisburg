@@ -183,7 +183,7 @@ def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, a
         sb = _copy(real, Path(d))
         for i, (op, args) in enumerate(steps):
             try:
-                s = Step(op, args, describe(sb, op, args), f"{base}:{i}")
+                s = Step(op, args, describe(sb, op, args), f"{base}:{i}", page=i)
                 try:
                     random.seed(s.seed)
                     sb.run(op, args)
@@ -191,6 +191,8 @@ def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, a
                     fix = _with_points(sb, s, e)
                     if not fix:
                         raise
+                    for f in fix:
+                        f.page = i
                     plan.steps += fix
             except Refused as e:
                 plan.failed = i

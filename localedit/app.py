@@ -98,6 +98,12 @@ def _os_reason(e: OSError) -> str:
     what = e.strerror or "an error"
     return f"Windows could not write a save file ({what}). Try again"
 
+def _unsaved(s) -> dict:
+    """The Character tab's step the stop left unwritten (its page index), so the tab keeps that change and those after."""
+    page = getattr(s, "page", None)
+    return {"unsaved_from": page} if page is not None else {}
+
+
 class App:
     def __init__(self, port: int = PORT, save_dir: str | None = None, game_dir: str | None = None,
                  llama_dir: str | None = None, model_url: str | None = None, data_dir: str | None = None,
@@ -561,22 +567,22 @@ class App:
                                 "error": "Diablo II is running: close it, then press Do it again. Nothing was written."}
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": Diablo II was started. "
-                                                   "Close it; Undo puts back what was saved."}
+                                                   "Close it; Undo puts back what was saved.", **_unsaved(s)}
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": {e}"}
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": {e}", **_unsaved(s)}
                 except OSError as e:   # Windows: the file locked by antivirus/OneDrive/a backup tool, or the disk full
                     self._remember(first_backup, done, p.get("created", []))   # the failed step was rolled back itself
                     saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
                              + ". Undo puts those back." if done else "Nothing was written.")
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": {_os_reason(e)}. {saved}"}
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": {_os_reason(e)}. {saved}", **_unsaved(s)}
                 except Exception as e:   # a bug: keep Undo for what was saved, and leave the traceback for a report
                     self._remember(first_backup, done, p.get("created", []))
                     log = error_log(self.data, f"applying the step \"{s.op}\"")
                     saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
                              + ". Undo puts those back." if done else "Nothing was written.")
                     return {"done": done, "error": f"Stopped at \"{s.line}\": BISburg hit a bug "
-                                                   f"({type(e).__name__}: {e}). {saved} {_bug_where(log)}"}
+                                                   f"({type(e).__name__}: {e}). {saved} {_bug_where(log)}", **_unsaved(s)}
                 finally:
                     random.seed()
                 for f in r.get("files", []):
