@@ -109,12 +109,35 @@ const CV = (() => {
     S.sheetRetry = again;
     return again;
   }
+  /* Which item stays selected after a trial: the same one (owner, key) in the new view `v`, the edited one
+     found again by where it sits, or none when it was removed or left this character. */
+  function reselect(v, sel, was, added) {
+    if (!sel) return null;
+    const lists = (owner) => owner === "merc" ? (v.mercenary || {}).items || [] : owner === v.name ? v.items || [] : (v.stash || {}).items || [];
+    const sOwner = (v.stash || {}).owner || "shared";
+    const all = [{ owner: v.name, items: v.items || [] }, { owner: sOwner, items: (v.stash || {}).items || [] }, { owner: "merc", items: (v.mercenary || {}).items || [] }];
+    const mine = (a) => a && a.key === sel.key && (sel.owner === "merc" ? !!a.merc : a.owner === sel.owner);
+    if (added.some((st) => st.op === "item_remove" && mine(st.args))) return null;
+    if (added.some((st) => st.op === "item_edit" && mine(st.args))) {
+      if (!was) return null;
+      const list = lists(sel.owner), same = (i) => i.where === was.where && i.mode === was.mode && i.location === was.location &&
+        (was.mode !== 0 || (i.page === was.page && i.x === was.x && i.y === was.y));
+      const hits = list.filter(same);
+      return hits.length === 1 ? { owner: sel.owner, key: hits[0].key } : null;
+    }
+    const first = all.find((g) => g.owner === sel.owner) || null;
+    for (const g of (first ? [first] : []).concat(all.filter((x) => x !== first))) {
+      if (g.items.some((i) => i.key === sel.key)) return { owner: g.owner, key: sel.key };
+    }
+    return null;
+  }
   /* Try `steps` on a copy. `kept`: how many of them the last good trial already held; when a later one is
      refused the tab stays as it was and says why, when an earlier one is (the files changed underneath)
      everything unsaved is dropped. */
   async function replan(steps, kept) {
     if (!steps.length) return load();
     if (S.busy) return;
+    const was = S.view && S.sel ? selected(S.view) : null, sel0 = S.sel ? { owner: S.sel.owner, key: S.sel.key } : null;
     S.busy = true; busyMark();
     let r;
     try { r = await api("/api/change", { name: S.name, steps, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
@@ -126,7 +149,8 @@ const CV = (() => {
       }
       S.note = { text: r.error, cls: "err" }; S.skillEdit = null; render(); return;
     }
-    S.pending = steps; S.plan = r; S.view = r.view; S.sel = null; S.edit = null; S.note = null; S.skillEdit = null;
+    S.pending = steps; S.plan = r; S.view = r.view; S.sel = reselect(r.view, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
+    S.edit = null; S.note = null; S.skillEdit = null;
     if (wantSheet()) return replan(steps, steps.length);
     render();
   }
