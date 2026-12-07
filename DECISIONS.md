@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: raising Vitality or Energy adds max life, stamina and mana, as spending stat points does
+
+`set_stats` (the Character tab and the chat) now moves max life and stamina by CharStats LifePerVitality and
+StaminaPerVitality per Vitality point, and max mana by ManaPerMagic per Energy point, and the current value rises
+with it (never above the max). The plan line names it ("vitality 25 -> 300, max life 420 -> 970"). A raise after a
+respec or a lowering gives back what the lowering took. An explicit maxhp, hitpoints, mana, stamina (and so on)
+given in the same call wins for that pool. A number a save cannot hold is refused in a plain sentence.
+
 ## Unreleased: the item inspector copies into shared tabs and to other characters, by toggle or Ctrl-drop
 
 The old "Copy into" row became a "Copy (this one stays where it is)" checkbox. While it is on, the Move to,

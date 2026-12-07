@@ -267,6 +267,36 @@ def _want(**checks) -> None:
             raise Refused(f"{name} is too long")
 
 
+_POOLS_BY_STAT = {"vitality": (("maxhp", "hitpoints", "LifePerVitality", "life"),
+                               ("maxstamina", "stamina", "StaminaPerVitality", "stamina")),
+                  "energy": (("maxmana", "mana", "ManaPerMagic", "mana"),)}
+
+
+def _attr_pools(ch: Character, stat: str, old: int, new: int, skip: frozenset | set = frozenset()) -> None:
+    """Move max life/stamina (vitality) or max mana (energy) by what the game's stat points give per point
+    (CharStats LifePerVitality, StaminaPerVitality, ManaPerMagic; raw values are << 6), for `stat` going old -> new.
+    A raise lifts the current value by the same amount (never above the new max); a lowering never takes a max
+    below 1 << 6 and caps the current value at the new max. Pools named in `skip` are left alone. Strength and
+    dexterity move nothing. Raises Refused if a new max would not fit the save."""
+    if new == old:
+        return
+    cs = ch.tables.charstat(ch.class_id)
+    for mx, now, col, word in _POOLS_BY_STAT.get(stat, ()):
+        if mx in skip or now in skip:
+            continue
+        delta = ((new - old) * int(cs.get(col, "0") or 0)) << 6
+        if not delta:
+            continue
+        sdef = ch.tables.stat(mx)
+        raw = max(ch._raw(mx) + delta, 1 << 6)
+        if raw >= (1 << sdef.csv_bits):
+            top = ((1 << sdef.csv_bits) - 1) >> 6
+            raise Refused(f"{stat.capitalize()} {new} would give more max {word} than a save can hold ({top:,})")
+        cur = ch._raw(now)
+        ch._set_raw(mx, raw)
+        ch._set_raw(now, min(cur + delta, raw) if delta > 0 else min(cur, raw))
+
+
 class SaveManager:
     def __init__(self, save_dir: str | Path, game_dir: str | Path | None, data_dir: str | Path,
                  tables: Tables | None = None,
@@ -1688,6 +1718,9 @@ class SaveManager:
         return self._save_char(p, ch, "set_level", {"name": name, "level": level})
 
     def op_set_stats(self, name: str, **stats: int) -> dict:
+        """Set stats. Raising or lowering vitality or energy moves max life, stamina and mana by what the game's
+        stat points give per point (see _attr_pools); an explicit maxhp, hitpoints, maxstamina, stamina, maxmana or
+        mana in the same call wins for that pool."""
         allowed = {"strength", "dexterity", "vitality", "energy", "statpts", "newskills",
                    "hitpoints", "maxhp", "mana", "maxmana", "stamina", "maxstamina"}
         bad = set(stats) - allowed
@@ -1695,7 +1728,10 @@ class SaveManager:
             raise Refused(f"settable stats: {', '.join(sorted(allowed))}")
         p, ch = self.load_char(name)
         for k, v in stats.items():
+            old = ch.get_stat(k)
             ch.set_stat(k, int(v))
+            if k in _POOLS_BY_STAT:   # max life/stamina/mana follow, unless the caller gave that number itself
+                _attr_pools(ch, k, old, int(v), set(stats))
         return self._save_char(p, ch, "set_stats", {"name": name, **stats})
 
     def op_set_skills(self, name: str, skills: dict | None = None, all_to: int | None = None) -> dict:

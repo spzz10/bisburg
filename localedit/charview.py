@@ -18,7 +18,7 @@ import re
 
 from pd2save import forge, tooltip
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import HC_SHARED, Refused, SaveManager
+from pd2save.ops import HC_SHARED, Refused, SaveManager, _attr_pools
 
 MAX_STEPS = 40
 # operation -> {argument: (types, required)}; anything else in a step is refused before pd2save sees it
@@ -281,8 +281,9 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
                 + ("" if a.get("grant_points", True) else " (no stat or skill points added)"))
     if op == "set_stats":
         st = s["stats"]
-        return f"{a['name']}: " + ", ".join(f"{_STAT_WORDS[k]} {st.get(k, 0)} -> {v}"
-                                            for k, v in a.items() if k in _STAT_WORDS)
+        return f"{a['name']}: " + ", ".join([f"{_STAT_WORDS[k]} {st.get(k, 0)} -> {v}"
+                                             for k, v in a.items() if k in _STAT_WORDS]
+                                            + stat_gain_words(mgr, a["name"], a))
     if op == "set_skills":
         have = {str(k["id"]): k for k in s["skills"]}
         said = [f"{have[k]['name']} {have[k]['points']} -> {v}" for k, v in a["skills"].items() if k in have]
@@ -320,6 +321,23 @@ def respec_words(mgr: SaveManager, who: str, how: dict) -> tuple[list[str], dict
         if new != old:
             said.append(f"max {k} {old} -> {new}")
     return said, got
+
+
+def stat_gain_words(mgr: SaveManager, who: str, changes: dict) -> list[str]:
+    """The max life and max mana a set_stats call moves through vitality and energy, in words
+    (['max life 420 -> 970']); worked out in memory on the loaded character, nothing is written."""
+    if not any(k in changes for k in ("vitality", "energy")):
+        return []
+    ch = mgr.load_char(who)[1]
+    was = {"life": ch.get_stat("maxhp"), "mana": ch.get_stat("maxmana")}
+    try:
+        for k in ("vitality", "energy"):
+            if k in changes:
+                _attr_pools(ch, k, ch.get_stat(k), int(changes[k]), set(changes))
+    except Refused:
+        return []   # the op itself refuses it with the plain sentence
+    now = {"life": ch.get_stat("maxhp"), "mana": ch.get_stat("maxmana")}
+    return [f"max {k} {was[k]} -> {now[k]}" for k in ("life", "mana") if now[k] != was[k]]
 
 
 def class_base(mgr: SaveManager, name: str) -> dict:

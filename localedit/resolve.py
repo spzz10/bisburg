@@ -906,7 +906,8 @@ class Resolver:
                 return Ask(f"{who} has no stat points left to spend.")
             new = int(now.get(into[0], 0)) + pts
             return [Step("set_stats", {"name": who, into[0]: new, "statpts": 0},
-                         f"{who}: {into[0]} {new} (all {pts} stat points still to spend)")]
+                         f"{who}: {into[0]} {new} (all {pts} stat points still to spend)"
+                         + "".join(", " + w for w in charview.stat_gain_words(self.mgr, who, {into[0]: new})))]
         if not want:
             read = self._skills_said(who)   # "20 in whirlwind" read as an attribute: a skill's name is a skill
             if read:
@@ -932,7 +933,8 @@ class Resolver:
         words = {v: k.replace("_", " ") for k, v in _STAT_KEYS.items()}
         if want:
             out.append(Step("set_stats", {"name": who, **want},
-                            f"{who}: " + ", ".join(f"{words[k]} {v}" for k, v in want.items())))
+                            f"{who}: " + ", ".join([f"{words[k]} {v}" for k, v in want.items()]
+                                                   + charview.stat_gain_words(self.mgr, who, want))))
         return out or Ask(f"{who}'s stats are already that.")
 
     def _c_respec(self, cmd, selected):
