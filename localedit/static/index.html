@@ -754,7 +754,7 @@ for (const b of $("#tabs").children) b.onclick = () => showTab(b.dataset.tab);
 $("#quit").onclick = async () => {
   poll.quit = true; clearTimeout(poll.t);
   let gone = true;
-  try { await api("/api/quit", {}); } catch (e) { gone = false; }
+  try { const q = await api("/api/quit", {}); if (q.error) gone = false; } catch (e) { gone = false; }
   document.body.replaceChildren(el("div", "msg bot", gone ? "BISburg has stopped and the model is unloaded. You can close this tab." :
     "BISburg did not answer: it may have stopped already. You can close this tab."));
 };

@@ -335,7 +335,8 @@ const CV = (() => {
       let r;
       try { r = await api("/api/find_items", { q: text }); } catch (e) { r = { items: [] }; }
       if (q.value.trim() !== text) return;
-      list.replaceChildren(...(r.items.length ? r.items.map((i) => h("button", { type: "button", class: `k-${i.kind}`, onclick: () => make(i.n) }, i.label))
+      const items = r.error ? [] : r.items || [];
+      list.replaceChildren(...(items.length ? items.map((i) => h("button", { type: "button", class: `k-${i.kind}`, onclick: () => make(i.n) }, i.label))
         : [h("div", { class: "hint", text: "No item of the game has that name." })]));
       list.hidden = false;
     };
