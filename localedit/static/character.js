@@ -14,7 +14,7 @@ const CV = (() => {
   const SWAP_OF = { "right hand": "swap right", "left hand": "swap left" };
   const QLABEL = { inferior: "Inferior", normal: "Normal", superior: "Superior", magic: "Magic", set: "Set", rare: "Rare",
     unique: "Unique", crafted: "Crafted", runeword: "Runeword", tempered: "Tempered" };
-  const S = { name: null, view: null, pending: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
+  const S = { copy: false, name: null, view: null, pending: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
     skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
     stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null };
   const PICS = new Map(), WAIT = new Map(), ICONS = new Map();
@@ -178,7 +178,7 @@ const CV = (() => {
       S.drag = { owner, key: it.key, it, w, h: hh,
         gx: Math.min(w - 1, Math.max(0, Math.floor((e.clientX - r.left) / PITCH))),
         gy: Math.min(hh - 1, Math.max(0, Math.floor((e.clientY - r.top) / PITCH))) };
-      e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", it.key);
+      e.dataTransfer.effectAllowed = "copyMove"; e.dataTransfer.setData("text/plain", it.key);
       hideTip(); t.classList.add("dragging");
     });
     t.addEventListener("dragend", endDrag);
@@ -260,11 +260,12 @@ const CV = (() => {
       g.append(t);
     }
     let ghost = null;
+    const copying = (e) => (e.ctrlKey || S.copy) && S.drag && S.drag.owner !== "merc";
     const at = (e) => {
-      const r = g.getBoundingClientRect(), d = S.drag;
+      const r = g.getBoundingClientRect(), d = S.drag, cp = copying(e);
       const x = Math.floor((e.clientX - r.left - PAD) / PITCH) - d.gx, y = Math.floor((e.clientY - r.top - PAD) / PITCH) - d.gy;
       const inside = x >= 0 && y >= 0 && x + d.w <= cols && y + d.h <= rows;
-      const hit = items.some((o) => !(d.owner === owner && o.key === d.key) && o.x < x + d.w && x < o.x + (o.w || 1) && o.y < y + d.h && y < o.y + (o.h || 1));
+      const hit = items.some((o) => (cp || !(d.owner === owner && o.key === d.key)) && o.x < x + d.w && x < o.x + (o.w || 1) && o.y < y + d.h && y < o.y + (o.h || 1));
       return { x, y, ok: inside && !hit };
     };
     g.addEventListener("dragover", (e) => {
@@ -274,16 +275,21 @@ const CV = (() => {
       const cx = Math.max(0, Math.min(cols - S.drag.w, p.x)), cy = Math.max(0, Math.min(rows - S.drag.h, p.y));
       ghost.classList.toggle("no", !p.ok);
       ghost.style.gridColumn = `${cx + 1} / span ${S.drag.w}`; ghost.style.gridRow = `${cy + 1} / span ${S.drag.h}`;
-      if (p.ok) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }
+      if (p.ok) { e.preventDefault(); e.dataTransfer.dropEffect = copying(e) ? "copy" : "move"; }
     });
     g.addEventListener("dragleave", (e) => { if (!g.contains(e.relatedTarget) && ghost) { ghost.remove(); ghost = null; } });
     g.addEventListener("drop", (e) => {
       e.preventDefault();
       if (!S.drag) return;
-      const p = at(e), d = S.drag;
+      const p = at(e), d = S.drag, cp = copying(e);
       endDrag(); ghost = null;
       if (!p.ok) return;
       if (d.owner === "merc") return push({ op: "merc_unequip", args: { name: S.name, slot: slotOf(d.it), where, x: p.x, y: p.y } });
+      if (cp) {
+        const a = { owner: d.owner, key: d.key, where, x: p.x, y: p.y };
+        if (owner !== d.owner) a.to_owner = owner;
+        return push({ op: "item_copy", args: a });
+      }
       if (d.owner === owner && d.it.mode === 0 && d.it.x === p.x && d.it.y === p.y && items.includes(d.it)) return;
       const args = { owner: d.owner, key: d.key, where, x: p.x, y: p.y };
       if (owner !== d.owner) args.to_owner = owner;
@@ -615,7 +621,7 @@ const CV = (() => {
   function inspector(v) {
     const it = selected(v);
     if (!it) return h("div", { class: "cv-col cv-insp" }, h("div", { class: "hint", text: "Click an item to see it and choose where it goes. " +
-      "Or drag: between the grids, onto a slot to put it on, onto the mercenary to give it." }));
+      "Or drag: between the grids, onto a slot to put it on, onto the mercenary to give it. Hold Ctrl while dropping to copy instead of moving." }));
     const owner = S.sel.owner, m = v.mercenary || {}, tabs = v.stash && v.stash.grid ? v.stash.tabs || 0 : 0;
     const btn = (label, step, title, cls) => h("button", { type: "button", class: cls || "", title, onclick: () => push(step) }, label);
     const rows = [];
@@ -625,21 +631,22 @@ const CV = (() => {
       row("Take off into", btn("Inventory", off("inventory")), btn("Stash", off("stash")), btn("Cube", off("cube")));
       if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), off(`shared:${i + 1}`), `Shared stash tab ${i + 1}`, "sq")));
     } else {
-      const go = (where, to) => { const args = { owner, key: it.key, where }; if (to !== owner) args.to_owner = to; return { op: "item_move", args }; };
-      row(it.mode === 1 ? "Take off into" : "Move to", btn("Inventory", go("inventory", v.name)), btn("Stash", go("stash", v.name)), btn("Cube", go("cube", v.name)));
+      const cp = S.copy;
+      rows.push(h("div", { class: "act-row" }, h("label", { class: "chk" },
+        h("input", { type: "checkbox", checked: cp, onchange: (e) => { S.copy = e.target.checked; render(); } }), "Copy (this one stays where it is)")));
+      const go = (where, to) => { const args = { owner, key: it.key, where }; if (to !== owner) args.to_owner = to; return { op: cp ? "item_copy" : "item_move", args }; };
+      row(cp ? "Copy into" : it.mode === 1 ? "Take off into" : "Move to", btn("Inventory", go("inventory", v.name)), btn("Stash", go("stash", v.name)), btn("Cube", go("cube", v.name)));
       if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), go(`shared:${i + 1}`, stashOwner()), `Shared stash tab ${i + 1}`, "sq")));
-      const wear = it.mode === 0 && (it.kind === "armor" || it.kind === "weapon" || /^(ring|amul)/.test(it.type || ""));
+      const wear = !cp && it.mode === 0 && (it.kind === "armor" || it.kind === "weapon" || /^(ring|amul)/.test(it.type || ""));
       if (wear) row("Wear", btn(`Put on ${v.name}`, { op: "equip_item", args: { name: v.name, owner, key: it.key } }, "What is in that slot comes back to where this item was"),
         m.present && !m.dead && it.kind ? btn("Give to mercenary", { op: "merc_equip", args: { name: v.name, owner, key: it.key } }) : null);
-      const copy = (where) => ({ op: "item_copy", args: { owner, key: it.key, where } });
-      row("Copy into", btn("Inventory", copy("inventory"), "A second one, this one stays"), btn("Stash", copy("stash")), btn("Cube", copy("cube")));
       const others = ((st && st.characters) || []).filter((c) => c.editable !== false).map((c) => c.name).filter((n) => n && n !== v.name);
       if (others.length) {
         const who = h("select", { "aria-label": "Another character" }, others.map((n) => h("option", { value: n, text: n })));
         if (others.includes(S.other)) who.value = S.other;
         who.addEventListener("change", () => { S.other = who.value; });
-        const send = (where) => h("button", { type: "button", title: "Moves it to that character", onclick: () => push(go(where, who.value)) }, where === "inventory" ? "Inventory" : "Stash");
-        row("Give to", who, send("inventory"), send("stash"));
+        const send = (where) => h("button", { type: "button", title: cp ? "A copy goes to that character; this one stays" : "Moves it to that character", onclick: () => push(go(where, who.value)) }, where === "inventory" ? "Inventory" : "Stash");
+        row(cp ? "Copy to" : "Give to", who, send("inventory"), send("stash"));
       }
     }
     const merc = owner === "merc";
@@ -1281,6 +1288,7 @@ const CV = (() => {
     if (!r) return;
     const top = r.scrollTop;
     const drafts = forget ? null : captureDrafts(r);
+    if (forget) S.copy = false;
     forget = false;
     hideTip();
     if (!S.view) {
@@ -1331,7 +1339,7 @@ const CV = (() => {
     S.stale = false;
     if (S.pending.length) replan(S.pending, S.pending.length); else { render(); load(); }
   }
-  function follow(name) { if (name !== S.name) { forget = true; S.name = name; S.sel = null; S.bk = null; S.stale = true; if (!S.pending.length) S.view = null; } }
+  function follow(name) { if (name !== S.name) { forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.stale = true; if (!S.pending.length) S.view = null; } }
   function show() { follow(st && st.selected); if (S.stale) refresh(); else render(); }   // the tab was opened
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
