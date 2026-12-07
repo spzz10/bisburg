@@ -2,6 +2,11 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Step back takes back everything one Try added
+
+Step back on the Character tab used to remove only the last line. It now removes the whole group the last Try
+added (for example Level and Gold from one "Try these numbers", or every counter from one "Try these counts").
+
 ## Unreleased: a request that mixes a total and an add adds only where its own clause says so
 
 The reader used to decide add or lower once per command: one add clause anywhere ("1 point in teleport") made

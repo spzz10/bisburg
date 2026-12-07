@@ -14,7 +14,7 @@ const CV = (() => {
   const SWAP_OF = { "right hand": "swap right", "left hand": "swap left" };
   const QLABEL = { inferior: "Inferior", normal: "Normal", superior: "Superior", magic: "Magic", set: "Set", rare: "Rare",
     unique: "Unique", crafted: "Crafted", runeword: "Runeword", tempered: "Tempered" };
-  const S = { copy: false, name: null, view: null, pending: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
+  const S = { copy: false, name: null, view: null, pending: [], groups: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
     skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
     stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null };
   const PICS = new Map(), WAIT = new Map(), ICONS = new Map();
@@ -99,7 +99,7 @@ const CV = (() => {
     try { r = await api("/api/character", { name: S.name, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
     S.busy = false; S.stale = false;
     if (r.error) { S.view = null; S.note = { text: r.error, cls: "err" }; render(); return; }
-    S.view = r.view; S.pending = []; S.plan = null; S.skillEdit = null;
+    S.view = r.view; S.pending = []; S.groups = []; S.plan = null; S.skillEdit = null;
     if (wantSheet()) return load();
     render();
   }
@@ -149,6 +149,12 @@ const CV = (() => {
       }
       S.note = { text: r.error, cls: "err" }; S.skillEdit = null; render(); return;
     }
+    let cap = Math.min(kept, steps.length);
+    while (S.groups.length && S.groups.reduce((a, b) => a + b, 0) > cap) {
+      const over = S.groups.reduce((a, b) => a + b, 0) - cap, k = S.groups.length - 1;
+      if (S.groups[k] > over) S.groups[k] -= over; else S.groups.pop();
+    }
+    if (steps.length > kept) S.groups.push(steps.length - kept);
     S.pending = steps; S.plan = r; S.view = r.view; S.sel = reselect(r.view, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
     S.edit = null; S.note = null; S.skillEdit = null;
     if (wantSheet()) return replan(steps, steps.length);
@@ -1254,7 +1260,7 @@ const CV = (() => {
         h("div", {}, h("b", { text: `${n} change${n === 1 ? "" : "s"} not saved yet` }), h("span", { class: "hint", text: " The tab shows them as they would be." })),
         h("div", { class: "acts-r" },
           h("button", { type: "button", class: "primary", id: "cv-do", onclick: doIt }, "Do it"),
-          h("button", { type: "button", title: "Take back the last change made here", onclick: () => replan(S.pending.slice(0, -1), S.pending.length - 1) }, "Step back"),
+          h("button", { type: "button", title: "Take back the last change made here (every line it added)", onclick: () => { const n = S.groups.length ? S.groups[S.groups.length - 1] : 1; replan(S.pending.slice(0, -n), S.pending.length - n); } }, "Step back"),
           h("button", { type: "button", onclick: () => { S.note = null; forget = true; load(); } }, "Discard all"))),
       h("ol", {}, S.plan.lines.map((l) => h("li", { text: l }))), det,
       h("div", { class: "hint warn", id: "cv-game", hidden: !(st && st.game_running), text: "The game is running: close it before pressing Do it." })));
