@@ -12,7 +12,9 @@ import unittest
 from pathlib import Path
 
 from localedit import catalog, commands, ground, prompt
+from localedit.charview import describe
 from localedit.resolve import Resolver, merc_can_use
+from pd2save.ops import Refused
 
 from . import support as names
 from .support import TABLES, Sandbox, assert_clean
@@ -474,3 +476,58 @@ class Updating(unittest.TestCase):
         from localedit.update import vtuple
         self.assertGreater(vtuple("0.10.0"), vtuple("0.9.9"))
         self.assertEqual(vtuple("v0.2.0"), (0, 2, 0))
+
+
+class StatPools(Sandbox):
+    """Raising Vitality or Energy moves max life, stamina and mana the way the game's stat points do."""
+
+    def pools(self):
+        c = self.mgr.load_char(self.name)[1]
+        return {k: c.get_stat(k) for k in ("maxhp", "hitpoints", "maxstamina", "maxmana", "mana", "vitality", "energy")}
+
+    def per(self):
+        cs = self.mgr.load_char(self.name)[1]
+        cs = cs.tables.charstat(cs.class_id)
+        return {k: int(cs[k] or 0) for k in ("LifePerVitality", "StaminaPerVitality", "ManaPerMagic")}
+
+    def test_a_raise_moves_the_maxes_by_the_class_rate(self):
+        a, per = self.pools(), self.per()
+        self.mgr.run("set_stats", {"name": self.name, "vitality": a["vitality"] + 8, "energy": a["energy"] + 8})
+        b = self.pools()
+        self.assertEqual(b["maxhp"] - a["maxhp"], 8 * per["LifePerVitality"] / 4)
+        self.assertEqual(b["maxstamina"] - a["maxstamina"], 8 * per["StaminaPerVitality"] / 4)
+        self.assertEqual(b["maxmana"] - a["maxmana"], 8 * per["ManaPerMagic"] / 4)
+
+    def test_a_raise_after_a_lowering_gives_back_what_it_took(self):
+        a = self.pools()
+        self.mgr.run("set_stats", {"name": self.name, "vitality": a["vitality"] + 5})
+        up = self.pools()["maxhp"]
+        self.mgr.run("respec", {"name": self.name, "lower": {"vitality": 5}})
+        self.assertEqual(self.pools()["maxhp"], a["maxhp"])
+        self.mgr.run("set_stats", {"name": self.name, "vitality": a["vitality"] + 5})
+        self.assertEqual(self.pools()["maxhp"], up)
+
+    def test_a_raise_never_lowers_a_current_value_above_the_base_max(self):
+        a = self.pools()
+        self.mgr.run("set_stats", {"name": self.name, "mana": a["maxmana"] + 500})
+        self.mgr.run("set_stats", {"name": self.name, "energy": a["energy"] + 1})
+        self.assertGreaterEqual(self.pools()["mana"], a["maxmana"] + 500)
+
+    def test_hitpoints_alone_does_not_stop_the_max_moving(self):
+        a = self.pools()
+        self.mgr.run("set_stats", {"name": self.name, "vitality": a["vitality"] + 4, "hitpoints": 5})
+        b = self.pools()
+        self.assertEqual(b["hitpoints"], 5)
+        self.assertGreater(b["maxhp"], a["maxhp"])
+
+    def test_more_life_than_a_save_holds_is_refused_in_words(self):
+        a = self.pools()
+        self.mgr.run("set_stats", {"name": self.name, "maxhp": 8000})
+        with self.assertRaises(Refused) as cm:
+            self.mgr.run("set_stats", {"name": self.name, "vitality": a["vitality"] + 200})
+        self.assertIn("8,191", str(cm.exception))
+
+    def test_the_plan_line_names_the_life_change(self):
+        a = self.pools()
+        said = describe(self.mgr, "set_stats", {"name": self.name, "vitality": a["vitality"] + 8})
+        self.assertRegex(said, r"max life \d+ -> \d+")

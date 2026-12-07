@@ -272,29 +272,35 @@ _POOLS_BY_STAT = {"vitality": (("maxhp", "hitpoints", "LifePerVitality", "life")
                   "energy": (("maxmana", "mana", "ManaPerMagic", "mana"),)}
 
 
-def _attr_pools(ch: Character, stat: str, old: int, new: int, skip: frozenset | set = frozenset()) -> None:
+def attr_pools(ch: Character, stat: str, old: int, new: int, skip: frozenset | set = frozenset()) -> None:
     """Move max life/stamina (vitality) or max mana (energy) by what the game's stat points give per point
     (CharStats LifePerVitality, StaminaPerVitality, ManaPerMagic; raw values are << 6), for `stat` going old -> new.
-    A raise lifts the current value by the same amount (never above the new max); a lowering never takes a max
-    below 1 << 6 and caps the current value at the new max. Pools named in `skip` are left alone. Strength and
-    dexterity move nothing. Raises Refused if a new max would not fit the save."""
+    A raise lifts the current value by the same amount and never lowers it (gear can put it above the base max).
+    A lowering never takes a max below 1 << 6 and caps the current value at the new max. A max or current value
+    named in `skip` is left alone, the other one of that pool still moves. Strength and dexterity move nothing.
+    Raises Refused if a new max would not fit the save."""
     if new == old:
         return
     cs = ch.tables.charstat(ch.class_id)
     for mx, now, col, word in _POOLS_BY_STAT.get(stat, ()):
-        if mx in skip or now in skip:
-            continue
         delta = ((new - old) * int(cs.get(col, "0") or 0)) << 6
         if not delta:
             continue
         sdef = ch.tables.stat(mx)
-        raw = max(ch._raw(mx) + delta, 1 << 6)
-        if raw >= (1 << sdef.csv_bits):
-            top = ((1 << sdef.csv_bits) - 1) >> 6
-            raise Refused(f"{stat.capitalize()} {new} would give more max {word} than a save can hold ({top:,})")
-        cur = ch._raw(now)
-        ch._set_raw(mx, raw)
-        ch._set_raw(now, min(cur + delta, raw) if delta > 0 else min(cur, raw))
+        raw = ch._raw(mx)
+        if mx not in skip:
+            raw = max(raw + delta, 1 << 6)
+            if raw >= (1 << sdef.csv_bits):
+                top = ((1 << sdef.csv_bits) - 1) >> sdef.val_shift
+                raise Refused(f"{stat.capitalize()} {new} would give more max {word} than a save can hold ({top:,})")
+            ch._set_raw(mx, raw)
+        if now not in skip:
+            cur = ch._raw(now)
+            if delta > 0:
+                cur = max(cur, min(cur + delta, (1 << ch.tables.stat(now).csv_bits) - 1))
+            else:
+                cur = min(cur, raw)
+            ch._set_raw(now, cur)
 
 
 class SaveManager:
@@ -1719,8 +1725,8 @@ class SaveManager:
 
     def op_set_stats(self, name: str, **stats: int) -> dict:
         """Set stats. Raising or lowering vitality or energy moves max life, stamina and mana by what the game's
-        stat points give per point (see _attr_pools); an explicit maxhp, hitpoints, maxstamina, stamina, maxmana or
-        mana in the same call wins for that pool."""
+        stat points give per point (see attr_pools), and the current value rises by the same amount. An explicit
+        maxhp, hitpoints, maxstamina, stamina, maxmana or mana in the same call replaces only that number."""
         allowed = {"strength", "dexterity", "vitality", "energy", "statpts", "newskills",
                    "hitpoints", "maxhp", "mana", "maxmana", "stamina", "maxstamina"}
         bad = set(stats) - allowed
@@ -1731,7 +1737,7 @@ class SaveManager:
             old = ch.get_stat(k)
             ch.set_stat(k, int(v))
             if k in _POOLS_BY_STAT:   # max life/stamina/mana follow, unless the caller gave that number itself
-                _attr_pools(ch, k, old, int(v), set(stats))
+                attr_pools(ch, k, old, int(v), set(stats))
         return self._save_char(p, ch, "set_stats", {"name": name, **stats})
 
     def op_set_skills(self, name: str, skills: dict | None = None, all_to: int | None = None) -> dict:
@@ -1769,8 +1775,6 @@ class SaveManager:
             ch.set_stat("newskills", ch.get_stat("newskills") + got)
             out["skill_points"] = got
         cs = ch.tables.charstat(ch.class_id)
-        per = {"vitality": (("maxhp", "hitpoints", "LifePerVitality"), ("maxstamina", "stamina", "StaminaPerVitality")),
-               "energy": (("maxmana", "mana", "ManaPerMagic"),)}
         for stat, col in self._RESPEC_BASE:
             if not stats and stat not in lower:
                 continue
@@ -1782,10 +1786,7 @@ class SaveManager:
             ch.set_stat(stat, new)
             out["stat_points"] += off
             out["stats"][stat] = (cur, new)
-            for mx, now, pcol in per.get(stat, ()):
-                raw = max(ch._raw(mx) - ((off * int(cs.get(pcol, "0") or 0)) << 6), 1 << 6)
-                ch._set_raw(mx, raw)
-                ch._set_raw(now, min(ch._raw(now), raw))
+            attr_pools(ch, stat, cur, new)
         if out["stat_points"]:
             ch.set_stat("statpts", ch.get_stat("statpts") + out["stat_points"])
         out["life"], out["mana"] = (was[0], ch.get_stat("maxhp")), (was[1], ch.get_stat("maxmana"))

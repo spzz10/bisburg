@@ -6,9 +6,9 @@ Choices made in the app's behaviour, newest first, with the reason for each.
 
 `set_stats` (the Character tab and the chat) now moves max life and stamina by CharStats LifePerVitality and
 StaminaPerVitality per Vitality point, and max mana by ManaPerMagic per Energy point, and the current value rises
-with it (never above the max). The plan line names it ("vitality 25 -> 300, max life 420 -> 970"). A raise after a
+by the same amount (a raise never lowers it, so gear-inflated values survive). The plan line names it ("vitality 25 -> 300, max life 420 -> 970"). A raise after a
 respec or a lowering gives back what the lowering took. An explicit maxhp, hitpoints, mana, stamina (and so on)
-given in the same call wins for that pool. A number a save cannot hold is refused in a plain sentence.
+given in the same call replaces only that number; the other one of the pool still moves. A number a save cannot hold is refused in a plain sentence.
 
 ## Unreleased: the item inspector copies into shared tabs and to other characters, by toggle or Ctrl-drop
 

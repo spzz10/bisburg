@@ -18,7 +18,7 @@ import re
 
 from pd2save import forge, tooltip
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import HC_SHARED, Refused, SaveManager, _attr_pools
+from pd2save.ops import HC_SHARED, Refused, SaveManager, attr_pools
 
 MAX_STEPS = 40
 # operation -> {argument: (types, required)}; anything else in a step is refused before pd2save sees it
@@ -333,7 +333,7 @@ def stat_gain_words(mgr: SaveManager, who: str, changes: dict) -> list[str]:
     try:
         for k in ("vitality", "energy"):
             if k in changes:
-                _attr_pools(ch, k, ch.get_stat(k), int(changes[k]), set(changes))
+                attr_pools(ch, k, ch.get_stat(k), int(changes[k]), set(changes))
     except Refused:
         return []   # the op itself refuses it with the plain sentence
     now = {"life": ch.get_stat("maxhp"), "mana": ch.get_stat("maxmana")}
