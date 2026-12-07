@@ -10,8 +10,8 @@ mercenary, stash counters and their search, the item editor's rolls, sockets, et
 and per-socket picks, the add-item search) remembers its saved value, and a redraw puts a differing entry
 back, keyed by character and item so nothing leaks across them. An entry is dropped when the saved number under
 it changed meanwhile, and it is forgotten on Discard all, Reload, another character, a successful Do it, a
-backup put back and a made item. An emptied Level, attribute or gold box now means "unchanged" instead of
-adding a step. Step shapes sent to the server are unchanged.
+backup put back. A made item clears only the add-item search; other drafts stay. An emptied Level, attribute or gold box now means "unchanged" instead of
+adding a step (also the Item level box of the build card). Step shapes sent to the server are unchanged.
 
 ## 0.43.3: the reader repairs what the 4B model drops or repeats with the 0.43.2 prompt (prompt unchanged)
 

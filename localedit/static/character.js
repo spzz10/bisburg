@@ -321,7 +321,7 @@ const CV = (() => {
       let r;
       try { r = await api("/api/make", { name: S.name, n, where: S.place }); } catch (e) { r = { error: "BISburg did not answer." }; }
       if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }
-      forget = true; push(...r.steps);
+      q.value = ""; list.hidden = true; clearTimeout(addTimer); push(...r.steps);
     };
     const find = async () => {
       const text = q.value.trim();
@@ -422,7 +422,7 @@ const CV = (() => {
       top.append(h("label", { class: "f" }, h("span", { text: "Crafting recipe" }), sel));
     }
     const lv = h("input", { type: "number", min: 1, max: o.ilvl_max, value: o.ilvl });
-    lv.addEventListener("change", () => { const n = Math.round(Number(lv.value)); if (!Number.isFinite(n)) return; b.ilvl = Math.max(1, Math.min(o.ilvl_max, n)); buildLoad(true); });
+    lv.addEventListener("change", () => { if (lv.value.trim() === "") return; const n = Math.round(Number(lv.value)); if (!Number.isFinite(n)) return; b.ilvl = Math.max(1, Math.min(o.ilvl_max, n)); buildLoad(true); });
     top.append(h("label", { class: "f" }, h("span", { text: `Item level (1 to ${o.ilvl_max})` }), lv));
     if (o.names && o.names[0].length && o.names[1].length) {
       const mk = (i, label) => {
@@ -1310,6 +1310,7 @@ const CV = (() => {
       for (const el of r.querySelectorAll("[data-draft]")) {
         const k = el.dataset.draft, x = d.keep.get(k);
         if (!x || done.has(k)) continue;
+        if (!el.isConnected) continue;
         done.add(k);
         if (x.base !== el.dataset.base) continue;   // the saved number under it changed: the draft is dropped
         const box = el.type === "checkbox", sel = el.tagName === "SELECT";
@@ -1321,7 +1322,7 @@ const CV = (() => {
       if (!did) break;
     }
     if (d.focus) {
-      try { const f = [...r.querySelectorAll("[data-draft]")].find((e) => e.dataset.draft === d.focus); if (f) f.focus(); } catch (e) { /* no focus to give back */ }
+      try { const f = [...r.querySelectorAll("[data-draft]")].find((e) => e.dataset.draft === d.focus); if (f) f.focus({ preventScroll: true }); } catch (e) { /* no focus to give back */ }
     }
   }
 
