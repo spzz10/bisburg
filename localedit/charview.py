@@ -61,7 +61,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
 }
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
-                "quantity", "upgrade"}
+                "quantity", "upgrade", "desecrate"}
 _SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "corruption", "rolls", "superior",
               "automagic", "gfx", "prefixes", "suffixes", "rare_name", "desecration"}
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
@@ -154,6 +154,8 @@ def _changes_bad(ch: dict) -> str | None:
         return "ethereal is yes or no"
     if "corrupt" in ch and not _int(ch["corrupt"]):
         return "which corruption?"
+    if "desecrate" in ch and not _int(ch["desecrate"]):
+        return "which desecration?"
     f = ch.get("fillers", [])
     if not isinstance(f, list) or len(f) > 6 or not all(
             (isinstance(x, str) and 0 < len(x) <= 4) or (isinstance(x, dict) and len(x) == 1 and (
@@ -420,7 +422,7 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
     before, after = pv.get("before") or {}, pv.get("after") or {}
     said = []
     was = None
-    if ch.get("upgrade") or ch.get("corrupt") is not None:   # the unchanged item's own choices, fetched once
+    if ch.get("upgrade") or ch.get("corrupt") is not None or ch.get("desecrate") is not None:   # the unchanged item's own choices, fetched once
         was = mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"], "merc": merc})
     if ch.get("upgrade"):   # first: pd2save upgrades the base before it corrupts
         code = ch["upgrade"].strip()
@@ -432,9 +434,14 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         c = next((c for c in (was.get("options") or {}).get("corruptions") or [] if c.get("id") == ch["corrupt"]), {})
         own = [tooltip.clean(x) for x in c.get("lines") or []]
         said.append("corrupted" + (": " + "; ".join(own[:3]) if own else ""))
+    if ch.get("desecrate") is not None:
+        d = next((d for d in (was.get("options") or {}).get("desecrations") or [] if d.get("id") == ch["desecrate"]), {})
+        own = [tooltip.clean(x) for x in d.get("lines") or []]
+        said.append("desecrated" + (": " + "; ".join(own[:3]) if own else ""))
     rolls = {r["key"]: r for r in pv.get("rolls") or []}
     named = [rolls[k]["line"] for k in ch.get("rolls") or {}
-             if k in rolls and not (ch.get("corrupt") is not None and rolls[k].get("source") == "corruption")]
+             if k in rolls and not (ch.get("corrupt") is not None and rolls[k].get("source") == "corruption")
+             and not (ch.get("desecrate") is not None and rolls[k].get("source") == "desecration")]
     if ch.get("perfect") is True and not named:
         said.append("every roll perfect")
     elif named:
@@ -512,7 +519,17 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
     outs = [{"id": c["id"], "chance": c.get("chance"), "lines": c.get("lines") or [],
              "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in c.get("rolls") or []]}
             for c in o.get("corruptions") or [] if c.get("forgeable")]
-    return {"key": key, "owner": owner, "merc": bool(merc),
+    des = {}
+    if o.get("desecration"):   # amulets only: pd2save offers it for a corrupted amulet, or one corrupted in the same change
+        can = bool(o["desecration"].get("can"))
+        des = {"desecrations": [{"id": d["id"], "chance": d.get("chance"),
+                                 "lines": [tooltip.clean(x) for x in d.get("lines") or []],
+                                 "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in d.get("rolls") or []]}
+                                for d in o.get("desecrations") or [] if d.get("forgeable")],
+               "desecration_can": can, "desecration_why": o["desecration"].get("why"),
+               "desecration_after_corrupt": not can and "corruptions" in o,
+               "desecration_odds": o.get("desecration_odds")}
+    return {"key": key, "owner": owner, "merc": bool(merc), **des,
             "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),

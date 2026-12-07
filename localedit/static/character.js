@@ -850,11 +850,36 @@ const CV = (() => {
       body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox);
       if (o.corruption_left) body.push(h("div", { class: "hint", text: o.corruption_left }));
     } else if (o.corruption_why) body.push(h("div", { class: "hint", text: `Corruption: ${o.corruption_why}.` }));
+    const des = o.desecrations || [];
+    let dsel = null; const dbox = h("div", { class: "ed-rolls" }); let din = [];
+    if (des.length && (o.desecration_can || o.desecration_after_corrupt)) {
+      const later = !o.desecration_can;   // only while a corruption is picked above
+      dsel = draft(h("select", { "aria-label": "Desecration" }, h("option", { value: "", text: "Not desecrated" }),
+        des.map((d) => h("option", { value: String(d.id), text: `${d.lines.map(clean).join("; ") || "nothing extra"}${d.chance != null ? ` (${d.chance}%)` : ""}` }))), `${dp}:des`, "");
+      dsel.addEventListener("change", () => {
+        const d = des.find((x) => String(x.id) === dsel.value);
+        din = d ? d.rolls.map((r, i) => ({ r, inp: draft(num(r.max, r.min, r.max), `${dp}:des:${d.id}:${i}`, r.max) })) : [];
+        dbox.replaceChildren(...din.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
+          h("span", { class: "ed-line", text: din.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
+      });
+      if (later) {
+        const sync = () => {
+          dsel.disabled = !csel || csel.value === "";
+          if (dsel.disabled && dsel.value !== "") { dsel.value = ""; dsel.dispatchEvent(new Event("change")); }
+        };
+        if (csel) csel.addEventListener("change", sync);
+        sync();
+      }
+      body.push(h("label", { class: "f" }, h("span", { text: "Desecrate it (an amulet is desecrated once)" }), dsel), dbox);
+      if (later) body.push(h("div", { class: "hint", text: "Corrupt it in the same change first: only a corrupted amulet is desecrated." }));
+      if (o.desecration_odds) body.push(h("div", { class: "hint", text: o.desecration_odds }));
+    } else if (o.desecration_why) body.push(h("div", { class: "hint", text: `Desecration: ${o.desecration_why}.` }));
     const go = () => {
       const ch = {}, rr = {};
       for (const { r, inp } of rolls) { const n = whole(inp); if (n !== null && n !== r.value) rr[r.key] = n; }
       if (usel && usel.value !== "") { ch.upgrade = usel.value; delete rr.def; }
       if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
+      if (dsel && dsel.value !== "") { ch.desecrate = Number(dsel.value); for (const { r, inp } of din) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (Object.keys(rr).length) ch.rolls = rr;
       const sn = sock ? whole(sock) : null;
       if (sn !== null && sn !== so.current) ch.sockets = sn;

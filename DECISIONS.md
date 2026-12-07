@@ -2,6 +2,12 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the item editor desecrates a corrupted amulet
+
+The item editor desecrates an amulet with the outcomes and chances pd2save reads from the installed tables (the
+highest amulet corruption tier). Only a corrupted, not mirrored, not yet desecrated amulet qualifies, or one
+corrupted in the same change. A failed desecration (the game's random rare replacement) is not made, as with slams.
+
 ## Unreleased: Character-tab changes made while one is tried are queued, and skill clicks keep their character
 
 A drag, click or new item made while a change is being tried used to be ignored. It now waits its turn and is tried
