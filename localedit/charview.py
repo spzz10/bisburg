@@ -189,6 +189,12 @@ def _of(owner: str) -> str:
     return "the shared stash" if o == "shared" else "the hardcore shared stash" if o == HC_SHARED else owner
 
 
+def _of_char(owner: str) -> str:
+    """" of <character>" for a character's item; nothing for a shared stash (its where already says shared)."""
+    o = " ".join(owner.split()).lower()
+    return "" if o in ("shared", HC_SHARED) else f" of {owner}"
+
+
 def _to(where: str, x, y) -> str:
     w = where.strip().lower()
     place = f"shared stash tab {w.split(':', 1)[1].strip()}" if w.startswith("shared:") else w
@@ -203,7 +209,7 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         to = a.get("to_owner") or a["owner"]
         dest = _to(a["where"], a.get("x"), a.get("y"))
         if a["where"].strip().lower().startswith("shared") or to.lower() == a["owner"].lower():
-            return f"Move {_name(it)}: {it.get('where', '?')} -> {dest}"
+            return f"Move {_name(it)}: {it.get('where', '?')}{_of_char(a['owner'])} -> {dest}"
         return f"Move {_name(it)}: {it.get('where', '?')} of {_of(a['owner'])} -> {_of(to)}'s {dest}"
     if op == "item_remove":
         it = _item(mgr, a["owner"], a["key"])
@@ -226,7 +232,7 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     if op == "item_copy":
         it = _item(mgr, a["owner"], a["key"])
         to = a.get("to_owner") or a["owner"]
-        return (f"Copy {_name(it)} ({it.get('where', '?')}) into "
+        return (f"Copy {_name(it)} ({it.get('where', '?')}{_of_char(a['owner'])}) into "
                 + ("" if to.lower() == a["owner"].lower() else f"{_of(to)}'s ") + _to(a["where"], a.get("x"), a.get("y")))
     if op == "item_edit":
         return _edit_words(mgr, a)
@@ -300,8 +306,12 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         return f"{a['name']}: " + "; ".join(said)
     s = mgr.run("show", {"name": a["name"], "section": "skills" if op == "set_skills" else "stats"})
     if op == "set_level":
-        return (f"{a['name']}: level {s['summary'].get('level')} -> {a['level']}"
-                + ("" if a.get("grant_points", True) else " (no stat or skill points added)"))
+        cur = s["summary"].get("level")
+        stay = (" (the stat and skill points, life and mana the higher levels gave stay: Reset stats and "
+                "Reset skills give spent points back)")
+        return (f"{a['name']}: level {cur} -> {a['level']}"
+                + (stay if isinstance(cur, int) and a["level"] < cur
+                   else "" if a.get("grant_points", True) else " (no stat or skill points added)"))
     if op == "set_stats":
         st = s["stats"]
         return f"{a['name']}: " + ", ".join([f"{_STAT_WORDS[k]} {st.get(k, 0)} -> {v}"
@@ -441,7 +451,8 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         said.append(f"quantity {before.get('quantity', '?')} -> {ch['quantity']}")
     if ch.get("repair"):
         said.append("repaired")
-    where = "the mercenary" if merc else before.get("where") or "?"
+    where = f"{a['owner']}'s mercenary" if merc and _of_char(a["owner"]) else "the mercenary" if merc else (
+        (before.get("where") or "?") + _of_char(a["owner"]))
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
 
 

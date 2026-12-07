@@ -892,6 +892,11 @@ class Resolver:
             cut = f" (not {cur + n}: 99 is the highest level)" if cur + n > 99 else ""
             return Step("set_level", {"name": who, "level": level, "grant_points": True},
                         f"{who}: level {cur} + {n} = {level}{cut}, with the stat and skill points of the new levels")
+        cur = int(self._summary(who)["summary"]["level"])
+        if level < cur:
+            return Step("set_level", {"name": who, "level": level, "grant_points": True},
+                        f"{who}: level {cur} -> {level} (the stat and skill points, life and mana the higher "
+                        "levels gave stay: 'respec my stats' and 'reset my skills' give spent points back)")
         return Step("set_level", {"name": who, "level": level, "grant_points": True},
                     f"{who}: level {level} (with the stat and skill points of the new levels)")
 
