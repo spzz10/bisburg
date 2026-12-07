@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Character-tab changes made while one is tried are queued, and skill clicks keep their character
+
+A drag, click or new item made while a change is being tried used to be ignored. It now waits its turn and is tried
+next, as its own Step back; if it is refused, the reason is shown and the ones after it are dropped with a note.
+Skill clicks stay with the character they were made on: picking another character puts them in the plan as that
+character's line. An answer that comes after another character was picked, or the files changed, is not drawn but
+tried again. Do it never saves a plan without the player's last skill clicks: it tries them and asks for Do it again.
+
 ## Unreleased: when the files change under unsaved Character-tab changes, the ones that still work are kept
 
 The game saving (also on close), an Undo or a chat Do it can make one unsaved change no longer work on the files. The tab used to drop every unsaved change then. Now the changes before the one that fails are kept and tried again, and that one and the ones after it are dropped (they may depend on it), with the reason shown. If the first change is the one that fails, all are dropped as before. The chat's plan cards are unchanged.

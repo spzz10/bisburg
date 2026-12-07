@@ -16,10 +16,17 @@ const CV = (() => {
     unique: "Unique", crafted: "Crafted", runeword: "Runeword", tempered: "Tempered" };
   const S = { copy: false, name: null, view: null, pending: [], groups: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
     skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
-    stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null };
+    stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null,
+    // busy: false, or what runs ("try", "read", "save"). queue: the push()es made meanwhile, each tried next as its
+    // own Step back. skillEdit: {name, pts} untried skill clicks and the character they were made on. gen: bumped when
+    // another character is picked or the files change; drop: bumped by Discard all. folded: skill clicks were put
+    // into `pending` and not tried yet. skSent: the clicks a skill trial now running has sent.
+    queue: [], gen: 0, drop: 0, folded: false, skSent: null };
   const PICS = new Map(), WAIT = new Map(), ICONS = new Map();
   let picTimer = null;
   const root = () => $("#view-character");
+  // the character drawn: a step made on its doll or grids names them, even while another one is being picked
+  const drawn = () => (S.view ? S.view.name : S.name);
 
   function h(tag, props, ...kids) {
     const e = document.createElement(tag);
@@ -94,11 +101,15 @@ const CV = (() => {
   /* ---- loading and the pending changes */
   async function load() {
     if (!S.name) { S.view = null; render(); return; }
-    S.busy = true;
+    if (S.busy) { S.gen++; return; }   // read again once what is being tried or saved answers
+    const g = S.gen;
+    S.busy = "read"; busyMark();
+    S.pending = []; S.groups = []; S.plan = null; S.folded = false;
     let r;
     try { r = await api("/api/character", { name: S.name, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
-    S.busy = false; S.stale = false;
-    S.pending = []; S.groups = []; S.plan = null; S.skillEdit = null;
+    S.busy = false; later();
+    if (S.gen !== g) return refresh();   // another character was picked, or the files changed, meanwhile: not drawn
+    S.stale = false;
     if (r.error) { S.view = null; S.note = { text: r.error, cls: "err" }; render(); return; }
     S.view = r.view;
     if (wantSheet()) return load();
@@ -135,15 +146,19 @@ const CV = (() => {
   /* Try `steps` on a copy. `kept`: how many of them the last good trial already held; when a later one is
      refused the tab stays as it was and says why. When an earlier one is (the files changed underneath), the
      steps before it are kept and tried again, and it and the ones after it are dropped; if the first step is
-     the one refused, everything unsaved is dropped. */
+     the one refused, everything unsaved is dropped. An answer that comes after another character was picked or
+     the files changed is not drawn: its steps are kept and tried again for the character picked now. */
   async function replan(steps, kept) {
+    if (S.busy) return;   // never two at once: push() queues, the other callers wait for the answer first
     if (!steps.length) return load();
-    if (S.busy) return;
     const was = S.view && S.sel ? selected(S.view) : null, sel0 = S.sel ? { owner: S.sel.owner, key: S.sel.key } : null;
-    S.busy = true; busyMark();
+    const g = S.gen, d = S.drop, note0 = S.note;
+    S.busy = "try"; busyMark();
     let r;
     try { r = await api("/api/change", { name: S.name, steps, stats: S.stats }); } catch (e) { r = { error: "BISburg did not answer." }; }
-    S.busy = false;
+    S.busy = false; later();
+    if (S.drop !== d) return refresh();   // Discard all was pressed meanwhile: none of it is kept
+    const moved = S.gen !== g;   // another character was picked, or the files changed, while it was tried
     if (r.error) {
       if (r.failed !== undefined && r.failed < kept) {
         const k = r.failed, prev = S.note && S.note.cls === "done" ? S.note.text + " " : "";
@@ -158,7 +173,9 @@ const CV = (() => {
         S.note = { text: `${prev}${r.error} The changes that were not saved yet are dropped.`, cls: "err" };
         return load();
       }
-      S.note = { text: r.error, cls: "err" }; S.skillEdit = null; render(); return;
+      S.note = { text: r.error, cls: "err" }; render();
+      if (moved) return redo(S.note);
+      return;
     }
     let cap = Math.min(kept, steps.length);
     while (S.groups.length && S.groups.reduce((a, b) => a + b, 0) > cap) {
@@ -166,50 +183,92 @@ const CV = (() => {
       if (S.groups[k] > over) S.groups[k] -= over; else S.groups.pop();
     }
     if (steps.length > kept) S.groups.push(steps.length - kept);
-    S.pending = steps; S.plan = r; S.view = r.view; S.sel = reselect(r.view, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
-    S.edit = null; S.note = null; S.skillEdit = null;
+    S.pending = steps; S.plan = r; S.folded = false;
+    // the steps name their characters: tried again for the one picked now, or on the files as they are now, and drawn then
+    if (moved) return redo(S.note !== note0 ? S.note : null);
+    S.view = r.view; S.sel = reselect(r.view, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
+    S.edit = null; S.note = null;
     if (wantSheet()) return replan(steps, steps.length);
     render();
   }
-  const push = (...steps) => replan(S.pending.concat(steps), S.pending.length);
+  // read again for the character picked now, or the files as they are now; `note` stays shown when that goes through
+  async function redo(note) {
+    S.note = note || null;
+    await refresh();
+    if (note && !S.note) { S.note = note; render(); }
+  }
+  // one change made here: tried now, or, while another is tried or saved, queued and tried after it as its own Step back.
+  // The promise settles once it was tried.
+  function push(...steps) {
+    if (!steps.length) return Promise.resolve();
+    if (S.busy) return new Promise((done) => { steps.done = done; S.queue.push(steps); busyMark(); });
+    return replan(S.pending.concat(steps), S.pending.length);
+  }
+  function later() { if (S.queue.length) setTimeout(next, 0); }
+  function unqueue() { for (const q of S.queue) if (q.done) q.done(); S.queue = []; }   // the queued changes go, untried
+  const notTried = (n, how) => `${n} later change${n === 1 ? "" : "s"} made while it was ${how} ${n === 1 ? "was" : "were"} not tried: make ${n === 1 ? "it" : "them"} again.`;
+  async function next() {   // the oldest queued change; when it is refused, the ones after it (they may build on it) go
+    if (S.busy || !S.queue.length) return;
+    const steps = S.queue.shift();
+    try { await replan(S.pending.concat(steps), S.pending.length); } finally { if (steps.done) steps.done(); }
+    if (S.pending.includes(steps[steps.length - 1]) || !S.queue.length) return;
+    const n = S.queue.length;
+    unqueue();
+    S.note = { text: (S.note && S.note.text ? S.note.text + " " : "") + notTried(n, "tried"), cls: "err" };
+    render();
+  }
   async function doIt() {
-    if (!S.plan || !S.plan.id || S.busy) return;
-    S.busy = true; busyMark("Saving (a backup is kept)…");
+    if (!S.plan || !S.plan.id || S.busy || S.queue.length) return;   // the button is off meanwhile (busyMark)
+    if (clicks() || S.folded) {   // skill clicks not tried yet: a plan without them is never saved
+      const p0 = S.plan;
+      if (clicks()) await flushSkills(); else await replan(S.pending, S.pending.length);
+      if (S.plan !== p0 && S.plan && S.plan.id && !S.note) { S.note = { text: "Your last skill clicks were added to the plan: check it and press Do it again.", cls: "warn" }; render(); }
+      return;
+    }
+    const g = S.gen, d = S.drop;
+    S.busy = "save"; busyMark();
     let res;
     try { res = await api("/api/apply", { id: S.plan.id }); } catch (e) { res = { error: "BISburg did not answer." }; }
-    S.busy = false;
-    if (res.game_running) {   // nothing written: the edits and the plan stay for when the game is closed
-      S.note = { text: res.error, cls: "err" }; render(); poll(); return;
-    }
+    S.busy = false; later();
     const n = (res.done || []).length;
-    if (!n && (res.stale || /no longer waiting/.test(res.error || ""))) {   // the game saved, or a chat request took the plan's place
-      const said = res.stale ? res.error + " " : "", old = S.plan.id;
-      const before = S.pending.length;
-      await replan(S.pending, S.pending.length);
-      if (S.plan && S.plan.id && S.plan.id !== old) {
-        if (S.pending.length === before) S.note = { text: said + "The plan was worked out again on the files as they are now. Check it and press Do it once more.", cls: "warn" };
-        else S.note = { text: said + (S.note && S.note.text ? S.note.text : "") + " Check the plan and press Do it once more.", cls: "err" };
+    if (S.drop === d) {   // (after a Discard all the files are read again whatever the answer)
+      if (res.game_running) {   // nothing written: the edits and the plan stay for when the game is closed
+        S.note = { text: res.error, cls: "err" }; render(); poll();
+        if (S.gen !== g) await redo(S.note);
+        return;
       }
-      render(); return;
-    }
-    if (res.error && Number.isInteger(res.unsaved_from) && res.unsaved_from >= 0 && res.unsaved_from < S.pending.length) {
-      // stopped partway: keep what was not saved and try it again on the files as they are now
-      const k = res.unsaved_from, rest = S.pending.slice(k);
-      let drop = k;
-      while (drop > 0 && S.groups.length && S.groups[0] <= drop) drop -= S.groups.shift();
-      if (drop > 0 && S.groups.length) S.groups[0] -= drop;
-      S.pending = rest; S.plan = null;
-      const said = (n ? `${n} saved, then: ` : "") + res.error;
-      await replan(rest, rest.length);
-      if (S.plan && S.plan.id) {
-        if (S.pending.length === rest.length) S.note = { text: said + ` The ${rest.length} change${rest.length === 1 ? "" : "s"} not saved yet ${rest.length === 1 ? "is" : "are"} kept below: press Do it again once that is sorted out.`, cls: "err" };
-        else S.note = { text: said + " " + (S.note && S.note.text ? S.note.text : "") + " Press Do it again once that is sorted out.", cls: "err" };
+      if (!n && (res.stale || /no longer waiting/.test(res.error || ""))) {   // the game saved, or a chat request took the plan's place
+        const said = res.stale ? res.error + " " : "", old = S.plan.id;
+        const before = S.pending.length;
+        await replan(S.pending, S.pending.length);
+        if (S.plan && S.plan.id && S.plan.id !== old) {
+          if (S.pending.length === before) S.note = { text: said + "The plan was worked out again on the files as they are now. Check it and press Do it once more.", cls: "warn" };
+          else S.note = { text: said + (S.note && S.note.text ? S.note.text : "") + " Check the plan and press Do it once more.", cls: "err" };
+        }
+        render(); return;
       }
-      else S.note = { text: said + (S.note && S.note.text ? " " + S.note.text : ""), cls: "err" };
-      render(); poll(); return;
+      if (res.error && Number.isInteger(res.unsaved_from) && res.unsaved_from >= 0 && res.unsaved_from < S.pending.length) {
+        // stopped partway: keep what was not saved and try it again on the files as they are now
+        const k = res.unsaved_from, rest = S.pending.slice(k);
+        let drop = k;
+        while (drop > 0 && S.groups.length && S.groups[0] <= drop) drop -= S.groups.shift();
+        if (drop > 0 && S.groups.length) S.groups[0] -= drop;
+        S.pending = rest; S.plan = null;
+        const said = (n ? `${n} saved, then: ` : "") + res.error;
+        await replan(rest, rest.length);
+        if (S.plan && S.plan.id) {
+          if (S.pending.length === rest.length) S.note = { text: said + ` The ${rest.length} change${rest.length === 1 ? "" : "s"} not saved yet ${rest.length === 1 ? "is" : "are"} kept below: press Do it again once that is sorted out.`, cls: "err" };
+          else S.note = { text: said + " " + (S.note && S.note.text ? S.note.text : "") + " Press Do it again once that is sorted out.", cls: "err" };
+        }
+        else S.note = { text: said + (S.note && S.note.text ? " " + S.note.text : ""), cls: "err" };
+        render(); poll(); return;
+      }
     }
+    // saved: a fresh start, so what was made while it saved is not kept (and is said)
+    const lost = res.error ? 0 : S.queue.length + (clicks() ? 1 : 0);
+    if (!res.error) { unqueue(); clearTimeout(S.skT); S.skillEdit = null; }
     S.note = res.error ? { text: (n ? `${n} saved, then: ` : "") + res.error, cls: "err" }
-      : { text: `Saved ${n} change${n === 1 ? "" : "s"}. A backup was kept: "Undo last change" puts it back.`, cls: "done" };
+      : { text: `Saved ${n} change${n === 1 ? "" : "s"}. A backup was kept: "Undo last change" puts it back.` + (lost ? " " + notTried(lost, "saved") : ""), cls: "done" };
     forget = true; await load(); poll();
   }
 
@@ -345,7 +404,7 @@ const CV = (() => {
       const p = at(e), d = S.drag, cp = copying(e);
       endDrag(); ghost = null;
       if (!p.ok) return;
-      if (d.owner === "merc") return push({ op: "merc_unequip", args: { name: S.name, slot: slotOf(d.it), where, x: p.x, y: p.y } });
+      if (d.owner === "merc") return push({ op: "merc_unequip", args: { name: drawn(), slot: slotOf(d.it), where, x: p.x, y: p.y } });
       if (cp) {
         const a = { owner: d.owner, key: d.key, where, x: p.x, y: p.y };
         if (owner !== d.owner) a.to_owner = owner;
@@ -374,19 +433,18 @@ const CV = (() => {
     const owner = S.place.startsWith("shared:") ? stashOwner() : v.name;
     return h("div", { class: "cv-col fit" }, h("div", { class: "cv-bar" }, seg, shared),
       dims ? grid(owner, S.place, dims, placeItems(v, S.place)) : h("div", { class: "hint", text: "The game's tables give no size for this grid." }),
-      v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null, dims ? adder() : null);
+      v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null, dims ? adder(v.name) : null);
   }
   /* ---- a new item: search the game's items by name, a click makes it (perfect rolls) in the open grid */
   let addTimer = null;
-  function adder() {
+  function adder(who) {
     const list = h("div", { class: "cv-add-list", hidden: true });
     const where = S.place.startsWith("shared:") ? `shared tab ${S.place.slice(7)}` : S.place;
     const q = h("input", { type: "search", id: "cv-add-q", placeholder: `Add a new item to the ${where}: type its name`, autocomplete: "off", spellcheck: "false" });
-    draft(q, `add:${S.name}`, "");
-    const make = async (n) => {
-      if (S.busy) return;
+    draft(q, `add:${who}`, "");
+    const make = async (n) => {   // while a change is tried, the new item waits its turn (push queues it)
       let r;
-      try { r = await api("/api/make", { name: S.name, n, where: S.place }); } catch (e) { r = { error: "BISburg did not answer." }; }
+      try { r = await api("/api/make", { name: who, n, where: S.place }); } catch (e) { r = { error: "BISburg did not answer." }; }
       if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }
       q.value = ""; list.hidden = true; clearTimeout(addTimer); push(...r.steps);
     };
@@ -554,9 +612,9 @@ const CV = (() => {
       if (o.recipes) spec.id = o.recipe;
       if (b.name && b.name[0] != null && b.name[1] != null) spec.rare_name = b.name.slice();
       if (am) spec.automagic = am.id;
-      const before = S.pending.length;
-      await push({ op: "forge_item", args: { owner, spec, where: S.place } });
-      if (S.pending.length > before && S.build === b) { S.build = null; render(); }
+      const step = { op: "forge_item", args: { owner, spec, where: S.place } };
+      await push(step);
+      if (S.pending.includes(step) && S.build === b) { S.build = null; render(); }
     };
     const go = h("button", { type: "button", class: "primary", onclick: make }, "Make it");
     go.disabled = !ok || b.loading;
@@ -592,7 +650,7 @@ const CV = (() => {
           if (!ok()) return;
           e.preventDefault(); e.stopPropagation();
           const d = S.drag; endDrag();
-          const args = { name: S.name, owner: d.owner, key: d.key, slot: key };
+          const args = { name: drawn(), owner: d.owner, key: d.key, slot: key };
           if (SWAP_OF[key]) args.weapon_set = S.swap;
           push({ op: "equip_item", args });
         });
@@ -615,7 +673,7 @@ const CV = (() => {
       box.addEventListener("dragover", (e) => { if (!ok()) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; box.classList.add("drop-on"); });
       box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("drop-on"); });
       box.addEventListener("drop", (e) => { if (!ok()) return; e.preventDefault(); const d = S.drag; endDrag();
-        push({ op: "merc_equip", args: { name: S.name, owner: d.owner, key: d.key } }); });
+        push({ op: "merc_equip", args: { name: drawn(), owner: d.owner, key: d.key } }); });
     }
     return box;
   }
@@ -1048,7 +1106,7 @@ const CV = (() => {
     const tabs = (v.tabs || []).slice().sort((a, b) => a.page - b.page);
     if (!tabs.length) { card.replaceChildren(h("h3", { text: "Skills" }), h("div", { class: "hint", text: "The game's tables give no skill tree for this class." })); return; }
     if (!tabs.some((t) => t.page === S.skillTab)) S.skillTab = tabs[0].page;
-    const icons = skillIcons(v.summary.class), edit = S.skillEdit || {};
+    const icons = skillIcons(v.summary.class), edit = S.skillEdit && S.skillEdit.name === v.name ? S.skillEdit.pts : {};
     const pts = (s) => (edit[s.id] !== undefined ? edit[s.id] : s.points);
     const total = (page) => v.skills.filter((s) => s.page === page).reduce((a, s) => a + pts(s), 0);
     const seg = h("div", { class: "seg" }, tabs.map((t) => h("button", { type: "button", class: S.skillTab === t.page ? "on" : "",
@@ -1062,7 +1120,7 @@ const CV = (() => {
         title: `${s.name}: level ${s.reqlevel}. Click +1, right-click -1, Shift for 10.`, style: { gridColumn: String(s.col), gridRow: String(s.row) } },
         src ? h("img", { src: `data:image/png;base64,${src}`, alt: "" }) : h("span", { class: "noicon", text: initials(s.name) }),
         h("b", { text: String(p) }), h("span", { class: "sk-n", text: s.name }));
-      const bump = (e, d) => { e.preventDefault(); skillSet(s, Math.max(0, Math.min(d > 0 ? Math.max(20, p) : 99, p + d * (e.shiftKey ? 10 : 1)))); };
+      const bump = (e, d) => { e.preventDefault(); skillSet(v.name, s, Math.max(0, Math.min(d > 0 ? Math.max(20, p) : 99, p + d * (e.shiftKey ? 10 : 1)))); };
       b.addEventListener("click", (e) => bump(e, 1));
       b.addEventListener("contextmenu", (e) => bump(e, -1));
       tree.append(b);
@@ -1070,26 +1128,54 @@ const CV = (() => {
     card.replaceChildren(h("h3", { text: "Skills" }), h("div", { class: "cv-bar" }, seg,
       h("span", { class: "hint", text: `Skill points to spend: ${fmt((v.stats || {}).newskills ?? 0)} · click +1, right-click −1, Shift for 10` }),
       h("button", { type: "button", title: "Every skill to 0: the points come back to spend",
-        onclick: () => { clearTimeout(S.skT); S.skillEdit = null; push({ op: "respec", args: { name: v.name, skills: true } }); } }, "Reset skills")), tree);
+        onclick: () => { if (S.skillEdit && S.skillEdit.name === v.name) { clearTimeout(S.skT); S.skillEdit = null; } push({ op: "respec", args: { name: v.name, skills: true } }); } }, "Reset skills")), tree);
   }
-  function skillSet(s, p) {
-    if (p === s.points && !(S.skillEdit && S.skillEdit[s.id] !== undefined)) return;
-    S.skillEdit = S.skillEdit || {}; S.skillEdit[s.id] = p;
+  const clicks = () => !!S.skillEdit && Object.keys(S.skillEdit.pts).length > 0;   // skill clicks not tried yet
+  function skillSet(who, s, p) {
+    if (S.skillEdit && S.skillEdit.name !== who) foldSkills();   // another character's clicks: theirs go into the plan first
+    if (p === s.points && !(S.skillEdit && S.skillEdit.pts[s.id] !== undefined)) return;
+    if (!S.skillEdit) S.skillEdit = { name: who, pts: {} };
+    S.skillEdit.pts[s.id] = p;
     drawSkills();
     clearTimeout(S.skT); S.skT = setTimeout(flushSkills, 450);
   }
-  function flushSkills() {
+  /* Try the skill clicks as one set_skills step of the character they were made on. The clicks it sent leave
+     `skillEdit` once tried (or refused: the note says why); a skill clicked again meanwhile waits for the next try. */
+  async function flushSkills() {
     const edit = S.skillEdit;
-    if (!edit || S.busy) { if (edit) S.skT = setTimeout(flushSkills, 200); return; }
-    const mine = {};
-    for (const [id, p] of Object.entries(edit)) mine[String(id)] = p;
+    clearTimeout(S.skT);
+    if (!edit) return;
+    if (S.busy) { S.skT = setTimeout(flushSkills, 200); return; }
+    const who = edit.name, sent = { ...edit.pts };
     const steps = S.pending.slice(), last = steps[steps.length - 1];
-    if (last && last.op === "set_skills" && last.args.name === S.name) {   // more clicks: one step, not one per click
-      steps[steps.length - 1] = { op: "set_skills", args: { name: S.name, skills: { ...last.args.skills, ...mine } } };
-      return replan(steps, steps.length - 1);
+    if (last && last.op === "set_skills" && last.args.name === who) {   // more clicks: one step, not one per click
+      steps[steps.length - 1] = { op: "set_skills", args: { name: who, skills: { ...last.args.skills, ...sent } } };
+    } else steps.push({ op: "set_skills", args: { name: who, skills: sent } });
+    S.skSent = { edit, sent };
+    try { await replan(steps, steps.length - 1); } finally { S.skSent = null; }
+    if (S.skillEdit === edit) {
+      for (const [id, p] of Object.entries(sent)) if (edit.pts[id] === p) delete edit.pts[id];
+      clearTimeout(S.skT);
+      if (!Object.keys(edit.pts).length) S.skillEdit = null; else S.skT = setTimeout(flushSkills, 450);
+      drawSkills();
     }
-    steps.push({ op: "set_skills", args: { name: S.name, skills: mine } });
-    return replan(steps, steps.length - 1);
+  }
+  /* Untried skill clicks become a set_skills step of the character they were made on: added to the plan (merged
+     into a trailing one of theirs, else its own Step back), or queued while something is tried or saved. */
+  function foldSkills() {
+    const e = S.skillEdit;
+    clearTimeout(S.skT); S.skillEdit = null;
+    if (!e) return;
+    const on = S.skSent && S.skSent.edit === e ? S.skSent.sent : {}, skills = {};
+    for (const [id, p] of Object.entries(e.pts)) if (on[id] !== p) skills[id] = p;   // not the ones being tried already
+    if (!Object.keys(skills).length) return;
+    const step = { op: "set_skills", args: { name: e.name, skills } };
+    if (S.busy) { S.queue.push([step]); busyMark(); return; }
+    const last = S.pending[S.pending.length - 1];
+    if (last && last.op === "set_skills" && last.args.name === e.name) {
+      S.pending = S.pending.slice(0, -1).concat({ op: "set_skills", args: { name: e.name, skills: { ...last.args.skills, ...skills } } });
+    } else { S.pending = S.pending.concat(step); S.groups.push(1); }
+    S.folded = true;
   }
 
   /* ---- the advanced stats page (the game's 8 key) in a window that floats over the tab and can be moved. The lines
@@ -1301,7 +1387,7 @@ const CV = (() => {
       h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
       h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character and of the shared stash, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
       sm.hardcore && sm.died ? h("button", { type: "button", class: "ghost", title: "Make this dead hardcore character playable again", onclick: () => push({ op: "revive_character", args: { name: v.name } }) }, "Revive") : null,
-      h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; if (S.pending.length) replan(S.pending, S.pending.length); else load(); } }, "Reload"));
+      h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; refresh(); } }, "Reload"));
   }
   function pendingBar() {
     const out = [];
@@ -1315,8 +1401,11 @@ const CV = (() => {
         h("div", {}, h("b", { text: `${n} change${n === 1 ? "" : "s"} not saved yet` }), h("span", { class: "hint", text: " The tab shows them as they would be." })),
         h("div", { class: "acts-r" },
           h("button", { type: "button", class: "primary", id: "cv-do", onclick: doIt }, "Do it"),
-          h("button", { type: "button", title: "Take back the last change made here (every line it added)", onclick: () => { const n = S.groups.length ? S.groups[S.groups.length - 1] : 1; replan(S.pending.slice(0, -n), S.pending.length - n); } }, "Step back"),
-          h("button", { type: "button", onclick: () => { S.note = null; forget = true; load(); } }, "Discard all"))),
+          h("button", { type: "button", id: "cv-back", title: "Take back the last change made here (every line it added)", onclick: () => {
+            if (S.busy || S.queue.length) return;   // off meanwhile (busyMark)
+            if (clicks()) { clearTimeout(S.skT); S.skillEdit = null; drawSkills(); return; }   // the last change: skill clicks not tried yet
+            const n =S.groups.length ? S.groups[S.groups.length - 1] : 1; replan(S.pending.slice(0, -n), S.pending.length - n); } }, "Step back"),
+          h("button", { type: "button", onclick: discard }, "Discard all"))),
       h("ol", {}, S.plan.lines.map((l) => h("li", { text: l }))), det,
       h("div", { class: "hint warn", id: "cv-game", hidden: !(st && st.game_running), text: "The game is running: close it before pressing Do it." })));
     return out;
@@ -1376,7 +1465,20 @@ const CV = (() => {
       bk.played ? h("div", { class: "hint warn", text: `The game has saved ${bk.file || file} since BISburg last did: putting a copy back loses that play.` }) : null,
       bk.err && bk.list ? h("div", { class: "cv-note err", text: bk.err }) : null, body);
   }
-  function busyMark(text) { const b = $("#cv-busy"); if (b) { b.hidden = false; if (text) b.textContent = text; } }
+  /* what runs now, and how many changes wait their turn; Do it and Step back are off until the next render() */
+  const BUSY = { try: "Trying it on a copy of your save…", save: "Saving (a backup is kept)…", read: "Reading the character…" };
+  function busyMark() {
+    if (!S.busy) return;
+    const b = $("#cv-busy"), n = S.queue.length;
+    if (b) { b.hidden = false; b.textContent = (BUSY[S.busy] || BUSY.try) + (n ? ` (${n} more change${n === 1 ? "" : "s"} waiting)` : ""); }
+    for (const id of ["#cv-do", "#cv-back"]) { const x = $(id); if (x) x.disabled = true; }
+  }
+  function discard() {   // Discard all: the unsaved changes, the queued ones and untried skill clicks; then read again
+    clearTimeout(S.skT); S.skillEdit = null; unqueue(); S.note = null; forget = true;
+    S.pending = []; S.groups = []; S.plan = null; S.folded = false;
+    if (S.busy) { S.drop++; render(); return; }   // what is tried now is thrown away when it answers, then read again
+    load();
+  }
   function render() {
     const r = root();
     if (!r) return;
@@ -1395,6 +1497,7 @@ const CV = (() => {
       .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;
     if (drafts) restoreDrafts(r, drafts);
+    busyMark();
   }
   // what was typed or picked and not tried yet, from the outgoing page: {key: {cur, base}} and the focused key
   function captureDrafts(r) {
@@ -1431,17 +1534,25 @@ const CV = (() => {
   /* ---- what the page calls */
   function refresh() {   // read again: the unsaved changes stay and are tried again on the files as they are now
     S.stale = false;
-    if (S.pending.length) replan(S.pending, S.pending.length); else { render(); load(); }
+    if (S.busy) { S.gen++; render(); return; }   // what is tried or read now is done again when it answers
+    if (S.pending.length) return replan(S.pending, S.pending.length);
+    render(); return load();
   }
-  function follow(name) { if (name !== S.name) { forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.stale = true; if (!S.pending.length) S.view = null; } }
+  function follow(name) {
+    if (name === S.name) return;
+    if (!S.pending.length && S.busy !== "try") unqueue();   // it ends in a fresh read: what waited on the old view goes
+    foldSkills();   // untried skill clicks stay with the character they were made on: a step of theirs in the plan
+    forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.stale = true; S.gen++;
+    if (!S.pending.length) S.view = null;
+  }
   function show() { follow(st && st.selected); if (S.stale) refresh(); else render(); }   // the tab was opened
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
-  function stale(note) { S.stale = true; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
+  function stale(note) { S.stale = true; S.gen++; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
   function tick() { const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running; }
   // How many change lines are tried or clicked but not saved yet (0 when nothing is pending).
   function unsaved() {
-    const n = S.pending.length ? (S.plan ? S.plan.lines.length : S.pending.length) : 0;
-    return n + (S.skillEdit && Object.keys(S.skillEdit).length ? 1 : 0);
+    const n = S.pending.length ? (S.plan ? S.plan.lines.length + (S.folded ? 1 : 0) : S.pending.length) : 0;
+    return n + (clicks() ? 1 : 0) + S.queue.length;
   }
   return { show, select, stale, tick, pic, unsaved };   // pic: the chat's item cards show the same pictures
 })();
