@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the Character tab keeps what you typed until you try it; an empty number box changes nothing
+
+Every redraw of the tab (clicking an item, another stash tab, a refused "Try this") rebuilt the page and threw
+away numbers and picks that were typed but not tried yet. Now each such control (level, attributes, gold,
+mercenary, stash counters and their search, the item editor's rolls, sockets, ethereal, quantity, corruption
+and per-socket picks, the add-item search) remembers its saved value, and a redraw puts a differing entry
+back, keyed by character and item so nothing leaks across them. An entry is dropped when the saved number under
+it changed meanwhile, and it is forgotten on Discard all, Reload, another character, a successful Do it, a
+backup put back and a made item. An emptied Level, attribute or gold box now means "unchanged" instead of
+adding a step. Step shapes sent to the server are unchanged.
+
 ## 0.43.3: the reader repairs what the 4B model drops or repeats with the 0.43.2 prompt (prompt unchanged)
 
 The model's fresh answers to the recorded sentences (0.43.2 entry below) lost values that the request writes

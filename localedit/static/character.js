@@ -34,6 +34,9 @@ const CV = (() => {
     for (const c of kids.flat(Infinity)) if (c !== null && c !== undefined && c !== false) e.append(c);
     return e;
   }
+  /* a control that keeps what was typed in it across redraws until it is tried: render() carries it over */
+  const draft = (el, key, base) => { el.dataset.draft = key; el.dataset.base = String(base); return el; };
+  let forget = false;   // the next render() does not carry drafts over (another character, saved, discarded)
   const clean = (s) => String(s ?? "").replace(/(?:Ã¿|ÿ)c./g, "");
   const fmt = (n) => (n === null || n === undefined || n === "" ? "–" : Number(n).toLocaleString("en-US"));
   const initials = (s) => String(s || "?").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
@@ -146,7 +149,7 @@ const CV = (() => {
     }
     S.note = res.error ? { text: (n ? `${n} saved, then: ` : "") + res.error, cls: "err" }
       : { text: `Saved ${n} change${n === 1 ? "" : "s"}. A backup was kept: "Undo last change" puts it back.`, cls: "done" };
-    await load(); poll();
+    forget = true; await load(); poll();
   }
 
   /* ---- item tiles and the tooltip */
@@ -312,12 +315,13 @@ const CV = (() => {
     const list = h("div", { class: "cv-add-list", hidden: true });
     const where = S.place.startsWith("shared:") ? `shared tab ${S.place.slice(7)}` : S.place;
     const q = h("input", { type: "search", id: "cv-add-q", placeholder: `Add a new item to the ${where}: type its name`, autocomplete: "off", spellcheck: "false" });
+    draft(q, `add:${S.name}`, "");
     const make = async (n) => {
       if (S.busy) return;
       let r;
       try { r = await api("/api/make", { name: S.name, n, where: S.place }); } catch (e) { r = { error: "BISburg did not answer." }; }
       if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }
-      push(...r.steps);
+      forget = true; push(...r.steps);
     };
     const find = async () => {
       const text = q.value.trim();
@@ -587,6 +591,7 @@ const CV = (() => {
     sel.value = cur === null || cur === undefined ? "" : String(cur);
     const lvl = h("input", { type: "number", min: 1, max: m.max_level || 98, value: m.present ? m.level : "" , "aria-label": "Mercenary level" });
     if (!m.present) lvl.placeholder = "its own";
+    draft(sel, `merc:${v.name}:type`, cur ?? ""); draft(lvl, `merc:${v.name}:level`, m.present ? m.level : "");
     const go = () => {
       const args = { name: v.name }, t = sel.value === "" ? null : Number(sel.value), L = lvl.value === "" ? null : Number(lvl.value);
       if (t !== null && t !== cur) args.type = t;
@@ -659,7 +664,8 @@ const CV = (() => {
     if (!o) return h("div", { class: "card ed" }, h("div", { class: "hint", text: "Reading what this item can be…" }));
     const num = (val, min, max) => h("input", { type: "number", min, max, value: val });
     const whole = (inp) => { const n = Number(inp.value); return inp.value !== "" && Number.isInteger(n) ? Math.max(Number(inp.min), Math.min(Number(inp.max), n)) : null; };
-    const rolls = o.rolls.map((r) => ({ r, inp: num(r.value, r.min, r.max) }));
+    const dp = `ed:${S.edit.owner}:${it.key}:${S.edit.merc ? "m" : ""}`;
+    const rolls = o.rolls.map((r) => ({ r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) }));
     const body = [];
     if (rolls.length) {
       body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
@@ -668,11 +674,11 @@ const CV = (() => {
           h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => { inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1)); }) }, "Random")));
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
     const so = o.sockets || {}, eo = o.ethereal || {};
-    const sock = so.changeable ? num(so.current, 0, so.max) : null;
-    const fill = sock && o.gems ? fillPicker(o, sock) : null;
+    const sock = so.changeable ? draft(num(so.current, 0, so.max), `${dp}:sock`, so.current) : null;
+    const fill = sock && o.gems ? fillPicker(o, sock, dp) : null;
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
-    if (eth) eth.checked = !!eo.current;
-    const qo = o.quantity, qty = qo && qo.max > 1 ? num(qo.current, 1, qo.max) : null;
+    if (eth) { eth.checked = !!eo.current; draft(eth, `${dp}:eth`, !!eo.current); }
+    const qo = o.quantity, qty = qo && qo.max > 1 ? draft(num(qo.current, 1, qo.max), `${dp}:qty`, qo.current) : null;
     const more = h("div", { class: "fgrid" });
     if (qty) more.append(h("label", { class: "f" }, h("span", { text: `Quantity (1 to ${qo.max})` }), qty));
     if (sock) more.append(h("label", { class: "f" }, h("span", { text: `Sockets (0 to ${so.max})` }), sock));
@@ -684,11 +690,11 @@ const CV = (() => {
     const cor = o.corruptions || [];
     let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
     if (cor.length) {
-      csel = h("select", { "aria-label": "Corruption" }, h("option", { value: "", text: "Not corrupted" }),
-        cor.map((c) => h("option", { value: String(c.id), text: `${c.lines.map(clean).join("; ") || "nothing extra"}${c.chance ? ` (${c.chance}%)` : ""}` })));
+      csel = draft(h("select", { "aria-label": "Corruption" }, h("option", { value: "", text: "Not corrupted" }),
+        cor.map((c) => h("option", { value: String(c.id), text: `${c.lines.map(clean).join("; ") || "nothing extra"}${c.chance ? ` (${c.chance}%)` : ""}` }))), `${dp}:cor`, "");
       csel.addEventListener("change", () => {
         const c = cor.find((x) => String(x.id) === csel.value);
-        cin = c ? c.rolls.map((r) => ({ r, inp: num(r.max, r.min, r.max) })) : [];
+        cin = c ? c.rolls.map((r, i) => ({ r, inp: draft(num(r.max, r.min, r.max), `${dp}:cor:${c.id}:${i}`, r.max) })) : [];
         cbox.replaceChildren(...cin.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
           h("span", { class: "ed-line", text: cin.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
       });
@@ -721,7 +727,7 @@ const CV = (() => {
   }
 
   /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune or gem stack */
-  function fillPicker(o, sock) {
+  function fillPicker(o, sock, dp) {
     const now = o.socketed || [], stacks = o.stacks || [];
     const stackOf = (v) => stacks.find((x) => `stack:${x.key}` === v);
     const box = h("div", { class: "ed-socks" }), hint = h("div", { class: "hint" });
@@ -738,6 +744,7 @@ const CV = (() => {
           of.map((x) => h("option", { value: `stack:${x.key}`, text: `${x.name}, from your stack of ${x.quantity} (${x.where})` }))));
       }
       sel.append(h("optgroup", { label: "New gem or rune" }, o.gems.map((g) => h("option", { value: `code:${g.code}`, text: g.name }))));
+      draft(sel, `${dp}:fill:${i}`, i < now.length ? `from:${i}` : "");
       sel.addEventListener("change", spell);
       return sel;
     };
@@ -803,10 +810,12 @@ const CV = (() => {
     const rows = c.list.map((x) => {
       const inp = h("input", { type: "number", min: 0, max: c.max, value: x.count, "aria-label": x.name });
       inp.disabled = ro;
+      draft(inp, `cnt:${v.summary.hardcore ? "hc" : ""}:${x.code}`, x.count);
       return { x, inp, el: h("label", { class: "f" + (x.count ? " has" : "") }, h("span", { text: x.name }), inp) };
     });
     const box = h("div", { class: "fgrid cnt" }, rows.map((r) => r.el));
     const q = h("input", { type: "search", placeholder: "Find a counter: ber, skull, key…", autocomplete: "off", spellcheck: "false" });
+    draft(q, `cnt:${v.summary.hardcore ? "hc" : ""}:q`, "");
     q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(); rows.forEach((r) => { r.el.hidden = !!t && !r.x.name.toLowerCase().includes(t); }); });
     const apply = () => {
       const steps = [];
@@ -891,9 +900,14 @@ const CV = (() => {
     const gold = num(sm.gold, 0, 2000000000), sgold = num(sm.stash_gold, 0, 2000000000);
     const noStashGold = sm.stash_gold === null || sm.stash_gold === undefined;
     if (noStashGold) { sgold.disabled = true; sgold.value = ""; }
-    const whole = (inp) => { const n = Number(inp.value); return Number.isInteger(n) ? Math.max(Number(inp.min), Math.min(Number(inp.max), n)) : null; };
+    const dk = (k) => `stats:${v.name}:${k}`;
+    draft(lvl, dk("level"), sm.level ?? 0); draft(gold, dk("gold"), sm.gold ?? 0);
+    if (!noStashGold) draft(sgold, dk("stash_gold"), sm.stash_gold ?? 0);
+    for (const [k, inp] of Object.entries(attrs)) draft(inp, dk(k), st[k] ?? 0);
+    // an empty box is left as it is: no step for it
+    const whole = (inp) => { if (inp.value.trim() === "") return null; const n = Number(inp.value); return Number.isInteger(n) ? Math.max(Number(inp.min), Math.min(Number(inp.max), n)) : null; };
     const apply = () => {
-      const low = ATTRS.filter((k) => { const n = Number(attrs[k].value); return Number.isInteger(n) && n < (base[k] ?? 0) && n < Number(st[k] ?? 0); });
+      const low = ATTRS.filter((k) => { const n = Number(attrs[k].value); return attrs[k].value.trim() !== "" && Number.isInteger(n) && n < (base[k] ?? 0) && n < Number(st[k] ?? 0); });
       if (low.length) {
         S.note = { text: low.map((k) => `${k[0].toUpperCase()}${k.slice(1)} can't go below the ${sm.class || "class"}'s base of ${base[k]}.`).join(" "), cls: "warn" };
         render(); return;
@@ -1194,7 +1208,7 @@ const CV = (() => {
         h("span", {}, "Items ", h("b", { text: fmt(sm.items) }))),
       h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
       h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
-      h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => (S.pending.length ? replan(S.pending, S.pending.length) : load()) }, "Reload"));
+      h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; if (S.pending.length) replan(S.pending, S.pending.length); else load(); } }, "Reload"));
   }
   function pendingBar() {
     const out = [];
@@ -1209,7 +1223,7 @@ const CV = (() => {
         h("div", { class: "acts-r" },
           h("button", { type: "button", class: "primary", id: "cv-do", onclick: doIt }, "Do it"),
           h("button", { type: "button", title: "Take back the last change made here", onclick: () => replan(S.pending.slice(0, -1), S.pending.length - 1) }, "Step back"),
-          h("button", { type: "button", onclick: () => { S.note = null; load(); } }, "Discard all"))),
+          h("button", { type: "button", onclick: () => { S.note = null; forget = true; load(); } }, "Discard all"))),
       h("ol", {}, S.plan.lines.map((l) => h("li", { text: l }))), det,
       h("div", { class: "hint warn", id: "cv-game", hidden: !(st && st.game_running), text: "The game is running: close it before pressing Do it." })));
     return out;
@@ -1234,7 +1248,7 @@ const CV = (() => {
     if (r.warn) { bk.warn = { id, text: r.warn }; render(); return; }
     if (r.error) { bk.err = r.error; render(); poll(); return; }
     S.note = { text: `${r.done}. The file as it was is kept too: "Undo last change" brings it back.`, cls: "done" };
-    S.bk = null; await load(); poll();
+    S.bk = null; forget = true; await load(); poll();
   }
   function backupsCard() {
     const bk = S.bk;
@@ -1266,6 +1280,8 @@ const CV = (() => {
     const r = root();
     if (!r) return;
     const top = r.scrollTop;
+    const drafts = forget ? null : captureDrafts(r);
+    forget = false;
     hideTip();
     if (!S.view) {
       r.replaceChildren(h("div", { class: "hint cv-empty", text: (S.note && S.note.text) || (S.busy ? "Reading the character…" : "Pick a character on the left.") }));
@@ -1276,6 +1292,37 @@ const CV = (() => {
       h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null]
       .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;
+    if (drafts) restoreDrafts(r, drafts);
+  }
+  // what was typed or picked and not tried yet, from the outgoing page: {key: {cur, base}} and the focused key
+  function captureDrafts(r) {
+    const keep = new Map(), a = document.activeElement;
+    for (const el of r.querySelectorAll("[data-draft]")) {
+      const cur = el.type === "checkbox" ? String(el.checked) : el.value;
+      if (cur !== el.dataset.base) keep.set(el.dataset.draft, { cur, base: el.dataset.base });
+    }
+    return { keep, focus: a && a.dataset ? a.dataset.draft || null : null };
+  }
+  function restoreDrafts(r, d) {
+    const done = new Set();
+    for (let pass = 0; pass < 3 && d.keep.size > done.size; pass++) {
+      let did = false;
+      for (const el of r.querySelectorAll("[data-draft]")) {
+        const k = el.dataset.draft, x = d.keep.get(k);
+        if (!x || done.has(k)) continue;
+        done.add(k);
+        if (x.base !== el.dataset.base) continue;   // the saved number under it changed: the draft is dropped
+        const box = el.type === "checkbox", sel = el.tagName === "SELECT";
+        if (box) el.checked = x.cur === "true"; else el.value = x.cur;
+        if (sel && el.value !== x.cur) { el.value = el.dataset.base; continue; }   // that option is gone
+        el.dispatchEvent(new Event(sel || box ? "change" : "input", { bubbles: true }));
+        did = true;
+      }
+      if (!did) break;
+    }
+    if (d.focus) {
+      try { const f = [...r.querySelectorAll("[data-draft]")].find((e) => e.dataset.draft === d.focus); if (f) f.focus(); } catch (e) { /* no focus to give back */ }
+    }
   }
 
   /* ---- what the page calls */
@@ -1283,7 +1330,7 @@ const CV = (() => {
     S.stale = false;
     if (S.pending.length) replan(S.pending, S.pending.length); else { render(); load(); }
   }
-  function follow(name) { if (name !== S.name) { S.name = name; S.sel = null; S.bk = null; S.stale = true; if (!S.pending.length) S.view = null; } }
+  function follow(name) { if (name !== S.name) { forget = true; S.name = name; S.sel = null; S.bk = null; S.stale = true; if (!S.pending.length) S.view = null; } }
   function show() { follow(st && st.selected); if (S.stale) refresh(); else render(); }   // the tab was opened
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
