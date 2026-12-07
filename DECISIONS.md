@@ -2,6 +2,10 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the item editor upgrades a unique or set item's base
+
+**Edit item** offers an Upgrade select for a unique or set item (not a runeword): only the targets the installed CubeMain upgrade recipes reach (pd2save's `options.upgrades`), with each base's level and attribute needs. Every roll is kept; the defense keeps its place in the new base's range and durability is the cube's roll (pd2save D524.1/D762.1), so the Defense roll input is off while an upgrade is chosen. The recipe's own mods are added and named in the plan line ("upgraded to <base> (the cube recipe adds: ...)"). The ingredients are shown but not taken. Runewords and items that are not unique or set get no upgrade row; an item on its highest base says so. The chat and `prompt.py` are unchanged.
+
 ## Unreleased: a Character-tab Do it that stops partway keeps the changes it did not save
 
 When a Do it from the Character tab stops partway (a refused step, a locked file, the game started, a bug), the changes

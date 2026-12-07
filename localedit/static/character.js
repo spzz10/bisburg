@@ -739,6 +739,28 @@ const CV = (() => {
     if (fill) body.push(fill.el);
     if (!sock && so.why) body.push(h("div", { class: "hint", text: `Sockets: ${so.why}.` }));
     if (!eth && eo.why) body.push(h("div", { class: "hint", text: `Ethereal: ${eo.why}.` }));
+    const ups = o.upgrades || [];
+    let usel = null;
+    const defRoll = rolls.find(({ r }) => r.key === "def");
+    if (ups.length) {
+      const uhint = h("div", { class: "hint" });
+      usel = draft(h("select", { "aria-label": "Upgrade" }, h("option", { value: "", text: `Keep ${names(it)[1] || clean(it.base || "") || "this base"}` }),
+        ups.map((u) => h("option", { value: u.base, text: `${u.name} (base needs level ${u.levelreq}${u.reqstr ? `, ${u.reqstr} Strength` : ""}${u.reqdex ? `, ${u.reqdex} Dexterity` : ""})` }))), `${dp}:up`, "");
+      usel.addEventListener("change", () => {
+        const u = ups.find((x) => x.base === usel.value);
+        if (defRoll) defRoll.inp.disabled = !!u;
+        const out = [];
+        if (u) {
+          for (const st of u.steps || []) {
+            out.push(`Cube: ${(st.ingredients || []).map((i) => (i.qty > 1 ? `${i.qty} × ` : "") + clean(String(i.name))).join(" + ")}`);
+            if ((st.lines || []).length) out.push(`The recipe adds: ${st.lines.join("; ")}`);
+          }
+          out.push("Every roll is kept; the defense keeps its place in the new base's range.");
+        }
+        uhint.textContent = out.join(". ").replace(/\.\./g, ".");
+      });
+      body.push(h("label", { class: "f" }, h("span", { text: "Upgrade (the cube's upgrade recipe)" }), usel), uhint);
+    } else if (o.upgrade_why) body.push(h("div", { class: "hint", text: `Upgrade: ${o.upgrade_why}.` }));
     const cor = o.corruptions || [];
     let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
     if (cor.length) {
@@ -756,6 +778,7 @@ const CV = (() => {
     const go = () => {
       const ch = {}, rr = {};
       for (const { r, inp } of rolls) { const n = whole(inp); if (n !== null && n !== r.value) rr[r.key] = n; }
+      if (usel && usel.value !== "") { ch.upgrade = usel.value; delete rr.def; }
       if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (Object.keys(rr).length) ch.rolls = rr;
       const sn = sock ? whole(sock) : null;

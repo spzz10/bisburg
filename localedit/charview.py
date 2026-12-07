@@ -61,7 +61,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
 }
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
-                "quantity"}
+                "quantity", "upgrade"}
 _SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "corruption", "rolls", "superior",
               "automagic", "gfx", "prefixes", "suffixes", "rare_name", "desecration"}
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
@@ -161,6 +161,8 @@ def _changes_bad(ch: dict) -> str | None:
         return "what goes in the sockets?"
     if "quantity" in ch and not (_int(ch["quantity"]) and 1 <= ch["quantity"] <= 511):
         return "a quantity of 1 or more"
+    if "upgrade" in ch and not (isinstance(ch["upgrade"], str) and 1 <= len(ch["upgrade"].strip()) <= 4):
+        return "which base to upgrade to?"
     if "unsocket_to" in ch and ch["unsocket_to"] not in ("inventory", "stash", "cube"):
         return "where do the gems go?"
     return None
@@ -417,8 +419,16 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         raise Refused("nothing to change: the item already is like that")
     before, after = pv.get("before") or {}, pv.get("after") or {}
     said = []
-    if ch.get("corrupt") is not None:   # the outcome's own lines, as the item's choices list them
+    was = None
+    if ch.get("upgrade") or ch.get("corrupt") is not None:   # the unchanged item's own choices, fetched once
         was = mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"], "merc": merc})
+    if ch.get("upgrade"):   # first: pd2save upgrades the base before it corrupts
+        code = ch["upgrade"].strip()
+        u = next((u for u in (was.get("options") or {}).get("upgrades") or [] if u.get("base") == code), {})
+        nm = tooltip.clean(u.get("name") or mgr.tables.item_name(code) or code)
+        add = [tooltip.clean(x) for s in u.get("steps") or [] for x in s.get("lines") or []]
+        said.append(f"upgraded to {nm}" + (f" (the cube recipe adds: {'; '.join(add)})" if add else ""))
+    if ch.get("corrupt") is not None:   # the outcome's own lines, as the item's choices list them
         c = next((c for c in (was.get("options") or {}).get("corruptions") or [] if c.get("id") == ch["corrupt"]), {})
         own = [tooltip.clean(x) for x in c.get("lines") or []]
         said.append("corrupted" + (": " + "; ".join(own[:3]) if own else ""))
@@ -506,6 +516,14 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
+            "upgrades": [{"base": u["base"], "name": u["name"], "levelreq": u.get("levelreq"),
+                          "reqstr": u.get("reqstr"), "reqdex": u.get("reqdex"),
+                          "steps": [{"label": s.get("label") or "",
+                                     "ingredients": [{"name": i.get("name") or i.get("code"), "qty": i.get("qty") or 1}
+                                                     for i in s.get("ingredients") or []],
+                                     "lines": [tooltip.clean(x) for x in s.get("lines") or []]}
+                                    for s in u.get("steps") or []]} for u in o.get("upgrades") or []],
+            "upgrade_why": o.get("upgrade_why"),
             "repair": bool(o.get("repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
             "corruption_left": _left_out(o.get("corruptions")),
             **_socket_choices(mgr, owner, pv)}
