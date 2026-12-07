@@ -1245,7 +1245,7 @@ const CV = (() => {
       h("div", { class: "kvs" }, h("span", {}, "Gold ", h("b", { text: fmt(sm.gold) })), h("span", {}, "Stash gold ", h("b", { text: fmt(sm.stash_gold) })),
         h("span", {}, "Items ", h("b", { text: fmt(sm.items) }))),
       h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
-      h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
+      h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character and of the shared stash, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
       h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; if (S.pending.length) replan(S.pending, S.pending.length); else load(); } }, "Reload"));
   }
   function pendingBar() {
@@ -1267,50 +1267,58 @@ const CV = (() => {
     return out;
   }
   /* ---- backups: the copies kept before each change, listed with a plain label; any one can be put back */
-  async function toggleBackups(on) {
+  async function toggleBackups(on, stash) {
     if (on === undefined) on = !S.bk;
     if (!on) { S.bk = null; render(); return; }
-    S.bk = { name: S.name, list: null, warn: null, err: null }; render();
+    const bk = S.bk = { name: S.name, stash: !!stash, list: null, warn: null, err: null }; render();
     let r;
-    try { r = await api("/api/backups", { name: S.name }); } catch (e) { r = { error: "BISburg did not answer." }; }
-    if (!S.bk || S.bk.name !== S.name) return;
-    S.bk.list = r.backups || []; S.bk.played = !!r.played; S.bk.err = r.error || null; render();
+    try { r = await api("/api/backups", { name: S.name, stash: bk.stash }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    if (S.bk !== bk || bk.name !== S.name) return;   // closed, switched or another character meanwhile
+    bk.list = r.backups || []; bk.played = !!r.played; bk.file = r.file || ""; bk.err = r.error || null; render();
   }
   async function putBack(id, force) {
     const bk = S.bk;
     if (!bk || bk.busy) return;
     bk.busy = id; bk.warn = null; bk.err = null; render();
     let r;
-    try { r = await api("/api/restore", { name: bk.name, id, force: !!force }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    try { r = await api("/api/restore", { name: bk.name, id, force: !!force, stash: bk.stash }); } catch (e) { r = { error: "BISburg did not answer." }; }
     bk.busy = null;
     if (r.warn) { bk.warn = { id, text: r.warn }; render(); return; }
     if (r.error) { bk.err = r.error; render(); poll(); return; }
-    S.note = { text: `${r.done}. The file as it was is kept too: "Undo last change" brings it back.`, cls: "done" };
+    const many = (r.files || []).length > 1;
+    S.note = { text: `${r.done}. ${many ? "The files as they were are" : "The file as it was is"} kept too: "Undo last change" brings ${many ? "them" : "it"} back.`, cls: "done" };
     S.bk = null; forget = true; await load(); poll();
   }
-  function backupsCard() {
+  function backupsCard(v) {
     const bk = S.bk;
     if (!bk || bk.name !== S.name) return null;
+    const stashWord = v.summary.hardcore ? "the hardcore shared stash" : "the shared stash";
     const when = (t) => (t ? new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
     let body;
     if (!bk.list) body = h("div", { class: "hint", text: bk.err || "Reading the backups…" });
-    else if (!bk.list.length) body = h("div", { class: "hint", text: "No backups of this character yet: one is kept each time BISburg saves a change." });
+    else if (!bk.list.length) body = h("div", { class: "hint", text: `No backups of ${bk.stash ? stashWord : "this character"} yet: one is kept each time BISburg saves a change.` });
     else body = h("ol", { class: "bk-list" }, bk.list.map((b) => {
       const btn = h("button", { type: "button", onclick: () => putBack(b.id) }, bk.busy === b.id ? "Putting back…" : "Put back");
       btn.disabled = !!bk.busy || !!S.pending.length || b.same;
       const warn = bk.warn && bk.warn.id === b.id ? h("div", { class: "bk-warn" }, h("div", { class: "hint warn", text: bk.warn.text }),
         h("div", { class: "acts-r" }, h("button", { type: "button", onclick: () => putBack(b.id, true) }, "Put back anyway"),
           h("button", { type: "button", onclick: () => { bk.warn = null; render(); } }, "Keep my play"))) : null;
+      const also = (b.also || []).length ? h("div", { class: "hint", text: `Also puts back: ${b.also.join(", ")}` }) : null;
+      const gone = (b.gone || []).length ? h("div", { class: "hint", text: `Not put back (no longer in the Save folder): ${b.gone.join(", ")}` }) : null;
       return h("li", {}, h("div", { class: "bk-row" }, h("span", { class: "bk-t", text: when(b.time) }),
         h("span", { class: "bk-l" }, "Before: ", h("b", { text: b.label })),
-        b.same ? h("span", { class: "hint", text: "same as now" }) : null, btn), warn);
+        b.same ? h("span", { class: "hint", text: "same as now" }) : null, btn), also, gone, warn);
     }));
+    const readable = v.stash && !v.stash.note;
+    const seg = readable ? h("div", { class: "seg" }, [[false, v.summary.name], [true, v.summary.hardcore ? "Hardcore shared stash" : "Shared stash"]].map(([st, label]) =>
+      h("button", { type: "button", class: bk.stash === st ? "on" : "", onclick: () => { if (bk.stash !== st && !bk.busy) toggleBackups(true, st); } }, label))) : null;
+    const file = bk.stash ? stashWord : "this character";
     return h("div", { class: "card bk" },
-      h("div", { class: "cv-p-head" }, h("h3", { text: "Backups" }),
+      h("div", { class: "cv-p-head" }, h("h3", { text: "Backups" }), seg,
         h("button", { type: "button", class: "ghost", onclick: () => toggleBackups(false) }, "Close")),
-      h("div", { class: "hint", text: "Each copy is this character as it was just before that change. Putting one back keeps a copy of the file as it is now, so Undo can bring it back." }),
+      h("div", { class: "hint", text: `Each copy is ${file} as it was just before that change. When that change also wrote another file, those are put back with it, so an item it moved is neither lost nor doubled. Putting one back keeps a copy of the files as they are now, so Undo can bring them back.` }),
       S.pending.length ? h("div", { class: "hint warn", text: "Do it or Discard all the unsaved changes first." }) : null,
-      bk.played ? h("div", { class: "hint warn", text: "The game has saved this character since BISburg last did: putting a copy back loses that play." }) : null,
+      bk.played ? h("div", { class: "hint warn", text: `The game has saved ${bk.file || file} since BISburg last did: putting a copy back loses that play.` }) : null,
       bk.err && bk.list ? h("div", { class: "cv-note err", text: bk.err }) : null, body);
   }
   function busyMark(text) { const b = $("#cv-busy"); if (b) { b.hidden = false; if (text) b.textContent = text; } }
@@ -1327,7 +1335,7 @@ const CV = (() => {
       return;
     }
     const v = S.view;
-    r.replaceChildren(...[head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(),
+    r.replaceChildren(...[head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(v),
       h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null]
       .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;

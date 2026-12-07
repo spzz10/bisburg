@@ -2,6 +2,24 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: putting back a copy puts back every file its change wrote; the shared stash has its own Backups list
+
+A change that moves an item between two files (from the shared stash to a character, or from one character to
+another) is one write, and the copy kept before it holds both files. The Backups card used to put back only the
+character's file: putting Bob back to before "Move Enigma: shared stash tab 1 -> inventory" took the Enigma
+from Bob while the stash still lacked it, so the item was lost; the other way round it was doubled. Now putting
+back such a copy puts back every save file that copy holds, in one write (all or nothing), so an item the change
+moved is neither lost nor doubled, and Undo afterwards brings all of them back. A character no longer in the
+Save folder is not recreated. Each row says what else it puts back ("Also puts back: Alice, the shared
+stash"). Before writing, BISburg warns when a file it would write was saved by the game since BISburg last
+wrote it, when BISburg changed another file of that copy again since (putting it back undoes those changes
+too), or when a character of that copy is gone; "Put back anyway" goes on. A copy that holds only the
+character's file is put back as before.
+
+The card's head has a switch between the character and the shared stash of its mode (the hardcore shared stash
+for a hardcore character), so a deleted or edited stash item can be got back from any earlier copy, not only by
+the last Undo.
+
 ## Unreleased: Step back takes back everything one Try added
 
 Step back on the Character tab used to remove only the last line. It now removes the whole group the last Try

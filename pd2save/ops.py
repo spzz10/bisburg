@@ -1948,10 +1948,15 @@ class SaveManager:
         ch.name = new_name
         return self._save_char(dst, ch, "clone", {"name": name, "new_name": new_name})
 
-    def op_restore(self, name: str, backup: str) -> dict:
+    def op_restore(self, name: str, backup: str, whole: bool = False) -> dict:
+        """Put back `name`'s file (a character, or "shared" for each shared stash) from a backup. With `whole`, every
+        save file that backup holds goes back in one write, so an item its change moved between two files is neither
+        lost nor doubled; a character no longer in the Save folder is not recreated but listed in "skipped"."""
         bdir = (self.backup_dir / backup).resolve()
         if bdir.parent != self.backup_dir.resolve() or not bdir.is_dir():
             raise Refused(f"no backup {backup!r}")
+        if _bool(whole, "whole"):
+            return self._restore_whole(name, backup, bdir)
         if name.lower() == "shared":  # each shared stash the backup holds (D599.3)
             srcs = [bdir / f for f in STASH_FILES if (bdir / f).exists()]
             if not srcs:
@@ -1968,6 +1973,32 @@ class SaveManager:
         if not src.exists():
             raise Refused(f"backup {backup} has no {src.name}")
         return self._commit([(dst, src.read_bytes())], "restore", {"name": name, "backup": backup})
+
+    def _restore_whole(self, name: str, backup: str, bdir: Path) -> dict:
+        shared = name.lower() == "shared"
+        if not shared:
+            validate_name(name)
+        here = {f.stem.lower(): f for f in self.save_dir.glob("*.d2s")}
+        writes, skipped, seen = [], [], set()
+        for src in sorted(bdir.glob("*.d2s"), key=lambda f: f.name.lower()):
+            validate_name(src.stem)
+            key = src.stem.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            if key not in here:  # deleted from the Save folder since: never recreated by a restore
+                skipped.append(src.stem)
+                continue
+            writes.append((here[key], src.read_bytes()))
+        writes += [(self.save_dir / f, (bdir / f).read_bytes()) for f in STASH_FILES if (bdir / f).exists()]
+        names = [p.name for p, _ in writes]
+        if not (any(n in STASH_FILES for n in names) if shared
+                else any(n.lower() == f"{name.lower()}.d2s" for n in names)):
+            if not shared and name.lower() in {s.lower() for s in skipped}:
+                raise Refused(f"{name} is not in the Save folder; nothing was put back")
+            raise Refused(f"backup {backup} has no {STASH_FILE}" if shared else f"backup {backup} has no file for {name}")
+        res = self._commit(writes, "restore", {"name": name, "backup": backup, "whole": True})
+        return {"backup": res["backup"], "files": res["files"], "skipped": skipped}
 
     def op_fix_socketed_gems(self, name: str | None = None) -> dict:
         """Write every gem and rune in a socket compact, in one character (`name`) or in every character and

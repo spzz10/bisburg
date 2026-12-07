@@ -42,7 +42,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pd2save.ops import HC_SHARED, GameRunning, Refused, SaveManager
+from pd2save.ops import HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, Refused, SaveManager
 
 from . import __version__, affixes, armory, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer, reserved_ports_help
@@ -723,44 +723,150 @@ class App:
             return f"Level set to {a['level']}"
         return self._OP_WORDS.get(op) or (op.replace("_", " ").capitalize() or "A change")
 
-    def backups(self, name) -> dict:
+    def backups(self, name, stash: bool = False) -> dict:
+        """The backups of a character's file, or with `stash` of the shared stash of its mode, newest first. Each
+        row tells which other save files that backup holds ("also": they go back with it) and whether it is "same"
+        as the files are now."""
         if not self.mgr:
             return {"error": self.problem or "No Save folder yet."}
-        f = self._char_file(name)
-        if not f:
-            return {"error": f"No character named {name!r} in the Save folder."}
         with self.work:
+            c, f, err = self._bk_target(name, stash)
+            if err:
+                return {"error": err}
             try:
                 rows = self.mgr.run("backups", {"name": f.stem})["backups"]
             except Refused as e:
                 return {"error": str(e)}
-            log, cur = self._log(), hashlib.sha256(f.read_bytes()).hexdigest()
-            out = []
+            log, shas, out = self._log(), {}, []
             for b in rows:
-                try:
-                    sha = (json.loads((self.mgr.backup_dir / b["id"] / "meta.json").read_text()).get("files") or {}).get(f.name)
-                except (OSError, ValueError):
-                    sha = None
-                out.append({"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log), "same": sha == cur})
-        return {"name": f.stem, "backups": out, "played": self._played(f, rows, log)}
+                files = self._backup_files(b["id"])
+                others = self._others(files, f)
+                out.append({"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log),
+                            "same": self._same(files, shas),
+                            "also": [_file_words(x) for x in others if self._save_file(x) or x in STASH_FILES],
+                            "gone": [Path(x).stem for x in others if not self._save_file(x) and x not in STASH_FILES]})
+            played = self._played(f, rows, log)
+        return {"name": c.stem, "file": _file_words(f.name), "backups": out, "played": played}
 
-    def _played(self, f: Path, rows: list, log: dict) -> bool:
-        """True when the file is not as BISburg last wrote it: the game (or something else) wrote it since."""
+    def _bk_target(self, name, stash: bool) -> tuple:
+        """(character file, the file its backups list is of, error): the character's .d2s, or with `stash` the shared
+        stash of its mode (the hardcore one for a hardcore character)."""
+        c = self._char_file(name)
+        if not c:
+            return None, None, f"No character named {name!r} in the Save folder."
+        if not stash:
+            return c, c, None
+        try:
+            hc = self.mgr.load_char(c.stem)[1].hardcore
+        except (Refused, OSError) as e:
+            return c, None, str(e)
+        f = self.mgr.save_dir / (HC_STASH_FILE if hc else STASH_FILE)
+        if not f.exists():
+            return c, None, f"No {_file_words(f.name)} in the Save folder."
+        return c, f, None
+
+    def _backup_files(self, bid: str) -> dict:
+        """{file name: sha256} of every save file a backup holds (its meta.json)."""
+        try:
+            return dict(json.loads((self.mgr.backup_dir / bid / "meta.json").read_text()).get("files") or {})
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _save_file(self, fname: str) -> Path | None:
+        """The Save folder's file a backup's file name stands for (a character's in any case), None when not there."""
+        if fname in STASH_FILES:
+            p = self.mgr.save_dir / fname
+            return p if p.exists() else None
+        return self._char_file(Path(fname).stem) if fname.lower().endswith(".d2s") else None
+
+    @staticmethod
+    def _others(files: dict, f: Path) -> list:
+        """A backup's save files other than `f`: characters by name, then the shared stashes."""
+        return sorted((x for x in files if x.lower() != f.name.lower()), key=lambda x: (x in STASH_FILES, x.lower()))
+
+    def _same(self, files: dict, shas: dict) -> bool:
+        """True when every file of a backup that is still in the Save folder is as that backup holds it."""
+        seen = False
+        for fn, sha in files.items():
+            p = self._save_file(fn)
+            if not p:
+                continue
+            if p.name not in shas:
+                shas[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
+            if shas[p.name] != sha:
+                return False
+            seen = True
+        return seen
+
+    def _played(self, f: Path, rows: list | None, log: dict) -> bool:
+        """True when the file is not as BISburg last wrote it: the game (or something else) wrote it since.
+        `rows`: that file's backups (read here when None), for a file written before changes.json was kept."""
         w = log["written"].get(f.name)
         if w:
             return hashlib.sha256(f.read_bytes()).hexdigest() != w
+        if rows is None:
+            rows = self.mgr.run("backups", {"name": f.stem})["backups"]
         newest = max((b.get("time") or 0 for b in rows), default=0)   # written before this log was kept
         return bool(newest) and f.stat().st_mtime > newest + 5
 
-    def restore(self, name, backup, force: bool = False) -> dict:
+    def _restore_warn(self, f: Path, rows: list, log: dict, backup: str, others: list, label: str) -> str | None:
+        """Why putting this backup back may cost something, or None: a file about to be written that the game saved
+        since BISburg did, another file of the backup that BISburg changed again since, a character no longer here."""
+        who = _cap(_file_words(f.name))
+        if not others:   # only this file: as before
+            if not self._played(f, rows, log):
+                return None
+            return (f"{who} changed since BISburg last saved it (did you play?). Putting back this copy loses that "
+                    "play too. A copy of the file as it is now is kept first, so Undo can bring it back.")
+        played = [_file_words(f.name)] if self._played(f, rows, log) else []
+        put, newer, gone = [], [], []
+        for x in others:
+            p = self._save_file(x)
+            if not p and x not in STASH_FILES:   # a character deleted since: not recreated
+                gone.append(Path(x).stem)
+                continue
+            put.append(_file_words(x))
+            xrows = self.mgr.run("backups", {"name": Path(x).stem})["backups"]
+            if p and self._played(p, xrows, log):
+                played.append(_file_words(x))
+            later = [b for b in xrows if b["id"] > backup]   # ids sort by time; newest first
+            if later:
+                times = "once" if len(later) == 1 else f"{len(later)} times"
+                newer.append(f"{_file_words(x)} was changed {times} by BISburg since this copy (newest: \""
+                             f"{self._label(later[0]['id'], log)}\"): putting it back undoes those changes to it too.")
+        if not (played or newer or gone):
+            return None
+        out = []
+        if put:
+            out.append(f"{who} and {_and(put)} are put back together as they were before \"{label}\": that "
+                       f"change wrote {'both' if len(put) == 1 else 'them all'}, so an item it moved is neither lost "
+                       "nor doubled.")
+        if played:
+            out.append(f"{_cap(_and(played))} changed since BISburg last saved {'it' if len(played) == 1 else 'them'} "
+                       "(did you play?): putting back this copy loses that play too.")
+        out += [_cap(n) for n in newer]
+        if gone:
+            one = len(gone) == 1
+            out.append(f"{_and(gone)} {'is' if one else 'are'} no longer in the Save folder, so "
+                       f"{'is' if one else 'are'} not put back: an item that change moved to or from "
+                       f"{'that character' if one else 'them'} is not made whole.")
+        out.append("A copy of the files as they are now is kept first, so Undo can bring them back.")
+        return " ".join(out)
+
+    def restore(self, name, backup, force: bool = False, stash: bool = False) -> dict:
+        """Put back a copy from a character's Backups list (or with `stash` from its shared stash's). When the change
+        that copy was kept before also wrote other save files, they all go back together, so an item it moved
+        between them is neither lost nor doubled; Undo puts all of them back again."""
         if not self.mgr:
             return {"error": self.problem or "No Save folder yet."}
-        f = self._char_file(name)
-        if not f or not isinstance(backup, str):
+        if not self._char_file(name) or not isinstance(backup, str):
             return {"error": "Which character, and which copy?"}
         if self.mgr.game_running():
             return {"game_running": True, "error": "Diablo II is running: close it, then press Put back again. Nothing was put back."}
         with self.work:
+            _, f, err = self._bk_target(name, stash)
+            if err:
+                return {"error": err}
             try:
                 rows = self.mgr.run("backups", {"name": f.stem})["backups"]
             except Refused as e:
@@ -769,19 +875,30 @@ class App:
             if not row:
                 return {"error": "That copy is no longer in the backups."}
             log = self._log()
-            if not force and self._played(f, rows, log):
-                return {"warn": (f"{f.stem} changed since BISburg last saved it (did you play?). Putting back this copy "
-                                 "loses that play too. A copy of the file as it is now is kept first, so Undo can bring it back.")}
             label = self._label(backup, log)
+            others = self._others(self._backup_files(backup), f)
+            if not force:
+                try:
+                    warn = self._restore_warn(f, rows, log, backup, others, label)
+                except Refused as e:
+                    return {"error": str(e)}
+                if warn:
+                    return {"warn": warn}
             when = time.strftime("%H:%M", time.localtime(row.get("time") or 0))
-            line = f"{f.stem} put back as it was before \"{label}\" ({when})"
+            line = f"{_cap(_file_words(f.name))} put back as it was before \"{label}\" ({when})"
+            args = {"name": "shared" if f.name in STASH_FILES else f.stem, "backup": backup}
+            if others:
+                args["whole"] = True   # every file that change wrote, in one write
             try:
-                r = self.mgr.run("restore", {"name": f.stem, "backup": backup})   # makes its own backup first
+                r = self.mgr.run("restore", args)   # makes its own backup first
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was put back: {e}"}
+            also = [_file_words(x) for x in self._others(dict.fromkeys(r.get("files", [])), f)]
+            if also:
+                line += f", together with {_and(also)}"
             self._note_writes([(r, line)])
             self._remember({x: r.get("backup") for x in r.get("files", [])}, [line], [])
-        return {"done": line}
+        return {"done": line, "files": r.get("files", [])}
 
     def settings(self, body: dict) -> dict:
         if "updates" in body:
@@ -882,8 +999,9 @@ def make_handler(app: App):
             route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
                      "/api/apply": lambda: app.apply(body.get("id")),
                      "/api/undo": lambda: app.undo(bool(body.get("force"))),
-                     "/api/backups": lambda: app.backups(body.get("name")),
-                     "/api/restore": lambda: app.restore(body.get("name"), body.get("id"), bool(body.get("force"))),
+                     "/api/backups": lambda: app.backups(body.get("name"), bool(body.get("stash"))),
+                     "/api/restore": lambda: app.restore(body.get("name"), body.get("id"), bool(body.get("force")),
+                                                         bool(body.get("stash"))),
                      "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
@@ -938,6 +1056,22 @@ def startup_log(data: Path | None, what: str, detail: str | None = None, name: s
 def error_log(data: Path | None, what: str) -> Path | None:
     """errors.log: what failed and the traceback being handled, never a request body."""
     return startup_log(data, what, name="errors.log")
+
+
+def _file_words(fname: str) -> str:
+    """A save file in words: a character by name, or the shared stash of either mode."""
+    if fname == HC_STASH_FILE:
+        return "the hardcore shared stash"
+    return "the shared stash" if fname == STASH_FILE else Path(fname).stem
+
+
+def _and(words: list) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _cap(text: str) -> str:
+    """'the shared stash' at the start of a sentence; a character's name stays as it is."""
+    return "T" + text[1:] if text.startswith("the ") else text
 
 
 def _bug_where(log: Path | None) -> str:
