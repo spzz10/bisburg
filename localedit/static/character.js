@@ -260,7 +260,7 @@ const CV = (() => {
       g.append(t);
     }
     let ghost = null;
-    const copying = (e) => (e.ctrlKey || S.copy) && S.drag && S.drag.owner !== "merc";
+    const copying = (e) => !!S.drag && S.drag.owner !== "merc" && (e.ctrlKey || (S.copy && !!S.sel && S.sel.owner === S.drag.owner && S.sel.key === S.drag.key));
     const at = (e) => {
       const r = g.getBoundingClientRect(), d = S.drag, cp = copying(e);
       const x = Math.floor((e.clientX - r.left - PAD) / PITCH) - d.gx, y = Math.floor((e.clientY - r.top - PAD) / PITCH) - d.gy;
@@ -550,7 +550,7 @@ const CV = (() => {
     const box = h("div", { class: "doll", style: { width: px(lay.width * k), height: px(lay.height * k + TABS) } }, kids);
     if (merc) {   // a stored item of the character or the shared stash, dropped anywhere on the mercenary
       const ok = () => S.drag && S.drag.owner !== "merc" && S.drag.it.mode === 0;
-      box.addEventListener("dragover", (e) => { if (!ok()) return; e.preventDefault(); box.classList.add("drop-on"); });
+      box.addEventListener("dragover", (e) => { if (!ok()) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; box.classList.add("drop-on"); });
       box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("drop-on"); });
       box.addEventListener("drop", (e) => { if (!ok()) return; e.preventDefault(); const d = S.drag; endDrag();
         push({ op: "merc_equip", args: { name: S.name, owner: d.owner, key: d.key } }); });

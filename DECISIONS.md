@@ -8,7 +8,8 @@ The old "Copy into" row became a "Copy (this one stays where it is)" checkbox. W
 Shared tab and Give to rows copy instead (Give to reads "Copy to") and the Wear row is hidden. Holding Ctrl
 while dropping an item on a grid copies it too, and the red ghost also refuses the item's own cells. The
 toggle is not a draft: it resets on another character, Do it, Discard all and Reload. Mercenary-worn items,
-doll slots and the belt never copy.
+doll slots and the belt never copy. With the toggle on, dragging that selected item onto a grid
+copies it too, while other items still move unless Ctrl is held.
 
 ## Unreleased: an unexpected error keeps Undo for what was saved and is written to errors.log
 
