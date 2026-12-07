@@ -275,7 +275,8 @@ async function api(path, body) {
   const r = await fetch(path, { method: body === undefined ? "GET" : "POST",
     headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body) });
-  return r.json();
+  try { return await r.json(); }
+  catch (e) { return { error: "BISburg gave an answer the page could not read (HTTP " + r.status + ")." }; }
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text; return e; }
@@ -387,7 +388,9 @@ function renderUpdate() {
   if (u.error) ub.append(el("span", "err", " " + u.error));
   if (u.can_install) {
     const b = el("button", "primary", "Update now");
-    b.onclick = async () => { b.disabled = true; const r = await api("/api/update/install", {});
+    b.onclick = async () => { b.disabled = true; let r;
+      try { r = await api("/api/update/install", {}); }
+      catch (e) { b.disabled = false; ub.append(el("span", "err", " BISburg did not answer.")); return; }
       if (r.error) { b.disabled = false; ub.append(el("span", "err", " " + r.error)); } else poll(); };
     ub.append(b);
   }
@@ -419,12 +422,12 @@ function fillPanel() {
   if (!panelEl || !st) return;
   const p = panelEl; p.replaceChildren(el("div", "head", "Settings"));
   const upd = el("label"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!(st.updates || {}).enabled;
-  cb.onchange = async () => { await api("/api/settings", { updates: cb.checked }); poll(); };
+  cb.onchange = async () => { try { await api("/api/settings", { updates: cb.checked }); } catch (e) {} poll(); };
   upd.append(cb, el("span", "", "Check GitHub for new versions (the other network use: the model download, and the armory lookup when you ask for an import)"));
   const idle = el("label"), sel = el("select");
   for (const [v, t] of [[5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "never"]]) {
     const o = el("option", "", t); o.value = v; if (v === st.idle_minutes) o.selected = true; sel.append(o); }
-  sel.onchange = async () => { await api("/api/settings", { idle_minutes: Number(sel.value) }); poll(); };
+  sel.onchange = async () => { try { await api("/api/settings", { idle_minutes: Number(sel.value) }); } catch (e) {} poll(); };
   idle.append(el("span", "", "Unload the model from the graphics card after"), sel, el("span", "", "without a request"));
   p.append(upd, idle);
   const m = st.model || {};
@@ -436,7 +439,7 @@ function fillPanel() {
                el("span", "s", `${x.size_gb} GB download · ${x.vram_gb} GB graphics memory · ${x.score}` +
                  (x.fits === false ? " · too big for your card" : "")));
       if (!x.selected) { const b = el("button", "", x.downloaded ? "Use" : "Use (downloads it)");
-        b.onclick = async () => { b.disabled = true; await api("/api/settings", { model: x.id }); poll(); };
+        b.onclick = async () => { b.disabled = true; try { await api("/api/settings", { model: x.id }); } catch (e) { b.disabled = false; } poll(); };
         r.append(b); }
       p.append(r);
     }
@@ -451,7 +454,7 @@ function modelChoice(m) {
   const box = el("div", "panel");
   for (const x of m.models) {
     const r = el("label"), rb = el("input"); rb.type = "radio"; rb.name = "model"; rb.checked = x.selected;
-    rb.onchange = async () => { await api("/api/settings", { model: x.id }); poll(); };
+    rb.onchange = async () => { try { await api("/api/settings", { model: x.id }); } catch (e) {} poll(); };
     r.append(rb, el("span", "", x.name),
              el("span", "hint", `${x.size_gb} GB · ${x.score}` + (x.fits === false ? " · too big for your card" : "")));
     box.append(r);
@@ -469,7 +472,9 @@ function gameFolder() {
   const b = el("button", "primary", st.problem_kind === "no_save" ? "Try again" : "Use this folder");
   const go = async () => {
     b.disabled = true; folderMsg = null; folderTyped = f.value;
-    const r = await api("/api/game_dir", { path: f.value });
+    let r;
+    try { r = await api("/api/game_dir", { path: f.value }); }
+    catch (e) { r = { error: "BISburg did not answer." }; }
     if (r.error) folderMsg = r.error;
     else if (r.saved === false) folderMsg = "Using this folder now; it is not kept for next time while the settings file is broken.";
     b.disabled = false; f.blur(); poll();
@@ -488,7 +493,9 @@ function tablesProblem() {   // the game's tables could not be read: one next st
   setupEl.append(el("div", "", "Close Project Diablo 2 if it is running, or let its launcher finish updating, then " +
     "press Try again. If it keeps failing, attach the log named above to a new issue at github.com/spzz10/bisburg/issues."));
   const b = el("button", "primary", "Try again"); b.style.marginTop = "10px";
-  b.onclick = async () => { b.disabled = true; b.textContent = "Reading the tables…"; await api("/api/tables/retry", {}); poll(); };
+  b.onclick = async () => { b.disabled = true; b.textContent = "Reading the tables…";
+    try { await api("/api/tables/retry", {}); } catch (e) { b.disabled = false; b.textContent = "Try again"; }
+    poll(); };
   setupEl.append(b);
 }
 
@@ -512,7 +519,7 @@ function setupCard() {
     const b = el("button", "primary", m.done_bytes ?
       `Download the rest (${gb(m.done_bytes)} of ${gb((m.model || {}).bytes || 0)} done)` :
       `Download the model (${(m.model || {}).size_gb} GB)`); b.style.marginTop = "10px";
-    b.onclick = async () => { b.disabled = true; await api("/api/model/download", {}); poll(); };
+    b.onclick = async () => { b.disabled = true; try { await api("/api/model/download", {}); } catch (e) { b.disabled = false; } poll(); };
     setupEl.append(b);
   } else if (m.state === "downloading" || m.state === "checking") {
     const total = (m.model || {}).bytes || 1;
@@ -537,7 +544,7 @@ function setupCard() {
       const d = el("div", "help-link"); d.style.marginTop = "6px"; d.append(a); setupEl.append(d);
     }
     const b = el("button", "primary", "Start the model"); b.style.marginTop = "8px";
-    b.onclick = async () => { await api("/api/model/start", {}); poll(); };
+    b.onclick = async () => { try { await api("/api/model/start", {}); } catch (e) {} poll(); };
     setupEl.append(b);
   }
 }
@@ -659,7 +666,14 @@ function planCard(r) {
     yes.onclick = async () => {
       yes.disabled = no.disabled = true;
       const w = working("Saving (a backup is kept)…");
-      const res = await api("/api/apply", { id: r.id });
+      let res;
+      try { res = await api("/api/apply", { id: r.id }); }
+      catch (e) {
+        w.done();
+        acts.replaceChildren(el("div", "err", "BISburg did not answer, so it is not known whether this was saved. " +
+          "Once BISburg runs again, the Character tab shows the character as it is, and its Backups list has the copy from before."));
+        CV.stale(); poll(); return;
+      }
       w.done();
       if (res.game_running) {   // nothing written, the plan waits: press again once the game is closed
         yes.disabled = no.disabled = false;
@@ -739,8 +753,10 @@ $("#gear").onclick = () => { if (tab !== "chat") showTab("chat"); settingsPanel(
 for (const b of $("#tabs").children) b.onclick = () => showTab(b.dataset.tab);
 $("#quit").onclick = async () => {
   poll.quit = true; clearTimeout(poll.t);
-  await api("/api/quit", {});
-  document.body.replaceChildren(el("div", "msg bot", "BISburg has stopped and the model is unloaded. You can close this tab."));
+  let gone = true;
+  try { await api("/api/quit", {}); } catch (e) { gone = false; }
+  document.body.replaceChildren(el("div", "msg bot", gone ? "BISburg has stopped and the model is unloaded. You can close this tab." :
+    "BISburg did not answer: it may have stopped already. You can close this tab."));
 };
 // The first screen: what to say, and requests to start from (a click puts one in the box, nothing is sent).
 (function hello() {
