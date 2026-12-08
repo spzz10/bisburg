@@ -43,6 +43,8 @@ const CV = (() => {
   }
   /* a control that keeps what was typed in it across redraws until it is tried: render() carries it over */
   const draft = (el, key, base) => { el.dataset.draft = key; el.dataset.base = String(base); return el; };
+  let ran = null;       // the last st.game_running tick() saw (null until the first poll)
+  let reread = false;   // Diablo II was closed: a re-read of the files is owed
   let forget = false;   // the next render() does not carry drafts over (another character, saved, discarded)
   const clean = (s) => String(s ?? "").replace(/(?:Ã¿|ÿ)c./g, "");
   const fmt = (n) => (n === null || n === undefined || n === "" ? "–" : Number(n).toLocaleString("en-US"));
@@ -1573,7 +1575,16 @@ const CV = (() => {
   function show() { follow(st && st.selected); if (S.stale) refresh(); else render(); }   // the tab was opened
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; S.gen++; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
-  function tick() { const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running; }
+  function tick() {
+    const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running;
+    const on = !!(st && st.game_running); if (ran === true && !on) reread = true; ran = on;
+    if (!reread) return;
+    if (!S.name) { reread = false; return; }
+    if (S.busy || S.queue.length || clicks() || (S.bk && S.bk.busy)) return;   // each clears by itself: a later tick retries
+    reread = false;
+    stale(S.pending.length === 0 ? { text: "Diablo II was closed: the tab now shows the character as the game saved it.", cls: "done" } : undefined);
+    if (S.bk && !S.bk.busy && S.bk.name === S.name) toggleBackups(true, S.bk.stash);
+  }
   // How many change lines are tried or clicked but not saved yet (0 when nothing is pending).
   function unsaved() {
     const n = S.pending.length ? (S.plan ? S.plan.lines.length + (S.folded ? 1 : 0) : S.pending.length) : 0;

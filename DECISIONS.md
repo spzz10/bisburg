@@ -2,6 +2,12 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the Character tab reads the files again when Diablo II is closed
+
+When the game goes from running to closed, the tab reads the character and its shared stash again, so it never shows
+the save from before the play (new items, level, gold, a hardcore death). Unsaved changes are tried again on what the
+game saved, and any that no longer work are dropped with the reason, the earlier ones kept.
+
 ## Unreleased: the item editor desecrates a corrupted amulet
 
 The item editor desecrates an amulet with the outcomes and chances pd2save reads from the installed tables (the
