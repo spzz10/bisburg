@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: unsocketed gems and runes land in the first container with room, and min-max socket swaps no longer crash
+
+Unsocketing or replacing a gem, rune or jewel in **Edit item** now tries the character's inventory, personal stash and
+cube in order (and for a shared-stash item, its own tab followed by the other shared tabs) instead of failing whenever
+the inventory is full or the item lives in a shared stash. The preview simulates the same placement after removing any
+stored fillers or depleted stacks taken by the edit, so a full-grid swap works and the plan line names the actual tab or
+container where each removed filler lands. In `pd2save`, `op_minmax_apply`'s helper was renamed to `_place_unsocketed`
+so it is no longer shadowed by the shared multi-place `_place_first` method.
+
 ## Unreleased: when Windows cannot say whether Diablo II is running, BISburg treats it as running
 
 If `tasklist` fails, BISburg assumes Diablo II is running and saves nothing. A refused save can be pressed again; a save

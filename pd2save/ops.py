@@ -2681,7 +2681,7 @@ class SaveManager:
     def _edit(self, owner: str, key: str, changes: dict | None, merc: bool, write: bool):
         """Load the owner, find the item and work out the edited one. Returns (path, obj, the list the
         item is in, the list stored fillers come from and removed ones go to, class id, old item, plan,
-        new item, character level for tooltips)."""
+        new item, character level for tooltips, taken fillers, unstacked stacks, placed removed fillers)."""
         _want(owner=(owner, str), key=(key, str))
         if changes is not None and not isinstance(changes, dict):
             raise Refused("changes must be an object")
@@ -2707,28 +2707,45 @@ class SaveManager:
             new = itemedit.build(self.tables, it, pl)
         except (itemedit.EditError, forger.ForgeError) as e:
             raise Refused(str(e)) from e
-        return (p, obj, items, store, cid, it, pl, new, level, {k: stored[k] for k in pl.taken},
-                {k: stored[k] for k in pl.unstacked})
+        taken = {k: stored[k] for k in pl.taken}
+        stacks = {k: stored[k] for k in pl.unstacked}
+        placed_removed: list[tuple[Item, str]] = []
+        if pl.removed and pl.changes.get("unsocket_to"):
+            places = parse_places(pl.changes["unsocket_to"])
+            drop = {id(o) for o in taken.values()}
+            for k, n in pl.unstacked.items():
+                o = stacks[k]
+                if (itemedit.decode(o, self.tables).quantity or 0) - n <= 0:
+                    drop.add(id(o))
+            work_store = [new if o is it else o for o in store if id(o) not in drop]
+            for ch in pl.removed:
+                out = Item(raw=bytearray(ch.raw), code=ch.code, flags=ch.flags)
+                c = self._place_first(work_store, out, places, cid, None, None, shared)
+                work_store.append(out)
+                placed_removed.append((out, c.label))
+        return (p, obj, items, store, cid, it, pl, new, level, taken, stacks, placed_removed)
 
-    def _edit_result(self, it: Item, pl, new: Item, level: int | None) -> dict:
+    def _edit_result(self, it: Item, pl, new: Item, level: int | None,
+                     placed_removed: list[tuple[Item, str]] = ()) -> dict:
         t = self.tables
         return {"before": it.describe(t, level), "after": new.describe(t, level), "changes": pl.changes,
                 "rolls": pl.rolls, "options": pl.options, "notes": pl.notes,
-                "removed": [c.describe(t)["name"] for c in pl.removed], "unstacked": dict(pl.unstacked)}
+                "removed": [c.describe(t)["name"] for c in pl.removed], "unstacked": dict(pl.unstacked),
+                "unsocketed_to": [lbl for _, lbl in placed_removed]}
 
     def op_item_edit_preview(self, owner: str, key: str, changes: dict | None = None, merc: bool = False) -> dict:
         """The item as it is and as `changes` would make it, its rolls (range, value, perfect, editable)
         and what else can be changed. Writes nothing; `changes` in the answer is what item_edit takes."""
-        _, _, _, _, _, it, pl, new, level, _, _ = self._edit(owner, key, changes, merc, write=False)
-        res = self._edit_result(it, pl, new, level)
+        _, _, _, _, _, it, pl, new, level, _, _, placed_removed = self._edit(owner, key, changes, merc, write=False)
+        res = self._edit_result(it, pl, new, level, placed_removed)
         res["key"] = key
         return res
 
     def op_item_edit(self, owner: str, key: str, changes: dict, merc: bool = False) -> dict:
         """Change an item in place: rolls, sockets and fillers, ethereal, identify, repair, recharge,
         quantity, personalize (pd2save/itemedit.py). One write, backup first."""
-        p, obj, items, store, cid, it, pl, new, level, taken, stacks = self._edit(owner, key, changes, merc,
-                                                                                  write=True)
+        p, obj, items, store, cid, it, pl, new, level, taken, stacks, placed_removed = self._edit(
+            owner, key, changes, merc, write=True)
         if not pl.changes:
             raise Refused("nothing to change: the item already is like that")
         items[items.index(it)] = new
@@ -2745,17 +2762,13 @@ class SaveManager:
                                                            itemedit.plan(self.tables, o, {"quantity": left}))
                 except itemedit.EditError as e:
                     raise Refused(f"the stack could not be lowered to {left}: {e}") from e
-        if pl.removed and pl.changes.get("unsocket_to"):
-            c = parse_where(pl.changes["unsocket_to"])
-            for ch in pl.removed:
-                out = Item(raw=bytearray(ch.raw), code=ch.code, flags=ch.flags)
-                self._place(store, out, c, cid, None, None, isinstance(obj, SharedStash))
-                store.append(out)
+        for out, _ in placed_removed:
+            store.append(out)
         if merc:
             obj.set_merc_items(items)
         res = self._commit([(p, obj.to_bytes())], "item_edit",
                            {"owner": owner, "key": key, "changes": pl.changes, "merc": bool(merc)})
-        res.update(self._edit_result(it, pl, new, level))
+        res.update(self._edit_result(it, pl, new, level, placed_removed))
         res["key"] = item_keys(items)[items.index(new)]
         return res
 
@@ -3790,7 +3803,7 @@ class SaveManager:
             for c in pl.removed:
                 out = Item(raw=bytearray(c.raw), code=c.code, flags=c.flags)
                 unsocketed.append({"name": out.describe(t, rolls=False)["name"],
-                                   "to": self._place_first(items, out, pl.changes["unsocket_to"], cid)})
+                                   "to": self._place_unsocketed(items, out, pl.changes["unsocket_to"], cid)})
                 items.append(out)
         if any(merc for _, _, merc, _ in targets):
             ch.set_merc_items(merc_items)
@@ -3806,7 +3819,7 @@ class SaveManager:
             res["unsocketed"] = unsocketed
         return res
 
-    def _place_first(self, items: list, it: Item, where: str, cid: int) -> str:
+    def _place_unsocketed(self, items: list, it: Item, where: str, cid: int) -> str:
         """Put `it` in the first of `where`, the stash, the inventory and the cube that has room (D327.3);
         refused (nothing written) when none has."""
         tried = []

@@ -65,6 +65,8 @@ _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers",
 _SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "corruption", "rolls", "superior",
               "automagic", "gfx", "prefixes", "suffixes", "rare_name", "desecration"}
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
+_CHAR_PLACES = frozenset(("inventory", "stash", "cube"))
+_SHARED_PLACES = frozenset(f"shared:{i}" for i in range(1, 10))
 _STAT_WORDS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
                "statpts": "stat points to spend", "newskills": "skill points to spend"}
 _ATTR_BASE = {"strength": "str", "dexterity": "dex", "vitality": "vit", "energy": "int"}   # CharStats columns
@@ -165,8 +167,13 @@ def _changes_bad(ch: dict) -> str | None:
         return "a quantity of 1 or more"
     if "upgrade" in ch and not (isinstance(ch["upgrade"], str) and 1 <= len(ch["upgrade"].strip()) <= 4):
         return "which base to upgrade to?"
-    if "unsocket_to" in ch and ch["unsocket_to"] not in ("inventory", "stash", "cube"):
-        return "where do the gems go?"
+    if "unsocket_to" in ch:
+        u = ch["unsocket_to"]
+        parts = [p.strip() for p in u.split(",")] if isinstance(u, str) else []
+        if not (1 <= len(parts) <= 9) or not (
+            all(p in _CHAR_PLACES for p in parts) or all(p in _SHARED_PLACES for p in parts)
+        ):
+            return "where do the gems go?"
     return None
 
 
@@ -459,7 +466,9 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
             said.append(f"{n} taken off the stack of {q} {_stack_name(mgr.tables, st)} ({st.get('where') or '?'}), "
                         f"{q - n} left" + (" (an empty stack is gone)" if q - n <= 0 else ""))
         if pv.get("removed") and ch.get("unsocket_to"):
-            said.append(f"{', '.join(tooltip.clean(x) for x in pv['removed'])} to the {ch['unsocket_to']}")
+            dests = list(dict.fromkeys(_unsocket_place(lbl, a["owner"]) for lbl in pv.get("unsocketed_to") or ()))
+            to = ", ".join(dests) if dests else f"the {ch['unsocket_to']}"
+            said.append(f"{', '.join(tooltip.clean(x) for x in pv['removed'])} to {to}")
         rw = _spelled(mgr.tables, after)
         if rw:
             said.append(f"these runes spell {rw}, but put in here they make no runeword: it stays a plain item "
@@ -471,6 +480,13 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
     where = f"{a['owner']}'s mercenary" if merc and _of_char(a["owner"]) else "the mercenary" if merc else (
         (before.get("where") or "?") + _of_char(a["owner"]))
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
+
+
+def _unsocket_place(lbl: str, owner: str) -> str:
+    if lbl.startswith("shared tab "):
+        prefix = "hardcore shared stash tab " if " ".join(owner.split()).lower() == HC_SHARED else "shared stash tab "
+        return prefix + lbl[len("shared tab "):]
+    return f"the {lbl}"
 
 
 def _counter_name(t, code: str) -> str:
@@ -529,7 +545,8 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                "desecration_can": can, "desecration_why": o["desecration"].get("why"),
                "desecration_after_corrupt": not can and "corruptions" in o,
                "desecration_odds": o.get("desecration_odds")}
-    return {"key": key, "owner": owner, "merc": bool(merc), **des,
+    return {"key": key, "owner": owner, "merc": bool(merc),
+            "location": (pv.get("before") or {}).get("location"), **des,
             "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
@@ -553,7 +570,7 @@ def _left_out(every) -> str:
     if not gone:
         return ""
     plain = all(c.get("mods") == ["sock"] for c in every or [] if c.get("forgeable"))
-    return ((f"The game has no corruption stat for this item as it is. " if plain else "")
+    return (("The game has no corruption stat for this item as it is. " if plain else "")
             + f"In the game {gone:g}% of slams {what} instead; that outcome is not made here.")
 
 

@@ -804,7 +804,8 @@ const CV = (() => {
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
     const so = o.sockets || {}, eo = o.ethereal || {};
     const sock = so.changeable ? draft(num(so.current, 0, so.max), `${dp}:sock`, so.current) : null;
-    const fill = sock && o.gems ? fillPicker(o, sock, dp) : null;
+    const isShared = S.edit.owner === "shared" || S.edit.owner === "hc shared";
+    const fill = sock && o.gems ? fillPicker(o, sock, dp, isShared) : null;
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) { eth.checked = !!eo.current; draft(eth, `${dp}:eth`, !!eo.current); }
     const qo = o.quantity, qty = qo && qo.max > 1 ? draft(num(qo.current, 1, qo.max), `${dp}:qty`, qo.current) : null;
@@ -891,7 +892,17 @@ const CV = (() => {
       if (fill) {
         const f = fill.value();
         if (f.error) { S.note = { text: f.error, cls: "warn" }; render(); return; }
-        if (f.fillers) { ch.fillers = f.fillers; if (f.out) ch.unsocket_to = "inventory"; }
+        if (f.fillers) {
+          ch.fillers = f.fillers;
+          if (f.out) {
+            if (isShared) {
+              const loc = Number(o.location);
+              const tabs = Number.isInteger(loc) && loc >= 1 && loc <= 9 ? [loc] : [];
+              for (let t = 1; t <= 9; t++) if (t !== loc) tabs.push(t);
+              ch.unsocket_to = tabs.map((t) => `shared:${t}`).join(",");
+            } else ch.unsocket_to = "inventory,stash,cube";
+          }
+        }
       }
       if (!Object.keys(ch).length) { S.note = { text: "Nothing changed on the item.", cls: "warn" }; render(); return; }
       const args = { owner: S.edit.owner, key: it.key, changes: ch };
@@ -904,15 +915,16 @@ const CV = (() => {
   }
 
   /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune or gem stack */
-  function fillPicker(o, sock, dp) {
+  function fillPicker(o, sock, dp, isShared) {
     const now = o.socketed || [], stacks = o.stacks || [];
     const stackOf = (v) => stacks.find((x) => `stack:${x.key}` === v);
     const box = h("div", { class: "ed-socks" }), hint = h("div", { class: "hint" });
+    const emptyText = isShared ? "Empty (it stays in the shared stash)" : "Empty (it goes to the inventory, or stash/cube if full)";
     let sels = [];
     const choices = (i) => {
       const sel = h("select", { "aria-label": `Socket ${i + 1}` });
       sel.append(i < now.length ? h("option", { value: `from:${i}`, text: `Keep ${clean(now[i])}` }) : h("option", { value: "", text: "Empty" }));
-      if (i < now.length) sel.append(h("option", { value: "", text: "Empty (it goes to the inventory)" }));
+      if (i < now.length) sel.append(h("option", { value: "", text: emptyText }));
       if (o.owned.length) sel.append(h("optgroup", { label: "Yours (taken from where it is)" },
         o.owned.map((x) => h("option", { value: `key:${x.key}`, text: `${x.name} (${x.where})` }))));
       for (const [kind, label] of [["rune", "One off your rune stacks"], ["gem", "One off your gem stacks"]]) {
