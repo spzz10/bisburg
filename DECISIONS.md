@@ -2,6 +2,13 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a save that does not open can still be put back from its Backups
+
+A character that does not open now has a Backups button in the list, and the Character tab shows its read error with
+Backups and Read again. The same goes for a shared stash that is damaged. The backups are the way back after a damaged
+save, so they must be reachable exactly then. Putting one back still goes through the same warn and confirm steps, and a
+copy that does not open is refused with a plain message and nothing is written.
+
 ## Unreleased: Edit item updates sockets and corruptions for upgraded bases and checks worn gear requirements
 
 Picking an upgraded base in **Edit item** now updates the socket cap, socket pickers, corruption outcomes, and

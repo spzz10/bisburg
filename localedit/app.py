@@ -896,6 +896,8 @@ class App:
                 r = self.mgr.run("restore", args)   # makes its own backup first
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was put back: {e}"}
+            except OSError as e:   # locked or the disk full: _commit rolled back
+                return {"error": f"Nothing was put back: {_os_reason(e)}."}
             also = [_file_words(x) for x in self._others(dict.fromkeys(r.get("files", [])), f)]
             if also:
                 line += f", together with {_and(also)}"

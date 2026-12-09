@@ -462,19 +462,22 @@ class SaveManager:
                     msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
     def _validate(self, path: Path, data: bytes) -> None:
-        if path.name in STASH_FILES:
-            stash = SharedStash.parse(data, self.tables)
-            again = stash.to_bytes()
-            problems = gamecheck.stash_problems(stash, self.tables)
-        else:
-            too_big = gamecheck.file_size_problems(data)
-            if too_big:
-                raise Refused(f"{path.name} not written, the game would not load it: {too_big[0]}")
-            ch = Character.parse(data, self.tables)
-            if ch.name.lower() != path.stem.lower():
-                raise Refused(f"character name {ch.name!r} must match file name {path.stem!r}")
-            again = ch.to_bytes()
-            problems = gamecheck.character_problems(ch, self.tables)
+        try:
+            if path.name in STASH_FILES:
+                stash = SharedStash.parse(data, self.tables)
+                again = stash.to_bytes()
+                problems = gamecheck.stash_problems(stash, self.tables)
+            else:
+                too_big = gamecheck.file_size_problems(data)
+                if too_big:
+                    raise Refused(f"{path.name} not written, the game would not load it: {too_big[0]}")
+                ch = Character.parse(data, self.tables)
+                if ch.name.lower() != path.stem.lower():
+                    raise Refused(f"character name {ch.name!r} must match file name {path.stem!r}")
+                again = ch.to_bytes()
+                problems = gamecheck.character_problems(ch, self.tables)
+        except (SaveFormatError, ItemParseError, EOFError) as e:
+            raise Refused(f"{path.name} not written: it does not open with the installed PD2 tables ({e})") from e
         if again != data:
             raise Refused(f"{path.name}: new data does not re-serialise to itself; not written")
         if problems:  # what the game would refuse ("bad inventory data"): never written (owner 2026-11-21)

@@ -1509,7 +1509,7 @@ const CV = (() => {
   function backupsCard(v) {
     const bk = S.bk;
     if (!bk || bk.name !== S.name) return null;
-    const stashWord = v.summary.hardcore ? "the hardcore shared stash" : "the shared stash";
+    const stashWord = v && v.summary.hardcore ? "the hardcore shared stash" : "the shared stash";
     const when = (t) => (t ? new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
     let body;
     if (!bk.list) body = h("div", { class: "hint", text: bk.err || "Reading the backups…" });
@@ -1526,8 +1526,8 @@ const CV = (() => {
         h("span", { class: "bk-l" }, "Before: ", h("b", { text: b.label })),
         b.same ? h("span", { class: "hint", text: "same as now" }) : null, btn), also, gone, warn);
     }));
-    const readable = v.stash && !v.stash.note;
-    const seg = readable ? h("div", { class: "seg" }, [[false, v.summary.name], [true, v.summary.hardcore ? "Hardcore shared stash" : "Shared stash"]].map(([st, label]) =>
+    const shown = !!v && !!v.stash && (!v.stash.note || v.stash.present);   // a damaged stash file still has backups; a missing one has none
+    const seg = shown ? h("div", { class: "seg" }, [[false, v.summary.name], [true, v.summary.hardcore ? "Hardcore shared stash" : "Shared stash"]].map(([st, label]) =>
       h("button", { type: "button", class: bk.stash === st ? "on" : "", onclick: () => { if (bk.stash !== st && !bk.busy) toggleBackups(true, st); } }, label))) : null;
     const file = bk.stash ? stashWord : "this character";
     return h("div", { class: "card bk" },
@@ -1561,6 +1561,12 @@ const CV = (() => {
     forget = false;
     hideTip();
     if (!S.view) {
+      if (S.name && !S.busy && S.note && S.note.cls === "err") {   // the read failed: say why, and keep the way back
+        r.replaceChildren(...[h("div", { class: "card" }, h("div", { class: "hint cv-empty", text: S.note.text }),
+          h("div", { class: "acts-r" }, h("button", { type: "button", onclick: () => toggleBackups() }, "Backups"),
+            h("button", { type: "button", onclick: () => { forget = true; refresh(); } }, "Read again"))), backupsCard(null)].filter(Boolean));
+        return;
+      }
       r.replaceChildren(h("div", { class: "hint cv-empty", text: (S.note && S.note.text) || (S.busy ? "Reading the character…" : "Pick a character on the left.") }));
       return;
     }
@@ -1618,7 +1624,15 @@ const CV = (() => {
     forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.stale = true; S.gen++;
     if (!S.pending.length) S.view = null;
   }
-  function show() { follow(st && st.selected); if (S.stale) refresh(); else render(); }   // the tab was opened
+  function show(name) {   // the tab was opened; a name opens that character's Backups (one that does not open)
+    if (name && name !== S.name && unsaved() > 0) {
+      S.note = { text: "Do it or Discard all the unsaved changes first, then open that character's Backups.", cls: "err" };
+      render(); return;
+    }
+    follow(name || (st && st.selected));
+    if (name) toggleBackups(true, false);
+    if (S.stale) refresh(); else render();
+  }
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; S.gen++; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
   function tick() {

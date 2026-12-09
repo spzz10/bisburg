@@ -18,7 +18,7 @@ import re
 
 from pd2save import forge, tooltip
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import HC_SHARED, Refused, SaveManager, attr_pools
+from pd2save.ops import HC_SHARED, HC_STASH_FILE, STASH_FILE, Refused, SaveManager, attr_pools
 
 MAX_STEPS = 40
 # operation -> {argument: (types, required)}; anything else in a step is refused before pd2save sees it
@@ -796,7 +796,8 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
                  "writable": (st.get("summary") or {}).get("writable", True)}
         stash["counters"] = _counters(mgr, hc)   # empty when the stash's format is not mapped
     except (Refused, OSError, ValueError) as e:
-        stash = {"owner": HC_SHARED if hc else "shared", "items": [], "note": str(e)}
+        stash = {"owner": HC_SHARED if hc else "shared", "items": [], "note": str(e),
+                 "present": (mgr.save_dir / (HC_STASH_FILE if hc else STASH_FILE)).is_file()}
     merc = s.get("mercenary") or {}
     out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
            "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],

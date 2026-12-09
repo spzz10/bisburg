@@ -316,6 +316,10 @@ function renderState() {
       const d = el("div", "char off"), t = el("span", "cname");
       t.append(el("b", "", c.name || "?"), el("small", "", c.error || "This save could not be read."));
       d.append(el("i", "lv", "?"), t);
+      const bb = el("button", "ghost", "Backups"); bb.type = "button";
+      bb.title = "Put back a copy BISburg kept before one of its changes";
+      bb.onclick = () => showTab("character", c.name);
+      d.append(bb);
       if (c.detail) d.title = c.detail;
       box.append(d);
       continue;
@@ -342,12 +346,12 @@ function renderState() {
 
 // Chat and Character: two views of the same character list.
 let tab = "chat";
-function showTab(t) {
+function showTab(t, name) {
   tab = t;
   for (const b of $("#tabs").children) b.classList.toggle("on", b.dataset.tab === t);
   $("#view-chat").hidden = t !== "chat"; $("#view-character").hidden = t !== "character";
   history.replaceState(null, "", t === "character" ? "#character" : location.pathname);   // a reload stays on the tab
-  if (t === "character") CV.show(); else $("#q").focus();
+  if (t === "character") CV.show(name); else $("#q").focus();
 }
 
 const slowerWhy = (m) => (m.gpus && !m.gpus.length ? "No graphics card was found, so the model runs on the processor. " :

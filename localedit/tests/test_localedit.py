@@ -272,8 +272,39 @@ class LocalPage(Sandbox):
         self.app.plans = {"p2": {"steps": res.steps, "time": 0}}
         self.running = True
         out = json.loads(self.req("/api/apply", {"id": "p2"})[1])
-        self.assertIn("game is running", out["error"])
+        self.assertIn("Diablo II is running", out["error"])
         self.assertEqual(out["done"], [])
+
+    def _applied_then(self):
+        """The file's bytes before a level change; the change is applied through the page."""
+        f = self.save / f"{self.name}.d2s"
+        before = f.read_bytes()
+        res = self.app.rv.resolve([{"do": "level", "level": 70}], self.name)
+        self.app.plans = {"pb": {"steps": res.steps, "time": 0}}
+        self.assertEqual(len(json.loads(self.req("/api/apply", {"id": "pb"})[1])["done"]), 1)
+        return f, before
+
+    def test_a_save_that_does_not_open_can_still_be_put_back(self):
+        f, before = self._applied_then()
+        f.write_bytes(f.read_bytes()[:200])
+        rows = json.loads(self.req("/api/state")[1])["characters"]
+        self.assertIs(next(c for c in rows if c["name"] == self.name)["editable"], False)
+        bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]
+        self.assertGreaterEqual(len(bk), 1)
+        out = json.loads(self.req("/api/restore", {"name": self.name, "id": bk[0]["id"], "force": True})[1])
+        self.assertIn("done", out)
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_a_backup_that_does_not_open_is_not_put_back(self):
+        f, _ = self._applied_then()
+        bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]
+        copy = self.mgr.backup_dir / bk[0]["id"] / f"{self.name}.d2s"
+        copy.write_bytes(copy.read_bytes()[:200])
+        now = f.read_bytes()
+        st, raw = self.req("/api/restore", {"name": self.name, "id": bk[0]["id"], "force": True})
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw)["error"].startswith("Nothing was put back"), raw)
+        self.assertEqual(f.read_bytes(), now)
 
 
 class CharacterTab(LocalPage):
