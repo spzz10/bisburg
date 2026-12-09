@@ -316,10 +316,12 @@ function renderState() {
       const d = el("div", "char off"), t = el("span", "cname");
       t.append(el("b", "", c.name || "?"), el("small", "", c.error || "This save could not be read."));
       d.append(el("i", "lv", "?"), t);
-      const bb = el("button", "ghost", "Backups"); bb.type = "button";
-      bb.title = "Put back a copy BISburg kept before one of its changes";
-      bb.onclick = () => showTab("character", c.name);
-      d.append(bb);
+      if (c.backups !== false) {   // a renamed file is fixed by its old name, not by a backup
+        const bb = el("button", "ghost", "Backups"); bb.type = "button";
+        bb.title = "Put back a copy BISburg kept before one of its changes";
+        bb.onclick = () => showTab("character", c.name);
+        d.append(bb);
+      }
       if (c.detail) d.title = c.detail;
       box.append(d);
       continue;

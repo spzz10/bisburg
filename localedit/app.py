@@ -77,10 +77,10 @@ def _why_not(c: dict) -> dict:
     if err.startswith("name inside the file"):
         why = ("The name inside this save is not its file name (was the file renamed?). "
                "Give it back its old name to open it.")
-    else:
-        why = ("This save could not be read: it is damaged or cut short, or it is from a game version "
-               "the app does not know.")
-    return {"error": why, "detail": err[:300]}
+        return {"error": why, "detail": err[:300], "backups": False}   # renaming it back is the fix, not a backup
+    why = ("This save could not be read: it is damaged or cut short, or it is from a game version "
+           "the app does not know.")
+    return {"error": why, "detail": err[:300], "backups": True}
 
 
 

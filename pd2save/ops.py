@@ -476,7 +476,7 @@ class SaveManager:
                     raise Refused(f"character name {ch.name!r} must match file name {path.stem!r}")
                 again = ch.to_bytes()
                 problems = gamecheck.character_problems(ch, self.tables)
-        except (SaveFormatError, ItemParseError, EOFError) as e:
+        except (SaveFormatError, ItemParseError, EOFError, IndexError, ValueError) as e:
             raise Refused(f"{path.name} not written: it does not open with the installed PD2 tables ({e})") from e
         if again != data:
             raise Refused(f"{path.name}: new data does not re-serialise to itself; not written")

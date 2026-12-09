@@ -288,12 +288,21 @@ class LocalPage(Sandbox):
         f, before = self._applied_then()
         f.write_bytes(f.read_bytes()[:200])
         rows = json.loads(self.req("/api/state")[1])["characters"]
-        self.assertIs(next(c for c in rows if c["name"] == self.name)["editable"], False)
+        row = next(c for c in rows if c["name"] == self.name)
+        self.assertIs(row["editable"], False)
+        self.assertIs(row["backups"], True)
         bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]
         self.assertGreaterEqual(len(bk), 1)
         out = json.loads(self.req("/api/restore", {"name": self.name, "id": bk[0]["id"], "force": True})[1])
         self.assertIn("done", out)
         self.assertEqual(f.read_bytes(), before)
+
+    def test_a_renamed_save_offers_no_backups(self):
+        (self.save / "Other.d2s").write_bytes((self.save / f"{self.name}.d2s").read_bytes())
+        rows = json.loads(self.req("/api/state")[1])["characters"]
+        row = next(c for c in rows if "file is 'Other'" in (c.get("detail") or ""))   # listed under the name inside it
+        self.assertIs(row["editable"], False)
+        self.assertIs(row["backups"], False)
 
     def test_a_backup_that_does_not_open_is_not_put_back(self):
         f, _ = self._applied_then()
