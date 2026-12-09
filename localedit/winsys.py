@@ -1,9 +1,8 @@
 """Where things are on the player's PC (D-owner-2026-12-04-localedit.9). Standard library only.
 
 PD2 keeps single-player saves in `<Diablo II>\\Save` (not `Saved Games`, not `Save\\ProjectD2`, which holds the
-online characters). The install is found as the #287 helper found it on .176 (docs/public-site-delivery.md,
-section 1): the registry's `InstallPath` (HKCU, then HKLM's 32-bit view), kept only when
-`ProjectD2\\ProjectDiablo.dll` is there, then a few usual folders. An unelevated game under Program Files may
+online characters). The install is found through the registry's `InstallPath` (HKCU, then HKLM's 32-bit view), kept only
+when `ProjectD2\\ProjectDiablo.dll` is there, then a few usual folders. An unelevated game under Program Files may
 have its writes redirected to `%LOCALAPPDATA%\\VirtualStore`: when that copy of the Save folder holds
 characters, it is the one the game reads, so it wins.
 """
@@ -140,13 +139,19 @@ def save_dir_for(game: Path) -> Path:
 
 
 def game_running() -> bool:
-    """Is a Diablo II Game.exe running (its saves must not be written then)."""
+    """Is a Diablo II Game.exe running (its saves must not be written then).
+
+    A tasklist that fails counts as running (writes refused, nothing lost). Its output is matched as bytes, so a
+    Windows language or code page cannot break the check.
+    """
     if not WINDOWS:
         from pd2save.ops import game_running_proc
         return game_running_proc()
     try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Game.exe", "/FO", "CSV", "/NH"],
-                             capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW).stdout
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Game.exe", "/FO", "CSV", "/NH"],
+                           capture_output=True, timeout=10, creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return True   # unknown = assume it runs: a refused write is better than a save the game overwrites
-    return "game.exe" in out.lower()
+    if r.returncode != 0:
+        return True   # tasklist failed: unknown = running
+    return b"game.exe" in r.stdout.lower()

@@ -2,6 +2,11 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: when Windows cannot say whether Diablo II is running, BISburg treats it as running
+
+If `tasklist` fails, BISburg assumes Diablo II is running and saves nothing. A refused save can be pressed again; a save
+the game overwrites on exit cannot be undone. The check reads the output as bytes, so it works on every Windows language.
+
 ## Unreleased: a backup with a damaged record stays listed and restorable
 
 A backup whose `meta.json` record is damaged or cut short is still listed and restored, with its save files, checksums,
