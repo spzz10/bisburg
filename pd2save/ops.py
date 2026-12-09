@@ -17,6 +17,7 @@ Write rules, enforced in `_commit`, the only function that writes save files:
 from __future__ import annotations
 
 import base64
+import calendar
 import contextlib
 try:
     import fcntl
@@ -519,8 +520,15 @@ class SaveManager:
             if dst.read_bytes() != src:
                 raise Refused(f"backup of {p.name} did not verify; nothing written")
             files[p.name] = _sha(src)
-        (bdir / "meta.json").write_text(json.dumps(
-            {"op": op, "args": args, "time": self.clock(), "files": files}, indent=1))
+        meta = json.dumps(
+            {"op": op, "args": args, "time": self.clock(), "files": files}, indent=1
+        ).encode("utf-8")
+        tmp = bdir / ".meta.json.tmp"
+        with open(tmp, "wb") as f:
+            f.write(meta)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, bdir / "meta.json")
         return bid
 
     def _commit(self, writes: list[tuple[Path, bytes]], op: str, args: dict) -> dict:
@@ -1698,18 +1706,64 @@ class SaveManager:
         _want(query=(query, str))
         return gd_watch.watch_resolve(self.tables, query)
 
+    def backup_meta(self, bid: str) -> dict | None:
+        try:
+            bdir = (self.backup_dir / bid).resolve()
+            if bdir.parent != self.backup_dir.resolve() or not bdir.is_dir():
+                return None
+            meta = bdir / "meta.json"
+            if not meta.exists():
+                return None
+        except (OSError, ValueError):
+            return None
+        try:
+            m = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            m = None
+        if isinstance(m, dict) and isinstance(m.get("files"), dict):
+            return m
+        files: dict[str, str] = {}
+        try:
+            for p in sorted(bdir.iterdir(), key=lambda p: p.name):
+                with contextlib.suppress(OSError):
+                    if p.is_file() and (
+                        p.suffix.lower() == ".d2s" or p.name in STASH_FILES
+                    ):
+                        files[p.name] = _sha(p.read_bytes())
+        except OSError:
+            return None
+        if not files:
+            return None
+        parts = bdir.name.split("-", 3)
+        op = parts[3] if len(parts) == 4 else ""
+        ts = None
+        if len(parts) >= 2:
+            hms, sep, us = parts[1].partition(".")
+            if not sep or (us.isdigit() and len(us) == 6):
+                with contextlib.suppress(ValueError):
+                    t = time.strptime(f"{parts[0]}-{hms}", "%Y%m%d-%H%M%S")
+                    ts = calendar.timegm(t) + (int(us) / 1e6 if sep else 0.0)
+        if ts is None:
+            try:
+                ts = bdir.stat().st_mtime
+            except OSError:
+                ts = 0.0
+        return {"op": op, "args": {}, "time": ts, "files": files, "damaged": True}
+
     def op_backups(self, name: str | None = None) -> dict:
         out = []
         if self.backup_dir.exists():
             for d in sorted(self.backup_dir.iterdir(), reverse=True):
-                meta = d / "meta.json"
-                if not meta.exists():
-                    continue
-                m = json.loads(meta.read_text())
-                files = list(m.get("files", {}))
-                if name and not any(Path(f).stem.lower() == name.lower() for f in files):
-                    continue
-                out.append({"id": d.name, "op": m.get("op"), "time": m.get("time"), "files": files})
+                with contextlib.suppress(OSError):
+                    if not d.is_dir():
+                        continue
+                    m = self.backup_meta(d.name)
+                    if m is None:
+                        continue
+                    files = list(m.get("files", {}))
+                    if name and not any(Path(f).stem.lower() == name.lower() for f in files):
+                        continue
+                    out.append({"id": d.name, "op": m.get("op"), "time": m.get("time"), "files": files})
         return {"backups": out[:50]}
 
     # ------------------------------------------------------------ character writes

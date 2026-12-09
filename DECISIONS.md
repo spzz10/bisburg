@@ -2,6 +2,13 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a backup with a damaged record stays listed and restorable
+
+A backup whose `meta.json` record is damaged or cut short is still listed and restored, with its save files, checksums,
+time and change name read from the folder itself. The record is now written in one step (flushed to disk and renamed
+into place) so a crash cannot cut it short. A folder with no `meta.json` is still skipped as an unfinished backup. The
+backups are the way back after a crash, so they must survive one.
+
 ## Unreleased: the Character tab reads the files again when Diablo II is closed
 
 When the game goes from running to closed, the tab reads the character and its shared stash again, so it never shows

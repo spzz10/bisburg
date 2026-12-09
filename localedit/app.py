@@ -720,11 +720,11 @@ class App:
     def _label(self, bid: str, log: dict) -> str:
         if bid in log["labels"]:
             return log["labels"][bid]
-        try:
-            m = json.loads((self.mgr.backup_dir / bid / "meta.json").read_text())
-        except (OSError, ValueError):
+        m = self.mgr.backup_meta(bid)
+        if not m:
             return "A change"
-        op, a = m.get("op") or "", m.get("args") or {}
+        op = m.get("op") if isinstance(m.get("op"), str) else ""
+        a = m.get("args") if isinstance(m.get("args"), dict) else {}
         if op == "set_level" and "level" in a:
             return f"Level set to {a['level']}"
         return self._OP_WORDS.get(op) or (op.replace("_", " ").capitalize() or "A change")
@@ -772,11 +772,8 @@ class App:
         return c, f, None
 
     def _backup_files(self, bid: str) -> dict:
-        """{file name: sha256} of every save file a backup holds (its meta.json)."""
-        try:
-            return dict(json.loads((self.mgr.backup_dir / bid / "meta.json").read_text()).get("files") or {})
-        except (OSError, ValueError, AttributeError):
-            return {}
+        """{file name: sha256} of every save file a backup holds."""
+        return dict((self.mgr.backup_meta(bid) or {}).get("files") or {})
 
     def _save_file(self, fname: str) -> Path | None:
         """The Save folder's file a backup's file name stands for (a character's in any case), None when not there."""
