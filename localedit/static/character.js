@@ -112,8 +112,9 @@ const CV = (() => {
     S.busy = false; later();
     if (S.gen !== g) return refresh();   // another character was picked, or the files changed, meanwhile: not drawn
     S.stale = false;
-    if (r.error) { S.view = null; S.note = { text: r.error, cls: "err" }; render(); return; }
+    if (r.error) { S.view = null; S.note = { text: r.error, cls: "err", read: S.name }; render(); return; }
     S.view = r.view;
+    if (S.note && S.note.read) S.note = null;
     if (wantSheet()) return load();
     render();
   }
@@ -1561,10 +1562,10 @@ const CV = (() => {
     forget = false;
     hideTip();
     if (!S.view) {
-      if (S.name && !S.busy && S.note && S.note.cls === "err") {   // the read failed: say why, and keep the way back
+      if (S.name && !S.busy && S.note && S.note.read === S.name) {   // the read failed: say why, and keep the way back
         r.replaceChildren(...[h("div", { class: "card" }, h("div", { class: "hint cv-empty", text: S.note.text }),
           h("div", { class: "acts-r" }, h("button", { type: "button", onclick: () => toggleBackups() }, "Backups"),
-            h("button", { type: "button", onclick: () => { forget = true; refresh(); } }, "Read again"))), backupsCard(null)].filter(Boolean));
+            h("button", { type: "button", onclick: () => { S.note = null; forget = true; refresh(); } }, "Read again"))), backupsCard(null)].filter(Boolean));
         return;
       }
       r.replaceChildren(h("div", { class: "hint cv-empty", text: (S.note && S.note.text) || (S.busy ? "Reading the character…" : "Pick a character on the left.") }));
@@ -1622,6 +1623,7 @@ const CV = (() => {
     if (!S.pending.length && S.busy !== "try") unqueue();   // it ends in a fresh read: what waited on the old view goes
     foldSkills();   // untried skill clicks stay with the character they were made on: a step of theirs in the plan
     forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.stale = true; S.gen++;
+    if (S.note && S.note.read && S.note.read !== name) S.note = null;
     if (!S.pending.length) S.view = null;
   }
   function show(name) {   // the tab was opened; a name opens that character's Backups (one that does not open)
