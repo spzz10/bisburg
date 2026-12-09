@@ -439,6 +439,15 @@ class Character:
         if not 1 <= level <= t.max_level():
             raise ValueError(f"level must be 1-{t.max_level()}")
         old = self.level
+        if grant_points and level > old:
+            gained = level - old
+            cs = t.charstat(self.class_id)
+            for mx, col, word in (("maxhp", "LifePerLevel", "life"), ("maxmana", "ManaPerLevel", "mana"),
+                                  ("maxstamina", "StaminaPerLevel", "stamina")):
+                sdef = t.stat(mx)
+                if self._raw(mx) + ((gained * int(cs[col])) << 6) >= (1 << sdef.csv_bits):
+                    top = ((1 << sdef.csv_bits) - 1) >> sdef.val_shift
+                    raise ValueError(f"Level {level} would give more max {word} than a save can hold ({top:,})")
         self.prefix[OFF_LEVEL] = level
         self.set_stat("level", level)
         self.set_stat("experience", t.exp_for_level(level))
@@ -446,15 +455,16 @@ class Character:
             # Same arithmetic as the game's level-up (D2MOO D2Game/src/PLAYER/PlayerStats.cpp):
             # max life/mana/stamina += levels * CharStats.<X>PerLevel << 6 on the raw value,
             # stat points += levels * CharStats.StatPerLevel, skill points += levels.
-            gained = level - old
-            cs = t.charstat(self.class_id)
-            self.set_stat("statpts", self.get_stat("statpts") + int(cs["StatPerLevel"]) * gained)
-            self.set_stat("newskills", self.get_stat("newskills") + gained)
+            top_st = (1 << t.stat("statpts").csv_bits) - 1
+            top_sk = (1 << t.stat("newskills").csv_bits) - 1
+            self.set_stat("statpts", min(self.get_stat("statpts") + int(cs["StatPerLevel"]) * gained, top_st))
+            self.set_stat("newskills", min(self.get_stat("newskills") + gained, top_sk))
             for cur, mx, col in (("hitpoints", "maxhp", "LifePerLevel"), ("mana", "maxmana", "ManaPerLevel"),
                                  ("stamina", "maxstamina", "StaminaPerLevel")):
-                raw = self._raw(mx) + ((gained * int(cs[col])) << 6)
-                self._set_raw(mx, raw)
-                self._set_raw(cur, raw)
+                delta = (gained * int(cs[col])) << 6
+                self._set_raw(mx, self._raw(mx) + delta)
+                cur_raw = self._raw(cur)
+                self._set_raw(cur, max(cur_raw, min(cur_raw + delta, (1 << t.stat(cur).csv_bits) - 1)))
 
     def _raw(self, ident: int | str) -> int:
         sid = self._sid(ident)
@@ -610,15 +620,23 @@ class Character:
                 return   # Radament's book not read yet
             stat = "newskills" if kind == "skill_points" else "statpts"
             have = self.get_stat(stat)
-            got = amount if sign > 0 else -min(amount, have)
+            top = (1 << self.tables.stat(stat).csv_bits) - 1
+            got = min(amount, max(top - have, 0)) if sign > 0 else -min(amount, have)
             self.set_stat(stat, have + got)
         elif kind == "life":
             if word & QF_CUSTOM1:
                 return   # the potion not drunk
             mx = self._raw("maxhp")
-            got = amount if sign > 0 else -min(amount, max((mx >> 8) - 1, 0))
-            self._set_raw("maxhp", mx + (got << 8))
-            self._set_raw("hitpoints", max(min(self._raw("hitpoints") + (got << 8), mx + (got << 8)), 0))
+            top_raw = (1 << self.tables.stat("maxhp").csv_bits) - 1
+            got = min(amount, max((top_raw - mx) >> 8, 0)) if sign > 0 else -min(amount, max((mx >> 8) - 1, 0))
+            new_mx = mx + (got << 8)
+            self._set_raw("maxhp", new_mx)
+            cur_hp = self._raw("hitpoints")
+            if sign > 0:
+                hp_top = (1 << self.tables.stat("hitpoints").csv_bits) - 1
+                self._set_raw("hitpoints", max(cur_hp, min(cur_hp + (got << 8), hp_top)))
+            else:
+                self._set_raw("hitpoints", max(min(cur_hp + (got << 8), new_mx), 0))
         else:
             if word & SCROLL_READ != SCROLL_READ:
                 return

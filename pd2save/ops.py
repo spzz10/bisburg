@@ -1836,12 +1836,18 @@ class SaveManager:
         out: dict = {"skill_points": 0, "stat_points": 0, "stats": {}}
         was = (ch.get_stat("maxhp"), ch.get_stat("maxmana"))
         if skills:
-            got = sum(int(s["points"]) for s in ch.skills_view())
+            spent = sum(int(s["points"]) for s in ch.skills_view())
             for s in ch.skills_view():
                 if s["points"]:
                     ch.set_skill(s["id"], 0)
-            ch.set_stat("newskills", ch.get_stat("newskills") + got)
-            out["skill_points"] = got
+            top_sk = (1 << ch.tables.stat("newskills").csv_bits) - 1
+            have_sk = ch.get_stat("newskills")
+            new_sk = min(have_sk + spent, top_sk)
+            ch.set_stat("newskills", new_sk)
+            out["skill_points"] = spent
+            if have_sk + spent > top_sk:
+                out["skill_points_added"] = new_sk - have_sk
+                out["skill_points_cap"] = top_sk
         cs = ch.tables.charstat(ch.class_id)
         for stat, col in self._RESPEC_BASE:
             if not stats and stat not in lower:
@@ -1856,7 +1862,13 @@ class SaveManager:
             out["stats"][stat] = (cur, new)
             attr_pools(ch, stat, cur, new)
         if out["stat_points"]:
-            ch.set_stat("statpts", ch.get_stat("statpts") + out["stat_points"])
+            top_st = (1 << ch.tables.stat("statpts").csv_bits) - 1
+            have_st = ch.get_stat("statpts")
+            new_st = min(have_st + out["stat_points"], top_st)
+            ch.set_stat("statpts", new_st)
+            if have_st + out["stat_points"] > top_st:
+                out["stat_points_added"] = new_st - have_st
+                out["stat_points_cap"] = top_st
         out["life"], out["mana"] = (was[0], ch.get_stat("maxhp")), (was[1], ch.get_stat("maxmana"))
         return out
 
@@ -1882,7 +1894,12 @@ class SaveManager:
             raise Refused("give gold and/or stash_gold")
         writes: list[tuple[Path, bytes]] = []
         if gold is not None:
-            ch.set_stat("gold", int(gold))
+            g = int(gold)
+            top = (1 << ch.tables.stat("gold").csv_bits) - 1
+            if not 0 <= g <= top:
+                raise Refused(f"gold carried must be 0 to {top:,} (the most a save file holds; PD2 caps carried "
+                              f"gold at 5,000,000 in play, and stash gold holds up to 2,147,483,647)")
+            ch.set_stat("gold", g)
             writes.append((p, ch.to_bytes()))
         shared = None
         if stash_gold is not None:

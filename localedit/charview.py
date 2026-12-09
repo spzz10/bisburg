@@ -347,19 +347,35 @@ def respec_words(mgr: SaveManager, who: str, how: dict) -> tuple[list[str], dict
     got = mgr.run("respec_preview", {"name": who, **how})["refund"]
     said = []
     if how.get("skills"):
-        said.append(f"every skill to 0, {got['skill_points']} skill points back")
+        if "skill_points_cap" in got:
+            said.append(f"every skill to 0, {got['skill_points_added']} skill points back "
+                        f"(a save holds at most {got['skill_points_cap']} skill points to spend; "
+                        f"{got['skill_points']} came off skills)")
+        else:
+            said.append(f"every skill to 0, {got['skill_points']} skill points back")
     if how.get("stats"):
         cls = mgr.run("show", {"name": who, "section": "stats"})["summary"]["class"]
         base = ", ".join(f"{k} {new}" for k, (_, new) in got["stats"].items())
-        said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
-                    + f", {got['stat_points']} stat points back")
+        if "stat_points_cap" in got:
+            said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
+                        + f", {got['stat_points_added']} stat points back "
+                        + f"(stat points to spend stops at {got['stat_points_cap']:,}, the most a save holds; "
+                        + f"{got['stat_points']} came off stats)")
+        else:
+            said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
+                        + f", {got['stat_points']} stat points back")
+    last_lower = None
     for k, n in (how.get("lower") or {}).items():
         if k in got["stats"]:
             old, new = got["stats"][k]
             said.append(f"{k} {old} -> {new}" + (" (the class's base)" if old - new < n else "")
                         + f", {old - new} stat points back")
+            last_lower = len(said) - 1
         else:
             said.append(f"{k} is already at the class's base, nothing to lower")
+    if last_lower is not None and "stat_points_cap" in got and not how.get("stats"):
+        said[last_lower] += (f" ({got['stat_points_added']} added; stat points to spend stops at "
+                             f"{got['stat_points_cap']:,}, the most a save holds)")
     for k in ("life", "mana"):
         old, new = got.get(k) or (0, 0)
         if new != old:

@@ -1086,7 +1086,7 @@ const CV = (() => {
       vitality: num(st.vitality, floor("vitality"), 1023), energy: num(st.energy, floor("energy"), 1023),
       statpts: num(st.statpts, 0, 1023), newskills: num(st.newskills, 0, 255) };
     const ATTRS = ["strength", "dexterity", "vitality", "energy"];
-    const gold = num(sm.gold, 0, 2000000000), sgold = num(sm.stash_gold, 0, 2000000000);
+    const gold = num(sm.gold, 0, 33554431), sgold = num(sm.stash_gold, 0, 2000000000);
     const noStashGold = sm.stash_gold === null || sm.stash_gold === undefined;
     if (noStashGold) { sgold.disabled = true; sgold.value = ""; }
     const dk = (k) => `stats:${v.name}:${k}`;
@@ -1124,7 +1124,8 @@ const CV = (() => {
       h("h3", { text: "Level, attributes, gold" }),
       h("div", { class: "fgrid" }, f("Level", lvl), f("Strength", attrs.strength, "Base value, without items"), f("Dexterity", attrs.dexterity, "Base value, without items"),
         f("Vitality", attrs.vitality, "Base value, without items"), f("Energy", attrs.energy, "Base value, without items"),
-        f("Stat points to spend", attrs.statpts), f("Skill points to spend", attrs.newskills), f("Gold", gold),
+        f("Stat points to spend", attrs.statpts), f("Skill points to spend", attrs.newskills),
+        f("Gold", gold, "Gold carried: a save holds up to 33,554,431 (PD2 caps carried gold at 5,000,000 in play)"),
         f("Stash gold", sgold, "The shared stash's gold: every character's of this mode")),
       h("div", { class: "card-foot" }, h("label", { class: "chk" }, grant, "A new level adds its stat and skill points"),
         h("span", { class: "hint", text: `Life ${fmt(st.maxhp)} · Mana ${fmt(st.maxmana)} (base, without items)` }),

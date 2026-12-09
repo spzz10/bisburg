@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: respec, level-up, quest rewards and carried gold stay within save bit-width limits
+
+Respecs clamp returned unspent skill points at `255` and stat points at `1,023` (the `.d2s` bit-width ceilings) instead
+of failing when a character already holds unspent points, and the respec plan line notes the cap and how many points
+were added. Leveling up checks the `maxhp`, `maxmana` and `maxstamina` save limits before modifying the character,
+clamps `statpts` and `newskills` gains at their save ceilings, and raises current life, mana and stamina by the
+level-up delta without lowering gear-inflated pools. Quest rewards clamp unspent skill/stat points and the Potion of
+Life's `maxhp` gain at the save ceiling while preserving gear-inflated hitpoints. Carried gold refuses values outside
+`0` to `33,554,431` with a plain message (noting PD2's `5,000,000` in-play cap and stash gold's `2,147,483,647` limit),
+and the Character tab's Gold input caps at `33,554,431`.
+
 ## Unreleased: unsocketed gems and runes land in the first container with room, and min-max socket swaps no longer crash
 
 Unsocketing or replacing a gem, rune or jewel in **Edit item** now tries the character's inventory, personal stash and
