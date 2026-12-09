@@ -1003,6 +1003,38 @@ def check_requirements(t: Tables, ctx: Ctx, worn: list[Worn], rebuild) -> None:
                 rebuild()
 
 
+def _build_parts(t: Tables, ctx: Ctx, worn: list[Worn], scroll: int,
+                 skill_parts: list[Part] | tuple[Part, ...] = (),
+                 notes: list[str] | None = None) -> None:
+    """Populate `ctx.parts` from active worn items/charms, set bonuses, armour base block/speed,
+    Prison of Ice scroll resistances, and `skill_parts`, then `_rebuild(ctx)`."""
+    ctx.parts = []
+    for w in worn:
+        if w.active:
+            ctx.parts.extend(_own_parts(t, w))
+    for label, kind, st in set_lists(t, worn):
+        if kind == "note":
+            if notes is not None and label not in notes:
+                notes.append(label)
+            continue
+        _add_list(t, ctx, label, kind, st)
+    for w in worn:
+        if w.active and t.is_type(w.item.code, "armo"):
+            # D2Common Items.cpp ITEMS_ReadStats: every armour gets Armor.txt block as toblock
+            # and -speed as velocitypercent in its own base list (not saved)
+            row = _armor_row(t, w.item.code)
+            for stat, v in (("toblock", _int(row.get("block", ""))), ("velocitypercent", -_int(row.get("speed", "")))):
+                if v:
+                    ctx.parts.append(Part(f"{w.name} (base)", "item", stat, 0, v))
+    if scroll:
+        for _n, stat, _m in RESISTS:
+            ctx.parts.append(Part(f"Prison of Ice scroll ({scroll // SCROLL_RES} difficulties)",
+                                  "quest", stat, 0, scroll))
+    if skill_parts:
+        ctx.parts.extend(skill_parts)
+    _rebuild(ctx)
+
+
 def _eval_worn_reqs(ch, t: Tables, items: list[Item], ws: int) -> tuple[Ctx, list[Worn]]:
     """Step 1 of compute: gather worn items/charms, build item/set/scroll stats, and run check_requirements."""
     ctx = Ctx(t=t, level=ch.level, class_id=ch.class_id, ops=_op_table(t), lean=True)
@@ -1013,30 +1045,8 @@ def _eval_worn_reqs(ch, t: Tables, items: list[Item], ws: int) -> tuple[Ctx, lis
             ctx.base[(sd.name, 0)] = raw
     worn = gather(t, items, ws)
     scroll = _kept("scroll", t, ch, None, lambda: _scroll_res(ch))
-
-    def build() -> None:
-        ctx.parts = []
-        for w in worn:
-            if w.active:
-                ctx.parts.extend(_own_parts(t, w))
-        for label, kind, st in set_lists(t, worn):
-            if kind == "note":
-                continue
-            _add_list(t, ctx, label, kind, st)
-        for w in worn:
-            if w.active and t.is_type(w.item.code, "armo"):
-                row = _armor_row(t, w.item.code)
-                for stat, v in (("toblock", _int(row.get("block", ""))), ("velocitypercent", -_int(row.get("speed", "")))):
-                    if v:
-                        ctx.parts.append(Part(f"{w.name} (base)", "item", stat, 0, v))
-        if scroll:
-            for _n, stat, _m in RESISTS:
-                ctx.parts.append(Part(f"Prison of Ice scroll ({scroll // SCROLL_RES} difficulties)",
-                                      "quest", stat, 0, scroll))
-        _rebuild(ctx)
-
-    build()
-    check_requirements(t, ctx, worn, build)
+    _build_parts(t, ctx, worn, scroll)
+    check_requirements(t, ctx, worn, lambda: _build_parts(t, ctx, worn, scroll))
     return ctx, worn
 
 
@@ -1134,30 +1144,7 @@ def compute(ch, t: Tables, items: list[Item] | None = None, options: Options | N
     scroll = _kept("scroll", t, ch, None, lambda: _scroll_res(ch))   # kept by the character (D976.7)
 
     def build(active_worn: list[Worn], skill_parts: list[Part]) -> None:
-        ctx.parts = []
-        for w in active_worn:
-            if w.active:
-                ctx.parts.extend(_own_parts(t, w))
-        for label, kind, st in set_lists(t, active_worn):
-            if kind == "note":
-                if label not in notes:
-                    notes.append(label)
-                continue
-            _add_list(t, ctx, label, kind, st)
-        for w in active_worn:
-            if w.active and t.is_type(w.item.code, "armo"):
-                # D2Common Items.cpp ITEMS_ReadStats: every armour gets Armor.txt block as toblock
-                # and -speed as velocitypercent in its own base list (not saved)
-                row = _armor_row(t, w.item.code)
-                for stat, v in (("toblock", _int(row.get("block", ""))), ("velocitypercent", -_int(row.get("speed", "")))):
-                    if v:
-                        ctx.parts.append(Part(f"{w.name} (base)", "item", stat, 0, v))
-        if scroll:
-            for _n, stat, _m in RESISTS:
-                ctx.parts.append(Part(f"Prison of Ice scroll ({scroll // SCROLL_RES} difficulties)",
-                                      "quest", stat, 0, scroll))
-        ctx.parts.extend(skill_parts)
-        _rebuild(ctx)
+        _build_parts(t, ctx, active_worn, scroll, skill_parts, notes)
 
     # 1. items, taking off those whose requirements are not met as the game's refresh does (D772.1)
     build(worn, [])

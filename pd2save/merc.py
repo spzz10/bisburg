@@ -346,6 +346,15 @@ def _kind(t: Tables, it: Item) -> str:
     return (row.get("ItemType", "") or (d.type if d else it.code)).strip().lower() + "s"
 
 
+def merc_have(level: int, stats: dict, others: list[Item]) -> dict[str, int]:
+    """The mercenary's level and effective strength/dexterity with `others` counted."""
+    return {
+        "level": level,
+        "str": stats["strength"] + sum(s["value"] for o in others for s in o.stats if s.get("stat") == "strength"),
+        "dex": stats["dexterity"] + sum(s["value"] for o in others for s in o.stats if s.get("stat") == "dexterity"),
+    }
+
+
 def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: list[Item]) -> int:
     """The slot `it` goes to on this merc, after every rule; MercError naming the first rule broken.
     `others`: the merc's other worn items (their plain strength/dexterity count, as the game checks
@@ -362,13 +371,44 @@ def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: l
     if it.flag(FLAG_BROKEN):
         raise MercError("the item is broken")
     req = it.requirements(t)
-    have = {"level": level}
-    for key, stat in (("str", "strength"), ("dex", "dexterity")):
-        have[key] = stats[stat] + sum(s["value"] for o in others for s in o.stats if s.get("stat") == stat)
+    have = merc_have(level, stats, others)
     for key, label in (("level", "level"), ("str", "strength"), ("dex", "dexterity")):
         if req.get(key, 0) > have[key]:
             raise MercError(f"needs {label} {req[key]}; the mercenary has {have[key]}")
     return loc
+
+
+def edit_problem(t: Tables, act: int, level: int, stats: dict,
+                 before_items: list[Item], after_items: list[Item], idx: int) -> str | None:
+    """First worn-item rule broken by editing `before_items[idx]` to `after_items[idx]`, or None."""
+    req_before = before_items[idx].requirements(t) if 0 <= idx < len(before_items) else None
+    req_after = after_items[idx].requirements(t) if 0 <= idx < len(after_items) else None
+    for j, m_it in enumerate(after_items):
+        if m_it.mode != MODE_EQUIPPED:
+            continue
+        others = [o for o in after_items if o is not m_it]
+        try:
+            check_item(t, act, level, stats, m_it, others)
+        except MercError as e:
+            passed_before = False
+            if j < len(before_items):
+                old_m = before_items[j]
+                old_others = [o for o in before_items if o is not old_m]
+                passed_before = True
+                try:
+                    check_item(t, act, level, stats, old_m, old_others)
+                except MercError:
+                    passed_before = False
+            raised = False
+            if j == idx and req_before is not None and req_after is not None:
+                have = merc_have(level, stats, others)
+                raised = any(
+                    req_after.get(k, 0) > req_before.get(k, 0) and req_after.get(k, 0) > have[k]
+                    for k in ("level", "str", "dex")
+                )
+            if passed_before or raised:
+                return f"{m_it.describe(t)['name']}: {e}"
+    return None
 
 
 def check_gear(t: Tables, act: int, level: int, stats: dict, items: list[Item]) -> list[str]:
