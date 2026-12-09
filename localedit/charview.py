@@ -454,7 +454,12 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         add = [tooltip.clean(x) for s in u.get("steps") or [] for x in s.get("lines") or []]
         said.append(f"upgraded to {nm}" + (f" (the cube recipe adds: {'; '.join(add)})" if add else ""))
     if ch.get("corrupt") is not None:   # the outcome's own lines, as the item's choices list them
-        c = next((c for c in (was.get("options") or {}).get("corruptions") or [] if c.get("id") == ch["corrupt"]), {})
+        cor_src = (
+            mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"],
+                                          "changes": {"upgrade": ch["upgrade"]}, "merc": merc})
+            if ch.get("upgrade") else was
+        )
+        c = next((c for c in (cor_src.get("options") or {}).get("corruptions") or [] if c.get("id") == ch["corrupt"]), {})
         own = [tooltip.clean(x) for x in c.get("lines") or []]
         said.append("corrupted" + (": " + "; ".join(own[:3]) if own else ""))
     if ch.get("desecrate") is not None:
@@ -543,14 +548,37 @@ def _spelled(t, after: dict) -> str | None:
     return next((w["name"] for w in _runewords(t, after.get("code") or "") if w["runes"] == have), None)
 
 
+def _corruptions_view(every) -> list[dict]:
+    return [{"id": c["id"], "chance": c.get("chance"), "lines": c.get("lines") or [],
+             "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in c.get("rolls") or []]}
+            for c in every or [] if c.get("forgeable")]
+
+
 def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> dict:
     """What the tab's item editor offers for one item: its rolls with their ranges, sockets, ethereal and the
     corruption outcomes it can get (only those that keep the item), all from pd2save's item editor."""
     pv = mgr.run("item_edit_preview", {"owner": owner, "key": key, "merc": bool(merc)})
     o = pv.get("options") or {}
-    outs = [{"id": c["id"], "chance": c.get("chance"), "lines": c.get("lines") or [],
-             "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in c.get("rolls") or []]}
-            for c in o.get("corruptions") or [] if c.get("forgeable")]
+    outs = _corruptions_view(o.get("corruptions"))
+    upgrades = []
+    for u in o.get("upgrades") or []:
+        upv = mgr.run("item_edit_preview", {"owner": owner, "key": key,
+                                            "changes": {"upgrade": u["base"]}, "merc": bool(merc)})
+        uo = upv.get("options") or {}
+        entry = {
+            "base": u["base"], "name": u["name"], "levelreq": u.get("levelreq"),
+            "reqstr": u.get("reqstr"), "reqdex": u.get("reqdex"),
+            "steps": [{"label": s.get("label") or "",
+                       "ingredients": [{"name": i.get("name") or i.get("code"), "qty": i.get("qty") or 1}
+                                       for i in s.get("ingredients") or []],
+                       "lines": [tooltip.clean(x) for x in s.get("lines") or []]}
+                      for s in u.get("steps") or []],
+            "sockets": uo.get("sockets"),
+        }
+        if "corruptions" in o:
+            entry["corruptions"] = _corruptions_view(uo.get("corruptions"))
+            entry["corruption_left"] = _left_out(uo.get("corruptions"))
+        upgrades.append(entry)
     des = {}
     if o.get("desecration"):   # amulets only: pd2save offers it for a corrupted amulet, or one corrupted in the same change
         can = bool(o["desecration"].get("can"))
@@ -566,13 +594,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
                       for r in pv.get("rolls") or [] if r.get("editable")],
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
-            "upgrades": [{"base": u["base"], "name": u["name"], "levelreq": u.get("levelreq"),
-                          "reqstr": u.get("reqstr"), "reqdex": u.get("reqdex"),
-                          "steps": [{"label": s.get("label") or "",
-                                     "ingredients": [{"name": i.get("name") or i.get("code"), "qty": i.get("qty") or 1}
-                                                     for i in s.get("ingredients") or []],
-                                     "lines": [tooltip.clean(x) for x in s.get("lines") or []]}
-                                    for s in u.get("steps") or []]} for u in o.get("upgrades") or []],
+            "upgrades": upgrades,
             "upgrade_why": o.get("upgrade_why"),
             "repair": bool(o.get("repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
             "corruption_left": _left_out(o.get("corruptions")),

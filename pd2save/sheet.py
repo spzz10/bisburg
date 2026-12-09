@@ -1003,6 +1003,74 @@ def check_requirements(t: Tables, ctx: Ctx, worn: list[Worn], rebuild) -> None:
                 rebuild()
 
 
+def _eval_worn_reqs(ch, t: Tables, items: list[Item], ws: int) -> tuple[Ctx, list[Worn]]:
+    """Step 1 of compute: gather worn items/charms, build item/set/scroll stats, and run check_requirements."""
+    ctx = Ctx(t=t, level=ch.level, class_id=ch.class_id, ops=_op_table(t), lean=True)
+    for sid, raw in ch.attrs:
+        sd = t.stat(sid)
+        if sd and sd.name not in ("hitpoints", "mana", "stamina", "experience", "gold", "goldbank",
+                                  "statpts", "newskills"):
+            ctx.base[(sd.name, 0)] = raw
+    worn = gather(t, items, ws)
+    scroll = _kept("scroll", t, ch, None, lambda: _scroll_res(ch))
+
+    def build() -> None:
+        ctx.parts = []
+        for w in worn:
+            if w.active:
+                ctx.parts.extend(_own_parts(t, w))
+        for label, kind, st in set_lists(t, worn):
+            if kind == "note":
+                continue
+            _add_list(t, ctx, label, kind, st)
+        for w in worn:
+            if w.active and t.is_type(w.item.code, "armo"):
+                row = _armor_row(t, w.item.code)
+                for stat, v in (("toblock", _int(row.get("block", ""))), ("velocitypercent", -_int(row.get("speed", "")))):
+                    if v:
+                        ctx.parts.append(Part(f"{w.name} (base)", "item", stat, 0, v))
+        if scroll:
+            for _n, stat, _m in RESISTS:
+                ctx.parts.append(Part(f"Prison of Ice scroll ({scroll // SCROLL_RES} difficulties)",
+                                      "quest", stat, 0, scroll))
+        _rebuild(ctx)
+
+    build()
+    check_requirements(t, ctx, worn, build)
+    return ctx, worn
+
+
+def worn_edit_problem(ch, t: Tables, before_items: list[Item], after_items: list[Item],
+                      edited_index: int) -> str | None:
+    """First worn-item requirement failure caused by editing `before_items[edited_index]` to
+    `after_items[edited_index]`, or None when every worn item still passes."""
+    sets = [1]
+    if any(it.mode == MODE_EQUIPPED and it.location in HANDS[2] for it in after_items):
+        sets.append(2)
+    req_before = before_items[edited_index].requirements(t) if 0 <= edited_index < len(before_items) else None
+    req_after = after_items[edited_index].requirements(t) if 0 <= edited_index < len(after_items) else None
+    for ws in sets:
+        _, wb_list = _eval_worn_reqs(ch, t, before_items, ws)
+        ctx_a, wa_list = _eval_worn_reqs(ch, t, after_items, ws)
+        before_by_id = {id(w.item): w for w in wb_list}
+        after_by_id = {id(w.item): w for w in wa_list}
+        have = {"level": ctx_a.level, "str": total(ctx_a, "strength"), "dex": total(ctx_a, "dexterity")}
+        for j, it_a in enumerate(after_items):
+            if it_a.mode != MODE_EQUIPPED:
+                continue
+            wa = after_by_id.get(id(it_a))
+            if wa is None or wa.active or wa.reason == OTHER_SET or wa.reason.endswith(NO_BOW_BESIDE):
+                continue
+            wb = before_by_id.get(id(before_items[j])) if j < len(before_items) else None
+            if wb is not None and wb.active:
+                return f"{wa.name}: {wa.reason}"
+            if j == edited_index and req_before is not None and req_after is not None:
+                if any(req_after.get(k, 0) > req_before.get(k, 0) and req_after.get(k, 0) > have[k]
+                       for k in ("level", "str", "dex")):
+                    return f"{wa.name}: {wa.reason}"
+    return None
+
+
 NO_SPIRIT = "no spirit"   # in Options.auras: no druid spirit stands (D375.1)
 
 

@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Edit item updates sockets and corruptions for upgraded bases and checks worn gear requirements
+
+Picking an upgraded base in **Edit item** now updates the socket cap, socket pickers, corruption outcomes, and
+corruption-odds note to match the upgraded base (and the plan line names the upgraded base's real corruption lines), so
+upgrading and socketing or corrupting in one edit offers the new base's higher socket counts and corruption rolls.
+Saving an `item_edit` on worn gear or an inventory charm now checks equipped requirements across the active and swap
+weapon sets (and mercenary gear rules on a mercenary edit) via a fast requirement-only pass, refusing edits that break
+a previously active item or raise an edited item's level, strength, or dexterity requirements above what the character
+or mercenary has, while leaving mid-respec edits that do not raise requirements allowed and letting the Character tab
+automatically spend unspent stat points when that covers the strength or dexterity gap.
+
 ## Unreleased: respec, level-up, quest rewards and carried gold stay within save bit-width limits
 
 Respecs clamp returned unspent skill points at `255` and stat points at `1,023` (the `.d2s` bit-width ceilings) instead

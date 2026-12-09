@@ -2765,7 +2765,56 @@ class SaveManager:
             owner, key, changes, merc, write=True)
         if not pl.changes:
             raise Refused("nothing to change: the item already is like that")
-        items[items.index(it)] = new
+        old_items = list(items)
+        edited_idx = items.index(it)
+        items[edited_idx] = new
+        if not merc and isinstance(obj, Character):
+            if it.mode == MODE_EQUIPPED or (
+                it.mode == MODE_STORED and it.page == PAGE_INVENTORY and self.tables.is_type(it.code, "char")
+            ):
+                problem = sheetmod.worn_edit_problem(obj, self.tables, old_items, items, edited_idx)
+                if problem:
+                    raise Refused(problem)
+        elif merc and it.mode == MODE_EQUIPPED:
+            try:
+                st = self._merc_state(obj, self._merc_types())
+            except Refused:
+                st = None
+            if st is not None:
+                t = self.tables
+                act, m_lvl, m_stats = st["info"]["act"], st["level"], st["stats"]
+                req_before, req_after = it.requirements(t), new.requirements(t)
+                for idx_m, m_it in enumerate(items):
+                    if m_it.mode != MODE_EQUIPPED:
+                        continue
+                    others = [o for o in items if o is not m_it]
+                    try:
+                        mercmod.check_item(t, act, m_lvl, m_stats, m_it, others)
+                    except mercmod.MercError as e:
+                        old_m = old_items[idx_m]
+                        old_others = [o for o in old_items if o is not old_m]
+                        passed_before = True
+                        try:
+                            mercmod.check_item(t, act, m_lvl, m_stats, old_m, old_others)
+                        except mercmod.MercError:
+                            passed_before = False
+                        raised = False
+                        if m_it is new:
+                            have = {
+                                "level": m_lvl,
+                                "str": m_stats["strength"] + sum(
+                                    s["value"] for o in others for s in o.stats if s.get("stat") == "strength"
+                                ),
+                                "dex": m_stats["dexterity"] + sum(
+                                    s["value"] for o in others for s in o.stats if s.get("stat") == "dexterity"
+                                ),
+                            }
+                            raised = any(
+                                req_after.get(k, 0) > req_before.get(k, 0) and req_after.get(k, 0) > have[k]
+                                for k in ("level", "str", "dex")
+                            )
+                        if passed_before or raised:
+                            raise Refused(f"{m_it.describe(t)['name']}: {e}") from e
         for o in taken.values():
             store.remove(o)
         for k, n in pl.unstacked.items():   # one off a stack per filler taken from it (itemedit.stack_of)

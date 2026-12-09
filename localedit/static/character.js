@@ -809,9 +809,10 @@ const CV = (() => {
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) { eth.checked = !!eo.current; draft(eth, `${dp}:eth`, !!eo.current); }
     const qo = o.quantity, qty = qo && qo.max > 1 ? draft(num(qo.current, 1, qo.max), `${dp}:qty`, qo.current) : null;
+    const sockLabel = sock ? h("span", { text: `Sockets (0 to ${so.max})` }) : null;
     const more = h("div", { class: "fgrid" });
     if (qty) more.append(h("label", { class: "f" }, h("span", { text: `Quantity (1 to ${qo.max})` }), qty));
-    if (sock) more.append(h("label", { class: "f" }, h("span", { text: `Sockets (0 to ${so.max})` }), sock));
+    if (sock) more.append(h("label", { class: "f" }, sockLabel, sock));
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
     if (more.childNodes.length) body.push(more);
     if (fill) body.push(fill.el);
@@ -827,6 +828,30 @@ const CV = (() => {
       usel.addEventListener("change", () => {
         const u = ups.find((x) => x.base === usel.value);
         if (defRoll) defRoll.inp.disabled = !!u;
+        if (sock) {
+          const maxS = u && u.sockets ? u.sockets.max : so.max;
+          sock.max = maxS;
+          sockLabel.textContent = `Sockets (0 to ${maxS})`;
+          if (sock.value !== "" && Number(sock.value) > maxS) sock.value = String(maxS);
+          if (fill) fill.draw();
+        }
+        if (csel) {
+          const prev = csel.value;
+          const list = u && u.corruptions ? u.corruptions : cor;
+          csel.replaceChildren(...corOpts(list));
+          if (prev && list.some((x) => String(x.id) === prev)) {
+            csel.value = prev;
+            csel.dispatchEvent(new Event("change"));
+          } else {
+            csel.value = "";
+            cin = [];
+            cbox.replaceChildren();
+            if (prev) csel.dispatchEvent(new Event("change"));
+          }
+          const left = u && u.corruption_left !== undefined ? u.corruption_left : o.corruption_left;
+          chint.textContent = left || "";
+          chint.hidden = !chint.textContent;
+        }
         const out = [];
         if (u) {
           for (const st of u.steps || []) {
@@ -841,17 +866,25 @@ const CV = (() => {
     } else if (o.upgrade_why) body.push(h("div", { class: "hint", text: `Upgrade: ${o.upgrade_why}.` }));
     const cor = o.corruptions || [];
     let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
+    const chint = h("div", { class: "hint", text: o.corruption_left || "" });
+    chint.hidden = !chint.textContent;
+    const corOpts = (list) => [
+      h("option", { value: "", text: "Not corrupted" }),
+      ...list.map((c) => h("option", { value: String(c.id), text: `${c.lines.map(clean).join("; ") || "nothing extra"}${c.chance ? ` (${c.chance}%)` : ""}` })),
+    ];
+    const activeCor = () => {
+      const u = usel ? ups.find((x) => x.base === usel.value) : null;
+      return u && u.corruptions ? u.corruptions : cor;
+    };
     if (cor.length) {
-      csel = draft(h("select", { "aria-label": "Corruption" }, h("option", { value: "", text: "Not corrupted" }),
-        cor.map((c) => h("option", { value: String(c.id), text: `${c.lines.map(clean).join("; ") || "nothing extra"}${c.chance ? ` (${c.chance}%)` : ""}` }))), `${dp}:cor`, "");
+      csel = draft(h("select", { "aria-label": "Corruption" }, corOpts(cor)), `${dp}:cor`, "");
       csel.addEventListener("change", () => {
-        const c = cor.find((x) => String(x.id) === csel.value);
+        const c = activeCor().find((x) => String(x.id) === csel.value);
         cin = c ? c.rolls.map((r, i) => ({ r, inp: draft(num(r.max, r.min, r.max), `${dp}:cor:${c.id}:${i}`, r.max) })) : [];
         cbox.replaceChildren(...cin.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
           h("span", { class: "ed-line", text: cin.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
       });
-      body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox);
-      if (o.corruption_left) body.push(h("div", { class: "hint", text: o.corruption_left }));
+      body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox, chint);
     } else if (o.corruption_why) body.push(h("div", { class: "hint", text: `Corruption: ${o.corruption_why}.` }));
     const des = o.desecrations || [];
     let dsel = null; const dbox = h("div", { class: "ed-rolls" }); let din = [];
@@ -975,7 +1008,7 @@ const CV = (() => {
     const el = h("div", { class: "ed-fill" }, h("div", { class: "hint", text: "What goes in each socket" }), box,
       h("div", { class: "act-row" }, h("button", { type: "button", onclick: () => sels.length && all(sels[0].value) }, "Same as socket 1 in all"),
         h("button", { type: "button", onclick: () => all("") }, "Empty all")), hint);
-    return { el, value: () => {
+    return { el, draw, value: () => {
       const picked = sels.map((s) => s.value).filter((v) => v !== "");
       const keys = picked.filter((v) => v.startsWith("key:"));
       if (new Set(keys).size !== keys.length) return { error: "One of your gems, runes or jewels is picked for two sockets." };

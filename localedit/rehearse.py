@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from pd2save.ops import Refused, SaveManager
+from pd2save.ops import Refused, SaveManager, stash_owner
 from pd2save.tooltip import clean
 
 from .commands import check
@@ -220,8 +220,13 @@ def peek(real: SaveManager, steps: list[tuple[str, dict]], read):
         sb = _copy(real, Path(d))
         try:
             for i, (op, args) in enumerate(steps):
-                random.seed(f"{base}:{i}")
-                sb.run(op, args)
+                s = Step(op, args, "", f"{base}:{i}")
+                try:
+                    random.seed(s.seed)
+                    sb.run(op, args)
+                except Refused as e:
+                    if not _with_points(sb, s, e):
+                        raise
         finally:
             random.seed()
         return read(sb)
@@ -233,13 +238,21 @@ def _plain(e: Exception) -> str:
 
 
 def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:
-    """An equip the character is short of strength or dexterity for, when its stat points to spend cover the
-    gap: the stats step that spends exactly what is missing (as the game counts it, gear included), then the
-    equip again, both on the copy. Returned to be shown as their own lines; None leaves the copy as it was."""
-    if s.op != "equip_item":
+    """An equip or character item edit the character is short of strength or dexterity for, when its stat points
+    to spend cover the gap: the stats step that spends exactly what is missing (as the game counts it, gear
+    included), then the step again, both on the copy. Returned to be shown as their own lines; None leaves the
+    copy as it was."""
+    if s.op == "equip_item":
+        name = s.args["name"]
+    elif s.op == "item_edit" and not s.args.get("merc"):
+        name = s.args.get("owner")
+        if not name or stash_owner(name) is not None:
+            return None
+    else:
         return None
-    name = s.args["name"]
-    path = sb.save_dir / f"{name}.d2s"
+    path = next((f for f in sb.save_dir.glob("*.d2s") if f.stem.lower() == name.lower()), None)
+    if path is None:
+        return None
     keep = path.read_bytes()
     out, e = [], err
     for _ in range(2):            # strength, then dexterity
@@ -258,6 +271,8 @@ def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:
         try:
             sb.run(fix.op, fix.args)
             out.append(fix)
+            if s.seed is not None:
+                random.seed(s.seed)
             sb.run(s.op, s.args)
             return out
         except Refused as e2:
