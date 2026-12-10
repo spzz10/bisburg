@@ -2,6 +2,31 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Add a new item finds what players call an item and makes it for the character as the tab shows it
+
+The Character tab's **Add a new item** search now lists first what the chat would take the words for: a short name
+(`shako` is Harlequin Crest ahead of the plain Shako, `soj`, `cta`, `wss`), a kind of item beside a set's name
+(`ik armor`, `trang gloves`), and every piece of a set or group (`tal rasha`, `uber keys`, `organs`). Items the game
+keeps several rows of under one name show the line that tells each apart (all eight Rainbow Facets, both Arm of King
+Leoric rows), and those lines can be searched (`cold die facet`). A small typo still offers the item meant (`shaco`).
+Plain rings, amulets, charms, jewels and quest items are no longer offered, because the game only makes them magic
+and adding one always failed. The new item is made for the character as the tab shows it, unsaved changes included: a
+Hellfire Torch rolls the character's own class skills instead of always Assassin, and a runeword's base is picked with
+the strength the character has with its gear plus the stat points it still has to spend.
+
+## Unreleased: Edit item keeps sockets and corruptions in step and offers class and skill rolls as choices
+
+In **Edit item**, picking a corruption that adds sockets sets the socket count and socket pickers to match, so the two
+can no longer disagree. A roll that is a choice (a class or a skill, as on a Hellfire Torch) is offered as a list of
+its choices instead of a bare number, and **All perfect** leaves it as chosen, since a choice has no best value.
+
+## Unreleased: belt potions above a smaller belt go to the inventory, stash or cube
+
+Taking off, deleting or replacing a worn belt with a smaller one now moves the potions in the rows the new belt does
+not have into the character's inventory, then stash, then cube (when it has one). Before, they were left in belt rows
+the new belt does not have. When there is no room for all of them, the change is refused with a plain message and
+nothing is written.
+
 ## Unreleased: a save that does not open can still be put back from its Backups
 
 A character that does not open now has a Backups button in the list, and the Character tab shows its read error with

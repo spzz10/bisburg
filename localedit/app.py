@@ -125,6 +125,10 @@ class App:
             if not dst.exists():
                 shutil.copy2(tpl, dst)
         self.rv: Resolver | None = None
+        # the catalog the two below were made from: each entry's place in it, its label and searched words
+        self._labels_of: catalog.Catalog | None = None
+        self._index: dict[int, int] = {}
+        self._labels: dict[catalog.Entry, tuple[str, str]] = {}
         self._open(game, save)
         self.model_url = model_url
         llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
@@ -447,41 +451,139 @@ class App:
             except Refused as e:
                 return {"error": str(e)}
 
+    def _catalog_cache(self) -> tuple[dict[int, int], dict[catalog.Entry, tuple[str, str]]]:
+        """Each catalog entry's place in the catalog (by identity), and the (label, searched words) made so far
+        for the item search: kept while the catalog is the same one."""
+        cat = self.rv.cat
+        if self._labels_of is not cat:
+            self._index = {id(e): i for i, e in enumerate(cat.entries)}
+            self._labels = {}
+            self._labels_of = cat
+        return self._index, self._labels
+
+    def _creatable_entry(self, e: catalog.Entry) -> bool:
+        """Whether the tab can make `e`. A plain item the game only makes magic (a ring, an amulet, a charm,
+        a jewel) or a quest item is refused by pd2save.items.build_item, so it is not offered."""
+        if e.kind != "item":
+            return True
+        t = self.rv.t
+        d = t.item(e.code) if e.code else None
+        if d is None or d.quest or t.is_type(e.code, "char"):
+            return False
+        return not any(t.type_row.get(ty, {}).get("Magic", "").strip() == "1" for ty in (d.type, d.type2))
+
+    def _entry_text(self, e: catalog.Entry) -> tuple[str, str]:
+        """The entry's label in the item search, and the folded words a search is matched against: the label,
+        a set item's set, and for one of the rows the game keeps under one name every line that tells it apart
+        ("cold die facet" is the Blizzard Rainbow Facet)."""
+        _, cache = self._catalog_cache()
+        hit = cache.get(e)
+        if hit is None:
+            own: list[str] = []
+            if e.kind in ("unique", "set"):
+                rows = [x for x in self.rv.cat.by_name.get(catalog.fold(e.name), []) if (x.kind, x.code) == (e.kind, e.code)]
+                own = (self.rv._variant_lines(rows).get(e.id) or []) if len(rows) > 1 else []
+            label = e.label()
+            if own and own[0]:
+                what = "unique" if e.kind == "unique" else "set item"
+                label = f"{e.name} [{own[0]}] ({what}{', ' + e.note if e.note else ''})"
+            hit = cache[e] = (label, catalog.fold(" ".join([label, e.group, *own])))
+        return hit
+
+    def _entry_label(self, e: catalog.Entry) -> str:
+        """The entry as the item search lists it. A unique or set item the game keeps several rows of under one
+        name (Rainbow Facet's eight, Arm of King Leoric's two) says what tells its row apart."""
+        return self._entry_text(e)[0]
+
     def find_items(self, q) -> dict:
-        """The game's items whose name has every word of `q`: uniques, set items, runewords, then plain ones."""
+        """The game's items `q` names: what the chat takes it for (a short name, a whole name, a kind of
+        item), a set's or a group's pieces, then every item whose label has every word of `q` (uniques, set
+        items, runewords, then plain ones); the closest spellings when nothing else fits. Items the tab
+        cannot make (plain rings, amulets, charms, jewels, quest items) are left out."""
         if not self.rv:
             return {"items": []}
-        f = catalog.fold(str(q or ""))[:40]
+        raw = " ".join(str(q or "").split())[:40]
+        f = catalog.fold(raw)[:40]
         ws = f.split()
         if not ws or len(f) < 2:
             return {"items": []}
+        cat = self.rv.cat
+        index, _ = self._catalog_cache()
         order = {"unique": 0, "set": 1, "runeword": 2, "item": 3}
+        seen: set[int] = set()
+        out: list[tuple[int, catalog.Entry]] = []
+
+        def add(es) -> None:
+            for e in es:
+                i = index.get(id(e))
+                if i is not None and i not in seen and self._creatable_entry(e):
+                    seen.add(i)
+                    out.append((i, e))
+
+        m = cat.find(raw)
+        named = [m.entry] if m.entry else list(m.choices)
+        if m.how in ("alias", "exact", "kind", "words"):
+            add(sorted(named, key=lambda e: (order.get(e.kind, 9), index.get(id(e), 0))))
+        add(cat.pieces(raw))
         hits = []
-        for i, e in enumerate(self.rv.cat.entries):
-            n = catalog.fold(f"{e.name} {e.note if e.kind != 'item' else ''}")
+        for i, e in enumerate(cat.entries):
+            n = self._entry_text(e)[1]
             if all(w in n for w in ws):
                 hits.append((not catalog.fold(e.name).startswith(f), order.get(e.kind, 9), len(e.name), i, e))
         hits.sort(key=lambda h: h[:4])
-        return {"items": [{"n": h[3], "kind": h[4].kind, "label": h[4].label()} for h in hits[:14]]}
+        add(h[4] for h in hits)
+        if not out:   # a small typo ("shaco", "infinty"): the names closest to it
+            add(named + list(m.near))
+        return {"items": [{"n": i, "kind": e.kind, "label": self._entry_label(e)} for i, e in out[:14]]}
 
-    def make(self, name, n, where) -> dict:
+    def make(self, name, n, where, steps=None) -> dict:
         """The step that makes catalog entry `n` for `name` in `where`: a unique or set item, a runeword in the
-        best base the character can use (as the chat picks it), or a plain item. The tab tries and shows it."""
+        best base the character can use (as the chat picks it), or a plain item. The character is read as the
+        tab shows it, with its unsaved changes (`steps`): its class picks a random class-skills roll (Hellfire
+        Torch) and the runeword's base, and its strength with its gear, plus the stat points it has to spend,
+        which bases it can hold. The tab tries and shows the step."""
         if not self.rv:
             return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
         es = self.rv.cat.entries
         if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < len(es) or not isinstance(where, str) \
                 or not charview._PLACES.match(where):
             return {"error": "which item, and where?"}
+        checked = charview.check(steps or [])
+        if isinstance(checked, str):
+            return {"error": checked}
+
+        def _build(mgr: SaveManager):
+            rv = Resolver(mgr, self.rv.cat)
+            s = mgr.run("show", {"name": str(name or ""), "section": "stats"})
+            cls = s["summary"]["class"]
+            st = s.get("stats") or {}
+            try:
+                sh = mgr.run("sheet", {"name": s["summary"]["name"]})
+                eff_str = ((sh.get("attributes") or {}).get("strength") or {}).get("value")
+            except Refused:
+                eff_str = None
+            if not isinstance(eff_str, int):
+                eff_str = st.get("strength")
+            reach = (eff_str + int(st.get("statpts") or 0)) if isinstance(eff_str, int) else None
+            made = rv._spec(es[n], {}, cls, eff_str, reach=reach)
+            if isinstance(made, Ask):
+                return made
+            kind, what, label = made
+            if kind == "forge":
+                dressed = rv._dress(what, {}, label, cls)
+                if isinstance(dressed, Ask):
+                    return dressed
+                what, _ = dressed
+            return s, kind, what, label
+
         with self.work:
             try:
-                s = self.mgr.run("show", {"name": str(name or ""), "section": "stats"})
-                made = self.rv._spec(es[n], {}, s["summary"]["class"], (s.get("stats") or {}).get("strength"))
+                r = rehearse.peek(self.mgr, checked, _build) if checked else _build(self.mgr)
             except Refused as e:
                 return {"error": str(e)}
-        if isinstance(made, Ask):
-            return {"error": made.question}
-        kind, what, label = made
+        if isinstance(r, Ask):
+            return {"error": r.question}
+        s, kind, what, label = r
         owner = (HC_SHARED if s["summary"].get("hardcore") else "shared") if where.startswith("shared:") else s["summary"]["name"]
         step = ({"op": "forge_item", "args": {"owner": owner, "spec": what, "where": where}} if kind == "forge"
                 else {"op": "item_add", "args": {"owner": owner, "code": what, "where": where}})
@@ -1011,7 +1113,8 @@ def make_handler(app: App):
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
                      "/api/find_items": lambda: app.find_items(body.get("q")),
-                     "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where")),
+                     "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where"),
+                                                   body.get("steps")),
                      "/api/build/bases": lambda: app.build_bases(body.get("q"), body.get("quality")),
                      "/api/build/options": lambda: app.build_options(body.get("quality"), body.get("base"),
                                                                      body.get("recipe"), body.get("ilvl")),
