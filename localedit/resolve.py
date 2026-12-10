@@ -331,7 +331,8 @@ class Resolver:
         lines: dict[int, list[str]] = {}
         for e in es:
             try:
-                it, _ = forge.build(self.t, {"quality": e.kind, "id": e.id})
+                # its own generator: a label never draws from the one the plans and copies seed
+                it, _ = forge.build(self.t, {"quality": e.kind, "id": e.id}, random.Random(e.id))
                 lines[e.id] = [str(x) for x in it.describe(self.t, rolls=False).get("lines") or []]
             except Exception:  # noqa: BLE001 - a row that cannot be built has nothing to tell it by
                 lines[e.id] = []

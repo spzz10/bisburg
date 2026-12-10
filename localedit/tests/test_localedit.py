@@ -449,6 +449,44 @@ class CharacterTab(LocalPage):
         self.assertIn(it["name"], [i["name"] for i in out["view"]["mercenary"]["items"]])
         self.assertIn("mercenary: put on", out["lines"][1])
 
+    def labels(self, q):
+        return [i["label"] for i in self.app.find_items(q)["items"]]
+
+    def test_add_item_search_matches_names_not_the_labels_wrapper_words(self):
+        self.assertFalse([x for x in self.labels("ik armor") if "Spiked Shield" in x])
+        self.assertEqual(self.app.find_items("item")["items"], [])
+        self.assertEqual(self.app.find_items("misc")["items"], [])
+        self.assertEqual(self.app.find_items("set item")["items"], [])
+        self.assertTrue(self.labels("infinty")[0].startswith("Infinity"))   # a misspelled name is still found
+
+    def test_add_item_search_tells_same_name_rows_apart(self):
+        got = self.labels("cold die facet")
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("Blizzard", got[0])
+
+    def test_add_item_search_puts_a_short_names_unique_first(self):
+        got = self.labels("shako")
+        crest = next(i for i, x in enumerate(got) if x.startswith("Harlequin Crest"))
+        plain = next(i for i, x in enumerate(got) if x.startswith("Shako"))
+        self.assertLess(crest, plain)
+
+    def test_add_item_make_works_when_the_sheet_fails(self):
+        from unittest import mock
+        n = self.app.find_items("enigma")["items"][0]["n"]
+        real = self.app.mgr.run
+        asked = []
+
+        def run(op, args=None, *a, **kw):
+            if op == "sheet":
+                asked.append(op)
+                raise KeyError("sheet")
+            return real(op, args, *a, **kw)
+
+        with mock.patch.object(self.app.mgr, "run", run):
+            out = self.app.make(self.who, n, "inventory", [])
+        self.assertTrue(asked)
+        self.assertIn("steps", out, out)
+
 
 class Updating(unittest.TestCase):
     """localedit/update.py (D-owner-2026-12-04-localedit.17): only the release's own installer, only when its

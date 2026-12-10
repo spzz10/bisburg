@@ -473,9 +473,9 @@ class App:
         return not any(t.type_row.get(ty, {}).get("Magic", "").strip() == "1" for ty in (d.type, d.type2))
 
     def _entry_text(self, e: catalog.Entry) -> tuple[str, str]:
-        """The entry's label in the item search, and the folded words a search is matched against: the label,
-        a set item's set, and for one of the rows the game keeps under one name every line that tells it apart
-        ("cold die facet" is the Blizzard Rainbow Facet)."""
+        """The entry's label in the item search, and the folded words a search is matched against: its name,
+        the base of a unique, set item or runeword, a set item's set, and for one of the rows the game keeps
+        under one name every line that tells it apart ("cold die facet" is the Blizzard Rainbow Facet)."""
         _, cache = self._catalog_cache()
         hit = cache.get(e)
         if hit is None:
@@ -487,7 +487,10 @@ class App:
             if own and own[0]:
                 what = "unique" if e.kind == "unique" else "set item"
                 label = f"{e.name} [{own[0]}] ({what}{', ' + e.note if e.note else ''})"
-            hit = cache[e] = (label, catalog.fold(" ".join([label, e.group, *own])))
+            # the name, a unique's, set item's or runeword's base, its set and its own lines: not the label's
+            # wrapper words ("unique", "set item", "item") or a plain item's kind, which every such entry has
+            words = catalog.fold(" ".join([e.name, e.note if e.kind != "item" else "", e.group, *own]))
+            hit = cache[e] = (label, words)
         return hit
 
     def _entry_label(self, e: catalog.Entry) -> str:
@@ -497,9 +500,9 @@ class App:
 
     def find_items(self, q) -> dict:
         """The game's items `q` names: what the chat takes it for (a short name, a whole name, a kind of
-        item), a set's or a group's pieces, then every item whose label has every word of `q` (uniques, set
-        items, runewords, then plain ones); the closest spellings when nothing else fits. Items the tab
-        cannot make (plain rings, amulets, charms, jewels, quest items) are left out."""
+        item), a set's or a group's pieces, then every item whose name, base, set or own lines have every word
+        of `q` (uniques, set items, runewords, then plain ones); a misspelled name when nothing else fits. Items
+        the tab cannot make (plain rings, amulets, charms, jewels, quest items) are left out."""
         if not self.rv:
             return {"items": []}
         raw = " ".join(str(q or "").split())[:40]
@@ -532,8 +535,10 @@ class App:
                 hits.append((not catalog.fold(e.name).startswith(f), order.get(e.kind, 9), len(e.name), i, e))
         hits.sort(key=lambda h: h[:4])
         add(h[4] for h in hits)
-        if not out:   # a small typo ("shaco", "infinty"): the names closest to it
-            add(named + list(m.near))
+        # nothing else: a misspelling of one name ("shaco", "infinty"). Four letters are a letter off too many
+        # names to guess at ("misc" is not Mist), and names that only look alike (m.near) are not offered.
+        if not out and m.how == "close" and len(f) >= 5:
+            add(named)
         return {"items": [{"n": i, "kind": e.kind, "label": self._entry_label(e)} for i, e in out[:14]]}
 
     def make(self, name, n, where, steps=None) -> dict:
@@ -560,7 +565,7 @@ class App:
             try:
                 sh = mgr.run("sheet", {"name": s["summary"]["name"]})
                 eff_str = ((sh.get("attributes") or {}).get("strength") or {}).get("value")
-            except Refused:
+            except Exception:  # noqa: BLE001 - the strength with gear is a refinement; a sheet that fails falls back to the base stat
                 eff_str = None
             if not isinstance(eff_str, int):
                 eff_str = st.get("strength")
