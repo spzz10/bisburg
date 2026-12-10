@@ -447,7 +447,7 @@ const CV = (() => {
     draft(q, `add:${who}`, "");
     const make = async (n) => {   // while a change is tried, the new item waits its turn (push queues it)
       let r;
-      try { r = await api("/api/make", { name: who, n, where: S.place }); } catch (e) { r = { error: "BISburg did not answer." }; }
+      try { r = await api("/api/make", { name: who, n, where: S.place, steps: S.pending }); } catch (e) { r = { error: "BISburg did not answer." }; }
       if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }
       q.value = ""; list.hidden = true; clearTimeout(addTimer); push(...r.steps);
     };
@@ -793,18 +793,44 @@ const CV = (() => {
     const o = S.edit.opts;
     if (!o) return h("div", { class: "card ed" }, h("div", { class: "hint", text: "Reading what this item can be…" }));
     const num = (val, min, max) => h("input", { type: "number", min, max, value: val });
-    const whole = (inp) => { const n = Number(inp.value); return inp.value !== "" && Number.isInteger(n) ? Math.max(Number(inp.min), Math.min(Number(inp.max), n)) : null; };
+    const whole = (inp) => {
+      if (inp.value === "") return null;
+      const n = Number(inp.value);
+      if (!Number.isInteger(n)) return null;
+      if (inp.tagName === "SELECT") return n;
+      const lo = inp.min !== "" && inp.min !== undefined ? Number(inp.min) : -Infinity;
+      const hi = inp.max !== "" && inp.max !== undefined ? Number(inp.max) : Infinity;
+      return Math.max(lo, Math.min(hi, n));
+    };
     const dp = `ed:${S.edit.owner}:${it.key}:${S.edit.merc ? "m" : ""}`;
-    const rolls = o.rolls.map((r) => ({ r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) }));
+    const rolls = o.rolls.map((r) => {
+      if (Array.isArray(r.choices) && r.choices.length) {
+        const sel = h("select", { "aria-label": clean(r.line) || r.key, style: { gridColumn: "2 / -1", width: "100%" } },
+          r.choices.map((c) => h("option", { value: String(c.value), text: c.label })));
+        sel.value = String(r.value);
+        return { r, inp: draft(sel, `${dp}:roll:${r.key}`, r.value) };
+      }
+      return { r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) };
+    });
     const body = [];
     if (rolls.length) {
       body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
-        h("span", { class: "ed-line", text: clean(r.line) }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` })))),
-        h("div", { class: "act-row" }, h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => { inp.value = r.perfect_value; }) }, "All perfect"),
-          h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => { inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1)); }) }, "Random")));
+        h("span", { class: "ed-line", text: clean(r.line) }), inp,
+        Array.isArray(r.choices) && r.choices.length ? null : h("span", { class: "hint", text: `${r.min} to ${r.max}` })))),
+        h("div", { class: "act-row" },
+          h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
+            if (r.perfect_value !== null && r.perfect_value !== undefined) inp.value = String(r.perfect_value);
+          }) }, "All perfect"),
+          h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
+            if (Array.isArray(r.choices) && r.choices.length) {
+              inp.value = String(r.choices[Math.floor(Math.random() * r.choices.length)].value);
+            } else inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
+          }) }, "Random")));
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
     const so = o.sockets || {}, eo = o.ethereal || {};
     const sock = so.changeable ? draft(num(so.current, 0, so.max), `${dp}:sock`, so.current) : null;
+    let manualSock = sock ? String(so.current) : "";
+    if (sock) sock.addEventListener("input", () => { if (!sock.disabled) manualSock = sock.value; });
     const isShared = S.edit.owner === "shared" || S.edit.owner === "hc shared";
     const fill = sock && o.gems ? fillPicker(o, sock, dp, isShared) : null;
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
@@ -833,7 +859,10 @@ const CV = (() => {
           const maxS = u && u.sockets ? u.sockets.max : so.max;
           sock.max = maxS;
           sockLabel.textContent = `Sockets (0 to ${maxS})`;
-          if (sock.value !== "" && Number(sock.value) > maxS) sock.value = String(maxS);
+          if (!sock.disabled) {
+            if (sock.value !== "" && Number(sock.value) > maxS) sock.value = String(maxS);
+            if (manualSock !== "" && Number(manualSock) > maxS) manualSock = String(maxS);
+          }
           if (fill) fill.draw();
         }
         if (csel) {
@@ -877,6 +906,27 @@ const CV = (() => {
       const u = usel ? ups.find((x) => x.base === usel.value) : null;
       return u && u.corruptions ? u.corruptions : cor;
     };
+    const corSocks = () => {
+      if (!csel || csel.value === "") return null;
+      const c = activeCor().find((x) => String(x.id) === csel.value);
+      return c && Number.isInteger(c.sockets) ? c.sockets : null;
+    };
+    const syncSock = () => {
+      if (!sock) return;
+      const cs = corSocks();
+      if (cs !== null) {
+        if (!sock.disabled) manualSock = sock.value;
+        sock.disabled = true;
+        sock.value = String(cs);
+        if (fill) fill.draw();
+      } else if (sock.disabled) {
+        sock.disabled = false;
+        const maxS = Number(sock.max);
+        const n = manualSock !== "" ? Number(manualSock) : NaN;
+        sock.value = Number.isInteger(n) ? String(Math.max(0, Math.min(maxS, n))) : manualSock;
+        if (fill) fill.draw();
+      }
+    };
     if (cor.length) {
       csel = draft(h("select", { "aria-label": "Corruption" }, corOpts(cor)), `${dp}:cor`, "");
       csel.addEventListener("change", () => {
@@ -884,6 +934,7 @@ const CV = (() => {
         cin = c ? c.rolls.map((r, i) => ({ r, inp: draft(num(r.max, r.min, r.max), `${dp}:cor:${c.id}:${i}`, r.max) })) : [];
         cbox.replaceChildren(...cin.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
           h("span", { class: "ed-line", text: cin.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
+        syncSock();
       });
       body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox, chint);
     } else if (o.corruption_why) body.push(h("div", { class: "hint", text: `Corruption: ${o.corruption_why}.` }));
@@ -918,7 +969,7 @@ const CV = (() => {
       if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (dsel && dsel.value !== "") { ch.desecrate = Number(dsel.value); for (const { r, inp } of din) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (Object.keys(rr).length) ch.rolls = rr;
-      const sn = sock ? whole(sock) : null;
+      const sn = sock && corSocks() === null ? whole(sock) : null;
       if (sn !== null && sn !== so.current) ch.sockets = sn;
       if (eth && eth.checked !== !!eo.current) ch.ethereal = eth.checked;
       const qn = qty ? whole(qty) : null;
@@ -1583,6 +1634,7 @@ const CV = (() => {
   function captureDrafts(r) {
     const keep = new Map(), a = document.activeElement;
     for (const el of r.querySelectorAll("[data-draft]")) {
+      if (el.disabled) continue;
       const cur = el.type === "checkbox" ? String(el.checked) : el.value;
       if (cur !== el.dataset.base) keep.set(el.dataset.draft, { cur, base: el.dataset.base });
     }

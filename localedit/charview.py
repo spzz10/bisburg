@@ -19,6 +19,7 @@ import re
 from pd2save import forge, tooltip
 from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import HC_SHARED, HC_STASH_FILE, STASH_FILE, Refused, SaveManager, attr_pools
+from pd2save.tables import CLASSES
 
 MAX_STEPS = 40
 # operation -> {argument: (types, required)}; anything else in a step is refused before pd2save sees it
@@ -62,8 +63,25 @@ ALLOWED: dict[str, dict[str, tuple]] = {
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
                 "quantity", "upgrade", "desecrate"}
-_SPEC_KEYS = {"quality", "id", "base", "ilvl", "ethereal", "sockets", "fillers", "corruption", "rolls", "superior",
-              "automagic", "gfx", "prefixes", "suffixes", "rare_name", "desecration"}
+_SPEC_KEYS = {
+    "quality",
+    "id",
+    "base",
+    "ilvl",
+    "ethereal",
+    "sockets",
+    "fillers",
+    "corruption",
+    "rolls",
+    "superior",
+    "automagic",
+    "gfx",
+    "prefixes",
+    "suffixes",
+    "rare_name",
+    "desecration",
+    "class",
+}
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
 _CHAR_PLACES = frozenset(("inventory", "stash", "cube"))
 _SHARED_PLACES = frozenset(f"shared:{i}" for i in range(1, 10))
@@ -549,9 +567,50 @@ def _spelled(t, after: dict) -> str | None:
 
 
 def _corruptions_view(every) -> list[dict]:
-    return [{"id": c["id"], "chance": c.get("chance"), "lines": c.get("lines") or [],
-             "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in c.get("rolls") or []]}
-            for c in every or [] if c.get("forgeable")]
+    out = []
+    for c in every or []:
+        if not c.get("forgeable"):
+            continue
+        lines = c.get("lines") or []
+        entry = {
+            "id": c["id"],
+            "chance": c.get("chance"),
+            "lines": lines,
+            "rolls": [
+                {k: r.get(k) for k in ("key", "min", "max")}
+                for r in c.get("rolls") or []
+            ],
+        }
+        if "sock" in (c.get("mods") or ()):
+            for line in lines:
+                m = re.match(r"^Sockets \((\d+)\)$", str(line))
+                if m:
+                    entry["sockets"] = int(m.group(1))
+                    break
+        out.append(entry)
+    return out
+
+
+def _choice_options(t, r: dict) -> list[dict] | None:
+    if not r.get("choice"):
+        return None
+    lo, hi = r.get("min"), r.get("max")
+    if not (_int(lo) and _int(hi) and 0 <= lo <= hi and hi - lo <= 120):
+        return None
+    row = t.properties.get(str(r.get("property") or "").strip().lower()) or {}
+    funcs = {(row.get(f"func{i}") or "").strip() for i in range(1, 8)}
+    if "36" in funcs and hi < len(CLASSES):
+        return [{"value": v, "label": CLASSES[v]} for v in range(lo, hi + 1)]
+    if "12" in funcs:
+        return [
+            {
+                "value": v,
+                "label": (tooltip.clean(t.skill_name(v)) if v in t.skills else "")
+                or f"Skill {v}",
+            }
+            for v in range(lo, hi + 1)
+        ]
+    return None
 
 
 def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> dict:
@@ -589,10 +648,22 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                "desecration_can": can, "desecration_why": o["desecration"].get("why"),
                "desecration_after_corrupt": not can and "corruptions" in o,
                "desecration_odds": o.get("desecration_odds")}
+    rolls = []
+    for r in pv.get("rolls") or []:
+        if not r.get("editable"):
+            continue
+        entry = {
+            k: r.get(k)
+            for k in ("key", "source", "min", "max", "value", "perfect_value", "line")
+        }
+        opts = _choice_options(mgr.tables, r)
+        if opts:
+            entry["choice"] = True
+            entry["choices"] = opts
+        rolls.append(entry)
     return {"key": key, "owner": owner, "merc": bool(merc),
             "location": (pv.get("before") or {}).get("location"), **des,
-            "rolls": [{k: r.get(k) for k in ("key", "source", "min", "max", "value", "perfect_value", "line")}
-                      for r in pv.get("rolls") or [] if r.get("editable")],
+            "rolls": rolls,
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
             "upgrades": upgrades,
             "upgrade_why": o.get("upgrade_why"),
