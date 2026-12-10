@@ -2588,6 +2588,43 @@ class SaveManager:
             raise Refused(f"no room in the belt (all {boxes} slots full)")
         return free[0]
 
+    def _evict_belt_overflow(self, ch: Character) -> list[tuple[Item, str]]:
+        """Move upper-row belt items (slot >= worn belt capacity) into the character's grids."""
+        belt_loc = EQUIP_SLOTS.index("belt")
+        worn = next(
+            (
+                o
+                for o in ch.items.items
+                if o.mode == MODE_EQUIPPED and o.location == belt_loc
+            ),
+            None,
+        )
+        boxes = self.tables.belt_boxes(worn.code if worn else None)
+        if boxes is None:
+            return []
+        overflow = sorted(
+            [o for o in ch.items.items if o.mode == MODE_BELT and o.x >= boxes],
+            key=lambda o: o.x,
+        )
+        if not overflow:
+            return []
+        places = [parse_where("inventory"), parse_where("stash")]
+        if any(x.code.strip() == "box" for x in ch.items.items):
+            places.append(parse_where("cube"))
+        moved: list[tuple[Item, str]] = []
+        for o in overflow:
+            try:
+                c = self._place_first(
+                    ch.items.items, o, places, ch.class_id, None, None, False
+                )
+            except Refused as e:
+                raise Refused(
+                    f"no room in the {', '.join(p.label for p in places)} for {len(overflow)} "
+                    f"belt item{'s' if len(overflow) != 1 else ''} from the belt's upper rows"
+                ) from e
+            moved.append((o, c.label))
+        return moved
+
     def _place(self, items: list[Item], it: Item, c: Container, class_id: int,
                x: int | None, y: int | None, owner_is_stash: bool) -> None:
         if c.in_stash_file != owner_is_stash:
@@ -2816,8 +2853,22 @@ class SaveManager:
         p, obj, items, _ = self._owner_for_write(owner)
         it = self._find(items, key)
         items.remove(it)
-        res = self._commit([(p, obj.to_bytes())], "item_remove", {"owner": owner, "key": key})
+        belt_moved = (
+            self._evict_belt_overflow(obj)
+            if isinstance(obj, Character)
+            and it.mode == MODE_EQUIPPED
+            and it.location == EQUIP_SLOTS.index("belt")
+            else []
+        )
+        res = self._commit(
+            [(p, obj.to_bytes())], "item_remove", {"owner": owner, "key": key}
+        )
         res["removed"] = it.describe(self.tables)["name"]
+        if belt_moved:
+            res["belt_moved"] = [
+                {"item": o.describe(self.tables, rolls=False)["name"], "to": lbl}
+                for o, lbl in belt_moved
+            ]
         return res
 
     def _new_guid(self, it: Item) -> None:
@@ -2848,13 +2899,29 @@ class SaveManager:
         titems.append(moved)
         if not same and not copy:
             items.remove(it)
+        belt_moved = (
+            self._evict_belt_overflow(obj)
+            if not copy
+            and isinstance(obj, Character)
+            and it.mode == MODE_EQUIPPED
+            and it.location == EQUIP_SLOTS.index("belt")
+            else []
+        )
         writes = [(tp, tobj.to_bytes())]
         if not same and not copy:
             writes.append((p, obj.to_bytes()))
-        res = self._commit(writes, "item_copy" if copy else "item_move",
-                           {"owner": owner, "key": key, "to": to_owner, "where": where})
+        res = self._commit(
+            writes,
+            "item_copy" if copy else "item_move",
+            {"owner": owner, "key": key, "to": to_owner, "where": where},
+        )
         res["item"] = item_keys(titems)[titems.index(moved)]
         res["placed"] = {c.label: 1}
+        if belt_moved:
+            res["belt_moved"] = [
+                {"item": o.describe(self.tables, rolls=False)["name"], "to": lbl}
+                for o, lbl in belt_moved
+            ]
         self._charm_notes(res, [moved])
         return res
 
@@ -4091,6 +4158,12 @@ class SaveManager:
                 self._place(ch.items.items, o, back, ch.class_id, None, None, False)
                 ch.items.items.append(o)
             moved_to.append({"item": o.describe(t)["name"], "to": back.label})
+        belt_moved = self._evict_belt_overflow(ch)
+        if belt_moved:
+            notes.append(
+                f"{len(belt_moved)} belt item{'s' if len(belt_moved) != 1 else ''} moved to "
+                f"{', '.join(dict.fromkeys('the ' + lbl for _, lbl in belt_moved))}"
+            )
         writes.append((p, ch.to_bytes()))
         if src == "shared":
             writes.append((sp, stash.to_bytes()))
@@ -4100,7 +4173,17 @@ class SaveManager:
         if weapon_set is not None:
             args["weapon_set"] = ws
         res = self._commit(writes, "equip_item", args)
-        res.update(item=worn.describe(t, ch.level)["name"], slot=used, took_off=moved_to, notes=notes)
+        res.update(
+            item=worn.describe(t, ch.level)["name"],
+            slot=used,
+            took_off=moved_to,
+            notes=notes,
+        )
+        if belt_moved:
+            res["belt_moved"] = [
+                {"item": o.describe(t, rolls=False)["name"], "to": lbl}
+                for o, lbl in belt_moved
+            ]
         return res
 
     # ------------------------------------------------------------ shared stash
