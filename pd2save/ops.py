@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import calendar
 import contextlib
+import errno
 try:
     import fcntl
 except ImportError:   # Windows: the chat editor on a player's own PC (D-owner-2026-12-04-localedit.9)
@@ -30,7 +31,6 @@ import json
 import os
 import random
 import re
-import shutil
 import time
 import uuid
 from dataclasses import dataclass
@@ -155,6 +155,26 @@ class Refused(Exception):
 
 class GameRunning(Refused):
     pass
+
+
+class PartlyWritten(Refused):
+    """A write that failed part-way and could not put every file back: `files` (save file names) still hold the
+    new data, or were left unsure; `backup` is the press's backup, which holds each of them as it was before."""
+
+    def __init__(self, backup: str, files: list[str], cause: BaseException):
+        self.backup, self.files, self.cause = backup, list(files), cause
+        why = getattr(cause, "strerror", None) or str(cause)   # "Permission denied", never a path
+        super().__init__(f"{', '.join(self.files)} kept the new change and could not be put back as it was ({why}); "
+                         "the other files of this change are as before. Press Undo, or Put back this change from "
+                         "Backups, once the file is free.")
+
+
+def _locked(e: OSError) -> bool:
+    """A file another program holds for a moment (antivirus, OneDrive, a backup tool): worth trying again."""
+    return isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33) or e.errno == errno.EBUSY
+
+
+RETRY_WAITS = (0.05, 0.1, 0.2, 0.4)   # 5 tries, at most 0.75 s, under the save lock
 
 
 def default_paths(home: Path | None = None) -> dict:
@@ -331,6 +351,7 @@ class SaveManager:
         self._tables = tables
         self.game_running = game_running
         self.clock = clock
+        self.sleep = time.sleep   # the wait between tries on a briefly locked file; tests replace it
         # The caller's press (one Do it, Undo or Put back): every backup made while it is set shares it, so the
         # Backups list shows the press as one row and putting it back returns every file it wrote.
         self.group: str | None = None
@@ -546,6 +567,30 @@ class SaveManager:
         os.replace(tmp, bdir / "meta.json")
         return bid
 
+    def _retry(self, fn: Callable[[], None]) -> None:
+        """fn(), tried again a few times while another program holds the file; any other error at once."""
+        for wait in (*RETRY_WAITS, None):
+            try:
+                return fn()
+            except OSError as e:
+                if wait is None or not _locked(e):
+                    raise
+            self.sleep(wait)
+
+    def _put_file(self, p: Path, data: bytes) -> None:
+        """`data` into `p` whole or not at all: a temp file beside it, flushed to disk, then swapped in."""
+        tmp = p.with_name(f".{p.name}.pd2save-tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            self._retry(lambda: os.replace(tmp, p))
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
+
     def _commit(self, writes: list[tuple[Path, bytes]], op: str, args: dict) -> dict:
         """The only place save files are written."""
         with self._lock():
@@ -561,26 +606,28 @@ class SaveManager:
             done: list[Path] = []
             try:
                 for p, (_, data) in zip(paths, writes):
-                    tmp = p.with_name(f".{p.name}.pd2save-tmp")
-                    with open(tmp, "wb") as f:
-                        f.write(data)
-                        f.flush()
-                        os.fsync(f.fileno())
-                    os.replace(tmp, p)
+                    self._put_file(p, data)
                     done.append(p)
                     if p.read_bytes() != data:
                         raise Refused(f"{p.name} read back differently after writing")
                     self._validate(p, p.read_bytes())
-            except Exception:
-                for p in paths:
-                    p.with_name(f".{p.name}.pd2save-tmp").unlink(missing_ok=True)
-                for p in done:  # put back what we already replaced
+            except Exception as e:
+                for p in paths:   # a locked temp file never stops the putting back
+                    with contextlib.suppress(OSError):
+                        p.with_name(f".{p.name}.pd2save-tmp").unlink(missing_ok=True)
+                stuck: list[str] = []
+                for p in reversed(done):  # put back what we already replaced, each file on its own
                     b = self.backup_dir / bid / p.name
-                    if b.exists():
-                        shutil.copyfile(b, p)
-                    else:
-                        p.unlink(missing_ok=True)
-                raise
+                    try:
+                        if b.exists():
+                            self._put_file(p, b.read_bytes())
+                        else:   # this press made the file
+                            self._retry(lambda p=p: p.unlink(missing_ok=True))
+                    except Exception:
+                        stuck.append(p.name)
+                if not stuck:
+                    raise
+                raise PartlyWritten(bid, stuck, cause=e) from e
             return {"backup": bid, "files": [p.name for p in paths]}
 
     # ------------------------------------------------------------ dispatcher

@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a save write that fails half-way puts back what it wrote, and says so when it cannot
+
+Some changes write two save files at once, such as moving an item between a character and the shared stash. If the
+second file could not be written (another program holding it for a moment, or a full disk), the first file was put
+back with a plain copy, and if that copy failed too the page still said nothing was written, while an item could be in
+neither file or in both. Now a file another program holds for a moment is tried again a few times (at most about
+three quarters of a second); a full disk is not. The files already written are put back one by one, each in the same
+safe way as a normal write. If one of them still cannot be put back, BISburg names it, says it kept the change and the
+others did not, and keeps **Undo** for it; **Put back** in Backups returns it too. **Put back** says when only part of
+it was put back, instead of "Nothing was put back".
+
 ## Unreleased: a Project Diablo 2 update made while BISburg is open is followed
 
 When the launcher updates Project Diablo 2 while BISburg is open, BISburg now reads the game's new tables by itself,

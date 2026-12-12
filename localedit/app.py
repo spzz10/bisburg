@@ -43,7 +43,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pd2save.ops import HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, Refused, SaveManager
+from pd2save.ops import (HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, PartlyWritten, Refused,
+                         SaveManager)
 
 from . import __version__, affixes, armory, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer, reserved_ports_help
@@ -759,11 +760,24 @@ class App:
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": Diablo II was started. "
                                                    "Close it; Undo puts back what was saved.", **_unsaved(s)}
+                except PartlyWritten as e:   # the step failed and some of its files could not be put back
+                    for f in e.files:   # Undo puts them back as they were before this press
+                        first_backup.setdefault(f, e.backup)
+                    saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done) + ". " if done else "")
+                    done.append(s.line + " (partly saved)")
+                    self._note_writes([({"backup": e.backup, "files": e.files}, done[-1])])
+                    self._remember(first_backup, done, p.get("created", []))
+                    why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause)
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": {why}. {saved}"
+                                                   f"{_cap(_and([_file_words(f) for f in e.files]))} kept this change "
+                                                   "and the rest did not. Press Undo (or Put back in Backups) once the "
+                                                   "file is free.", **_unsaved(s)}
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {e}", **_unsaved(s)}
                 except OSError as e:   # Windows: the file locked by antivirus/OneDrive/a backup tool, or the disk full
-                    self._remember(first_backup, done, p.get("created", []))   # the failed step was rolled back itself
+                    # the failed step was rolled back itself (when it could not be, _commit raised PartlyWritten)
+                    self._remember(first_backup, done, p.get("created", []))
                     saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
                              + ". Undo puts those back." if done else "Nothing was written.")
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {_os_reason(e)}. {saved}", **_unsaved(s)}
@@ -858,7 +872,7 @@ class App:
                     wrote.append((self.mgr.run("restore", {"name": name, "backup": b}), "Undo: " + "; ".join(last["lines"])))
                     out.append(name)
                 except (Refused, GameRunning) as e:   # keep it: pressing Undo again tries the rest
-                    errs.append(f"{name}: {e}")
+                    errs.append(f"{name}: {str(e).rstrip('.')}")
                     left.append((name, b))
                 except OSError as e:   # locked by another program or the disk full: the same, in plain words
                     errs.append(f"{name}: {_os_reason(e)}")
@@ -1146,6 +1160,14 @@ class App:
                 args["whole"] = True   # every file that change wrote, in one write
             try:
                 r = self.mgr.run("restore", args)   # makes its own backup first
+            except PartlyWritten as e:   # some files went back and could not be returned as they were
+                why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause)
+                words = _and([_file_words(x) for x in e.files])
+                self._note_writes([({"backup": e.backup, "files": e.files}, line + " (partly)")])
+                self._remember({x: e.backup for x in e.files}, [line + " (partly)"], [])   # Undo returns them too
+                return {"error": f"Only part was put back: {why}. {_cap(words)} went back to the earlier copy; the "
+                                 "other files of this change still hold what they held before Put back. Press Put back "
+                                 "again once the file is free, or Undo to leave everything as it was before Put back."}
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was put back: {e}"}
             except OSError as e:   # locked or the disk full: _commit rolled back

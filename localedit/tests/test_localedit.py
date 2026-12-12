@@ -7,19 +7,22 @@ tables or only a whole table set has.
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from localedit import catalog, commands, ground, prompt
 from localedit import charview
 from localedit.charview import describe
 from localedit.resolve import Resolver, merc_can_use
-from pd2save.d2s import OFF_STATUS
-from pd2save.ops import Refused
+from pd2save.d2s import OFF_STATUS, Character
+from pd2save.ops import PartlyWritten, Refused
 
 from . import support as names
-from .support import TABLES, Sandbox, assert_clean
+from .support import STASH, TABLES, Sandbox, assert_clean
 
 CHARS = [{"name": "PaladinHammerdi", "class": "Paladin", "level": 75},
          {"name": "Phasinghydravid", "class": "Sorceress", "level": 96},
@@ -763,3 +766,83 @@ class Revive(Sandbox):
         with self.assertRaises(Refused) as r:
             self.mgr.run("revive_character", {"name": self.name})
         self.assertIn("only a hardcore character stays dead", str(r.exception))
+
+
+REAL_REPLACE = os.replace   # captured before any test patches it
+
+
+class CommitRollback(Sandbox):
+    """A save write that fails half-way: a briefly locked file is tried again, a failed second file puts the first
+    back as it was, and a first file that cannot be put back is reported (PartlyWritten), never hidden."""
+
+    def setUp(self):
+        super().setUp()
+        self.waits: list[float] = []
+        self.mgr.sleep = self.waits.append   # no real waiting
+        self.char_path = self.save / f"{self.name}.d2s"
+        self.stash_path = self.save / STASH.name
+        self.before = self.char_path.read_bytes()
+
+    def replacing(self, fail):
+        """os.replace raising what fail(src name, dst name) returns, and the real replace when it returns None."""
+        def fake(src, dst, *a, **kw):
+            err = fail(Path(src).name, Path(dst).name)
+            if err:
+                raise err
+            return REAL_REPLACE(src, dst, *a, **kw)
+        return mock.patch("pd2save.ops.os.replace", side_effect=fake)
+
+    def two_files(self) -> list:
+        ch = Character.parse(self.before, TABLES)
+        ch.set_stat("gold", ch.get_stat("gold") + 1234)
+        return [(self.char_path, ch.to_bytes()), (self.stash_path, self.stash_path.read_bytes())]
+
+    def tmp_left(self) -> list:
+        return list(self.save.glob("*.pd2save-tmp"))
+
+    def test_a_briefly_locked_file_is_tried_again(self):
+        tries = []
+
+        def fail(src, dst):
+            if dst == self.char_path.name:
+                tries.append(src)
+                return PermissionError(errno.EACCES, "locked") if len(tries) <= 2 else None
+        gold = Character.parse(self.before, TABLES).get_stat("gold") + 1234
+        with self.replacing(fail):
+            self.mgr.run("set_gold", {"name": self.name, "gold": gold})
+        self.assertEqual(self.waits, [0.05, 0.1])
+        self.assertEqual(self.char().get_stat("gold"), gold)
+        self.assertEqual(self.tmp_left(), [])
+
+    def test_a_failed_second_file_puts_the_first_back(self):
+        full = OSError(errno.ENOSPC, "full")
+        with self.replacing(lambda src, dst: full if dst == self.stash_path.name else None):
+            with self.assertRaises(OSError) as r:
+                self.mgr._commit(self.two_files(), "test", {})
+        self.assertIs(r.exception, full)
+        self.assertEqual(self.waits, [])   # a full disk is never tried again
+        self.assertEqual(self.char_path.read_bytes(), self.before)
+        self.assertEqual(self.tmp_left(), [])
+
+    def test_a_rollback_that_fails_is_reported_not_hidden(self):
+        full, onto_char = OSError(errno.ENOSPC, "full"), []
+
+        def fail(src, dst):
+            if dst == self.stash_path.name:
+                return full
+            if dst == self.char_path.name and src.startswith("." + self.char_path.name):
+                onto_char.append(src)
+                return PermissionError(errno.EACCES, "locked") if len(onto_char) > 1 else None   # 1st: the write
+        with self.replacing(fail):
+            with self.assertRaises(PartlyWritten) as r:
+                self.mgr._commit(self.two_files(), "test", {})
+        e = r.exception
+        self.assertEqual(e.files, [self.char_path.name])
+        self.assertIs(e.cause, full)
+        self.assertEqual((self.mgr.backup_dir / e.backup / self.char_path.name).read_bytes(), self.before)
+        self.assertNotEqual(self.char_path.read_bytes(), self.before)   # it kept the change, and says so
+        self.assertNotIn("/", str(e))
+        self.assertNotIn("\\", str(e))
+        self.assertIn(self.char_path.name, str(e))
+        self.assertEqual(self.waits, [0.05, 0.1, 0.2, 0.4])   # the putting back was tried 5 times
+        self.assertEqual(self.tmp_left(), [])
