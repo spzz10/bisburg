@@ -343,6 +343,12 @@ class PatchFollow(LocalPage):
         self.assertEqual(self.app.tables_state, "loading")
         self.assertIsNone(self.app.rv)
 
+    def test_each_read_of_the_tables_is_counted(self):
+        n = self.app.state()["tables_gen"]
+        self.assertGreaterEqual(n, 1)
+        self.app._load_tables()
+        self.assertEqual(self.app.state()["tables_gen"], n + 1)
+
     def test_the_selection_stays_while_the_tables_are_read(self):
         self.app.selected = self.name
         self.app.tables_state, self.app.rv = "loading", None
@@ -362,6 +368,11 @@ class PatchFollow(LocalPage):
         out = json.loads(self.req("/api/apply", {"id": "pf"})[1])
         self.assertIn("reading Project Diablo 2's tables", out["error"])
         self.assertEqual(out["done"], [])
+        self.app.tables_state, self.app.problem = "error", "The game's tables could not be read: locked"
+        out = json.loads(self.req("/api/apply", {"id": "pf"})[1])   # a failed read: no reload comes by itself
+        self.assertEqual(out["error"], "The game's tables could not be read: locked. Press Try again. "
+                                       "Nothing was written.")
+        self.app.problem = ""
         self.assertIn("pf", self.app.plans)
         self.assertEqual(f.read_bytes(), before)
         self.app.tables_state, self.fp["pinned"] = "ready", "bbbb"   # the new tables read: the kept plan is written

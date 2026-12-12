@@ -44,8 +44,7 @@ const CV = (() => {
   /* a control that keeps what was typed in it across redraws until it is tried: render() carries it over */
   const draft = (el, key, base) => { el.dataset.draft = key; el.dataset.base = String(base); return el; };
   let ran = null;       // the last st.game_running tick() saw (null until the first poll)
-  let tables = null;    // the last st.tables tick() saw: "loading" then "ready" is the game's tables read (again)
-  let wasReady = false; // the tables were ready once on this page: a later read is a PD2 update the app followed
+  let gen = null;       // the last st.tables_gen tick() saw (null until the first poll): a change is a new read
   let reread = false;   // Diablo II was closed, or the app read the game's new tables: a re-read of the files is owed
   let why = "";         // what the owed re-read says when nothing is pending ("" says nothing)
   let forget = false;   // the next render() does not carry drafts over (another character, saved, discarded)
@@ -1697,13 +1696,14 @@ const CV = (() => {
     const on = !!(st && st.game_running);
     if (ran === true && !on) { reread = true; why = "Diablo II was closed: the tab now shows the character as the game saved it."; }
     ran = on;
-    const t = st ? st.tables : null;
-    if (tables === "loading" && t === "ready") {   // the first read at start-up re-reads too, without a note
-      reread = true;
-      why = wasReady ? "Project Diablo 2 was updated: the tab now reads the character with the game's new tables." : "";
+    if (st && st.tables_gen != null) {   // a page opened mid-session only records it; the start-up read (0->1) is quiet
+      if (gen !== null && st.tables_gen !== gen) {
+        reread = true;
+        why = gen >= 1
+          ? "Project Diablo 2 was updated: the tab now reads the character with the game's new tables." : "";
+      }
+      gen = st.tables_gen;
     }
-    if (t === "ready") wasReady = true;
-    tables = t;
     if (!reread) return;
     if (!S.name) { reread = false; return; }
     if (S.busy || S.queue.length || clicks() || (S.bk && S.bk.busy)) return;   // each clears by itself: a later tick retries

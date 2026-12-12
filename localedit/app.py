@@ -126,6 +126,7 @@ class App:
             if not dst.exists():
                 shutil.copy2(tpl, dst)
         self.rv: Resolver | None = None
+        self.tables_gen = 0                  # tables read so far: the Character tab re-reads its character on a change
         # the catalog the two below were made from: each entry's place in it, its label and searched words
         self._labels_of: catalog.Catalog | None = None
         self._index: dict[int, int] = {}
@@ -262,6 +263,9 @@ class App:
         if self.tables_state == "loading":
             return ("BISburg is reading Project Diablo 2's tables after a game update. Press again in a moment. "
                     "Nothing was written.")
+        if self.tables_state == "error":   # the read failed: no reload comes by itself, Try again starts one
+            return ((self.problem.rstrip(". ") + ". " if self.problem else "The game's tables could not be read: ")
+                    + "Press Try again. Nothing was written.")
         if self._patched():
             return ("Project Diablo 2 was updated since BISburg read its tables. BISburg reads the new ones within a "
                     "few seconds; press again then. Nothing was written.")
@@ -271,7 +275,8 @@ class App:
         """Follow a PD2 update made while the app is open: once the install's game data differs from the table set
         in use on two checks in a row, PATCH_POLL apart (the launcher may still be writing), read the new tables.
         The watch thread never takes self.work: the read runs on its own thread, as at start-up, and state() and
-        the Character and chat requests say "Still reading" at once instead of waiting for it."""
+        the Character and chat requests say "Still reading" at once instead of waiting for it. Each request that
+        reads self.rv binds it once, so setting it to None here never leaves one holding None."""
         if now - self._fp_checked < PATCH_POLL:
             return
         self._fp_checked = now
@@ -297,6 +302,7 @@ class App:
                 self._follow_patch()
                 self.rv = Resolver(self.mgr)
                 self.rv.characters()
+            self.tables_gen += 1
             self.tables_state = "ready"
         except Exception as e:
             log = startup_log(self.data, "reading the game's tables")
@@ -403,18 +409,19 @@ class App:
     # ------------------------------------------------------------ api
     def state(self) -> dict:
         chars = []
-        if self.rv:
+        rv = self.rv   # bound once: a PD2 update followed meanwhile sets self.rv to None
+        if rv is not None:
             with self.work:
                 chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "died", "mercenary")},
                           "editable": c.get("editable") is not False, **_why_not(c)}
-                         for c in self.rv.characters()]
+                         for c in rv.characters()]
         # while the tables are read (start-up, a PD2 update) the list is empty: the selection stays as it is
-        if self.rv is not None and self.selected not in [c["name"] for c in chars if c["editable"]]:
+        if rv is not None and self.selected not in [c["name"] for c in chars if c["editable"]]:
             self.selected = next((c["name"] for c in chars if c["editable"]), None)
         return {"version": __version__, "characters": chars, "selected": self.selected,
                 "save_dir": str(self.save or ""), "data_dir": str(self.data),
                 "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
-                "tables_note": self.tables_note,
+                "tables_note": self.tables_note, "tables_gen": self.tables_gen,
                 "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
                 "problem": self.problem, "problem_kind": self.problem_kind, "game_dir": str(self.game or ""),
                 "config_error": self.cfg_error, "can_undo": bool(self.last), "updates": self.updates.status(),
@@ -422,7 +429,8 @@ class App:
 
     def plan(self, text: str | None, selected: str | None, cmds: list | None = None) -> dict:
         """A request in the player's words (the model reads it) or, from the new-character form, commands."""
-        if not self.rv:
+        rv = self.rv
+        if rv is None:
             return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
         if selected:
             self.selected = selected
@@ -452,7 +460,7 @@ class App:
                     except armory.ArmoryError:
                         pass   # the trial says why
             with self.work:
-                pl = rehearse.rehearse(self.rv, cmds, self.selected)
+                pl = rehearse.rehearse(rv, cmds, self.selected)
             out = self._plan_out(pl, round(time.time() - t0, 2), [], {"cmds": cmds, "selected": self.selected})
             if more and pl.steps:
                 out["note"] = ("I read only the import from that. Ask for the rest once it is saved: the new "
@@ -467,7 +475,7 @@ class App:
                                  "of the page says model ready."}
             return {"error": "The model is not running" + (f": {self.model.error}" if self.model.error else ".")}
         with self.work:
-            u = engine.understand(self.rv, text, self.selected, self.url())
+            u = engine.understand(rv, text, self.selected, self.url())
         if not self.model_url:
             self.model.last_used = time.time()
         return self._plan_out(u.result, u.seconds, u.notes,
@@ -520,38 +528,38 @@ class App:
             except Refused as e:
                 return {"error": str(e)}
 
-    def _catalog_cache(self) -> tuple[dict[int, int], dict[catalog.Entry, tuple[str, str]]]:
+    def _catalog_cache(self, rv: Resolver) -> tuple[dict[int, int], dict[catalog.Entry, tuple[str, str]]]:
         """Each catalog entry's place in the catalog (by identity), and the (label, searched words) made so far
         for the item search: kept while the catalog is the same one."""
-        cat = self.rv.cat
+        cat = rv.cat
         if self._labels_of is not cat:
             self._index = {id(e): i for i, e in enumerate(cat.entries)}
             self._labels = {}
             self._labels_of = cat
         return self._index, self._labels
 
-    def _creatable_entry(self, e: catalog.Entry) -> bool:
+    def _creatable_entry(self, rv: Resolver, e: catalog.Entry) -> bool:
         """Whether the tab can make `e`. A plain item the game only makes magic (a ring, an amulet, a charm,
         a jewel) or a quest item is refused by pd2save.items.build_item, so it is not offered."""
         if e.kind != "item":
             return True
-        t = self.rv.t
+        t = rv.t
         d = t.item(e.code) if e.code else None
         if d is None or d.quest or t.is_type(e.code, "char"):
             return False
         return not any(t.type_row.get(ty, {}).get("Magic", "").strip() == "1" for ty in (d.type, d.type2))
 
-    def _entry_text(self, e: catalog.Entry) -> tuple[str, str]:
+    def _entry_text(self, rv: Resolver, e: catalog.Entry) -> tuple[str, str]:
         """The entry's label in the item search, and the folded words a search is matched against: its name,
         the base of a unique, set item or runeword, a set item's set, and for one of the rows the game keeps
         under one name every line that tells it apart ("cold die facet" is the Blizzard Rainbow Facet)."""
-        _, cache = self._catalog_cache()
+        _, cache = self._catalog_cache(rv)
         hit = cache.get(e)
         if hit is None:
             own: list[str] = []
             if e.kind in ("unique", "set"):
-                rows = [x for x in self.rv.cat.by_name.get(catalog.fold(e.name), []) if (x.kind, x.code) == (e.kind, e.code)]
-                own = (self.rv._variant_lines(rows).get(e.id) or []) if len(rows) > 1 else []
+                rows = [x for x in rv.cat.by_name.get(catalog.fold(e.name), []) if (x.kind, x.code) == (e.kind, e.code)]
+                own = (rv._variant_lines(rows).get(e.id) or []) if len(rows) > 1 else []
             label = e.label()
             if own and own[0]:
                 what = "unique" if e.kind == "unique" else "set item"
@@ -562,25 +570,26 @@ class App:
             hit = cache[e] = (label, words)
         return hit
 
-    def _entry_label(self, e: catalog.Entry) -> str:
+    def _entry_label(self, rv: Resolver, e: catalog.Entry) -> str:
         """The entry as the item search lists it. A unique or set item the game keeps several rows of under one
         name (Rainbow Facet's eight, Arm of King Leoric's two) says what tells its row apart."""
-        return self._entry_text(e)[0]
+        return self._entry_text(rv, e)[0]
 
     def find_items(self, q) -> dict:
         """The game's items `q` names: what the chat takes it for (a short name, a whole name, a kind of
         item), a set's or a group's pieces, then every item whose name, base, set or own lines have every word
         of `q` (uniques, set items, runewords, then plain ones); a misspelled name when nothing else fits. Items
         the tab cannot make (plain rings, amulets, charms, jewels, quest items) are left out."""
-        if not self.rv:
+        rv = self.rv
+        if rv is None:
             return {"items": []}
         raw = " ".join(str(q or "").split())[:40]
         f = catalog.fold(raw)[:40]
         ws = f.split()
         if not ws or len(f) < 2:
             return {"items": []}
-        cat = self.rv.cat
-        index, _ = self._catalog_cache()
+        cat = rv.cat
+        index, _ = self._catalog_cache(rv)
         order = {"unique": 0, "set": 1, "runeword": 2, "item": 3}
         seen: set[int] = set()
         out: list[tuple[int, catalog.Entry]] = []
@@ -588,7 +597,7 @@ class App:
         def add(es) -> None:
             for e in es:
                 i = index.get(id(e))
-                if i is not None and i not in seen and self._creatable_entry(e):
+                if i is not None and i not in seen and self._creatable_entry(rv, e):
                     seen.add(i)
                     out.append((i, e))
 
@@ -599,7 +608,7 @@ class App:
         add(cat.pieces(raw))
         hits = []
         for i, e in enumerate(cat.entries):
-            n = self._entry_text(e)[1]
+            n = self._entry_text(rv, e)[1]
             if all(w in n for w in ws):
                 hits.append((not catalog.fold(e.name).startswith(f), order.get(e.kind, 9), len(e.name), i, e))
         hits.sort(key=lambda h: h[:4])
@@ -608,7 +617,7 @@ class App:
         # names to guess at ("misc" is not Mist), and names that only look alike (m.near) are not offered.
         if not out and m.how == "close" and len(f) >= 5:
             add(named)
-        return {"items": [{"n": i, "kind": e.kind, "label": self._entry_label(e)} for i, e in out[:14]]}
+        return {"items": [{"n": i, "kind": e.kind, "label": self._entry_label(rv, e)} for i, e in out[:14]]}
 
     def make(self, name, n, where, steps=None) -> dict:
         """The step that makes catalog entry `n` for `name` in `where`: a unique or set item, a runeword in the
@@ -616,9 +625,10 @@ class App:
         tab shows it, with its unsaved changes (`steps`): its class picks a random class-skills roll (Hellfire
         Torch) and the runeword's base, and its strength with its gear, plus the stat points it has to spend,
         which bases it can hold. The tab tries and shows the step."""
-        if not self.rv:
+        rv = self.rv
+        if rv is None:
             return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
-        es = self.rv.cat.entries
+        es = rv.cat.entries
         if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < len(es) or not isinstance(where, str) \
                 or not charview._PLACES.match(where):
             return {"error": "which item, and where?"}
@@ -627,7 +637,7 @@ class App:
             return {"error": checked}
 
         def _build(mgr: SaveManager):
-            rv = Resolver(mgr, self.rv.cat)
+            crv = Resolver(mgr, rv.cat)   # the copy's resolver, with the catalog already read
             s = mgr.run("show", {"name": str(name or ""), "section": "stats"})
             cls = s["summary"]["class"]
             st = s.get("stats") or {}
@@ -639,12 +649,12 @@ class App:
             if not isinstance(eff_str, int):
                 eff_str = st.get("strength")
             reach = (eff_str + int(st.get("statpts") or 0)) if isinstance(eff_str, int) else None
-            made = rv._spec(es[n], {}, cls, eff_str, reach=reach)
+            made = crv._spec(es[n], {}, cls, eff_str, reach=reach)
             if isinstance(made, Ask):
                 return made
             kind, what, label = made
             if kind == "forge":
-                dressed = rv._dress(what, {}, label, cls)
+                dressed = crv._dress(what, {}, label, cls)
                 if isinstance(dressed, Ask):
                     return dressed
                 what, _ = dressed
@@ -784,10 +794,11 @@ class App:
         said = f"Diablo II saved {who} since this plan was worked out. Nothing was written"
         out = {"done": [], "stale": True, "error": said + "."}
         r = p.get("replay")
-        if not r or not r.get("cmds"):
+        rv = self.rv
+        if not r or not r.get("cmds") or rv is None:   # no tables to work it out with: it is asked again
             return out
         t0 = time.time()
-        pl = rehearse.rehearse(self.rv, r["cmds"], r.get("selected"), r.get("request", ""))
+        pl = rehearse.rehearse(rv, r["cmds"], r.get("selected"), r.get("request", ""))
         out["plan"] = self._plan_out(pl, round(time.time() - t0, 2), [], r)
         out["plan"]["note"] = (said + "; here is your change worked out again on what the game saved. "
                                + ("Check it and press Do it once more." if pl.steps else "It no longer fits:"))
