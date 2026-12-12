@@ -21,6 +21,7 @@ player's browser call it). Standard library only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import hashlib
 import json
@@ -740,7 +741,7 @@ class App:
         if not p:
             return {"error": "That change is no longer waiting. Ask again."}
         done, first_backup = [], {}
-        with self.work:
+        with self.work, self._press():   # every step's backup in one group: one row, one Put back
             now = rehearse.stamp(self.mgr.save_dir, set(p.get("stamp", {})))
             moved = [n for n, st in p.get("stamp", {}).items()
                      if (st is None and n in now) or (st is not None and now.get(n) != tuple(st))]
@@ -786,6 +787,20 @@ class App:
             self.save_cfg(selected=self.selected)
             out["select"] = self.selected
         return out
+
+    @contextlib.contextmanager
+    def _press(self):
+        """One press of Do it, Undo or Put back, called holding self.work: every backup its writes keep shares one
+        group, so the Backups list shows the press as one row and Put back returns every file it wrote. The group
+        is cleared however the press ends (refused, the game started, a locked file, a bug)."""
+        mgr = self.mgr
+        if mgr:
+            mgr.group = uuid.uuid4().hex[:12]
+        try:
+            yield
+        finally:
+            if mgr:
+                mgr.group = None
 
     def _stale(self, p: dict, moved: list) -> dict:
         """Called holding self.work. The Character tab works its own unsaved edits out again (it keeps them); a chat
@@ -837,7 +852,7 @@ class App:
                                  "Undo puts back the files from before the change, so that play would be lost too."),
                         "lines": last["lines"]}
         out, errs, left, wrote = [], [], [], []
-        with self.work:
+        with self.work, self._press():
             for name, b in last["restore"]:
                 try:
                     wrote.append((self.mgr.run("restore", {"name": name, "backup": b}), "Undo: " + "; ".join(last["lines"])))
@@ -926,7 +941,8 @@ class App:
     def backups(self, name, stash: bool = False) -> dict:
         """The backups of a character's file, or with `stash` of the shared stash of its mode, newest first. Each
         row tells which other save files that backup holds ("also": they go back with it) and whether it is "same"
-        as the files are now."""
+        as the files are now. The backups one press of Do it made (a group) are one row: the copy from before the
+        press, with "more" for its other steps, and "also" and "same" over every file that press wrote."""
         if not self.mgr:
             return {"error": self.problem or "No Save folder yet."}
         with self.work:
@@ -938,13 +954,18 @@ class App:
             except Refused as e:
                 return {"error": str(e)}
             log, shas, out = self._log(), {}, []
-            for b in rows:
-                files = self._backup_files(b["id"])
+            members = self.mgr.group_backups({b["group"] for b in rows if b.get("group")})
+            for press in self._fold(rows):
+                b, g = press[-1], press[-1].get("group")   # the oldest row: the copy from before the press
+                files = self._press_files(members[g]) if g else self._backup_files(b["id"])
                 others = self._others(files, f)
-                out.append({"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log),
-                            "same": self._same(files, shas),
-                            "also": [_file_words(x) for x in others if self._save_file(x) or x in STASH_FILES],
-                            "gone": [Path(x).stem for x in others if not self._save_file(x) and x not in STASH_FILES]})
+                row = {"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log),
+                       "same": self._same(files, shas),
+                       "also": [_file_words(x) for x in others if self._save_file(x) or x in STASH_FILES],
+                       "gone": [Path(x).stem for x in others if not self._save_file(x) and x not in STASH_FILES]}
+                if g:
+                    row.update(more=len(press) - 1, group=g)
+                out.append(row)
             played = self._played(f, rows, log)
         return {"name": c.stem, "file": _file_words(f.name), "backups": out, "played": played}
 
@@ -968,6 +989,28 @@ class App:
     def _backup_files(self, bid: str) -> dict:
         """{file name: sha256} of every save file a backup holds."""
         return dict((self.mgr.backup_meta(bid) or {}).get("files") or {})
+
+    def _press_files(self, ids: list) -> dict:
+        """{file name: sha256} of every save file the backups of one press (`ids`, oldest first) hold, each as its
+        oldest copy there: the file as it was just before the press."""
+        files: dict = {}
+        for bid in ids:
+            for fn, sha in self._backup_files(bid).items():
+                files.setdefault(fn, sha)
+        return files
+
+    @staticmethod
+    def _fold(rows: list) -> list:
+        """Backups rows (newest first) as presses: neighbouring rows of one group together (a press runs holding
+        self.work, so nothing comes between them), a row without a group alone."""
+        out: list = []
+        for b in rows:
+            g = b.get("group")
+            if g and out and out[-1][0].get("group") == g:
+                out[-1].append(b)
+            else:
+                out.append([b])
+        return out
 
     def _save_file(self, fname: str) -> Path | None:
         """The Save folder's file a backup's file name stands for (a character's in any case), None when not there."""
@@ -1006,9 +1049,12 @@ class App:
         newest = max((b.get("time") or 0 for b in rows), default=0)   # written before this log was kept
         return bool(newest) and f.stat().st_mtime > newest + 5
 
-    def _restore_warn(self, f: Path, rows: list, log: dict, backup: str, others: list, label: str) -> str | None:
+    def _restore_warn(self, f: Path, rows: list, log: dict, backup: str, others: list, label: str,
+                      group: str | None = None, newest: str | None = None) -> str | None:
         """Why putting this backup back may cost something, or None: a file about to be written that the game saved
-        since BISburg did, another file of the backup that BISburg changed again since, a character no longer here."""
+        since BISburg did, another file of the backup that BISburg changed again since, a character no longer here.
+        For a press (`group`, its newest backup `newest`) only changes after the whole press count, never its own
+        later steps."""
         who = _cap(_file_words(f.name))
         if not others:   # only this file: as before
             if not self._played(f, rows, log):
@@ -1026,11 +1072,12 @@ class App:
             xrows = self.mgr.run("backups", {"name": Path(x).stem})["backups"]
             if p and self._played(p, xrows, log):
                 played.append(_file_words(x))
-            later = [b for b in xrows if b["id"] > backup]   # ids sort by time; newest first
+            later = self._fold([b for b in xrows if b["id"] > (newest or backup)   # ids sort by time; newest first
+                                and not (group and b.get("group") == group)])
             if later:
                 times = "once" if len(later) == 1 else f"{len(later)} times"
                 newer.append(f"{_file_words(x)} was changed {times} by BISburg since this copy (newest: \""
-                             f"{self._label(later[0]['id'], log)}\"): putting it back undoes those changes to it too.")
+                             f"{self._label(later[0][-1]['id'], log)}\"): putting it back undoes those changes to it too.")
         if not (played or newer or gone):
             return None
         out = []
@@ -1063,7 +1110,7 @@ class App:
             return {"error": "Which character, and which copy?"}
         if self.mgr.game_running():
             return {"game_running": True, "error": "Diablo II is running: close it, then press Put back again. Nothing was put back."}
-        with self.work:
+        with self.work, self._press():   # the Put back's own backup is one press too
             _, f, err = self._bk_target(name, stash)
             if err:
                 return {"error": err}
@@ -1074,20 +1121,28 @@ class App:
             row = next((b for b in rows if b["id"] == backup), None)
             if not row:
                 return {"error": "That copy is no longer in the backups."}
-            log = self._log()
-            label = self._label(backup, log)
-            others = self._others(self._backup_files(backup), f)
+            log, g, more, ids = self._log(), row.get("group"), 0, []
+            if g:   # one press of Do it: every file it wrote goes back as it was before the press
+                press = [b for b in rows if b.get("group") == g]
+                row, more = press[-1], len(press) - 1
+                ids = self.mgr.group_backups({g})[g]
+            label = self._label(row["id"], log)
+            others = self._others(self._press_files(ids) if g else self._backup_files(backup), f)
             if not force:
                 try:
-                    warn = self._restore_warn(f, rows, log, backup, others, label)
+                    warn = self._restore_warn(f, rows, log, backup, others, label, g, max(ids, default=None))
                 except Refused as e:
                     return {"error": str(e)}
                 if warn:
                     return {"warn": warn}
             when = time.strftime("%H:%M", time.localtime(row.get("time") or 0))
             line = f"{_cap(_file_words(f.name))} put back as it was before \"{label}\" ({when})"
+            if more:
+                line += f" and {more} more change{'' if more == 1 else 's'} saved with it"
             args = {"name": "shared" if f.name in STASH_FILES else f.stem, "backup": backup}
-            if others:
+            if g:
+                args["group"] = g   # every file that press wrote, each from its oldest copy, in one write
+            elif others:
                 args["whole"] = True   # every file that change wrote, in one write
             try:
                 r = self.mgr.run("restore", args)   # makes its own backup first

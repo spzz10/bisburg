@@ -315,6 +315,49 @@ class LocalPage(Sandbox):
         self.assertTrue(json.loads(raw)["error"].startswith("Nothing was put back"), raw)
         self.assertEqual(f.read_bytes(), now)
 
+    def test_one_do_it_is_one_backup_row_and_put_back_undoes_all_of_it(self):
+        f = self.save / f"{self.name}.d2s"
+        before = f.read_bytes()
+        res = self.app.rv.resolve([{"do": "level", "level": 70}, {"do": "gold", "gold": 1234}], self.name)
+        self.app.plans = {"pg": {"steps": res.steps, "time": 0}}
+        self.assertEqual(len(json.loads(self.req("/api/apply", {"id": "pg"})[1])["done"]), 2)
+        self.assertIsNone(self.mgr.group)   # cleared once the press is done
+        raw = self.mgr.run("backups", {"name": self.name})["backups"]
+        self.assertEqual(len(raw), 2)
+        self.assertTrue(raw[0]["group"] and raw[0]["group"] == raw[1]["group"])
+        bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]
+        self.assertEqual(len(bk), 1)
+        self.assertEqual(bk[0]["more"], 1)
+        self.assertEqual(bk[0]["id"], raw[1]["id"])   # the older one: the file from before the press
+        out = json.loads(self.req("/api/restore", {"name": self.name, "id": bk[0]["id"], "force": True})[1])
+        self.assertIn("and 1 more change saved with it", out["done"])
+        self.assertEqual(f.read_bytes(), before)
+        bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]
+        self.assertEqual([b["more"] for b in bk], [0, 1])   # the Put back is a press of its own
+
+    def test_a_backup_without_a_group_is_its_own_row_and_put_back_as_before(self):
+        f = self.save / f"{self.name}.d2s"
+        before = f.read_bytes()
+        old = self.mgr.run("set_level", {"name": self.name, "level": 60})["backup"]   # made outside a press
+        self.assertNotIn("group", json.loads((self.mgr.backup_dir / old / "meta.json").read_text()))
+        self._applied_then()
+        bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]
+        self.assertEqual(len(bk), 2)
+        self.assertEqual(bk[1]["id"], old)
+        self.assertFalse({"more", "group"} & set(bk[1]))
+        out = json.loads(self.req("/api/restore", {"name": self.name, "id": old, "force": True})[1])
+        self.assertNotIn("more change", out["done"])
+        self.assertEqual(f.read_bytes(), before)
+
+    def test_a_backup_group_that_is_not_hex_is_refused(self):
+        f, _ = self._applied_then()
+        bid = self.mgr.run("backups", {"name": self.name})["backups"][0]["id"]
+        now = f.read_bytes()
+        for bad in ("../" + "a" * 8, "ABCDEF12", "abc", "a" * 33, 12):
+            with self.assertRaisesRegex(Refused, "bad backup group"):
+                self.mgr.run("restore", {"name": self.name, "backup": bid, "group": bad})
+        self.assertEqual(f.read_bytes(), now)
+
 
 class PatchFollow(LocalPage):
     """A PD2 update made while the app is open: read once the install holds still; until then nothing is written."""

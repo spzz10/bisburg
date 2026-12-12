@@ -1578,6 +1578,7 @@ const CV = (() => {
       const gone = (b.gone || []).length ? h("div", { class: "hint", text: `Not put back (no longer in the Save folder): ${b.gone.join(", ")}` }) : null;
       return h("li", {}, h("div", { class: "bk-row" }, h("span", { class: "bk-t", text: when(b.time) }),
         h("span", { class: "bk-l" }, "Before: ", h("b", { text: b.label })),
+        b.more > 0 ? h("span", { class: "hint", text: `and ${b.more} more change${b.more === 1 ? "" : "s"} saved with it` }) : null,
         b.same ? h("span", { class: "hint", text: "same as now" }) : null, btn), also, gone, warn);
     }));
     const shown = !!v && !!v.stash && (!v.stash.note || v.stash.present);   // a damaged stash file still has backups; a missing one has none
@@ -1587,7 +1588,7 @@ const CV = (() => {
     return h("div", { class: "card bk" },
       h("div", { class: "cv-p-head" }, h("h3", { text: "Backups" }), seg,
         h("button", { type: "button", class: "ghost", onclick: () => toggleBackups(false) }, "Close")),
-      h("div", { class: "hint", text: `Each copy is ${file} as it was just before that change. When that change also wrote another file, those are put back with it, so an item it moved is neither lost nor doubled. Putting one back keeps a copy of the files as they are now, so Undo can bring them back.` }),
+      h("div", { class: "hint", text: `Each copy is ${file} as it was just before one Do it (every change that press saved). Putting it back also puts back the other files that press wrote, so an item it moved is neither lost nor doubled. Putting one back keeps a copy of the files as they are now, so Undo can bring them back.` }),
       S.pending.length ? h("div", { class: "hint warn", text: "Do it or Discard all the unsaved changes first." }) : null,
       bk.played ? h("div", { class: "hint warn", text: `The game has saved ${bk.file || file} since BISburg last did: putting a copy back loses that play.` }) : null,
       bk.err && bk.list ? h("div", { class: "cv-note err", text: bk.err }) : null, body);

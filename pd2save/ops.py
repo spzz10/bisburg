@@ -29,6 +29,7 @@ import inspect
 import json
 import os
 import random
+import re
 import shutil
 import time
 import uuid
@@ -199,6 +200,13 @@ def _sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
+def _group_of(meta: dict | None) -> str | None:
+    """The press a backup's meta.json names (SaveManager.group), None for one made outside a press, before groups
+    were kept, or with a damaged meta.json."""
+    g = (meta or {}).get("group")
+    return g if isinstance(g, str) and g else None
+
+
 def item_key(it: Item) -> str:
     """Stable id of an item: its bytes with the position fields zeroed, plus children. A socketed gem or rune
     counts in its compact form, so writing it compact, or the game piling its mods up in a full one, does not
@@ -323,6 +331,9 @@ class SaveManager:
         self._tables = tables
         self.game_running = game_running
         self.clock = clock
+        # The caller's press (one Do it, Undo or Put back): every backup made while it is set shares it, so the
+        # Backups list shows the press as one row and putting it back returns every file it wrote.
+        self.group: str | None = None
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
     @classmethod
@@ -523,9 +534,10 @@ class SaveManager:
             if dst.read_bytes() != src:
                 raise Refused(f"backup of {p.name} did not verify; nothing written")
             files[p.name] = _sha(src)
-        meta = json.dumps(
-            {"op": op, "args": args, "time": self.clock(), "files": files}, indent=1
-        ).encode("utf-8")
+        info = {"op": op, "args": args, "time": self.clock(), "files": files}
+        if self.group:
+            info["group"] = self.group
+        meta = json.dumps(info, indent=1).encode("utf-8")
         tmp = bdir / ".meta.json.tmp"
         with open(tmp, "wb") as f:
             f.write(meta)
@@ -1754,7 +1766,8 @@ class SaveManager:
         return {"op": op, "args": {}, "time": ts, "files": files, "damaged": True}
 
     def op_backups(self, name: str | None = None) -> dict:
-        out = []
+        """Newest first: every backup of the 50 newest presses (a group, or a backup made outside one)."""
+        out, seen = [], set()
         if self.backup_dir.exists():
             for d in sorted(self.backup_dir.iterdir(), reverse=True):
                 with contextlib.suppress(OSError):
@@ -1766,8 +1779,27 @@ class SaveManager:
                     files = list(m.get("files", {}))
                     if name and not any(Path(f).stem.lower() == name.lower() for f in files):
                         continue
-                    out.append({"id": d.name, "op": m.get("op"), "time": m.get("time"), "files": files})
-        return {"backups": out[:50]}
+                    group = _group_of(m)
+                    key = group or d.name
+                    if key not in seen:
+                        if len(seen) >= 50:
+                            break
+                        seen.add(key)
+                    out.append({"id": d.name, "op": m.get("op"), "time": m.get("time"), "files": files,
+                                "group": group})
+        return {"backups": out}
+
+    def group_backups(self, groups) -> dict[str, list[str]]:
+        """{group: the ids of every backup that press made, oldest first} for each of `groups`, from one look
+        through the backups folder."""
+        out: dict[str, list[str]] = {g: [] for g in groups}
+        if out and self.backup_dir.exists():
+            for d in sorted(self.backup_dir.iterdir(), key=lambda d: d.name):
+                with contextlib.suppress(OSError):
+                    g = _group_of(self.backup_meta(d.name)) if d.is_dir() else None
+                    if g in out:
+                        out[g].append(d.name)
+        return out
 
     # ------------------------------------------------------------ character writes
     def _save_char(self, path: Path, ch: Character, op: str, args: dict) -> dict:
@@ -2036,13 +2068,23 @@ class SaveManager:
         ch.name = new_name
         return self._save_char(dst, ch, "clone", {"name": name, "new_name": new_name})
 
-    def op_restore(self, name: str, backup: str, whole: bool = False) -> dict:
+    def op_restore(self, name: str, backup: str, whole: bool = False, group: str | None = None) -> dict:
         """Put back `name`'s file (a character, or "shared" for each shared stash) from a backup. With `whole`, every
         save file that backup holds goes back in one write, so an item its change moved between two files is neither
-        lost nor doubled; a character no longer in the Save folder is not recreated but listed in "skipped"."""
+        lost nor doubled; a character no longer in the Save folder is not recreated but listed in "skipped".
+        With `group`, every save file the backups of that press hold goes back the same way, each from its oldest
+        copy (the file as it was just before the press); a file the press made (no copy) is left alone."""
         bdir = (self.backup_dir / backup).resolve()
         if bdir.parent != self.backup_dir.resolve() or not bdir.is_dir():
             raise Refused(f"no backup {backup!r}")
+        if group is not None:
+            if not isinstance(group, str) or not re.fullmatch(r"[0-9a-f]{8,32}", group):
+                raise Refused(f"bad backup group {group!r}")
+            members = self.group_backups({group})[group]
+            if not members:
+                raise Refused(f"no backups of the change {group}")
+            return self._restore_from(name, [self.backup_dir / b for b in members],
+                                      {"name": name, "backup": backup, "group": group}, "that change")
         if _bool(whole, "whole"):
             return self._restore_whole(name, backup, bdir)
         if name.lower() == "shared":  # each shared stash the backup holds (D599.3)
@@ -2063,29 +2105,38 @@ class SaveManager:
         return self._commit([(dst, src.read_bytes())], "restore", {"name": name, "backup": backup})
 
     def _restore_whole(self, name: str, backup: str, bdir: Path) -> dict:
+        return self._restore_from(name, [bdir], {"name": name, "backup": backup, "whole": True}, f"backup {backup}")
+
+    def _restore_from(self, name: str, bdirs: list[Path], args: dict, where: str) -> dict:
+        """Every save file the backups `bdirs` (oldest first) hold, each from the first that holds it, in one write."""
         shared = name.lower() == "shared"
         if not shared:
             validate_name(name)
         here = {f.stem.lower(): f for f in self.save_dir.glob("*.d2s")}
-        writes, skipped, seen = [], [], set()
-        for src in sorted(bdir.glob("*.d2s"), key=lambda f: f.name.lower()):
-            validate_name(src.stem)
+        chars: dict[str, Path] = {}
+        stashes: dict[str, Path] = {}
+        for bdir in bdirs:
+            for src in sorted(bdir.glob("*.d2s"), key=lambda f: f.name.lower()):
+                validate_name(src.stem)
+                chars.setdefault(src.stem.lower(), src)
+            for f in STASH_FILES:
+                if (bdir / f).exists():
+                    stashes.setdefault(f, bdir / f)
+        writes, skipped = [], []
+        for src in sorted(chars.values(), key=lambda f: f.name.lower()):
             key = src.stem.lower()
-            if key in seen:
-                continue
-            seen.add(key)
             if key not in here:  # deleted from the Save folder since: never recreated by a restore
                 skipped.append(src.stem)
                 continue
             writes.append((here[key], src.read_bytes()))
-        writes += [(self.save_dir / f, (bdir / f).read_bytes()) for f in STASH_FILES if (bdir / f).exists()]
+        writes += [(self.save_dir / f, stashes[f].read_bytes()) for f in STASH_FILES if f in stashes]
         names = [p.name for p, _ in writes]
         if not (any(n in STASH_FILES for n in names) if shared
                 else any(n.lower() == f"{name.lower()}.d2s" for n in names)):
             if not shared and name.lower() in {s.lower() for s in skipped}:
                 raise Refused(f"{name} is not in the Save folder; nothing was put back")
-            raise Refused(f"backup {backup} has no {STASH_FILE}" if shared else f"backup {backup} has no file for {name}")
-        res = self._commit(writes, "restore", {"name": name, "backup": backup, "whole": True})
+            raise Refused(f"{where} has no {STASH_FILE}" if shared else f"{where} has no file for {name}")
+        res = self._commit(writes, "restore", args)
         return {"backup": res["backup"], "files": res["files"], "skipped": skipped}
 
     def op_fix_socketed_gems(self, name: str | None = None) -> dict:
