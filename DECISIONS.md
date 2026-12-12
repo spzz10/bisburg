@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a Project Diablo 2 update made while BISburg is open is followed
+
+When the launcher updates Project Diablo 2 while BISburg is open, BISburg now reads the game's new tables by itself,
+as it already did at start-up, within about twenty seconds of the update finishing. It waits until the game files have
+stopped changing between two checks, so it never reads a half-written update. Until the new tables are read, **Do
+it**, **Undo** and **Put back** write nothing and say why, because with the old tables BISburg could misread what the
+new build saved and call a good save damaged. The waiting change, the Undo and the selected character are kept, and
+the Character tab shows the character again with the new tables once they are read.
+
 ## Unreleased: Add a new item finds what players call an item and makes it for the character as the tab shows it
 
 The Character tab's **Add a new item** search now lists first what the chat would take the words for: a short name

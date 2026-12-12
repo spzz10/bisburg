@@ -44,7 +44,10 @@ const CV = (() => {
   /* a control that keeps what was typed in it across redraws until it is tried: render() carries it over */
   const draft = (el, key, base) => { el.dataset.draft = key; el.dataset.base = String(base); return el; };
   let ran = null;       // the last st.game_running tick() saw (null until the first poll)
-  let reread = false;   // Diablo II was closed: a re-read of the files is owed
+  let tables = null;    // the last st.tables tick() saw: "loading" then "ready" is the game's tables read (again)
+  let wasReady = false; // the tables were ready once on this page: a later read is a PD2 update the app followed
+  let reread = false;   // Diablo II was closed, or the app read the game's new tables: a re-read of the files is owed
+  let why = "";         // what the owed re-read says when nothing is pending ("" says nothing)
   let forget = false;   // the next render() does not carry drafts over (another character, saved, discarded)
   const clean = (s) => String(s ?? "").replace(/(?:Ã¿|ÿ)c./g, "");
   const fmt = (n) => (n === null || n === undefined || n === "" ? "–" : Number(n).toLocaleString("en-US"));
@@ -1691,12 +1694,21 @@ const CV = (() => {
   function stale(note) { S.stale = true; S.gen++; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
   function tick() {
     const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running;
-    const on = !!(st && st.game_running); if (ran === true && !on) reread = true; ran = on;
+    const on = !!(st && st.game_running);
+    if (ran === true && !on) { reread = true; why = "Diablo II was closed: the tab now shows the character as the game saved it."; }
+    ran = on;
+    const t = st ? st.tables : null;
+    if (tables === "loading" && t === "ready") {   // the first read at start-up re-reads too, without a note
+      reread = true;
+      why = wasReady ? "Project Diablo 2 was updated: the tab now reads the character with the game's new tables." : "";
+    }
+    if (t === "ready") wasReady = true;
+    tables = t;
     if (!reread) return;
     if (!S.name) { reread = false; return; }
     if (S.busy || S.queue.length || clicks() || (S.bk && S.bk.busy)) return;   // each clears by itself: a later tick retries
     reread = false;
-    stale(S.pending.length === 0 ? { text: "Diablo II was closed: the tab now shows the character as the game saved it.", cls: "done" } : undefined);
+    stale(S.pending.length === 0 && why ? { text: why, cls: "done" } : undefined);
     if (S.bk && !S.bk.busy && S.bk.name === S.name) toggleBackups(true, S.bk.stash);
   }
   // How many change lines are tried or clicked but not saved yet (0 when nothing is pending).

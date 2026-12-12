@@ -316,6 +316,74 @@ class LocalPage(Sandbox):
         self.assertEqual(f.read_bytes(), now)
 
 
+class PatchFollow(LocalPage):
+    """A PD2 update made while the app is open: read once the install holds still; until then nothing is written."""
+
+    def setUp(self):
+        super().setUp()
+        self.fp = {"install": "aaaa", "pinned": "aaaa"}   # no real install: the two fingerprints the app compares
+        self.app._install_fp = lambda: self.fp["install"]
+        self.app._pinned_fp = lambda: self.fp["pinned"]
+
+    def test_a_new_install_is_read_once_it_holds_still(self):
+        import threading
+        from localedit.app import PATCH_POLL
+        read = threading.Event()
+        self.app._load_tables = read.set
+        self.assertEqual(self.app.tables_state, "ready")
+        t = 1000.0
+        for i, fp in enumerate(["bbbb", "cccc", "dddd"]):   # the launcher still writing: never followed
+            self.fp["install"] = fp
+            self.app._patch_tick(t + i * PATCH_POLL)
+            self.assertFalse(read.is_set())
+        self.app._patch_tick(t + 2 * PATCH_POLL + 1)        # too soon after the last check: not a check
+        self.assertFalse(read.is_set())
+        self.app._patch_tick(t + 3 * PATCH_POLL)            # the same new fingerprint twice in a row
+        self.assertTrue(read.wait(5))
+        self.assertEqual(self.app.tables_state, "loading")
+        self.assertIsNone(self.app.rv)
+
+    def test_the_selection_stays_while_the_tables_are_read(self):
+        self.app.selected = self.name
+        self.app.tables_state, self.app.rv = "loading", None
+        st = json.loads(self.req("/api/state")[1])
+        self.assertEqual(st["characters"], [])
+        self.assertEqual(st["selected"], self.name)
+
+    def test_do_it_waits_for_the_new_tables_and_keeps_the_plan(self):
+        f = self.save / f"{self.name}.d2s"
+        before = f.read_bytes()
+        res = self.app.rv.resolve([{"do": "level", "level": 70}], self.name)
+        self.app.plans = {"pf": {"steps": res.steps, "time": 0}}
+        self.fp["install"] = "bbbb"
+        out = json.loads(self.req("/api/apply", {"id": "pf"})[1])
+        self.assertIn("Project Diablo 2 was updated", out["error"])
+        self.app.tables_state = "loading"
+        out = json.loads(self.req("/api/apply", {"id": "pf"})[1])
+        self.assertIn("reading Project Diablo 2's tables", out["error"])
+        self.assertEqual(out["done"], [])
+        self.assertIn("pf", self.app.plans)
+        self.assertEqual(f.read_bytes(), before)
+        self.app.tables_state, self.fp["pinned"] = "ready", "bbbb"   # the new tables read: the kept plan is written
+        self.assertEqual(len(json.loads(self.req("/api/apply", {"id": "pf"})[1])["done"]), 1)
+        self.assertEqual(self.char().level, 70)
+
+    def test_undo_and_put_back_wait_for_the_new_tables(self):
+        f, before = self._applied_then()
+        last = self.app.last
+        self.fp["install"] = "bbbb"
+        self.assertTrue(self.app._patched())
+        out = json.loads(self.req("/api/undo", {})[1])
+        self.assertIn("Project Diablo 2 was updated", out["error"])
+        self.assertIs(self.app.last, last)
+        out = json.loads(self.req("/api/restore", {"name": self.name, "id": "x", "force": True})[1])
+        self.assertIn("Project Diablo 2 was updated", out["error"])
+        self.assertNotEqual(f.read_bytes(), before)
+        self.fp["pinned"] = "bbbb"
+        self.assertEqual(json.loads(self.req("/api/undo", {})[1])["files"], [self.name])
+        self.assertEqual(f.read_bytes(), before)
+
+
 class CharacterTab(LocalPage):
     """The Character tab (issue #8): what it draws, and its changes: tried on a copy, shown, then written."""
 

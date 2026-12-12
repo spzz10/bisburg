@@ -59,6 +59,7 @@ STATIC = {"character.js": "text/javascript; charset=utf-8", "character.css": "te
           "fonts/inter.woff2": "font/woff2", "fonts/bricolage.woff2": "font/woff2"}
 TAB_STALE = 150      # seconds without a poll: the tab is gone (a hidden tab still polls once a minute)
 GRACE = 8            # seconds after the last tab left before the app stops (a reload is back by then)
+PATCH_POLL = 10      # seconds between looks at the install's game data (a PD2 update made while the app is open)
 FIRST_TAB = 300      # seconds to wait for the first tab (the browser did not open the page): then stop
 
 
@@ -147,6 +148,8 @@ class App:
         self.left_at: float | None = None
         self.started = time.time()
         self.stopping = False
+        self._fp_seen: str | None = None     # a new install fingerprint seen on the last check (followed once it holds)
+        self._fp_checked = 0.0               # when _patch_tick last looked
 
     # ------------------------------------------------------------ config
     def _read_cfg(self) -> dict:
@@ -224,6 +227,67 @@ class App:
         sets.pin(fp, "game updated")
         self.mgr._tables = None
         self.tables_note = "Project Diablo 2 was updated: the app read the game's new tables."
+
+    def _install_fp(self) -> str | None:
+        """The fingerprint of the install's game data as it is now; None in development (a fixed table set), with
+        no game folder, or while the launcher has pd2data.mpq out of place in the middle of a patch."""
+        if self.tables_dir or not self.mgr or not self.mgr.game_dir:
+            return None
+        from pd2save.tables import install_mpqs, tables_fingerprint
+        try:
+            return tables_fingerprint(install_mpqs(self.mgr.game_dir))
+        except OSError:   # FileNotFoundError among them
+            return None
+
+    def _pinned_fp(self) -> str | None:
+        """The fingerprint of the table set the app reads (None before the first load pinned one)."""
+        if not self.mgr:
+            return None
+        from pd2save import tablesets
+        try:
+            return tablesets.TableSets(self.mgr.data_dir / "tables").active()
+        except (OSError, ValueError):
+            return None
+
+    def _patched(self) -> bool:
+        """PD2 was updated since the app read its tables: a write now would use the old build's tables."""
+        fp = self._install_fp()
+        if fp is None:
+            return False
+        pinned = self._pinned_fp()
+        return pinned is not None and fp != pinned
+
+    def _not_now(self) -> str | None:
+        """Why nothing may be written now (the game's tables are being read again, or are out of date), or None."""
+        if self.tables_state == "loading":
+            return ("BISburg is reading Project Diablo 2's tables after a game update. Press again in a moment. "
+                    "Nothing was written.")
+        if self._patched():
+            return ("Project Diablo 2 was updated since BISburg read its tables. BISburg reads the new ones within a "
+                    "few seconds; press again then. Nothing was written.")
+        return None
+
+    def _patch_tick(self, now: float) -> None:
+        """Follow a PD2 update made while the app is open: once the install's game data differs from the table set
+        in use on two checks in a row, PATCH_POLL apart (the launcher may still be writing), read the new tables.
+        The watch thread never takes self.work: the read runs on its own thread, as at start-up, and state() and
+        the Character and chat requests say "Still reading" at once instead of waiting for it."""
+        if now - self._fp_checked < PATCH_POLL:
+            return
+        self._fp_checked = now
+        if not self.mgr or self.tables_dir or self.tables_state != "ready" or self.work.locked():
+            return
+        fp = self._install_fp()
+        if fp is None or fp == self._pinned_fp():
+            self._fp_seen = None
+            return
+        if fp != self._fp_seen:   # first seen: the next check tells whether the launcher is done
+            self._fp_seen = fp
+            return
+        if self.tables_state != "ready" or self.work.locked():   # a request came in meanwhile: the next check
+            return
+        self.tables_state, self.rv, self._fp_seen = "loading", None, None
+        threading.Thread(target=self._load_tables, daemon=True).start()
 
     def _load_tables(self) -> None:
         if not self.mgr:
@@ -328,6 +392,10 @@ class App:
                         not self.ever_tab and now - self.started > FIRST_TAB):
                     self._shutdown()
                     return
+            try:
+                self._patch_tick(now)
+            except Exception:   # the watch loop never dies over it: the next check looks again
+                pass
             if not self.model_url and not self.work.locked():
                 self.model.sleep_if_idle(self.idle_minutes)
             self.updates.check()
@@ -340,7 +408,8 @@ class App:
                 chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "died", "mercenary")},
                           "editable": c.get("editable") is not False, **_why_not(c)}
                          for c in self.rv.characters()]
-        if self.selected not in [c["name"] for c in chars if c["editable"]]:
+        # while the tables are read (start-up, a PD2 update) the list is empty: the selection stays as it is
+        if self.rv is not None and self.selected not in [c["name"] for c in chars if c["editable"]]:
             self.selected = next((c["name"] for c in chars if c["editable"]), None)
         return {"version": __version__, "characters": chars, "selected": self.selected,
                 "save_dir": str(self.save or ""), "data_dir": str(self.data),
@@ -650,6 +719,10 @@ class App:
                 "info": getattr(pl, "info", [])}
 
     def apply(self, pid: str) -> dict:
+        if str(pid) in self.plans:   # keep the plan: it is pressed again once the new tables are read
+            why = self._not_now()
+            if why:
+                return {"done": [], "error": why}
         if str(pid) in self.plans and self.mgr.game_running():   # keep the plan: it is pressed again once the game is closed
             return {"done": [], "game_running": True,
                     "error": "Diablo II is running: close it, then press Do it again. Nothing was written."}
@@ -739,6 +812,9 @@ class App:
         last = self.last
         if not last:
             return {"error": "Nothing to undo."}
+        why = self._not_now()
+        if why:   # Undo stays for when the new tables are read
+            return {"error": why}
         if self.mgr.game_running():   # keep what Undo would put back until the game is closed
             return {"game_running": True, "error": "Diablo II is running: close it, then press Undo again. Nothing was put back."}
         if not force and "stamp" in last:
@@ -969,6 +1045,9 @@ class App:
         between them is neither lost nor doubled; Undo puts all of them back again."""
         if not self.mgr:
             return {"error": self.problem or "No Save folder yet."}
+        why = self._not_now()
+        if why:
+            return {"error": why}
         if not self._char_file(name) or not isinstance(backup, str):
             return {"error": "Which character, and which copy?"}
         if self.mgr.game_running():
