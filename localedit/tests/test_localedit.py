@@ -851,6 +851,105 @@ class CommitRollback(Sandbox):
         self.assertEqual(self.waits, [0.05, 0.1, 0.2, 0.4])   # the putting back was tried 5 times
         self.assertEqual(self.tmp_left(), [])
 
+    # a whole grid moved or deleted at once: one write, one backup, all or nothing
+    def folders(self) -> list:
+        return (
+            sorted(self.mgr.backup_dir.iterdir())
+            if self.mgr.backup_dir.is_dir()
+            else []
+        )
+
+    def test_a_whole_inventory_moves_to_a_shared_tab_and_back_in_one_write(self):
+        w, mgr = "PaladinHammerdi", self.mgr
+        inv = mgr.stored_items(w, "inventory")
+        self.assertEqual((len(inv), [i.code.strip() for i in inv].count("box")), (7, 1))
+        total = len(mgr._owner(w)[2]) + len(mgr._owner("shared")[2])
+        before = self.folders()
+        res = mgr.run(
+            "items_move_all",
+            {
+                "owner": w,
+                "from_where": "inventory",
+                "where": "shared:1",
+                "to_owner": "shared",
+            },
+        )
+        self.assertEqual(
+            (res["moved"], res["placed"], res["left"]), (7, {"shared tab 1": 7}, [])
+        )
+        self.assertEqual(
+            (
+                len(mgr.stored_items(w, "inventory")),
+                len(mgr.stored_items("shared", "shared:1")),
+            ),
+            (0, 7),
+        )
+        ch, st = (
+            assert_clean(self, self.save / f"{w}.d2s"),
+            assert_clean(self, self.stash_path),
+        )
+        self.assertEqual(len(ch.items.items) + len(st.items.items), total)
+        new = [f for f in self.folders() if f not in before]
+        self.assertEqual(len(new), 1)
+        self.assertEqual(
+            sorted(f.name for f in new[0].iterdir() if f.suffix in (".d2s", ".stash")),
+            sorted([f"{w}.d2s", self.stash_path.name]),
+        )
+        mgr.run(
+            "items_move_all",
+            {
+                "owner": "shared",
+                "from_where": "shared:1",
+                "where": "inventory",
+                "to_owner": w,
+            },
+        )
+        back = mgr.stored_items(w, "inventory")
+        charms = [i for i in back if TABLES.is_type(i.code, "char")]
+        self.assertEqual((len(back), len(charms)), (7, 3))
+        # rows 4-7 first: a charm counts only there
+        self.assertTrue(all(i.y >= 4 for i in charms), [(i.x, i.y) for i in charms])
+
+    def test_a_grid_with_no_room_for_all_moves_nothing(self):
+        files = {f.name: f.read_bytes() for f in self.save.iterdir()}
+        folders = self.folders()
+        with self.assertRaisesRegex(Refused, "room for .* nothing was moved"):
+            self.mgr.run(
+                "items_move_all",
+                {"owner": "PaladinHammerdi", "from_where": "stash", "where": "cube"},
+            )
+        self.assertEqual({f.name: f.read_bytes() for f in self.save.iterdir()}, files)
+        self.assertEqual(self.folders(), folders)
+
+    def test_the_horadric_cube_does_not_go_inside_the_cube(self):
+        w, mgr = "PaladinHammerdi", self.mgr
+        res = mgr.run(
+            "items_move_all", {"owner": w, "from_where": "inventory", "where": "cube"}
+        )
+        self.assertEqual((res["moved"], res["left"]), (6, [names.base("box")]))
+        self.assertEqual(
+            [i.code.strip() for i in mgr.stored_items(w, "inventory")], ["box"]
+        )
+        self.assertEqual(len(mgr.stored_items(w, "cube")), 6)
+        key = next(
+            d["key"]
+            for d in mgr.run("items", {"owner": w})["items"]
+            if d["code"] == "box"
+        )
+        with self.assertRaisesRegex(Refused, "does not go inside the cube"):
+            mgr.run("item_copy", {"owner": w, "key": key, "where": "cube"})
+
+    def test_delete_all_keeps_the_horadric_cube(self):
+        w, mgr = "PaladinHammerdi", self.mgr
+        res = mgr.run("items_remove_all", {"owner": w, "where": "inventory"})
+        self.assertEqual((res["count"], res["kept"]), (6, [names.base("box")]))
+        self.assertEqual(
+            [i.code.strip() for i in mgr.stored_items(w, "inventory")], ["box"]
+        )
+        assert_clean(self, self.save / f"{w}.d2s")
+        with self.assertRaisesRegex(Refused, "nothing to delete"):
+            mgr.run("items_remove_all", {"owner": w, "where": "inventory"})
+
 
 class KeptTrial(Sandbox):
     """The Character tab's tried copy is kept from one change to the next (rehearse.Trial): a change runs only
@@ -958,6 +1057,42 @@ class KeptTrial(Sandbox):
         self.assertEqual(got, rehearse.peek(self.mgr, steps, read))
         rehearse.peek(self.mgr, steps[:2], read, keep=self.trial)
         self.assertEqual((self.trial.sb, self.trial.done, self.backups()), (sb, done, count))
+
+    def test_a_whole_grid_is_one_checked_step(self):
+        w = self.who
+        move = {
+            "op": "items_move_all",
+            "args": {
+                "owner": w,
+                "from_where": "inventory",
+                "where": "shared:1",
+                "to_owner": "shared",
+            },
+        }
+        wipe = {"op": "items_remove_all", "args": {"owner": w, "where": "inventory"}}
+        self.assertEqual(
+            charview.check([move, wipe]), [(s["op"], s["args"]) for s in (move, wipe)]
+        )
+        for op, k, bad in (
+            ("items_move_all", "from_where", "belt"),
+            ("items_move_all", "where", "stash,cube"),
+            ("items_remove_all", "where", "belt"),
+        ):
+            step = move if op == "items_move_all" else wipe
+            self.assertEqual(
+                charview.check([{"op": op, "args": {**step["args"], k: bad}}]),
+                f"{op}: where?",
+            )
+        self.assertEqual(
+            describe(self.mgr, move["op"], move["args"]),
+            f"Move all 7 items: inventory of {w} -> shared stash tab 1",
+        )
+        self.assertEqual(
+            describe(self.mgr, wipe["op"], wipe["args"]),
+            f"Delete all 6 items in {w}'s inventory (the Horadric Cube and quest items stay)",
+        )
+        pl = self.tried([move], None)
+        self.assertEqual((len(pl.steps), pl.failed), (1, None))
 
     def test_close_removes_the_folder(self):
         self.tried(self.steps[:1], self.trial)

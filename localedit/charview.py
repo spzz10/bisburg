@@ -27,6 +27,14 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "item_move": {"owner": (str, True), "key": (str, True), "where": (str, True), "to_owner": (str, False),
                   "x": (int, False), "y": (int, False)},
     "item_remove": {"owner": (str, True), "key": (str, True)},
+    # every item of one grid moved, or deleted, in one change (one write, one backup on Do it)
+    "items_move_all": {
+        "owner": (str, True),
+        "from_where": (str, True),
+        "where": (str, True),
+        "to_owner": (str, False),
+    },
+    "items_remove_all": {"owner": (str, True), "where": (str, True)},
     "equip_item": {"name": (str, True), "owner": (str, True), "key": (str, True), "slot": (str, False),
                    "weapon_set": (int, False)},
     "merc_equip": {"name": (str, True), "owner": (str, True), "key": (str, True)},
@@ -149,6 +157,10 @@ def check(raw) -> list[tuple[str, dict]] | str:
             return f"{op}: counts are counter codes with a number of 0 or more"
         if op in ("forge_item", "item_add") and not _PLACES.match(args["where"]):
             return f"{op}: where?"
+        if op in ("items_move_all", "items_remove_all") and not all(
+            _PLACES.fullmatch(args[k]) for k in ("from_where", "where") if k in args
+        ):
+            return f"{op}: where?"
         out.append((op, dict(args)))
     return out
 
@@ -224,6 +236,10 @@ def _of_char(owner: str) -> str:
     return "" if o in ("shared", HC_SHARED) else f" of {owner}"
 
 
+def _items_n(n: int) -> str:
+    return "1 item" if n == 1 else f"{n} items"
+
+
 def _to(where: str, x, y) -> str:
     w = where.strip().lower()
     place = f"shared stash tab {w.split(':', 1)[1].strip()}" if w.startswith("shared:") else w
@@ -240,6 +256,39 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         if a["where"].strip().lower().startswith("shared") or to.lower() == a["owner"].lower():
             return f"Move {_name(it)}: {it.get('where', '?')}{_of_char(a['owner'])} -> {dest}"
         return f"Move {_name(it)}: {it.get('where', '?')} of {_of(a['owner'])} -> {_of(to)}'s {dest}"
+    if op == "items_move_all":
+        there = mgr.stored_items(a["owner"], a["from_where"])
+        src, dest = _to(a["from_where"], None, None), _to(a["where"], None, None)
+        if not there:
+            raise Refused(f"nothing to move: the {src} is empty")
+        # the Horadric Cube does not go inside the cube: it stays, as the operation leaves it
+        n = sum(1 for it in there if not (dest == "cube" and it.code.strip() == "box"))
+        if not n:
+            raise Refused(
+                "nothing to move: only the Horadric Cube is there, and it does not go inside the cube"
+            )
+        to = a.get("to_owner") or a["owner"]
+        what = _items_n(n) + (" (the Horadric Cube stays)" if n < len(there) else "")
+        if (
+            a["where"].strip().lower().startswith("shared")
+            or to.lower() == a["owner"].lower()
+        ):
+            return f"Move all {what}: {src}{_of_char(a['owner'])} -> {dest}"
+        return f"Move all {what}: {src} of {_of(a['owner'])} -> {_of(to)}'s {dest}"
+    if op == "items_remove_all":
+        there = mgr.stored_items(a["owner"], a["where"])
+        n = sum(1 for it in there if not mgr.bulk_keeps(it))
+        place = _to(a["where"], None, None)
+        if not there:
+            raise Refused(f"nothing to delete: the {place} is empty")
+        if not n:
+            raise Refused(
+                "nothing to delete: only the Horadric Cube and quest items are there, and Delete all "
+                "keeps them"
+            )
+        return f"Delete all {_items_n(n)} in {_of(a['owner'])}'s {place}" + (
+            " (the Horadric Cube and quest items stay)" if n < len(there) else ""
+        )
     if op == "item_remove":
         it = _item(mgr, a["owner"], a["key"])
         return f"Delete {_name(it)} ({it.get('where', '?')}) from {_of(a['owner'])}"

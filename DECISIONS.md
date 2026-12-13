@@ -2,6 +2,21 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the Character tab moves or deletes every item of a grid in one change
+
+Emptying a full stash into the shared stash, or clearing an inventory of junk, took one drag or one **Delete item**
+per item: dozens of changes, each its own **Step back** and its own backup. Under the open grid (inventory, stash,
+cube or a shared stash tab) a row now offers **Move all** to another place and **Delete all**. Each is one change,
+tried on the copy like any other, written by one save with one backup when you press **Do it**, and taken back with
+one **Step back** or **Undo**. It is one operation rather than a list of single moves because a list could fail half
+way (the fortieth item finding no room) and leave the grids in a state you did not ask for, and because forty steps
+would bury the change in the list. A move is all or nothing: when one item finds no room, nothing moves and the
+refusal says how many would have fitted. Larger items are placed first, so a few small ones do not block a big one,
+and charms still go to the inventory's bottom four rows, where they count. The Horadric Cube never goes inside the
+cube: moving an inventory into the cube leaves the cube where it is and says so, and putting a cube into the cube
+by any other way is refused too (a copy into the cube used to write a cube inside the cube). **Delete all** keeps the
+Horadric Cube and quest items, which are hard or impossible to get back in the game; it says which ones stayed.
+
 ## Unreleased: a Character-tab change is tried as fast with forty unsaved changes as with one
 
 On the Character tab, each change used to take longer the more unsaved changes came before it: with forty of them a

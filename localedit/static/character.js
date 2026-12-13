@@ -436,9 +436,29 @@ const CV = (() => {
       })) : null;
     const dims = placeDims(v, S.place);
     const owner = S.place.startsWith("shared:") ? stashOwner() : v.name;
+    const here = placeItems(v, S.place);
     return h("div", { class: "cv-col fit" }, h("div", { class: "cv-bar" }, seg, shared),
-      dims ? grid(owner, S.place, dims, placeItems(v, S.place)) : h("div", { class: "hint", text: "The game's tables give no size for this grid." }),
-      v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null, dims ? adder(v.name) : null);
+      dims ? grid(owner, S.place, dims, here) : h("div", { class: "hint", text: "The game's tables give no size for this grid." }),
+      v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null,
+      dims && here.length ? allRow(v, owner, tabs, here.length) : null, dims ? adder(v.name) : null);
+  }
+  /* ---- every item of the open grid at once: moved to another place, or deleted, as one change (one Step back) */
+  function allRow(v, owner, tabs, n) {
+    const ownerOf = (place) => (place.startsWith("shared:") ? stashOwner() : v.name);
+    const cube = v.items.some((i) => i.code === "box");
+    const opts = [["inventory", "Inventory"], ["stash", "Stash"], ["cube", "Cube"]].filter(([k]) => (v.grids || {})[k] && (k !== "cube" || cube))
+      .concat(Array.from({ length: tabs }, (_, i) => [`shared:${i + 1}`, `Shared tab ${i + 1}`])).filter(([k]) => k !== S.place);
+    const to = h("select", { "aria-label": "Move all to" }, opts.map(([k, label]) => h("option", { value: k, text: label })));
+    if (opts.some(([k]) => k === S.allTo)) to.value = S.allTo;   // else the first: S.allTo stays for when it is offered again
+    to.addEventListener("change", () => { S.allTo = to.value; });
+    const move = h("button", { type: "button", title: "Moves every item in this grid there as one change", onclick: () => {
+      const args = { owner, from_where: S.place, where: to.value }, dest = ownerOf(to.value);
+      if (dest !== owner) args.to_owner = dest;
+      push({ op: "items_move_all", args });
+    } }, "Move all");
+    const del = h("button", { type: "button", class: "danger", onclick: () => push({ op: "items_remove_all", args: { owner, where: S.place } }),
+      title: "Removes every item in this grid (a Horadric Cube and quest items stay). Nothing is written until Do it; Step back takes it back." }, "Delete all");
+    return h("div", { class: "act-row" }, h("span", { class: "seg-k", text: `All ${n} item${n === 1 ? "" : "s"} here` }), opts.length ? [to, move] : null, del);
   }
   /* ---- a new item: search the game's items by name, a click makes it (perfect rolls) in the open grid */
   let addTimer = null;

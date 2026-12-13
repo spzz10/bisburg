@@ -98,6 +98,7 @@ WRITE_OPS = {
     "stash_gold", "stash_currency", "stash_counters", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
     "fix_socketed_gems", "respec", "stash_take", "revive_character",
+    "items_move_all", "items_remove_all",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
@@ -279,6 +280,10 @@ def parse_where(where: str) -> Container:
             raise Refused(f"shared stash tab must be 1-{SHARED_TABS}")
         return Container(MODE_STORED, PAGE_STASH, int(tab), True, f"shared tab {tab}")
     raise Refused(f"unknown place {where!r} (inventory, belt, stash, cube, shared:<1-{SHARED_TABS}>)")
+
+
+# a place of the wrong kind for its owner (a shared tab on a character, and the other way)
+_WRONG_KIND = "shared-stash tabs are only in the shared stash; inventory/belt/stash/cube only on a character"
 
 
 def parse_places(where: str) -> list[Container]:
@@ -2732,11 +2737,12 @@ class SaveManager:
     def _place(self, items: list[Item], it: Item, c: Container, class_id: int,
                x: int | None, y: int | None, owner_is_stash: bool) -> None:
         if c.in_stash_file != owner_is_stash:
-            raise Refused("shared-stash tabs are only in the shared stash; "
-                          "inventory/belt/stash/cube only on a character")
+            raise Refused(_WRONG_KIND)
         if c.mode == MODE_BELT:
             it.set_position(MODE_BELT, 0, self._belt_slot(items, it, int(x) if x is not None else None), 0, PAGE_NONE)
             return
+        if c.page == PAGE_CUBE and it.code.strip() == "box":
+            raise Refused("a Horadric Cube does not go inside the cube")
         if c.page == PAGE_CUBE and not any(o.code.strip() == "box" for o in items):
             raise Refused("that character has no Horadric Cube")
         want = (int(x), int(y)) if x is not None and y is not None else None
@@ -3032,6 +3038,163 @@ class SaveManager:
     def op_item_copy(self, owner: str, key: str, where: str, to_owner: str | None = None,
                      x: int | None = None, y: int | None = None) -> dict:
         return self.op_item_move(owner, key, where, to_owner, x, y, copy=True)
+
+    # ------------------------------------------------------------ every item of one grid at once
+    def _bulk_place(self, owner: str, where: str) -> Container:
+        """The one place a whole-grid change works on, of the right kind for its owner."""
+        if not isinstance(where, str) or "," in where or not where.strip():
+            raise Refused("give one place: inventory, stash, cube or shared:<1-9>")
+        c = parse_where(where)
+        if c.mode != MODE_STORED:
+            raise Refused("give one place: inventory, stash, cube or shared:<1-9>")
+        if c.in_stash_file != (stash_owner(owner) is not None):
+            raise Refused(_WRONG_KIND)
+        return c
+
+    @staticmethod
+    def _stored_in(items: list[Item], c: Container) -> list[Item]:
+        return [
+            it
+            for it in items
+            if it.mode == MODE_STORED
+            and it.page == c.page
+            and (not c.in_stash_file or it.location == c.location)
+        ]
+
+    def stored_items(self, owner: str, where: str) -> list[Item]:
+        """The owner's items stored in exactly one place: inventory, stash, cube or shared:<1-9>."""
+        c = self._bulk_place(owner, where)
+        return self._stored_in(self._owner(owner)[2], c)
+
+    def bulk_keeps(self, it: Item) -> bool:
+        """An item Delete all leaves where it is: the Horadric Cube, or a quest item (as equip_item tells one)."""
+        d = self.tables.item(it.code)
+        return it.code.strip() == "box" or bool(it.flag(FLAG_QUEST) or (d and d.quest))
+
+    def _item_name(self, it: Item) -> str:
+        return it.describe(self.tables, rolls=False).get("name") or it.code.strip()
+
+    def op_items_move_all(
+        self, owner: str, from_where: str, where: str, to_owner: str | None = None
+    ) -> dict:
+        """Every item stored in one place (`from_where`) moved to `where` (one place, or several separated by
+        commas, each item going to the first with room), in one write and one backup. All or nothing: when one
+        item finds no room, nothing moves. Larger items are placed first. The Horadric Cube is offered only the
+        places that are not the cube; with none it stays and is named in `left`."""
+        _want(
+            owner=(owner, str),
+            from_where=(from_where, str),
+            where=(where, str),
+            to_owner=(to_owner, (str, type(None))),
+        )
+        to_owner = to_owner or owner
+        src = self._bulk_place(owner, from_where)
+        p, obj, items, cid = self._owner_for_write(owner)
+        places = parse_places(where)
+        same = to_owner.lower() == owner.lower()
+        if not same:
+            tp, tobj, titems, tcid = self._owner_for_write(to_owner)
+            # two spellings of one file: written once, or the second write would undo the first
+            same = tp == p
+        if same:
+            tp, tobj, titems, tcid = p, obj, items, cid
+        if same and any(
+            (c.mode, c.page, c.location, c.in_stash_file)
+            == (src.mode, src.page, src.location, src.in_stash_file)
+            for c in places
+        ):
+            raise Refused(f"the items are already in the {src.label}")
+        batch = self._stored_in(items, src)
+        if not batch:
+            raise Refused(f"nothing to move: the {src.label} is empty")
+        t = self.tables
+
+        def area(it: Item) -> int:
+            d = t.item(it.code)
+            return d.width * d.height if d else 1
+
+        batch.sort(key=lambda it: (-area(it), it.y, it.x))
+        not_cube = [c for c in places if c.page != PAGE_CUBE]
+        # the Horadric Cube, when the cube is the only place to go to, stays where it is
+        stays = [not not_cube and it.code.strip() == "box" for it in batch]
+        left = [it for it, s in zip(batch, stays) if s]
+        go = [it for it, s in zip(batch, stays) if not s]
+        if not go:
+            raise Refused(
+                "nothing to move: only the Horadric Cube is there, and it does not go inside the cube"
+            )
+        labels = ", ".join(c.label for c in places)
+        stash_to = stash_owner(to_owner) is not None
+        moved: list[Item] = []
+        placed: dict[str, int] = {}
+        for it in go:
+            new = Item(
+                raw=bytearray(it.raw),
+                children=it.children,
+                code=it.code,
+                flags=it.flags,
+            )
+            del items[next(i for i, o in enumerate(items) if o is it)]
+            try:
+                c = self._place_first(
+                    titems,
+                    new,
+                    not_cube if it.code.strip() == "box" else places,
+                    tcid,
+                    None,
+                    None,
+                    stash_to,
+                )
+            except Refused as e:
+                if not str(e).startswith("no room"):
+                    raise Refused(f"{e}; nothing was moved") from e
+                raise Refused(
+                    f"room for {len(moved)} of {len(go)} items in the {labels}; nothing was moved"
+                ) from e
+            titems.append(new)
+            moved.append(new)
+            placed[c.label] = placed.get(c.label, 0) + 1
+        writes = [(tp, tobj.to_bytes())]
+        if not same:
+            writes.append((p, obj.to_bytes()))
+        res = self._commit(
+            writes,
+            "items_move_all",
+            {"owner": owner, "from": from_where, "to": to_owner, "where": where},
+        )
+        res.update(
+            moved=len(moved), placed=placed, left=[self._item_name(it) for it in left]
+        )
+        self._charm_notes(res, moved)
+        return res
+
+    def op_items_remove_all(self, owner: str, where: str) -> dict:
+        """Every item stored in one place deleted in one write and one backup, except the Horadric Cube and
+        quest items (bulk_keeps), which stay and are named in `kept`."""
+        _want(owner=(owner, str), where=(where, str))
+        c = self._bulk_place(owner, where)
+        p, obj, items, _ = self._owner_for_write(owner)
+        there = self._stored_in(items, c)
+        if not there:
+            raise Refused(f"nothing to delete: the {c.label} is empty")
+        kept = [it for it in there if self.bulk_keeps(it)]
+        gone = [it for it in there if not self.bulk_keeps(it)]
+        if not gone:
+            raise Refused(
+                "nothing to delete: only the Horadric Cube and quest items are there, "
+                "and Delete all keeps them"
+            )
+        out = {id(it) for it in gone}
+        items[:] = [it for it in items if id(it) not in out]
+        res = self._commit(
+            [(p, obj.to_bytes())], "items_remove_all", {"owner": owner, "where": where}
+        )
+        res.update(
+            count=len(gone),
+            removed=[self._item_name(it) for it in gone],
+            kept=[self._item_name(it) for it in kept],
+        )
+        return res
 
     # ------------------------------------------------------------ mercenary
     def _merc_types(self) -> dict[int, dict]:

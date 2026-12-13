@@ -906,6 +906,7 @@ class App:
                  "set_waypoints": "Waypoints changed", "stash_counters": "Stash counters changed",
                  "set_progress": "Progress changed", "item_add": "Item added", "item_remove": "Item removed",
                  "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",
+                 "items_move_all": "Items moved", "items_remove_all": "Items removed",
                  "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied"}
 
     def _log(self) -> dict:
