@@ -187,6 +187,23 @@ class Resolving(Sandbox):
         self.assertEqual(res.steps[1].args["spec"]["base"], "xtp")
         self.char()
 
+    def test_class_only_runeword_falls_back_to_best_base_for_any_class(self):
+        res = self.rv.resolve([{"do": "give", "item": "chaos"}], "Phasinghydravid")
+        self.assertEqual(res.asks, [])
+        self.assertEqual([s.op for s in res.steps], ["forge_item"])
+        self.assertEqual(res.steps[0].args["spec"]["base"], "7xf")
+        self.mgr.run(res.steps[0].op, res.steps[0].args)
+        self.char("Phasinghydravid")
+
+    def test_runeword_spec_with_base_code(self):
+        spirit = self.rv.cat.find("spirit", ("runeword",)).entry
+        spec, label = self.rv._runeword_spec(spirit, None, "Paladin", None, None, 200, base_code="uit")
+        self.assertEqual(spec["base"], "uit")
+        self.assertEqual(label, "Spirit (Monarch)")
+        enigma = self.rv.cat.find("enigma", ("runeword",)).entry
+        asked = self.rv._runeword_spec(enigma, None, "Paladin", None, None, 200, base_code="uit")
+        self.assertTrue(hasattr(asked, "question") and "cannot be made" in asked.question)
+
     def test_unknown_names_ask(self):
         res = self.rv.resolve([{"do": "give", "item": "zzqqx"}], self.name)
         self.assertEqual(res.steps, [])
@@ -667,6 +684,75 @@ class CharacterTab(LocalPage):
             out = self.app.make(self.who, n, "inventory", [])
         self.assertTrue(asked)
         self.assertIn("steps", out, out)
+
+    def test_add_item_search_runeword_with_base(self):
+        for q in ("spirit monarch", "monarch spirit", "spirit in a monarch"):
+            rows = self.app.find_items(q)["items"]
+            self.assertTrue(rows, q)
+            self.assertEqual((rows[0]["kind"], rows[0]["label"], rows[0].get("base")),
+                             ("runeword", "Spirit (Monarch)", "uit"), q)
+        for q, want_label, want_base in (
+            ("cta crystal sword", "Call to Arms (Crystal Sword)", "crs"),
+            ("infinity thresher", "Infinity (Thresher)", "7s8"),
+            ("enigma mage plate", "Enigma (Mage Plate)", "xtp"),
+        ):
+            rows = self.app.find_items(q)["items"]
+            self.assertTrue(rows, q)
+            self.assertEqual((rows[0]["kind"], rows[0]["label"], rows[0].get("base")),
+                             ("runeword", want_label, want_base), q)
+        for q in ("spirit buckler", "enigma monarch"):
+            rows = self.app.find_items(q)["items"]
+            self.assertFalse([r for r in rows if "base" in r], (q, rows))
+        spirit_only = self.app.find_items("spirit")["items"]
+        self.assertEqual(spirit_only[0]["label"], "Spirit (runeword)")
+        self.assertFalse([r for r in spirit_only if "base" in r])
+        # an item's whole name stays first: the unique Spirit Ward, then Spirit made in a Ward
+        rows = self.app.find_items("spirit ward")["items"]
+        self.assertEqual(rows[0]["kind"], "unique", rows)
+        self.assertNotIn("base", rows[0])
+        self.assertTrue(rows[0]["label"].startswith("Spirit Ward"), rows)
+        self.assertIn({"n": spirit_only[0]["n"], "kind": "runeword", "label": "Spirit (Ward)", "base": "uts"}, rows)
+        # a word that names many bases ("armor", "sword") makes no base rows: the first row is as before,
+        # the runeword in the best base the character can use
+        enigma_n = self.app.find_items("enigma")["items"][0]["n"]
+        for q, want in (("enigma armor", (enigma_n, "Enigma (runeword)")),
+                        ("spirit sword", (spirit_only[0]["n"], "Spirit (runeword)"))):
+            rows = self.app.find_items(q)["items"]
+            self.assertFalse([r for r in rows if "base" in r], (q, rows))
+            self.assertEqual((rows[0]["n"], rows[0]["label"]), want, q)
+        made = self.app.make(self.who, enigma_n, "stash", [], base=None)   # the base it can hold, as before
+        self.assertEqual((made["steps"][0]["args"]["spec"]["base"], made["label"]), ("brs", "Enigma (Breast Plate)"))
+
+    def test_add_item_make_runeword_with_base(self):
+        hit = self.app.find_items("spirit monarch")["items"][0]
+        out = self.post("/api/make", {"name": self.who, "n": hit["n"], "where": "stash", "steps": [], "base": "uit"})
+        self.assertEqual(len(out["steps"]), 1, out)
+        step = out["steps"][0]
+        self.assertEqual(step["op"], "forge_item")
+        self.assertEqual(step["args"]["spec"]["base"], "uit")
+        tried = self.app.change(self.who, out["steps"])
+        self.assertIn("view", tried, tried)
+        in_stash = [i for i in self.stored(tried["view"], "stash")
+                    if "Spirit" in i["name"] and i["code"].strip() == "uit"]
+        self.assertEqual(len(in_stash), 1, self.stored(tried["view"], "stash"))
+
+        enigma_n = self.app.find_items("enigma")["items"][0]["n"]
+        bad_row = self.app.make(self.who, enigma_n, "stash", [], base="uit")
+        self.assertIn("cannot be made", bad_row.get("error", ""), bad_row)
+
+        shako_n = self.app.find_items("shako")["items"][0]["n"]
+        for n, base in ((hit["n"], "zzz"), (hit["n"], ""), (hit["n"], "r30"), (hit["n"], 123), (shako_n, "uit")):
+            err = self.app.make(self.who, n, "stash", [], base=base)
+            self.assertEqual(err, {"error": "which item, and where?"}, (n, base, err))
+
+    def test_add_item_make_class_only_runeword_on_sorceress(self):
+        chaos_n = self.app.find_items("chaos")["items"][0]["n"]
+        out = self.app.make("Phasinghydravid", chaos_n, "stash", [])
+        self.assertIn("steps", out, out)
+        self.assertEqual(len(out["steps"]), 1)
+        self.assertEqual(out["steps"][0]["op"], "forge_item")
+        tried = self.app.change("Phasinghydravid", out["steps"])
+        self.assertIn("view", tried, tried)
 
 
 class Updating(unittest.TestCase):

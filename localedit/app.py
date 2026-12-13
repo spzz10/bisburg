@@ -43,6 +43,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from pd2save import forge
 from pd2save.items import CUBE_CODE
 from pd2save.ops import (HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, PartlyWritten, Refused,
                          SaveManager)
@@ -583,7 +584,8 @@ class App:
         return self._entry_text(rv, e)[0]
 
     def find_items(self, q) -> dict:
-        """The game's items `q` names: what the chat takes it for (a short name, a whole name, a kind of
+        """The game's items `q` names: the item `q` is the whole name of, then a runeword paired with one base
+        `q` names exactly ("spirit monarch"), then what else the chat takes `q` for (a short name, a kind of
         item), a set's or a group's pieces, then every item whose name, base, set or own lines have every word
         of `q` (uniques, set items, runewords, then plain ones); a misspelled name when nothing else fits. Items
         the tab cannot make (plain rings, amulets, charms, jewels, quest items but the Horadric Cube) are left
@@ -599,6 +601,46 @@ class App:
         cat = rv.cat
         index, _ = self._catalog_cache(rv)
         order = {"unique": 0, "set": 1, "runeword": 2, "item": 3}
+        base_rows: list[dict] = []
+        if len(ws) >= 2:
+            seen_base: set[tuple[int, str]] = set()
+            cands: list[tuple[int, str, int, str, str]] = []
+            for cut in range(1, len(ws)):
+                for rw_ws, base_ws in ((ws[:cut], ws[cut:]), (ws[cut:], ws[:cut])):
+                    rm = cat.find(" ".join(rw_ws), ("runeword",))
+                    if not (rm.ok and rm.how in ("exact", "alias")):
+                        continue
+                    bw = list(base_ws)
+                    while bw and bw[0] in ("in", "a", "an", "the"):
+                        bw.pop(0)
+                    if not bw:
+                        continue
+                    # one exact base only: "armor", "sword" or "plate" names many, and then the runeword is
+                    # made in its best base as before ("enigma armor" is still Enigma in the auto-chosen base)
+                    bm = cat.base(" ".join(bw))
+                    if not bm.ok or not bm.entry.code:
+                        continue
+                    rw, b = rm.entry, bm.entry
+                    rw_i = index.get(id(rw))
+                    if rw_i is None or (rw_i, b.code) in seen_base:
+                        continue
+                    made = [x["id"] for x in forge.options(rv.t, "runeword", "", base=b.code, limit=500)["results"]]
+                    rid = next((i for i in rw.ids if i in made), None)
+                    if rid is None:
+                        continue
+                    seen_base.add((rw_i, b.code))
+                    cands.append((rw_i, rw.name, rid, b.code, b.name))
+            if cands:
+                with self.work:
+                    for rw_i, rw_name, rid, code, base_name in cands:
+                        if len(base_rows) >= 14:
+                            break
+                        try:
+                            rv.mgr.run("forge_preview", {"spec": {"quality": "runeword", "id": rid, "base": code}})
+                        except Refused:
+                            continue
+                        label = f"{rw_name} ({base_name})"
+                        base_rows.append({"n": rw_i, "kind": "runeword", "label": label, "base": code})
         seen: set[int] = set()
         out: list[tuple[int, catalog.Entry]] = []
 
@@ -613,6 +655,8 @@ class App:
         named = [m.entry] if m.entry else list(m.choices)
         if m.how in ("alias", "exact", "kind", "words"):
             add(sorted(named, key=lambda e: (order.get(e.kind, 9), index.get(id(e), 0))))
+        # an item's whole name ("spirit ward" is a unique) stays above a runeword made in a base it names
+        k = len(out) if m.how in ("alias", "exact") else 0
         add(cat.pieces(raw))
         hits = []
         for i, e in enumerate(cat.entries):
@@ -623,16 +667,17 @@ class App:
         add(h[4] for h in hits)
         # nothing else: a misspelling of one name ("shaco", "infinty"). Four letters are a letter off too many
         # names to guess at ("misc" is not Mist), and names that only look alike (m.near) are not offered.
-        if not out and m.how == "close" and len(f) >= 5:
+        if not out and not base_rows and m.how == "close" and len(f) >= 5:
             add(named)
-        return {"items": [{"n": i, "kind": e.kind, "label": self._entry_label(rv, e)} for i, e in out[:14]]}
+        rows = [{"n": i, "kind": e.kind, "label": self._entry_label(rv, e)} for i, e in out]
+        return {"items": (rows[:k] + base_rows + rows[k:])[:14]}
 
-    def make(self, name, n, where, steps=None) -> dict:
-        """The step that makes catalog entry `n` for `name` in `where`: a unique or set item, a runeword in the
-        best base the character can use (as the chat picks it), or a plain item. The character is read as the
-        tab shows it, with its unsaved changes (`steps`): its class picks a random class-skills roll (Hellfire
-        Torch) and the runeword's base, and its strength with its gear, plus the stat points it has to spend,
-        which bases it can hold. The tab tries and shows the step."""
+    def make(self, name, n, where, steps=None, base=None) -> dict:
+        """The step that makes catalog entry `n` for `name` in `where`: a unique or set item, a runeword in
+        `base` (when given) or in the best base the character can use (as the chat picks it), or a plain item.
+        The character is read as the tab shows it, with its unsaved changes (`steps`): its class picks a random
+        class-skills roll (Hellfire Torch) and the runeword's base, and its strength with its gear, plus the
+        stat points it has to spend, which bases it can hold. The tab tries and shows the step."""
         rv = self.rv
         if rv is None:
             return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
@@ -640,6 +685,10 @@ class App:
         if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < len(es) or not isinstance(where, str) \
                 or not charview._PLACES.match(where):
             return {"error": "which item, and where?"}
+        if base is not None:
+            d = rv.t.items.get(base) if isinstance(base, str) and 1 <= len(base) <= 4 else None
+            if es[n].kind != "runeword" or d is None or d.kind not in ("weapon", "armor"):
+                return {"error": "which item, and where?"}
         checked = charview.check(steps or [])
         if isinstance(checked, str):
             return {"error": checked}
@@ -657,7 +706,7 @@ class App:
             if not isinstance(eff_str, int):
                 eff_str = st.get("strength")
             reach = (eff_str + int(st.get("statpts") or 0)) if isinstance(eff_str, int) else None
-            made = crv._spec(es[n], {}, cls, eff_str, reach=reach)
+            made = crv._spec(es[n], {}, cls, eff_str, reach=reach, base_code=base)
             if isinstance(made, Ask):
                 return made
             kind, what, label = made
@@ -1299,7 +1348,7 @@ def make_handler(app: App):
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
                      "/api/find_items": lambda: app.find_items(body.get("q")),
                      "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where"),
-                                                   body.get("steps")),
+                                                   body.get("steps"), body.get("base")),
                      "/api/build/bases": lambda: app.build_bases(body.get("q"), body.get("quality")),
                      "/api/build/options": lambda: app.build_options(body.get("quality"), body.get("base"),
                                                                      body.get("recipe"), body.get("ilvl")),

@@ -429,11 +429,13 @@ class Resolver:
     def _runeword_spec(self, e: catalog.Entry, base_text: str | None, char_class: str | None,
                        slot: str | None, ethereal: bool | None, max_str: int | None,
                        merc_act: int | None = None, reach: int | None = None,
-                       cmd: dict | None = None) -> tuple[dict, str] | Ask:
+                       cmd: dict | None = None, base_code: str | None = None) -> tuple[dict, str] | Ask:
         """The forge spec of a runeword: the base the player named, else the best base for the class (the
         base ranking the Upgrades page uses, D872.1) that the wearer can use, on the runeword row made for
         that kind of base."""
-        if base_text:
+        if base_code:
+            code = base_code
+        elif base_text:
             bm = self.cat.base(base_text)
             if not bm.ok:
                 hit = self._spelled(bm.choices) or self._in_request(base_text, ("item",))
@@ -454,6 +456,9 @@ class Resolver:
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if not groups and max_str is not None:   # none it can hold: the best one (equip then says why not)
                 r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, None, 10)
+                groups = [g for g in r.get("groups", []) if g.get("ranked")]
+            if not groups and char_class:   # class-only bases (Chaos, Pattern...): the best one for any class
+                r = baserank.rank_bases(self.t, e.name, None, "auto", None, None, 10)
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if slot == "left hand":
                 groups = [g for g in groups if g["kind"] != "weapons"] or groups
@@ -499,12 +504,12 @@ class Resolver:
 
     def _spec(self, e: catalog.Entry, cmd: dict, char_class: str | None,
               max_str: int | None = None, merc_act: int | None = None,
-              reach: int | None = None) -> tuple[str, object, str] | Ask:
+              reach: int | None = None, base_code: str | None = None) -> tuple[str, object, str] | Ask:
         """("forge", spec, label) for a unique, set item or runeword; ("code", code, label) for a plain item."""
         eth = cmd.get("ethereal")
         if e.kind == "runeword":
             r = self._runeword_spec(e, cmd.get("base"), char_class, cmd.get("slot"), eth, max_str, merc_act, reach,
-                                    cmd)
+                                    cmd, base_code=base_code)
             return r if isinstance(r, Ask) else ("forge", r[0], r[1])
         if e.kind in ("unique", "set"):
             spec = {"quality": e.kind, "id": e.id}

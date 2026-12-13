@@ -471,9 +471,9 @@ const CV = (() => {
     const where = S.place.startsWith("shared:") ? `shared tab ${S.place.slice(7)}` : S.place;
     const q = h("input", { type: "search", id: "cv-add-q", placeholder: `Add a new item to the ${where}: type its name`, autocomplete: "off", spellcheck: "false" });
     draft(q, `add:${who}`, "");
-    const make = async (n) => {   // while a change is tried, the new item waits its turn (push queues it)
+    const make = async (n, base) => {   // while a change is tried, the new item waits its turn (push queues it)
       let r;
-      try { r = await api("/api/make", { name: who, n, where: S.place, steps: S.pending }); } catch (e) { r = { error: "BISburg did not answer." }; }
+      try { r = await api("/api/make", { name: who, n, where: S.place, steps: S.pending, base }); } catch (e) { r = { error: "BISburg did not answer." }; }
       if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }
       q.value = ""; list.hidden = true; clearTimeout(addTimer); push(...r.steps);
     };
@@ -484,14 +484,14 @@ const CV = (() => {
       try { r = await api("/api/find_items", { q: text }); } catch (e) { r = { items: [] }; }
       if (q.value.trim() !== text) return;
       const items = r.error ? [] : r.items || [];
-      list.replaceChildren(...(items.length ? items.map((i) => h("button", { type: "button", class: `k-${i.kind}`, onclick: () => make(i.n) }, i.label))
+      list.replaceChildren(...(items.length ? items.map((i) => h("button", { type: "button", class: `k-${i.kind}`, onclick: () => make(i.n, i.base) }, i.label))
         : [h("div", { class: "hint", text: "No item of the game has that name." })]));
       list.hidden = false;
     };
     q.addEventListener("input", () => { clearTimeout(addTimer); addTimer = setTimeout(find, 180); });
     q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const b = list.querySelector("button"); if (b) b.click(); } });
     return h("div", { class: "cv-add" }, q, list,
-      h("div", { class: "hint", text: "Uniques, set items, runewords (in the best base the character can use) and plain items. Made with perfect rolls: select it to change them." }),
+      h("div", { class: "hint", text: "Uniques, set items, runewords (in the best base the character can use, or add a base's name to choose it: spirit monarch) and plain items. Made with perfect rolls: select it to change them." }),
       h("button", { type: "button", class: "ghost cv-build-open", onclick: () => openBuild() }, "Magic, rare or crafted: choose the affixes…"));
   }
 

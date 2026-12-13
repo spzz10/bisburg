@@ -2,6 +2,21 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Add a new item takes a runeword's base by name, and class-only runewords no longer dead-end
+
+In the Character tab's **Add a new item** search, typing a base beside a runeword's name (in either order, with or
+without words like "in a": `spirit monarch`, `monarch spirit`, `spirit in a monarch`, `cta crystal sword`) now lists
+that runeword in that base first, leaving out bases that cannot hold it (too few sockets or the wrong item type).
+Picking it makes the runeword in that exact base instead of the character's automatically chosen one; typing the
+runeword's name alone still gives the same list as before. Only a word that names one base exactly does this: a word
+that names many bases (`enigma armor`, `spirit sword`) still gives the same first row as before, the runeword in the
+best base the character can use, so pressing Enter makes what it made before. When the whole search is an item's own
+name (`spirit ward` is a unique), that item stays first and the runeword in that base comes right after it. When no
+base is given and a runeword's bases all belong to
+another class (such as Chaos on a Sorceress), BISburg now picks the best base for any class instead of answering
+"Which base should ... be made in?", a question the Character tab had no way to answer (in chat, giving one now works,
+and equipping it still refuses with the ordinary class reason).
+
 ## Unreleased: a new or imported character arrives with a Horadric Cube, and one can be added
 
 The cube is a quest item, and BISburg made no quest item, so a character it made or imported had no cube and nothing
