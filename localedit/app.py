@@ -44,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from pd2save import forge
+from pd2save.d2s import validate_name
 from pd2save.items import CUBE_CODE
 from pd2save.ops import (HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, PartlyWritten, Refused,
                          SaveManager)
@@ -79,10 +80,17 @@ def _why_not(c: dict) -> dict:
     if c.get("editable") is not False:
         return {}
     err = str(c.get("error") or "")
-    if err.startswith("name inside the file"):
-        why = ("The name inside this save is not its file name (was the file renamed?). "
-               "Give it back its old name to open it.")
-        return {"error": why, "detail": err[:300], "backups": False}   # renaming it back is the fix, not a backup
+    if c.get("renamed"):   # the fix is a name (the file's, or its old one), not a backup
+        internal, stem = c.get("name"), Path(str(c.get("file") or "")).stem
+        out = {"detail": err[:300], "backups": False, "file": c.get("file")}
+        try:
+            validate_name(stem)
+        except ValueError:
+            return {**out, "error": f"The name inside this save is {internal}, not its file name, and {stem!r} is not a "
+                                    "name the game allows (2 to 15 letters, at most one - or _ in the middle). Rename "
+                                    f"the file to such a name, or back to {internal}."}
+        return {**out, "rename": stem, "error": f"The name inside this save is {internal}, not its file name {stem} (was "
+                                                f"the file renamed?). Name it {stem} to open it, or give the file back its old name."}
     why = ("This save could not be read: it is damaged or cut short, or it is from a game version "
            "the app does not know.")
     return {"error": why, "detail": err[:300], "backups": True}
@@ -958,6 +966,7 @@ class App:
                  "set_waypoints": "Waypoints changed", "stash_counters": "Stash counters changed",
                  "set_progress": "Progress changed", "item_add": "Item added", "item_remove": "Item removed",
                  "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",
+                 "take_file_name": "Character named after its file",
                  "items_move_all": "Items moved", "items_remove_all": "Items removed",
                  "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied"}
 
@@ -1235,6 +1244,37 @@ class App:
             self._remember({x: r.get("backup") for x in r.get("files", [])}, [line], [])
         return {"done": line, "files": r.get("files", [])}
 
+    def take_file_name(self, file) -> dict:
+        """A save whose file was renamed in Windows: write the file's name into it, so the game and BISburg open it."""
+        if not self.mgr:
+            return {"error": self.problem or "No Save folder yet."}
+        why = self._not_now()
+        if why:
+            return {"error": why}
+        if not isinstance(file, str) or not any(f.name == file for f in self.mgr.save_dir.glob("*.d2s")):
+            return {"error": "Which save?"}
+        if self.mgr.game_running():
+            return {"game_running": True, "error": "Diablo II is running: close it, then press Name it again. Nothing was written."}
+        with self.work, self._press():
+            try:
+                r = self.mgr.run("take_file_name", {"file": file})
+            except PartlyWritten as e:   # the write failed and the file could not be put back as it was
+                why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause)
+                return {"error": f"{file} could not be written ({why}); it may hold the new name now. Press Name it again."}
+            except (Refused, GameRunning) as e:
+                return {"error": f"Nothing was written: {e}"}
+            except OSError as e:   # locked or the disk full: _commit rolled back
+                return {"error": f"Nothing was written: {_os_reason(e)}."}
+            stem = Path(r["files"][0]).stem
+            line = f"{stem} now has its file's name (it was {r.get('was')}); it opens in the game and here"
+            self._note_writes([(r, line)])
+            # Not an Undo step: Undo would write back a save whose name is not its file's, which every write
+            # refuses; and an earlier Undo kept would undo a change the player did not just make.
+            self.last = None
+        self.selected = stem
+        self.save_cfg(selected=stem)
+        return {"done": line, "name": stem}
+
     def settings(self, body: dict) -> dict:
         if "updates" in body:
             self.updates.enabled = bool(body["updates"])
@@ -1343,6 +1383,7 @@ def make_handler(app: App):
                      "/api/backups": lambda: app.backups(body.get("name"), bool(body.get("stash"))),
                      "/api/restore": lambda: app.restore(body.get("name"), body.get("id"), bool(body.get("force")),
                                                          bool(body.get("stash"))),
+                     "/api/take_file_name": lambda: app.take_file_name(body.get("file")),
                      "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),

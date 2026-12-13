@@ -314,8 +314,23 @@ function renderState() {
   for (const c of st.characters) {
     if (c.editable === false) {   // does not open: say why, and it cannot be picked
       const d = el("div", "char off"), t = el("span", "cname");
-      t.append(el("b", "", c.name || "?"), el("small", "", c.error || "This save could not be read."));
+      const renamed = c.file && c.backups === false, sm = el("small", "", c.error || "This save could not be read.");
+      t.append(el("b", "", renamed ? c.file.replace(/\.d2s$/i, "") : (c.name || "?")), sm);   // the name the player gave the file
       d.append(el("i", "lv", "?"), t);
+      if (c.rename) {   // write the file's name into the save, so it opens
+        const nb = el("button", "ghost", "Name it " + c.rename); nb.type = "button";
+        nb.title = "Write this name into the save so the game and BISburg open it. A copy is kept in its Backups folder first.";
+        nb.onclick = async () => {
+          nb.disabled = true;
+          let r;
+          try { r = await api("/api/take_file_name", { file: c.file }); }
+          catch (e) { r = { error: "BISburg did not answer." }; }
+          if (r.error) { sm.textContent = r.error; say("bot err", r.error); nb.disabled = false; return; }
+          say("bot done", r.done);
+          st.selected = r.name; await poll(); CV.select(r.name);
+        };
+        d.append(nb);
+      }
       if (c.backups !== false) {   // a renamed file is fixed by its old name, not by a backup
         const bb = el("button", "ghost", "Backups"); bb.type = "button";
         bb.title = "Put back a copy BISburg kept before one of its changes";

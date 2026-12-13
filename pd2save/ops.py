@@ -99,7 +99,7 @@ WRITE_OPS = {
     "stash_gold", "stash_currency", "stash_counters", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
     "fix_socketed_gems", "respec", "stash_take", "revive_character",
-    "items_move_all", "items_remove_all",
+    "items_move_all", "items_remove_all", "take_file_name",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
@@ -819,6 +819,7 @@ class SaveManager:
                 entry["editable"] = True
                 if ch.name.lower() != f.stem.lower():
                     entry["editable"] = False
+                    entry["renamed"] = True   # take_file_name writes the file's name into it
                     entry["error"] = f"name inside the file is {ch.name!r}, file is {f.stem!r}"
             except Exception as e:
                 entry.update({"name": f.stem, "editable": False,
@@ -1833,7 +1834,8 @@ class SaveManager:
                     if not d.is_dir():
                         continue
                     m = self.backup_meta(d.name)
-                    if m is None:
+                    # take_file_name's copy is a save whose name is not its file's: every write refuses it
+                    if m is None or m.get("op") == "take_file_name":
                         continue
                     files = list(m.get("files", {}))
                     if name and not any(Path(f).stem.lower() == name.lower() for f in files):
@@ -2126,6 +2128,35 @@ class SaveManager:
             raise Refused(f"{dst.name} already exists")
         ch.name = new_name
         return self._save_char(dst, ch, "clone", {"name": name, "new_name": new_name})
+
+    def op_take_file_name(self, file: str) -> dict:
+        """A save whose file was renamed (the name inside it is not the file's): write the file's name into it, so
+        the game and BISburg open it. The file's name wins: the player chose it. Its .key/.ma0-.ma3/.map files are
+        left alone; the game makes them again for the new name."""
+        if not isinstance(file, str) or any(s in file for s in "/\\:") or file in (".", "..") \
+                or not file.lower().endswith(".d2s"):
+            raise Refused("that save is no longer in the Save folder")
+        found = next((f for f in self.save_dir.glob("*.d2s") if f.name.lower() == file.lower()), None)
+        if found is None or not found.is_file():
+            raise Refused("that save is no longer in the Save folder")
+        p = self._confine(found)
+        new = p.stem
+        try:
+            validate_name(new)
+        except ValueError:
+            raise Refused(f"{new!r} is not a name the game allows (2 to 15 letters, at most one - or _ in the "
+                          "middle): rename the file to such a name, or back to its old name") from None
+        try:
+            ch = Character.parse(p.read_bytes(), self.tables)
+        except (SaveFormatError, ItemParseError, EOFError) as e:
+            raise Refused(f"{p.name} does not parse with the installed PD2 tables (older season?): {e}") from e
+        if ch.name.lower() == new.lower():
+            raise Refused(f"{new} already has its file's name")
+        old = ch.name
+        ch.name = new
+        res = self._save_char(p, ch, "take_file_name", {"name": new, "was": old})
+        res["was"] = old
+        return res
 
     def op_restore(self, name: str, backup: str, whole: bool = False, group: str | None = None) -> dict:
         """Put back `name`'s file (a character, or "shared" for each shared stash) from a backup. With `whole`, every

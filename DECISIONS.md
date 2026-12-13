@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a save renamed in Windows can take its file's name in one press
+
+A save whose file was renamed or copied in Windows keeps the old name inside it, and neither the game nor BISburg
+opens a save whose name is not its file's. The character list used to say so and stop there. Now such a save has a
+**Name it ...** button that writes the file's name into it (a backup is kept first, and the usual checks run before
+anything is written). The file's name wins over the old one because the player chose it; giving the file back its
+old name still works too. A file name the game does not allow gets no button, only the reason. This write is not an
+Undo step and is not in the Backups list: putting the copy back would write a save whose name is not its file's,
+which every write refuses, so the press could never be undone that way. The game makes the character's other files
+(.key, .ma0-.ma3, .map) again for the new name, so they are left alone.
+
 ## Unreleased: Add a new item takes a runeword's base by name, and class-only runewords no longer dead-end
 
 In the Character tab's **Add a new item** search, typing a base beside a runeword's name (in either order, with or

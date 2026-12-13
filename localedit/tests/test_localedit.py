@@ -374,6 +374,40 @@ class LocalPage(Sandbox):
         row = next(c for c in rows if "file is 'Other'" in (c.get("detail") or ""))   # listed under the name inside it
         self.assertIs(row["editable"], False)
         self.assertIs(row["backups"], False)
+        self.assertEqual((row["file"], row["rename"]), ("Other.d2s", "Other"))
+
+    def test_a_renamed_save_takes_its_file_name_in_one_press(self):
+        orig = (self.save / f"{self.name}.d2s").read_bytes()
+        (self.save / "Other.d2s").write_bytes(orig)
+        st = json.loads(self.req("/api/state")[1])
+        row = next(c for c in st["characters"] if c.get("file") == "Other.d2s")
+        self.assertEqual((row["editable"], row["backups"], row["rename"]), (False, False, "Other"))
+        r = json.loads(self.req("/api/take_file_name", {"file": "Other.d2s"})[1])
+        self.assertIn("done", r, r)
+        self.assertEqual(self.char("Other").name, "Other")
+        self.assertEqual((self.save / f"{self.name}.d2s").read_bytes(), orig)
+        st = json.loads(self.req("/api/state")[1])
+        self.assertIn("Other", [c["name"] for c in st["characters"] if c["editable"]])
+        self.assertIs(st["can_undo"], False)
+        bk = self.mgr.run("backups", {"name": "Other"})["backups"]
+        self.assertFalse([b for b in bk if b["op"] == "take_file_name"])
+
+    def test_a_file_name_the_game_does_not_allow_or_a_bad_file_writes_nothing(self):
+        orig = (self.save / f"{self.name}.d2s").read_bytes()
+        bad = self.save / "Other-x2.d2s"
+        bad.write_bytes(orig)
+        row = next(c for c in json.loads(self.req("/api/state")[1])["characters"] if c.get("file") == bad.name)
+        self.assertNotIn("rename", row)
+        r = json.loads(self.req("/api/take_file_name", {"file": bad.name})[1])
+        self.assertIn("not a name the game allows", r.get("error", ""), r)
+        self.assertEqual(bad.read_bytes(), orig)
+        (self.save / "Other.d2s").write_bytes(orig)
+        for f in ("../Other.d2s", "Gone.d2s", f"{self.name}.d2s"):
+            self.assertIn("error", json.loads(self.req("/api/take_file_name", {"file": f})[1]), f)
+        self.running = True
+        self.assertTrue(json.loads(self.req("/api/take_file_name", {"file": "Other.d2s"})[1]).get("game_running"))
+        self.assertEqual([(self.save / f).read_bytes() for f in ("Other.d2s", f"{self.name}.d2s")], [orig, orig])
+        self.assertFalse(self.mgr.backup_dir.exists() and any(self.mgr.backup_dir.iterdir()))
 
     def test_a_backup_that_does_not_open_is_not_put_back(self):
         f, _ = self._applied_then()
