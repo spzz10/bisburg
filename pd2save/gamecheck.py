@@ -138,7 +138,9 @@ def _base_problems(it, t: Tables, nm: "_Name | str", where: str) -> list[str]:
     return []
 
 
-def _item_problems(it, t: Tables, where: str) -> list[str]:
+def _item_problems(it, t: Tables, where: str, inside: bool = False) -> list[str]:
+    """`inside`: `it` is socketed in another item, so its socket mode is right and the parent keeps only its
+    "carries" and "desecrat" messages; the socket-mode message, and the name it costs, is not made for it."""
     out = []
     nm = _Name(it, t)
     bad = [s for s in _stat_names(it) if s in NEVER_SAVED]
@@ -153,9 +155,9 @@ def _item_problems(it, t: Tables, where: str) -> list[str]:
     for c in kids:
         if getattr(c, "mode", MODE_SOCKET) != MODE_SOCKET:
             out.append(f"{_name(c, t)} in {nm} ({where}) is not in socket mode")
-        out += [p.replace(f"({where})", f"(socketed in {nm})") for p in _item_problems(c, t, where)
+        out += [p.replace(f"({where})", f"(socketed in {nm})") for p in _item_problems(c, t, where, True)
                 if "carries" in p or "desecrat" in p]
-    if getattr(it, "mode", None) == MODE_SOCKET:
+    if not inside and getattr(it, "mode", None) == MODE_SOCKET:
         out.append(f"{nm} ({where}) is in socket mode but not inside an item")
     return out
 

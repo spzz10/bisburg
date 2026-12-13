@@ -337,8 +337,11 @@ class SaveManager:
                  tables: Tables | None = None,
                  game_running: Callable[[], bool] = game_running_proc,
                  clock: Callable[[], float] = time.time, writes_enabled: bool = True,
-                 checks_dir: str | Path | None = None):
+                 checks_dir: str | Path | None = None, durable: bool = True):
         self.writes_enabled = writes_enabled
+        # Writes and backups flushed to disk before they count. False only for a throwaway copy of a Save folder
+        # (localedit.rehearse): the same temp file, swap, read-back check and validation, without the flushes.
+        self.durable = durable
         self._lock_depth = 0
         self.save_dir = Path(save_dir).resolve()
         self.game_dir = Path(game_dir) if game_dir else None
@@ -550,8 +553,9 @@ class SaveManager:
             src = p.read_bytes()
             dst = bdir / p.name
             dst.write_bytes(src)
-            with open(dst, "rb+") as f:
-                os.fsync(f.fileno())
+            if self.durable:
+                with open(dst, "rb+") as f:
+                    os.fsync(f.fileno())
             if dst.read_bytes() != src:
                 raise Refused(f"backup of {p.name} did not verify; nothing written")
             files[p.name] = _sha(src)
@@ -563,7 +567,8 @@ class SaveManager:
         with open(tmp, "wb") as f:
             f.write(meta)
             f.flush()
-            os.fsync(f.fileno())
+            if self.durable:
+                os.fsync(f.fileno())
         os.replace(tmp, bdir / "meta.json")
         return bid
 
@@ -578,12 +583,13 @@ class SaveManager:
             self.sleep(wait)
 
     def _put_file(self, p: Path, data: bytes) -> None:
-        """`data` into `p` whole or not at all: a temp file beside it, flushed to disk, then swapped in."""
+        """`data` into `p` whole or not at all: a temp file beside it, flushed to disk (`durable`), then swapped in."""
         tmp = p.with_name(f".{p.name}.pd2save-tmp")
         with open(tmp, "wb") as f:
             f.write(data)
             f.flush()
-            os.fsync(f.fileno())
+            if self.durable:
+                os.fsync(f.fileno())
         try:
             self._retry(lambda: os.replace(tmp, p))
         except OSError:

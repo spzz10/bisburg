@@ -15,14 +15,16 @@ from pathlib import Path
 from unittest import mock
 
 from localedit import catalog, commands, ground, prompt
-from localedit import charview
+from localedit import charview, rehearse
 from localedit.charview import describe
 from localedit.resolve import Resolver, merc_can_use
-from pd2save.d2s import OFF_STATUS, Character
-from pd2save.ops import PartlyWritten, Refused
+from pd2save import gamecheck
+from pd2save.d2s import OFF_STATUS, Character, SharedStash
+from pd2save.items import MODE_SOCKET
+from pd2save.ops import PartlyWritten, Refused, SaveManager
 
 from . import support as names
-from .support import STASH, TABLES, Sandbox, assert_clean
+from .support import SAVES, STASH, TABLES, Sandbox, assert_clean
 
 CHARS = [{"name": "PaladinHammerdi", "class": "Paladin", "level": 75},
          {"name": "Phasinghydravid", "class": "Sorceress", "level": 96},
@@ -82,9 +84,9 @@ class Grounding(unittest.TestCase):
         self.assertTrue(g("equip an eth insight on the merc",
                           [{"do": "equip", "item": "eth insight", "merc": True}])[0]["ethereal"])
 
-    def test_items_with_chosen_stats_are_asked(self):
-        out = g("make me an amulet with +3 to all skills", [{"do": "give", "item": "amulet"}])
-        self.assertEqual(out[0]["do"], "ask")
+    def test_an_item_with_chosen_stats_stays_a_give_for_the_resolver_to_ask(self):
+        self.assertEqual(g("make me an amulet with +3 to all skills", [{"do": "give", "item": "amulet"}]),
+                         [{"do": "give", "item": "amulet"}])
 
     def test_give_and_wear_one_item(self):
         out = g("give me a shako and put it on", [{"do": "give", "item": "shako"}, {"do": "equip", "item": "shako"}])
@@ -229,11 +231,13 @@ class LocalPage(Sandbox):
         self.app.warm()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), appmod.make_handler(self.app))
         self.app.port = self.srv.server_address[1]
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        # a short poll: tearDown's shutdown() waits up to one poll per test (0.5 s by default)
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def tearDown(self):
         self.srv.shutdown()
         self.srv.server_close()
+        self.app.trial.close()
         super().tearDown()
 
     def req(self, path, body=None, token=True, host=None):
@@ -846,3 +850,143 @@ class CommitRollback(Sandbox):
         self.assertIn(self.char_path.name, str(e))
         self.assertEqual(self.waits, [0.05, 0.1, 0.2, 0.4])   # the putting back was tried 5 times
         self.assertEqual(self.tmp_left(), [])
+
+
+class KeptTrial(Sandbox):
+    """The Character tab's tried copy is kept from one change to the next (rehearse.Trial): a change runs only
+    itself, and the plan and the view are those of trying every change again on a fresh copy."""
+
+    who = "PaladinHammerdi"
+
+    def setUp(self):
+        super().setUp()
+        self.trial = rehearse.Trial()
+        self.addCleanup(self.trial.close)
+        v = charview.view(self.mgr, self.who, False)
+        inv = [i["key"] for i in v["items"] if i["mode"] == 0 and i["where"].startswith("inventory (")]
+        box = [i["key"] for i in v["items"] if i["mode"] == 0 and i["where"].startswith("stash (")]
+        st = self.mgr.run("show", {"name": self.who, "section": "stats"})["stats"]
+        w, self.moved = self.who, inv[0]
+        self.steps = [
+            {"op": "set_gold", "args": {"name": w, "gold": 1234}},
+            {"op": "item_move", "args": {"owner": w, "key": inv[0], "where": "stash"}},
+            {"op": "set_stats", "args": {"name": w, "vitality": st["vitality"] + 5}},
+            {"op": "item_move", "args": {"owner": w, "key": box[0], "where": "inventory"}},
+            {"op": "item_move", "args": {"owner": w, "key": inv[1], "where": "shared:1", "to_owner": "shared",
+                                         "x": 0, "y": 0}},
+            {"op": "set_gold", "args": {"name": w, "gold": 4321}},
+            {"op": "item_move", "args": {"owner": w, "key": inv[0], "where": "inventory"}},
+            {"op": "set_stats", "args": {"name": w, "energy": st["energy"] + 3}},
+        ]
+
+    def tried(self, steps, keep):
+        return rehearse.rehearse_steps(self.mgr, charview.check(steps), charview.describe,
+                                       lambda sb: charview.view(sb, self.who, False), keep=keep)
+
+    @staticmethod
+    def answer(pl):
+        return [s.line for s in pl.steps], pl.details, pl.stamp, pl.failed, pl.view
+
+    def backups(self) -> int:
+        return len(list(self.trial.sb.backup_dir.iterdir()))
+
+    def test_a_growing_list_gives_the_answer_of_a_fresh_try(self):
+        for n in range(1, len(self.steps) + 1):
+            pl = self.tried(self.steps[:n], self.trial)
+        self.assertIsNone(pl.failed)
+        self.assertEqual(self.answer(pl), self.answer(self.tried(self.steps, None)))
+
+    def test_only_the_new_step_runs(self):
+        sb, count = None, 0
+        for n in range(1, len(self.steps) + 1):
+            pl = self.tried(self.steps[:n], self.trial)
+            if sb is None:
+                sb = self.trial.sb
+            self.assertIs(self.trial.sb, sb)
+            added = sum(1 for s in pl.steps if s.page == n - 1)   # the step and any stat-point step before it
+            self.assertEqual(self.backups(), count + added)
+            count += added
+
+    def test_the_same_list_again_runs_nothing(self):
+        for n in range(1, 4):
+            first = self.tried(self.steps[:n], self.trial)
+        count = self.backups()
+        again = self.tried(self.steps[:3], self.trial)
+        self.assertEqual(self.backups(), count)
+        self.assertEqual(([s.line for s in again.steps], again.view), ([s.line for s in first.steps], first.view))
+
+    def test_a_step_back_starts_a_fresh_copy(self):
+        for n in range(1, 5):
+            self.tried(self.steps[:n], self.trial)
+        sb = self.trial.sb
+        pl = self.tried(self.steps[:2], self.trial)
+        self.assertIsNot(self.trial.sb, sb)
+        self.assertEqual(self.answer(pl), self.answer(self.tried(self.steps[:2], None)))
+
+    def test_a_changed_real_file_starts_a_fresh_copy(self):
+        self.tried(self.steps[1:3], self.trial)
+        sb = self.trial.sb
+        self.mgr.run("set_gold", {"name": self.who, "gold": 777})
+        pl = self.tried(self.steps[1:3] + self.steps[:1], self.trial)
+        self.assertIsNot(self.trial.sb, sb)
+        now = rehearse.stamp(self.save)
+        self.assertEqual(pl.stamp, {f: now[f] for f in pl.stamp})
+        mine = next(d for d in pl.details if d["who"] == self.who)
+        self.assertIn(["Gold", "777", "1234"], mine["rows"])
+        self.assertEqual(self.answer(pl), self.answer(self.tried(self.steps[1:3] + self.steps[:1], None)))
+
+    def test_a_refused_step_closes_the_trial(self):
+        self.tried(self.steps[:2], self.trial)
+        folder = Path(self.trial.dir.name)
+        bad = {"op": "item_remove", "args": {"owner": self.who, "key": "000000000000"}}
+        pl = self.tried(self.steps[:2] + [bad], self.trial)
+        self.assertEqual(pl.failed, 2)
+        self.assertEqual((self.trial.sb, self.trial.done, folder.exists()), (None, [], False))
+        pl = self.tried(self.steps[:3], self.trial)
+        self.assertEqual(self.answer(pl), self.answer(self.tried(self.steps[:3], None)))
+
+    def test_a_peek_reads_the_kept_copy_only_when_it_is_those_steps(self):
+        steps = charview.check(self.steps[:3])
+        self.tried(self.steps[:3], self.trial)
+        sb, done, count = self.trial.sb, list(self.trial.done), self.backups()
+
+        def read(copy):
+            return charview.item_options(copy, self.who, self.moved, False)
+        with mock.patch.object(rehearse, "_copy", wraps=rehearse._copy) as copied:
+            got = rehearse.peek(self.mgr, steps, read, keep=self.trial)
+        copied.assert_not_called()
+        self.assertEqual(got, rehearse.peek(self.mgr, steps, read))
+        rehearse.peek(self.mgr, steps[:2], read, keep=self.trial)
+        self.assertEqual((self.trial.sb, self.trial.done, self.backups()), (sb, done, count))
+
+    def test_close_removes_the_folder(self):
+        self.tried(self.steps[:1], self.trial)
+        folder = Path(self.trial.dir.name)
+        self.assertTrue(folder.is_dir())
+        self.trial.close()
+        self.trial.close()
+        self.assertFalse(folder.exists())
+
+    def test_a_throwaway_manager_is_not_flushed(self):
+        with mock.patch("pd2save.ops.os.fsync", side_effect=OSError(errno.EIO, "no flush here")) as fsync:
+            quick = SaveManager(self.save, None, self.tmp / "quick", tables=TABLES, game_running=lambda: False,
+                                durable=False)
+            quick.run("set_gold", {"name": self.who, "gold": 4321})
+            self.assertEqual((self.char(self.who).get_stat("gold"), len(list(quick.backup_dir.iterdir()))), (4321, 1))
+            with self.assertRaises(OSError):
+                self.mgr.run("set_gold", {"name": self.who, "gold": 1234})
+            self.assertTrue(fsync.called)
+
+    def test_socketed_items_are_checked_without_naming_them(self):
+        for f in SAVES:
+            self.assertEqual(gamecheck.character_problems(Character.parse(f.read_bytes(), TABLES), TABLES), [], f.name)
+        self.assertEqual(gamecheck.stash_problems(SharedStash.parse(STASH.read_bytes(), TABLES), TABLES), [])
+        ch = Character.parse((self.save / f"{self.who}.d2s").read_bytes(), TABLES)
+        self.assertTrue(any(getattr(it, "children", None) for it in ch.items.items))
+        with mock.patch.object(gamecheck, "_name", wraps=gamecheck._name) as named:
+            self.assertEqual(gamecheck.character_problems(ch, TABLES), [])
+        named.assert_not_called()
+        top = next(it for it in ch.items.items if it.mode == 0)
+        top.set_position(MODE_SOCKET, top.location, top.x, top.y, top.page)
+        self.assertTrue(any(p.endswith("is in socket mode but not inside an item")
+                            for p in gamecheck.character_problems(ch, TABLES)))

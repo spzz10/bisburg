@@ -2,6 +2,20 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a Character-tab change is tried as fast with forty unsaved changes as with one
+
+On the Character tab, each change used to take longer the more unsaved changes came before it: with forty of them a
+single move took several seconds, because BISburg copied the Save folder again and replayed every change from the
+first one. Now the copy the tab tries changes on is kept from one change to the next, so a new change runs only
+itself and the answer comes as quickly with forty unsaved changes as with one. Opening the stats window or an item's
+editor reads that same copy instead of making another. The copy is made afresh whenever the result could differ: the
+save files changed (**Do it**, **Undo**, **Put back**, or the game saved), the game's tables were read again after a
+Project Diablo 2 update or another game folder was chosen, an earlier change was taken back or changed (**Step back**,
+**Discard all**), or a change was refused. That copy is thrown away, so it is no longer flushed to disk after every
+change; the real save files are written, backed up, flushed and checked exactly as before. The check that a save holds
+nothing the game would refuse also no longer works out the names of runes and jewels in sockets that pass it, which
+made every change on a character with socketed gear slower.
+
 ## Unreleased: a save write that fails half-way puts back what it wrote, and says so when it cannot
 
 Some changes write two save files at once, such as moving an item between a character and the shared stash. If the

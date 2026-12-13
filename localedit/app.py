@@ -133,6 +133,7 @@ class App:
         self._labels_of: catalog.Catalog | None = None
         self._index: dict[int, int] = {}
         self._labels: dict[catalog.Entry, tuple[str, str]] = {}
+        self.trial = rehearse.Trial()        # the Character tab's tried copy, kept between its changes
         self._open(game, save)
         self.model_url = model_url
         llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
@@ -184,6 +185,7 @@ class App:
     def _open(self, game: Path | None, save: Path | None) -> None:
         """Use this game folder and Save folder: set the problem the page shows when they are not usable."""
         self.game, self.save = game, save
+        self.trial.close()
         self.problem, self.problem_kind = "", ""
         if save and save.is_dir():
             pass
@@ -505,7 +507,7 @@ class App:
             t0 = time.time()
             try:
                 pl = rehearse.rehearse_steps(self.mgr, checked, charview.describe,
-                                             lambda sb: charview.view(sb, name, stats is True))
+                                             lambda sb: charview.view(sb, name, stats is True), keep=self.trial)
             except Refused as e:
                 return {"error": str(e)}
         if pl.failed is not None:
@@ -526,7 +528,8 @@ class App:
         with self.work:
             try:
                 return {"item": rehearse.peek(self.mgr, checked,
-                                              lambda sb: charview.item_options(sb, owner, key, merc is True))}
+                                              lambda sb: charview.item_options(sb, owner, key, merc is True),
+                                              keep=self.trial)}
             except Refused as e:
                 return {"error": str(e)}
 
@@ -664,7 +667,7 @@ class App:
 
         with self.work:
             try:
-                r = rehearse.peek(self.mgr, checked, _build) if checked else _build(self.mgr)
+                r = rehearse.peek(self.mgr, checked, _build, keep=self.trial) if checked else _build(self.mgr)
             except Refused as e:
                 return {"error": str(e)}
         if isinstance(r, Ask):
@@ -1207,6 +1210,12 @@ class App:
         self.model.stop()
         if self.server:
             self.server.shutdown()
+        got = self.work.acquire(timeout=10)   # a change being tried finishes first
+        try:
+            self.trial.close()
+        finally:
+            if got:
+                self.work.release()
 
 
 def make_handler(app: App):

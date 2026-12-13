@@ -12,6 +12,7 @@ The real files are only read (`show`, `stash`); `stamp()` lets the app refuse a 
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import random
 import re
@@ -66,7 +67,53 @@ def _copy(real: SaveManager, dest: Path) -> SaveManager:
     data.mkdir()
     if real.template_dir.is_dir():
         shutil.copytree(real.template_dir, data / "templates")
-    return SaveManager(save, real.game_dir, data, tables=real.tables, game_running=lambda: False)
+    # a throwaway copy: written, backed up and checked like the real files, but never flushed to disk
+    return SaveManager(save, real.game_dir, data, tables=real.tables, game_running=lambda: False, durable=False)
+
+
+class Trial:
+    """The Character tab's tried copy, kept from one change to the next, so a change tries only itself and not every
+    unsaved change before it again. It is used again only while it is still the real folder with the first `done`
+    changes run on it: same manager, same tables, same file stamps, and the page's list starts with `done`.
+    Anything else (Do it wrote, the game saved, Step back, a PD2 update re-read the tables) makes a fresh copy."""
+
+    def __init__(self) -> None:
+        self.dir: tempfile.TemporaryDirectory | None = None
+        self.sb: SaveManager | None = None     # the copy's manager
+        self.real: SaveManager | None = None   # the manager it was copied from
+        self.tables = None                     # real.tables at copy time
+        self.before: dict = {}                 # stamp(real.save_dir) at copy time
+        self.done: list = []                   # deep copies of the (op, args) run on the copy, in order
+        self.steps: list = []                  # the plan Steps those made, stat-point steps included
+        self.snaps: dict = {}                  # {file: _snap(real, file)} read so far
+
+    def fits(self, real: SaveManager, steps: list, now: dict) -> bool:
+        """The copy is `real` as stamped `now` with the first len(done) of `steps` run on it."""
+        n = len(self.done)
+        return (self.sb is not None and self.real is real and self.tables is real.tables and self.before == now
+                and len(steps) >= n and list(steps[:n]) == self.done)
+
+    def fresh(self, real: SaveManager, now: dict) -> SaveManager:
+        """A fresh copy of `real`; `now` is its stamp taken before copying (a file the game writes meanwhile makes
+        the next request copy again, never the other way round)."""
+        self.close()
+        tables = real.tables
+        self.dir = tempfile.TemporaryDirectory(prefix="bisburg-try-", ignore_cleanup_errors=True)
+        try:
+            self.sb = _copy(real, Path(self.dir.name))
+        except BaseException:
+            self.close()
+            raise
+        self.real, self.tables, self.before = real, tables, now
+        return self.sb
+
+    def close(self) -> None:
+        """Remove the copy and forget it; twice is fine."""
+        d, self.dir = self.dir, None
+        self.sb = self.real = self.tables = None
+        self.before, self.done, self.steps, self.snaps = {}, [], [], {}
+        if d is not None:
+            d.cleanup()
 
 
 def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: str = "",
@@ -159,29 +206,73 @@ def _swap_clash(sb: SaveManager, who: str, cmd: dict, placed: list[dict], cmds: 
     return Ask(q, [a["name"], b["name"]], picks if len(picks) == 2 else [])
 
 
-def _finish(plan: Plan, real: SaveManager, sb: SaveManager, before: dict) -> None:
-    """The files the copy changed: their stamps as they were, and the from-to details."""
+def _finish(plan: Plan, real: SaveManager, sb: SaveManager, before: dict, snaps: dict | None = None) -> None:
+    """The files the copy changed: their stamps as they were, and the from-to details. `snaps` (a Trial's): the
+    real files' snapshots read so far, kept while the real files are as stamped in `before`."""
     after = stamp(sb.save_dir)
     touched = sorted(n for n in after if before.get(n, (None,))[0] is None or _differs(real, sb, n))
     plan.stamp = {n: before.get(n) for n in touched}
     for n in touched:
         try:
-            plan.details.append(_diff(n, _snap(real, n) if n in before else None, _snap(sb, n)))
+            if n not in before:
+                was = None
+            elif snaps is None:
+                was = _snap(real, n)
+            else:
+                if n not in snaps:
+                    snaps[n] = _snap(real, n)
+                was = snaps[n]
+            plan.details.append(_diff(n, was, _snap(sb, n)))
         except (Refused, ValueError, KeyError):
             plan.details.append({"who": n, "rows": [], "note": "changed"})
 
 
-def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, after=None) -> Plan:
+def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, after=None,
+                   keep: Trial | None = None) -> Plan:
     """The Character tab's changes (charview.check made them (operation, arguments)), tried in order on a copy.
     `describe(copy, op, args)` words a step from the copy just before it runs. The first step the copy refuses
     ends the run: `failed` is its index and the reason is the plan's question, nothing after it is tried.
-    `after(copy)` is kept as `view`: the page draws the copy, so the next change is made on what these made."""
+    `after(copy)` is kept as `view`: the page draws the copy, so the next change is made on what these made.
+    `keep` (the app's Trial): the copy is kept for the next call, which runs only the steps added since; when the
+    files, the tables or an earlier step differ, or a step was refused, the next call starts on a fresh copy."""
     plan = Plan()
     before = stamp(real.save_dir)
     base = _seed(before)
-    with tempfile.TemporaryDirectory(prefix="bisburg-try-") as d:
-        sb = _copy(real, Path(d))
-        for i, (op, args) in enumerate(steps):
+    if keep is None:
+        with tempfile.TemporaryDirectory(prefix="bisburg-try-") as d:
+            sb = _copy(real, Path(d))
+            _run_steps(plan, sb, steps, 0, base, describe)
+            if after and plan.failed is None:
+                plan.view = after(sb)
+            _finish(plan, real, sb, before)
+        return plan
+    ok = False
+    try:
+        if keep.fits(real, steps, before):
+            start = len(keep.done)
+            plan.steps = list(keep.steps)
+        else:
+            keep.fresh(real, before)
+            start = 0
+        _run_steps(plan, keep.sb, steps, start, base, describe, keep)
+        if after and plan.failed is None:
+            plan.view = after(keep.sb)
+        _finish(plan, real, keep.sb, before, keep.snaps)
+        ok = plan.failed is None
+    finally:
+        if not ok:   # refused or broken: the next request starts on a fresh copy
+            keep.close()
+    return plan
+
+
+def _run_steps(plan: Plan, sb: SaveManager, steps: list, start: int, base: str, describe,
+               keep: Trial | None = None) -> None:
+    """steps[start:] on the copy, each with the seed and page of its place in the whole list. `keep`: each step
+    the copy took is recorded as done."""
+    try:
+        for i in range(start, len(steps)):
+            op, args = steps[i]
+            was = copy.deepcopy((op, args)) if keep is not None else None   # before the run: an op may change args
             try:
                 s = Step(op, args, describe(sb, op, args), f"{base}:{i}", page=i)
                 try:
@@ -199,11 +290,11 @@ def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, a
                 plan.asks.append(Ask(_plain(e)))
                 break
             plan.steps.append(s)
+            if keep is not None:
+                keep.done.append(was)
+                keep.steps = list(plan.steps)
+    finally:
         random.seed()
-        if after and plan.failed is None:
-            plan.view = after(sb)
-        _finish(plan, real, sb, before)
-    return plan
 
 
 def _seed(stamps: dict) -> str:
@@ -212,10 +303,23 @@ def _seed(stamps: dict) -> str:
     return hashlib.sha1(repr(sorted(stamps.items())).encode()).hexdigest()[:16]
 
 
-def peek(real: SaveManager, steps: list[tuple[str, dict]], read):
+def peek(real: SaveManager, steps: list[tuple[str, dict]], read, keep: Trial | None = None):
     """`read(copy)` after `steps` ran on a copy of the Save folder: a question about the unsaved state (what can
-    this item be changed to?). Nothing is planned and nothing is kept; a refused step is the caller's Refused."""
-    base = _seed(stamp(real.save_dir))
+    this item be changed to?). Nothing is planned and nothing is kept; a refused step is the caller's Refused.
+    `keep` (the app's Trial): when its copy is exactly `steps` on the real files, `read` runs on it and nothing is
+    copied or run; else a throwaway copy as without it, and the kept one is left as it is. `read` only reads: a
+    kept copy it changed is dropped."""
+    now = stamp(real.save_dir)
+    if keep is not None and keep.fits(real, steps, now) and len(steps) == len(keep.done):
+        sb = keep.sb
+        mark = stamp(sb.save_dir)
+        try:
+            random.seed()
+            return read(sb)
+        finally:
+            if stamp(sb.save_dir) != mark:
+                keep.close()
+    base = _seed(now)
     with tempfile.TemporaryDirectory(prefix="bisburg-try-") as d:
         sb = _copy(real, Path(d))
         try:
