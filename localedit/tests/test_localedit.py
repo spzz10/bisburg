@@ -204,6 +204,53 @@ class Resolving(Sandbox):
         self.run_all([{"do": "stats", "strength": 10, "add": True}, {"do": "gold", "gold": 1000}])
         assert_clean(self, self.save / f"{self.name}.d2s")
 
+    def cubes(self, name):
+        return [i for i in self.char(name).items.items if i.code.strip() == "box"]
+
+    def test_horadric_cube_item_add(self):
+        self.assertEqual(self.cubes(self.name), [])
+        self.mgr.run("item_add", {"owner": self.name, "code": "box"})
+        got = self.cubes(self.name)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got[0].raw), len(self.cubes("PaladinHammerdi")[0].raw))
+        with self.assertRaisesRegex(Refused, "already has a Horadric Cube"):
+            self.mgr.run("item_add", {"owner": self.name, "code": "box"})
+        with self.assertRaisesRegex(Refused, "not into a shared stash"):
+            self.mgr.run("item_add", {"owner": "shared", "code": "box", "where": "shared:1"})
+        with self.assertRaisesRegex(Refused, "only one Horadric Cube"):
+            self.mgr.run("item_add", {"owner": "PaladinHammerdi", "code": "box", "count": 3})
+        with self.assertRaisesRegex(Refused, "quest items are not created"):
+            self.mgr.run("item_add", {"owner": self.name, "code": "hst"})
+
+    def test_horadric_cube_does_not_go_in_the_cube(self):
+        p = self.save / f"{self.name}.d2s"
+        before = p.read_bytes()
+        with self.assertRaisesRegex(Refused, "does not go inside the cube"):
+            self.mgr.run("item_add", {"owner": self.name, "code": "box", "where": "cube"})
+        self.assertEqual(p.read_bytes(), before)
+
+    def test_new_character_gets_a_horadric_cube_from_act_two(self):
+        self.mgr.template_dir.mkdir(parents=True, exist_ok=True)
+        (self.mgr.template_dir / "level1.d2s").write_bytes(names.EEEEE.read_bytes())
+        res = self.mgr.run("new_character", {"name": "Cubeholder", "char_class": "Paladin", "level": 90})
+        self.assertEqual(res["cube"], "inventory")
+        got = self.cubes("Cubeholder")
+        self.assertEqual([(i.mode, i.page) for i in got], [(0, 1)])
+        res = self.mgr.run("new_character", {"name": "Freshone", "char_class": "Paladin", "level": 1})
+        self.assertIsNone(res["cube"])
+        self.assertEqual(self.cubes("Freshone"), [])
+
+    def test_armory_import_gets_a_horadric_cube(self):
+        import base64
+        from .support import FIX
+        data = json.loads((FIX / "armory" / "critBarb.json").read_text(encoding="utf-8"))
+        pv = self.mgr.run("import_preview", {"armory": data})
+        res = self.mgr.run("import_character", {"armory": data, "name": pv["name"]})
+        self.assertEqual(base64.b64decode(pv["d2s"]), (self.save / f"{pv['name']}.d2s").read_bytes())
+        self.assertEqual(len(self.cubes(pv["name"])), 1)
+        note = [n for n in res["notes"] if n.startswith("A Horadric Cube is added to the ")]
+        self.assertEqual(len(note), 1, res["notes"])
+
 
 class MercBases(unittest.TestCase):
     def test_act2_mercenary_takes_polearms_not_hammers(self):
@@ -598,6 +645,11 @@ class CharacterTab(LocalPage):
         crest = next(i for i, x in enumerate(got) if x.startswith("Harlequin Crest"))
         plain = next(i for i, x in enumerate(got) if x.startswith("Shako"))
         self.assertLess(crest, plain)
+
+    def test_add_item_search_offers_the_horadric_cube(self):
+        hit = next(i for i in self.app.find_items("horadric cube")["items"] if i["label"].startswith("Horadric Cube"))
+        out = self.app.make(self.who, hit["n"], "inventory", [])
+        self.assertEqual([(s["op"], s["args"]["code"]) for s in out["steps"]], [("item_add", "box")])
 
     def test_add_item_make_works_when_the_sheet_fails(self):
         from unittest import mock

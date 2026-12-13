@@ -16,7 +16,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from pd2save import forge
+from pd2save import forge, newchar
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import HC_SHARED, SHARED_TABS, Refused, SaveManager
@@ -2910,8 +2910,13 @@ class Resolver:
 
     def _c_new_character(self, cmd, selected):
         lvl = cmd.get("level", 1)
-        return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl},
-                    f"New {cmd['class']} called {cmd['name']}, level {lvl}")
+        line = f"New {cmd['class']} called {cmd['name']}, level {lvl}"
+        try:
+            if newchar.plan(self.t, lvl)[0] >= 2:   # Normal Act II done: new_character adds the cube
+                line += " (with a Horadric Cube)"
+        except Exception:
+            pass
+        return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl}, line)
 
 
 def _flat(r):

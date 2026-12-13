@@ -33,6 +33,7 @@ import random
 import re
 import time
 import uuid
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -41,7 +42,7 @@ from .bits import set_bits
 from . import gamecheck, pdblock
 from .d2s import D2S_MAGIC, DIFFICULTIES, VERSION_D2S, Character, SaveFormatError, SharedStash, validate_name
 from .items import (EQUIP_SLOTS, FLAG_EAR, FLAG_COMPACT, FLAG_IDENTIFIED, FLAG_QUEST, MODE_BELT, MODE_EQUIPPED, MODE_STORED,
-                    PAGE_CUBE, PAGE_NONE,
+                    CUBE_CODE, PAGE_CUBE, PAGE_NONE,
                     PAGE_INVENTORY, PAGE_STASH, Item, ItemParseError, build_item, compact_raw, compact_socketed_gems)
 from . import export as exporter
 from . import armory as armory_mod
@@ -2274,8 +2275,11 @@ class SaveManager:
             ch.set_level(level, grant_points=True)
         done = newchar.plan(t, level)
         newchar.apply(ch, done)
+        # Normal Act II done: the game gives the Horadric Cube in that act, so the character has one too
+        cube = self._give_cube(ch, random.getrandbits(32)) if done[0] >= 2 else None
         res = self._save_char(dst, ch, "new_character", {"name": name, "class": CLASSES[cid], "level": level})
         res["progress"] = newchar.describe(done)
+        res["cube"] = cube
         return res
 
     def _template_bytes(self, template: str | None) -> bytes:
@@ -2362,6 +2366,13 @@ class SaveManager:
             raise Refused(f"armory data not usable: {e}") from e
         if difficulty != "normal":
             self._import_progress(ch, report, difficulty)
+        # the armory shows no Horadric Cube; the guid comes from the name, so a preview and the import of the
+        # same input give the same bytes
+        cube = self._give_cube(ch, zlib.crc32(chosen.lower().encode("utf-8")))
+        if cube:
+            report.setdefault("notes", []).append(
+                f"A Horadric Cube is added to the {cube}: the armory does not show one, and without it nothing "
+                "can be put in the cube.")
         report["name_taken"] = wanted.lower() in {n.lower() for n in taken}
         report["suggested_name"] = armory_mod.free_name(wanted, taken)
         return ch, report, chosen
@@ -2749,13 +2760,31 @@ class SaveManager:
         px, py = self._free_slot(items, c, it, class_id, want)
         it.set_position(c.mode, c.location, px, py, c.page)
 
+    def _give_cube(self, ch: Character, guid: int) -> str | None:
+        """Put a Horadric Cube in ch's inventory, else its stash, when it has none; the place it went to, or
+        None when it already has one or neither place has room (never refused for no room)."""
+        items = ch.items.items
+        if any(o.code.strip() == CUBE_CODE for o in items):
+            return None
+        it = build_item(self.tables, CUBE_CODE, guid=guid)
+        try:
+            c = self._place_first(items, it, [parse_where("inventory"), parse_where("stash")],
+                                  ch.class_id, None, None, False)
+        except Refused:
+            return None
+        items.append(it)
+        return c.label
+
     def op_item_add(self, owner: str, code: str, where: str = "inventory", quantity: int | None = None,
                     sockets: int = 0, ethereal: bool = False, count: int = 1,
                     x: int | None = None, y: int | None = None, fill: bool = False) -> dict:
         """Add `count` new copies of a plain item. `where`: one place, or several separated by commas
         ("belt, inventory"), each copy going to the first of them with room. `fill`: as many copies as
         the places have room for (at least one), instead of `count`. The result says where each went
-        (`placed`: place -> copies), so a reply never names a place an item did not go to (D444.4)."""
+        (`placed`: place -> copies), so a reply never names a place an item did not go to (D444.4). The
+        Horadric Cube, the one quest item made: one, to a character that has none."""
+        if str(code).strip() == CUBE_CODE and stash_owner(owner) is not None:
+            raise Refused("the Horadric Cube goes to a character's inventory or stash, not into a shared stash")
         p, obj, items, cid = self._owner_for_write(owner)
         places = parse_places(where)
         if self.tables.item(code) is None:
@@ -2765,6 +2794,11 @@ class SaveManager:
             raise Refused("count must be 1-40")
         if (x is not None or y is not None) and len(places) > 1:
             raise Refused("x/y go with one place")
+        if str(code).strip() == CUBE_CODE:
+            if fill or int(count) != 1:
+                raise Refused("a character needs only one Horadric Cube")
+            if any(o.code.strip() == CUBE_CODE for o in items):
+                raise Refused(f"{obj.name} already has a Horadric Cube")
         added, placed, why = [], {}, []
         limit = FILL_MAX if fill else int(count)
         while len(added) < limit:

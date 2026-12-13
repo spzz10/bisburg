@@ -88,6 +88,7 @@ SHINY_UNIQUE_ROWS = frozenset({104, 184, 198, 209, 215, 218, 232, 240, 242, 248,
 DYE_TOP_COLOUR = 20       # 102FB070: transform_dye's Colors.txt row is value - 1, 0 when that is above 20
 FLAG_SIMPLE = 25          # item stops right after its code (hiimpd2 reader: "flag_bit25")
 SAVE_VERSION = 0x60
+CUBE_CODE = "box"         # the Horadric Cube: the one quest item build_item makes (a character needs it to cube)
 STAT_ARMORCLASS, STAT_DURABILITY, STAT_MAXDURABILITY = 31, 72, 73
 STAT_NUMSOCKETS, STAT_QUESTDIFF = 194, 356
 # Item format 105 (the Season 14 game, D444.1): an unidentified set or unique item carries, right after
@@ -792,7 +793,7 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
         row = t.type_row.get(ty, {})
         if row.get("Magic", "").strip() == "1" or t.is_type(code, "char"):
             raise ValueError(f"{t.item_name(code)} only exists as a magic item; copy an existing one")
-    if d.quest:
+    if d.quest and code != CUBE_CODE:
         raise ValueError("quest items are not created")
     if sockets and (not gear or sockets > d.gemsockets or sockets < 0):
         raise ValueError(f"{t.item_name(code)} can have at most {d.gemsockets if gear else 0} sockets")

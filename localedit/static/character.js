@@ -437,7 +437,11 @@ const CV = (() => {
     const dims = placeDims(v, S.place);
     const owner = S.place.startsWith("shared:") ? stashOwner() : v.name;
     const here = placeItems(v, S.place);
-    return h("div", { class: "cv-col fit" }, h("div", { class: "cv-bar" }, seg, shared),
+    const noCube = S.place === "cube" && !v.items.some((i) => i.code === "box") ? h("div", { class: "act-row" },
+      h("span", { class: "hint", text: `${v.name} has no Horadric Cube, so nothing can be put in here.` }),
+      h("button", { type: "button", onclick: () => push({ op: "item_add", args: { owner: v.name, code: "box", where: "inventory" } }) },
+        "Add a Horadric Cube")) : null;
+    return h("div", { class: "cv-col fit" }, h("div", { class: "cv-bar" }, seg, shared), noCube,
       dims ? grid(owner, S.place, dims, here) : h("div", { class: "hint", text: "The game's tables give no size for this grid." }),
       v.stash && v.stash.note ? h("div", { class: "hint", text: `Shared stash: ${v.stash.note}` }) : null,
       dims && here.length ? allRow(v, owner, tabs, here.length) : null, dims ? adder(v.name) : null);

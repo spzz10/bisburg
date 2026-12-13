@@ -43,6 +43,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from pd2save.items import CUBE_CODE
 from pd2save.ops import (HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, PartlyWritten, Refused,
                          SaveManager)
 
@@ -545,12 +546,13 @@ class App:
 
     def _creatable_entry(self, rv: Resolver, e: catalog.Entry) -> bool:
         """Whether the tab can make `e`. A plain item the game only makes magic (a ring, an amulet, a charm,
-        a jewel) or a quest item is refused by pd2save.items.build_item, so it is not offered."""
+        a jewel) or a quest item is refused by pd2save.items.build_item, so it is not offered; the Horadric Cube,
+        the one quest item build_item makes, is."""
         if e.kind != "item":
             return True
         t = rv.t
         d = t.item(e.code) if e.code else None
-        if d is None or d.quest or t.is_type(e.code, "char"):
+        if d is None or (d.quest and e.code.strip() != CUBE_CODE) or t.is_type(e.code, "char"):
             return False
         return not any(t.type_row.get(ty, {}).get("Magic", "").strip() == "1" for ty in (d.type, d.type2))
 
@@ -584,7 +586,8 @@ class App:
         """The game's items `q` names: what the chat takes it for (a short name, a whole name, a kind of
         item), a set's or a group's pieces, then every item whose name, base, set or own lines have every word
         of `q` (uniques, set items, runewords, then plain ones); a misspelled name when nothing else fits. Items
-        the tab cannot make (plain rings, amulets, charms, jewels, quest items) are left out."""
+        the tab cannot make (plain rings, amulets, charms, jewels, quest items but the Horadric Cube) are left
+        out."""
         rv = self.rv
         if rv is None:
             return {"items": []}

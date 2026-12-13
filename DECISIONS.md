@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a new or imported character arrives with a Horadric Cube, and one can be added
+
+The cube is a quest item, and BISburg made no quest item, so a character it made or imported had no cube and nothing
+could ever be put in its cube page: the armory does not show the cube, and a new character never played Act II. Now
+a new character whose plan has Normal Act II done (the act where the game gives the cube) gets one in its inventory,
+or its stash when the inventory is full, and an armory import gets one the same way, with a note in the preview
+saying so. When neither place has room nothing is added and nothing fails. The imported cube's item id comes from the
+character's name, not from chance, because the preview promises the same file as the import. The cube can also be
+added by hand (**Add a Horadric Cube** on an empty cube page, the item search, or "give me a horadric cube"), one per
+character and never into a shared stash, because the game gives one and a second does nothing. Every other quest item
+is still not made: each belongs to a quest's state, which a plain copy would not follow.
+
 ## Unreleased: the Character tab moves or deletes every item of a grid in one change
 
 Emptying a full stash into the shared stash, or clearing an inventory of junk, took one drag or one **Delete item**
