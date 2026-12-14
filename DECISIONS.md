@@ -2,6 +2,23 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a New character form that needs no model, and one naming rule for every new save
+
+- **New character**, under the character list, takes a name, a class and a level (1 to 99) and sends the same
+  `new_character` command the chat would, straight to the plan: the model is not asked, so it works while the
+  model is still downloading or loading, and the setup card now says which parts of the page work without it.
+  Refusals (a bad or taken name, tables still loading) come on the plan card, as for the chat; the page does not
+  keep its own copy of the name rules.
+- Copy, new character and create now get the new file's place from one check: no save of that name in any
+  letter case, none BISburg keeps copies of (Backups would otherwise put the deleted one back over the new one),
+  and not `CON`, `PRN`, `AUX` or `NUL`. An armory import picks and suggests its name around the same names and
+  refuses them with the reason and a free name.
+- The Windows names are refused only where a new file is made, not in the general name check: that one runs
+  when a save is opened, and a save already called `Con.d2s` must still open and edit.
+- A preview runs on a throwaway copy with no backups of its own, so it used to pass a name that Do it then
+  refused. The copy now knows the real folder's backed-up save names, for this check only (its Backups list and
+  deleted-characters list stay empty).
+
 ## Unreleased: mercenary revives never deadlock, misfitting gear stores itself on type or level change, and the item inspector handles quivers and weapon set II
 
 - Reviving or renaming an existing mercenary without changing its type or level no longer checks its worn gear

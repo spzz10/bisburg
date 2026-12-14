@@ -63,9 +63,9 @@
   button.ghost:hover:where(:not(:disabled)) { background:var(--surface-2); border-color:transparent; color:var(--text-1); }
   input[type=checkbox], input[type=radio] { accent-color:var(--accent); width:16px; height:16px; margin:0; flex:none; }
   input::placeholder { color:var(--text-4); opacity:1; }
-  .field, #imp input, .panel select { color:var(--text-1); background:var(--well); border:1px solid var(--line-3); border-radius:8px;
+  .field, #imp input, #newc input, .panel select, #newc select { color:var(--text-1); background:var(--well); border:1px solid var(--line-3); border-radius:8px;
            padding:7px 10px; min-width:0; outline:0; transition:border-color .12s var(--ease), box-shadow .12s var(--ease); }
-  .field:focus, #imp input:focus, .panel select:focus, #q:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-bg); }
+  .field:focus, #imp input:focus, #newc input:focus, .panel select:focus, #newc select:focus, #q:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-bg); }
   .panel select { padding:4px 8px; }
 
   /* the top bar */
@@ -110,10 +110,10 @@
   .char.off .lv { color:var(--text-4); }
   details.gone { margin:8px 0 4px; } details.gone summary { cursor:pointer; color:var(--text-3); font-size:12.5px; padding:4px 8px; }
   aside h2.imp-h { margin-top:22px; }
-  #imp { display:grid; gap:7px; margin:0 6px; }
-  #imp input { width:100%; font-size:13px; }
-  #imp button { font-size:13px; }
-  #imp .imp-note { color:var(--text-4); font-size:12px; margin:0; }
+  #imp, #newc { display:grid; gap:7px; margin:0 6px; }
+  #imp input, #newc input, #newc select { width:100%; font-size:13px; }
+  #imp button, #newc button { font-size:13px; }
+  #imp .imp-note, #newc .imp-note { color:var(--text-4); font-size:12px; margin:0; }
   .folder { color:var(--text-4); font-size:11.5px; line-height:1.4; margin:auto 8px 0; padding-top:18px; word-break:break-all; }
   .folder button { font-size:12px; padding:3px 8px; margin-top:4px; } .folder .frow { margin-top:6px; gap:6px; }
   .folder .field { font-size:12px; min-width:0; } .folder .other { margin-top:8px; }
@@ -249,6 +249,14 @@
     <input type="search" id="find-q" class="field" placeholder="Find an item in your saves…" maxlength="60" spellcheck="false"
            autocomplete="off" aria-label="Find an item in your saves" title="Every character's items and both shared stashes: names, short names (soj, cta), sets">
     <div id="find-list" hidden></div>
+    <h2 class="imp-h">New character</h2>
+    <form id="newc" autocomplete="off">
+      <input id="newc-name" maxlength="15" spellcheck="false" aria-label="New character's name" placeholder="Name">
+      <select id="newc-class" aria-label="Class"></select>
+      <input id="newc-level" type="number" min="1" max="99" value="1" aria-label="Level">
+      <button id="newc-go">Preview</button>
+      <p class="imp-note">Works without the model. Arrives with the quests and waypoints a character of that level would have.</p>
+    </form>
     <h2 class="imp-h">Import from the PD2 armory</h2>
     <form id="imp" autocomplete="off">
       <input id="imp-src" maxlength="300" spellcheck="false" aria-label="Character name or armory link"
@@ -329,6 +337,8 @@ function renderState() {
     g.title = "";
   }
   $("#undo").disabled = !st.can_undo;
+  const nc = $("#newc-class");
+  if (!nc.options.length) for (const c of st.classes || []) nc.append(new Option(c, c));
   renderUpdate();
   const box = $("#chars"); box.replaceChildren();
   if (st.save_problem) {
@@ -660,6 +670,11 @@ function setupCard() {
     if (m.load_seconds >= 30) setupEl.append(el("div", "hint", `Still loading after ${dur(m.load_seconds)}. ` +
       "On a slow disk, without a graphics card or while an antivirus scans the file this can take up to 10 minutes; " +
       "it keeps going by itself, and the chat works as soon as it is ready."));
+  }
+  if (m.state === "missing" || (m.state === "error" && !m.have) || ["downloading", "checking", "starting"].includes(m.state)) {
+    const h = el("div", "hint", "No need to wait for the model: the Character tab, New character, Find in saves " +
+      "and the armory import on the left work without it."); h.style.marginTop = "8px";
+    setupEl.append(h);   // one of the three waits above; "ready" and "error" with a file fall to the Start button
   } else if (m.state === "ready" || m.state === "error") {
     if (m.error) setupEl.append(el("div", "err", m.error));
     if (m.help_url) {
@@ -905,13 +920,28 @@ $("#imp").onsubmit = async (ev) => {   // the same plan card as a chat request: 
   const cmd = { do: "import", from };   // arrives with every quest and waypoint done (the resolver's default)
   if (name) cmd.name = name;
   if (tab !== "chat") showTab("chat");
-  busy = true; $("#send").disabled = $("#imp-go").disabled = true;
+  busy = true; $("#send").disabled = $("#imp-go").disabled = $("#newc-go").disabled = true;
   say("me", "Import " + from + (name ? " as " + name : ""));
   const w = working("Fetching from the PD2 armory and converting with your game's tables…");
   try { const r = await api("/api/plan", { commands: [cmd], selected: st && st.selected }); w.done(); planCard(r);
         if (r.id) { $("#imp-src").value = ""; $("#imp-name").value = ""; } }
   catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
-  busy = false; $("#send").disabled = $("#imp-go").disabled = false; poll();
+  busy = false; $("#send").disabled = $("#imp-go").disabled = $("#newc-go").disabled = false; poll();
+};
+$("#newc").onsubmit = async (ev) => {   // no model: the command goes as it is; the server's refusals come on the plan card
+  ev.preventDefault();
+  const name = $("#newc-name").value.trim(), cls = $("#newc-class").value, raw = $("#newc-level").value.trim();
+  if (!name || busy) return;
+  const level = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+  if (!(level >= 1 && level <= 99)) { say("bot err", "Level must be 1 to 99."); return; }
+  if (tab !== "chat") showTab("chat");
+  busy = true; $("#send").disabled = $("#imp-go").disabled = $("#newc-go").disabled = true;
+  say("me", `New level ${level} ${cls} called ${name}`);
+  const w = working("Trying it on a copy of your save…");
+  try { const r = await api("/api/plan", { commands: [{ do: "new_character", name, class: cls, level }], selected: st && st.selected });
+        w.done(); planCard(r); if (r.id) $("#newc-name").value = ""; }
+  catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
+  busy = false; $("#send").disabled = $("#imp-go").disabled = $("#newc-go").disabled = false; poll();
 };
 async function undo(force) {
   let r;

@@ -75,7 +75,8 @@ def _copy(real: SaveManager, dest: Path) -> SaveManager:
     if real.template_dir.is_dir():
         shutil.copytree(real.template_dir, data / "templates")
     # a throwaway copy: written, backed up and checked like the real files, but never flushed to disk
-    return SaveManager(save, real.game_dir, data, tables=real.tables, game_running=lambda: False, durable=False)
+    return SaveManager(save, real.game_dir, data, tables=real.tables, game_running=lambda: False, durable=False,
+                       prior_backups=frozenset(real._held()) | real._prior_backups)
 
 
 class Trial:

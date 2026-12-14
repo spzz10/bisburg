@@ -83,6 +83,8 @@ STASH_FILE = "pd2_shared.stash"
 # files with the same code, so they have one format (D599.1, brain hardcore-shared-stash-file).
 HC_STASH_FILE = "pd2_hc_shared.stash"
 STASH_FILES = (STASH_FILE, HC_STASH_FILE)
+# Names Windows keeps for itself, refused for a NEW character only (SaveManager._new_char_path)
+WINDOWS_NAMES = ("CON", "PRN", "AUX", "NUL")
 # The item owner that means the hardcore shared stash, as "shared" means the softcore one (D664.1). A space is
 # never in a character name, so it cannot be one.
 HC_SHARED = "hc shared"
@@ -346,7 +348,7 @@ class SaveManager:
                  game_running: Callable[[], bool] = game_running_proc,
                  clock: Callable[[], float] = time.time, writes_enabled: bool = True,
                  checks_dir: str | Path | None = None, durable: bool = True,
-                 backup_dir: str | Path | None = None):
+                 backup_dir: str | Path | None = None, prior_backups: frozenset[str] = frozenset()):
         self.writes_enabled = writes_enabled
         # Writes and backups flushed to disk before they count. False only for a throwaway copy of a Save folder
         # (localedit.rehearse): the same temp file, swap, read-back check and validation, without the flushes.
@@ -369,6 +371,9 @@ class SaveManager:
         # Backups list shows the press as one row and putting it back returns every file it wrote.
         self.group: str | None = None
         self._gone: tuple | None = None   # _held() and gone_files(): what each was worked out on, and its answer
+        # On a throwaway copy (localedit.rehearse): the save file names, lower-cased, the real folder's backups hold,
+        # so a preview refuses a name Do it would refuse. For the name check only, never Backups or gone_files.
+        self._prior_backups = frozenset(prior_backups)
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
     @classmethod
@@ -408,6 +413,37 @@ class SaveManager:
         if must_exist:
             raise Refused(f"no single-player character named {name!r}")
         return self.save_dir / f"{name}.d2s"
+
+    def _new_char_path(self, name: str) -> Path:
+        """Where a NEW character `name` is written, or Refused: the one rule clone, new_character and create share.
+        The Windows names are refused here, not in validate_name: a save already called so must still open."""
+        # a .d2s of that name in any letter case, when there is one
+        dst = self._char_path(name, must_exist=False)
+        if name.upper() in WINDOWS_NAMES:
+            raise Refused(
+                f"{name} is a name Windows keeps for itself: pick another"
+            )
+        want = f"{name}.d2s".lower()
+        here = any(f.name.lower() == want for f in self.save_dir.iterdir())
+        if here or dst.exists() or dst.is_symlink():
+            raise Refused(f"a character named {name} is already in this folder")
+        # Backups would list that deleted one's copies, and put them back, over this one
+        if self.has_backups(want):
+            raise Refused(
+                f"BISburg keeps copies of a character called {name} that is no "
+                "longer in the Save folder: pick another name, or bring that one back "
+                "from its Backups"
+            )
+        return dst
+
+    def _names_not_free(self) -> set[str]:
+        """Names an automatically named new character avoids: the folder's characters, those BISburg keeps copies
+        of (its own and, on a throwaway copy, the real folder's) and the names Windows keeps for itself."""
+        names = {f.stem for f in self.save_dir.glob("*.d2s")}
+        names.update(
+            k[:-4] for k in (*self._held(), *self._prior_backups) if k.endswith(".d2s")
+        )
+        return names | set(WINDOWS_NAMES)
 
     def _stash_path(self, hardcore: bool = False) -> Path:
         return self.save_dir / (HC_STASH_FILE if hardcore else STASH_FILE)
@@ -1935,8 +1971,10 @@ class SaveManager:
         return [dict(g) for g in out]
 
     def has_backups(self, file_name: str) -> bool:
-        """True when a backup Put back may use (any but take_file_name's) holds `file_name`, in any case."""
-        return bool(self._held().get(str(file_name).lower()))
+        """True when a backup Put back may use (any but take_file_name's) holds `file_name`, in any case, or, on a
+        throwaway copy, the real folder's backups did (prior_backups)."""
+        key = str(file_name).lower()
+        return bool(self._held().get(key)) or key in self._prior_backups
 
     # ------------------------------------------------------------ character writes
     def _save_char(self, path: Path, ch: Character, op: str, args: dict) -> dict:
@@ -2276,23 +2314,7 @@ class SaveManager:
         as Copy to gives one item. The .key/.ma0-.ma3/.map files are not copied: the game
         makes them again for the new name."""
         _, ch = self.load_char(name)
-        # a .d2s of that name in any letter case, when there is one
-        dst = self._char_path(new_name, must_exist=False)
-        if new_name.upper() in ("CON", "PRN", "AUX", "NUL"):
-            raise Refused(
-                f"{new_name} is a name Windows keeps for itself: pick another"
-            )
-        want = f"{new_name}.d2s".lower()
-        here = any(f.name.lower() == want for f in self.save_dir.iterdir())
-        if here or dst.exists() or dst.is_symlink():
-            raise Refused(f"a character named {new_name} is already in this folder")
-        # Backups would list that deleted one's copies, and put them back, over this one
-        if self.has_backups(want):
-            raise Refused(
-                f"BISburg keeps copies of a character called {new_name} that is no "
-                "longer in the Save folder: pick another name, or bring that one back "
-                "from its Backups"
-            )
+        dst = self._new_char_path(new_name)
         for it in ch.items.items:
             self._new_guid(it)
         if ch.merc_items is not None:
@@ -2492,9 +2514,7 @@ class SaveManager:
             cid = [c.lower() for c in CLASSES].index(char_class.lower())
         except ValueError as e:
             raise Refused(f"class must be one of {', '.join(CLASSES)}") from e
-        dst = self._char_path(name, must_exist=False)
-        if dst.exists():
-            raise Refused(f"{dst.name} already exists")
+        dst = self._new_char_path(name)
         tpl = self._template_bytes(template)
         ch = Character.parse(tpl, t)
         if ch.level != 1:
@@ -2523,9 +2543,7 @@ class SaveManager:
             raise Refused(f"level must be 1-{t.max_level()}")
         if not isinstance(name, str):
             raise Refused("name must be text")
-        dst = self._char_path(name, must_exist=False)
-        if dst.exists():
-            raise Refused(f"a character named {name} is already in this folder")
+        dst = self._new_char_path(name)
         ch = Character.parse(self._template_bytes(None), t)
         if ch.level != 1:
             raise Refused("the template must be a level-1 character")
@@ -2611,7 +2629,7 @@ class SaveManager:
         cid = cls.get("id")
         if not isinstance(cid, int) or isinstance(cid, bool) or not 0 <= cid < len(CLASSES):
             raise Refused(f"the armory character's class {cls.get('name') or cid!r} is not known")
-        taken = {f.stem for f in self.save_dir.glob("*.d2s")}
+        taken = self._names_not_free()
         wanted = name if name else armory_mod.legal_name(src.get("name", ""))
         validate_name(wanted)
         chosen = armory_mod.free_name(wanted, taken) if not name else wanted
@@ -2753,10 +2771,19 @@ class SaveManager:
         """Write an armory character as a new single-player character `name` (never over an
         existing one: the refusal names a free name)."""
         dst = self._char_path(name, must_exist=False)
-        if dst.exists():
-            taken = {f.stem for f in self.save_dir.glob("*.d2s")}
-            raise Refused(f"{dst.name} already exists; a free name is "
-                          f"{armory_mod.free_name(name, taken)}")
+        taken = self._names_not_free()
+        if dst.exists() or name.lower() in {n.lower() for n in taken}:
+            free = armory_mod.free_name(name, taken)
+            if name.upper() in WINDOWS_NAMES:
+                raise Refused(
+                    f"{name} is a name Windows keeps for itself; a free name is {free}"
+                )
+            if not dst.exists() and self.has_backups(f"{name}.d2s"):
+                raise Refused(
+                    f"BISburg keeps copies of a deleted character called {name}, which "
+                    f"Backups would put back over this one; a free name is {free}"
+                )
+            raise Refused(f"{dst.name} already exists; a free name is {free}")
         ch, report, chosen = self._armory_build(armory, name, difficulty, pd2tools)
         res = self._save_char(dst, ch, "import_character", {
             "name": chosen, "from": str((armory.get("character") or {}).get("name", ""))[:20]})
