@@ -1619,6 +1619,210 @@ class CharacterTab(LocalPage):
             itemedit.plan(TABLES, plain_it, {"clear_runeword": True})
         self.assertIn("not a runeword", str(err.exception))
 
+    def test_belt_capacity_moves_fill_rejuvs_and_clear(self):
+        v = self.view
+        worn_belt = next(
+            (i for i in v["items"] if i["mode"] == 1 and i["where"] == "equipped belt"),
+            None,
+        )
+        expected_boxes = TABLES.belt_boxes(worn_belt["code"] if worn_belt else None)
+        self.assertIsInstance(expected_boxes, int)
+        self.assertEqual(v["belt_boxes"], expected_boxes)
+        self.assertTrue(
+            all(not i.get("beltable") for i in v["items"] if i["mode"] == 1)
+        )
+
+        # charview.check() validation for belt fill, belt clear, and forge_item
+        fill_step = {
+            "op": "item_add",
+            "args": {"owner": self.who, "code": "rvl", "where": "belt", "fill": True},
+        }
+        clear_step = {
+            "op": "items_remove_all",
+            "args": {"owner": self.who, "where": "belt"},
+        }
+        self.assertEqual(
+            charview.check([fill_step, clear_step]),
+            [
+                (fill_step["op"], fill_step["args"]),
+                (clear_step["op"], clear_step["args"]),
+            ],
+        )
+        self.assertEqual(
+            charview.check(
+                [
+                    {
+                        "op": "item_add",
+                        "args": {
+                            "owner": self.who,
+                            "code": "rvl",
+                            "where": "belt",
+                            "fill": False,
+                        },
+                    }
+                ]
+            ),
+            "item_add: fill is true without count",
+        )
+        self.assertEqual(
+            charview.check(
+                [
+                    {
+                        "op": "item_add",
+                        "args": {
+                            "owner": self.who,
+                            "code": "rvl",
+                            "where": "belt",
+                            "fill": True,
+                            "count": 2,
+                        },
+                    }
+                ]
+            ),
+            "item_add: fill is true without count",
+        )
+        self.assertEqual(
+            charview.check(
+                [
+                    {
+                        "op": "forge_item",
+                        "args": {
+                            "owner": self.who,
+                            "where": "belt",
+                            "spec": {"quality": "normal", "base": "rvl"},
+                        },
+                    }
+                ]
+            ),
+            "forge_item: where?",
+        )
+
+        # Clear any existing belt items in one write, then verify clearing an empty belt is refused
+        if self.mgr.stored_items(self.who, "belt"):
+            clr = self.change(clear_step)
+            self.assertIn("Delete all ", clr["lines"][0])
+            self.assertIn(f"{self.who}'s belt", clr["lines"][0])
+            self.assertEqual(len(self.post("/api/apply", {"id": clr["id"]})["done"]), 1)
+        self.assertEqual(self.mgr.stored_items(self.who, "belt"), [])
+        self.assertIn("empty", self.change(clear_step)["error"].lower())
+
+        # Add a beltable potion in inventory and verify beltable flag + move/copy into belt
+        self.mgr.run(
+            "item_add", {"owner": self.who, "code": "hp5", "where": "inventory"}
+        )
+        inv_hp = next(
+            i
+            for i in self.post("/api/character", {"name": self.who})["view"]["items"]
+            if i["mode"] == 0 and i["code"] == "hp5"
+        )
+        self.assertIs(inv_hp.get("beltable"), True)
+
+        mv = self.change(
+            {
+                "op": "item_move",
+                "args": {"owner": self.who, "key": inv_hp["key"], "where": "belt"},
+            }
+        )
+        self.assertEqual(len(self.post("/api/apply", {"id": mv["id"]})["done"]), 1)
+        belt_items = [
+            i
+            for i in self.post("/api/character", {"name": self.who})["view"]["items"]
+            if i["mode"] == 2
+        ]
+        self.assertEqual(len(belt_items), 1)
+        self.assertEqual(belt_items[0]["code"], "hp5")
+        self.assertIs(belt_items[0].get("beltable"), True)
+
+        # Copy the belt potion into another belt slot
+        cp = self.change(
+            {
+                "op": "item_copy",
+                "args": {
+                    "owner": self.who,
+                    "key": belt_items[0]["key"],
+                    "where": "belt",
+                },
+            }
+        )
+        self.assertEqual(len(self.post("/api/apply", {"id": cp["id"]})["done"]), 1)
+        self.assertEqual(len(self.mgr.stored_items(self.who, "belt")), 2)
+
+        # Refuse moving a non-beltable item into the belt
+        non_belt = next(
+            i
+            for i in self.post("/api/character", {"name": self.who})["view"]["items"]
+            if i["mode"] == 0 and not i.get("beltable")
+        )
+        bad_mv = self.change(
+            {
+                "op": "item_move",
+                "args": {"owner": self.who, "key": non_belt["key"], "where": "belt"},
+            }
+        )
+        self.assertIn("does not go in the belt", bad_mv["error"].lower())
+
+        # One-press Full Rejuv belt fill fills the remaining slots in one write
+        need = expected_boxes - 2
+        rvl_name = names.base("rvl")
+        filled = self.change(fill_step)
+        self.assertEqual(
+            filled["lines"][0],
+            f"Fill {self.who}'s belt with {need} x {rvl_name}",
+        )
+        self.assertEqual(len(self.post("/api/apply", {"id": filled["id"]})["done"]), 1)
+        full_belt = self.mgr.stored_items(self.who, "belt")
+        self.assertEqual(len(full_belt), expected_boxes)
+        self.assertEqual([it.x for it in full_belt], list(range(expected_boxes)))
+        self.assertEqual(sum(1 for it in full_belt if it.code.strip() == "rvl"), need)
+
+        # Full belt refuses both Fill Rejuvs and moving/copying another beltable item into it
+        full_err = self.change(fill_step)
+        self.assertIn(f"all {expected_boxes} slots full", full_err["error"])
+        full_copy_err = self.change(
+            {
+                "op": "item_copy",
+                "args": {
+                    "owner": self.who,
+                    "key": belt_items[0]["key"],
+                    "where": "belt",
+                },
+            }
+        )
+        self.assertIn(f"all {expected_boxes} slots full", full_copy_err["error"])
+
+        # Clear empties the entire belt in one write and one backup
+        b_before = len(list(self.mgr.backup_dir.iterdir()))
+        wipe_full = self.change(clear_step)
+        self.assertEqual(
+            wipe_full["lines"][0],
+            f"Delete all {expected_boxes} items in {self.who}'s belt",
+        )
+        self.assertEqual(
+            len(self.post("/api/apply", {"id": wipe_full["id"]})["done"]), 1
+        )
+        self.assertEqual(self.mgr.stored_items(self.who, "belt"), [])
+        self.assertEqual(len(list(self.mgr.backup_dir.iterdir())), b_before + 1)
+
+        # Bulk move from belt to inventory via op_items_move_all works in one write
+        self.mgr.run(
+            "item_add", {"owner": self.who, "code": "rvl", "where": "belt", "count": 2}
+        )
+        mv_all = self.mgr.run(
+            "items_move_all",
+            {"owner": self.who, "from_where": "belt", "where": "inventory"},
+        )
+        self.assertEqual(mv_all["moved"], 2)
+        self.assertEqual(self.mgr.stored_items(self.who, "belt"), [])
+
+        # Taking off the worn belt drops belt_boxes to the default (4 slots)
+        if worn_belt:
+            self.mgr.run(
+                "item_move",
+                {"owner": self.who, "key": worn_belt["key"], "where": "stash"},
+            )
+            bare_view = self.post("/api/character", {"name": self.who})["view"]
+            self.assertEqual(bare_view["belt_boxes"], TABLES.belt_boxes(None))
+
 
 class Updating(unittest.TestCase):
     """localedit/update.py (D-owner-2026-12-04-localedit.17): only the release's own installer, only when its
@@ -2433,13 +2637,17 @@ class KeptTrial(Sandbox):
         for op, k, bad in (
             ("items_move_all", "from_where", "belt"),
             ("items_move_all", "where", "stash,cube"),
-            ("items_remove_all", "where", "belt"),
+            ("items_remove_all", "where", "stash,cube"),
         ):
             step = move if op == "items_move_all" else wipe
             self.assertEqual(
                 charview.check([{"op": op, "args": {**step["args"], k: bad}}]),
                 f"{op}: where?",
             )
+        belt_wipe = {"op": "items_remove_all", "args": {"owner": w, "where": "belt"}}
+        self.assertEqual(
+            charview.check([belt_wipe]), [(belt_wipe["op"], belt_wipe["args"])]
+        )
         self.assertEqual(
             describe(self.mgr, move["op"], move["args"]),
             f"Move all 7 items: inventory of {w} -> shared stash tab 1",

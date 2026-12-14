@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: interactive belt with capacity, potion moves, Full Rejuv fill, and Clear
+
+- `Item.describe()` now flags beltable items (`"beltable": True`, driven by `ItemTypes.txt`) and `show` /
+  `charview.view()` expose `belt_boxes` from `Belts.txt` for the worn belt (or the default 4 slots with no belt
+  worn), so the Character tab's **Potions** row shows `Potions N/M` directly from the game's tables.
+- The belt row accepts drag-and-drop (Move and Ctrl/Copy) for beltable items from character grids or the shared
+  stash, and the item inspector adds a **Belt** button alongside Inventory, Stash, and Cube whenever the selected
+  item is beltable (hidden for Move when already in the belt, shown for Copy).
+- **Fill Rejuvs** fills all remaining empty belt slots with Full Rejuvenation Potions in one write and one backup
+  (`item_add` with `where: "belt", fill: true`), disabled when the belt is full and refused with the belt's slot
+  count if already full; **Clear** empties the belt in one write and one backup (`items_remove_all` with
+  `where: "belt"`, backed by `_bulk_place` / `_stored_in` supporting `MODE_BELT`).
+
 ## Unreleased: socketing a plain base forms its runeword in place, and a runeword's sockets can be cleared
 
 - Filling every socket of an inferior, normal, or superior base with a valid runeword's runes in order now

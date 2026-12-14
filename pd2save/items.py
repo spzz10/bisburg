@@ -483,6 +483,8 @@ class Item:
         d["inv"] = self.picture(t)
         if bdef:
             d["kind"], d["type"] = bdef.kind, bdef.type
+        if self.code and t.beltable(self.code):
+            d["beltable"] = True
         if self.flag(FLAG_RUNEWORD):
             d["runeword"] = True
         if self.quality == 3 and not self.compact:

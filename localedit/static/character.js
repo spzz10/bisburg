@@ -729,8 +729,48 @@ const CV = (() => {
       if (v.equip_layout && v.equip_layout.slots) out.push(doll(v.name, v.equip_layout, v.items, false));
       else out.push(h("div", { class: "hint", text: "The game's tables give no layout for the worn items." }));
       const belt = v.items.filter((i) => i.mode === 2).sort((a, b) => a.x - b.x);
-      out.push(h("div", { class: "belt-row", title: "What is in the belt's potion slots" }, h("span", { class: "seg-k", text: "Potions" }),
-        belt.length ? h("div", { class: "belt" }, belt.map((it) => tile(v.name, it, 1, 1))) : h("span", { class: "hint", text: "none" })));
+      const cap = typeof v.belt_boxes === "number" ? v.belt_boxes : null;
+      const full = cap !== null && belt.length >= cap;
+      const beltRow = h(
+        "div",
+        { class: "belt-row", title: "What is in the belt's potion slots" },
+        h("span", { class: "seg-k", text: cap !== null ? `Potions ${belt.length}/${cap}` : "Potions" }),
+        belt.length ? h("div", { class: "belt" }, belt.map((it) => tile(v.name, it, 1, 1))) : h("span", { class: "hint", text: "none" }),
+        h("button", {
+          type: "button",
+          disabled: full,
+          title: "Fill empty belt slots with Full Rejuvenation Potions",
+          onclick: () => push({ op: "item_add", args: { owner: v.name, code: "rvl", where: "belt", fill: true } }),
+        }, "Fill Rejuvs"),
+        belt.length > 0 ? h("button", {
+          type: "button",
+          class: "ghost",
+          title: "Remove all items from the belt",
+          onclick: () => push({ op: "items_remove_all", args: { owner: v.name, where: "belt" } }),
+        }, "Clear") : null,
+      );
+      const copying = (e) => !!S.drag && S.drag.owner !== "merc" && (e.ctrlKey || (S.copy && !!S.sel && S.sel.owner === S.drag.owner && S.sel.key === S.drag.key));
+      const ok = () => !!(S.drag && S.drag.owner !== "merc" && S.drag.it.beltable);
+      beltRow.addEventListener("dragover", (e) => {
+        if (!ok()) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = copying(e) ? "copy" : "move";
+        beltRow.classList.add("drop-on");
+      });
+      beltRow.addEventListener("dragleave", (e) => {
+        if (!beltRow.contains(e.relatedTarget)) beltRow.classList.remove("drop-on");
+      });
+      beltRow.addEventListener("drop", (e) => {
+        if (!ok()) return;
+        e.preventDefault();
+        const d = S.drag, cp = copying(e);
+        endDrag();
+        if (!cp && d.owner === v.name && d.it.mode === 2) return;
+        const args = { owner: d.owner, key: d.key, where: "belt" };
+        if (v.name !== d.owner) args.to_owner = v.name;
+        push({ op: cp ? "item_copy" : "item_move", args });
+      });
+      out.push(beltRow);
     }
     return h("div", { class: "cv-col" }, out);
   }
@@ -792,7 +832,13 @@ const CV = (() => {
       rows.push(h("div", { class: "act-row" }, h("label", { class: "chk" },
         h("input", { type: "checkbox", checked: cp, onchange: (e) => { S.copy = e.target.checked; render(); } }), "Copy (this one stays where it is)")));
       const go = (where, to) => { const args = { owner, key: it.key, where }; if (to !== owner) args.to_owner = to; return { op: cp ? "item_copy" : "item_move", args }; };
-      row(cp ? "Copy into" : it.mode === 1 ? "Take off into" : "Move to", btn("Inventory", go("inventory", v.name)), btn("Stash", go("stash", v.name)), btn("Cube", go("cube", v.name)));
+      row(
+        cp ? "Copy into" : it.mode === 1 ? "Take off into" : "Move to",
+        btn("Inventory", go("inventory", v.name)),
+        btn("Stash", go("stash", v.name)),
+        btn("Cube", go("cube", v.name)),
+        it.beltable && (cp || it.mode !== 2) ? btn("Belt", go("belt", v.name)) : null,
+      );
       if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), go(`shared:${i + 1}`, stashOwner()), `Shared stash tab ${i + 1}`, "sq")));
       const slots = it.slots || [];
       const wear = !cp && it.mode === 0 && slots.length > 0;

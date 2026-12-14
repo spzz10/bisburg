@@ -905,6 +905,16 @@ class SaveManager:
             out["items"] = self._items_view(ch.items.items, level=ch.level, owner=ch)
             out["grids"] = self._grids(ch.class_id)
             out["equip_layout"] = self.tables.equip_layout(ch.class_id)
+            belt_loc = EQUIP_SLOTS.index("belt")
+            worn = next(
+                (
+                    o
+                    for o in ch.items.items
+                    if o.mode == MODE_EQUIPPED and o.location == belt_loc
+                ),
+                None,
+            )
+            out["belt_boxes"] = self.tables.belt_boxes(worn.code if worn else None)
         if section in ("mercenary", "all"):
             out["mercenary"] = self._merc_view(ch)
         # what it wore when it died; a character without corpse items has no such key
@@ -3464,18 +3474,26 @@ class SaveManager:
 
     # ------------------------------------------------------------ every item of one grid at once
     def _bulk_place(self, owner: str, where: str) -> Container:
-        """The one place a whole-grid change works on, of the right kind for its owner."""
+        """The one place a whole-grid or belt change works on, of the right kind for its owner."""
         if not isinstance(where, str) or "," in where or not where.strip():
-            raise Refused("give one place: inventory, stash, cube or shared:<1-9>")
+            raise Refused(
+                "give one place: inventory, belt, stash, cube or shared:<1-9>"
+            )
         c = parse_where(where)
-        if c.mode != MODE_STORED:
-            raise Refused("give one place: inventory, stash, cube or shared:<1-9>")
+        if c.mode not in (MODE_STORED, MODE_BELT):
+            raise Refused(
+                "give one place: inventory, belt, stash, cube or shared:<1-9>"
+            )
         if c.in_stash_file != (stash_owner(owner) is not None):
             raise Refused(_WRONG_KIND)
         return c
 
     @staticmethod
     def _stored_in(items: list[Item], c: Container) -> list[Item]:
+        if c.mode == MODE_BELT:
+            return sorted(
+                (it for it in items if it.mode == MODE_BELT), key=lambda it: it.x
+            )
         return [
             it
             for it in items
@@ -3485,7 +3503,7 @@ class SaveManager:
         ]
 
     def stored_items(self, owner: str, where: str) -> list[Item]:
-        """The owner's items stored in exactly one place: inventory, stash, cube or shared:<1-9>."""
+        """The owner's items stored in exactly one place: inventory, belt, stash, cube or shared:<1-9>."""
         c = self._bulk_place(owner, where)
         return self._stored_in(self._owner(owner)[2], c)
 

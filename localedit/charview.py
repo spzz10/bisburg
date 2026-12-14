@@ -18,7 +18,7 @@ import re
 
 from pd2save import forge, merc as mercmod, tooltip
 from pd2save.d2s import QUEST_NAMES
-from pd2save.items import MODE_EQUIPPED
+from pd2save.items import EQUIP_SLOTS, MODE_BELT, MODE_EQUIPPED
 from pd2save.ops import (
     HC_SHARED,
     HC_STASH_FILE,
@@ -66,7 +66,13 @@ ALLOWED: dict[str, dict[str, tuple]] = {
                   "x": (int, False), "y": (int, False)},
     # a new item: the spec comes from the app (make), the forge checks it
     "forge_item": {"owner": (str, True), "spec": (dict, True), "where": (str, True)},
-    "item_add": {"owner": (str, True), "code": (str, True), "where": (str, True), "count": (int, False)},
+    "item_add": {
+        "owner": (str, True),
+        "code": (str, True),
+        "where": (str, True),
+        "count": (int, False),
+        "fill": (bool, False),
+    },
     "set_mercenary": {"name": (str, True), "type": (int, False), "level": (int, False), "revive": (bool, False)},
     # one act (acts) or chosen quests ([{"act", "quest"}]) instead of the whole difficulty
     "set_quests": {"name": (str, True), "difficulty": (str, True), "done": (bool, True), "acts": (list, False),
@@ -166,10 +172,21 @@ def check(raw) -> list[tuple[str, dict]] | str:
                 isinstance(k, str) and 1 <= len(k) <= 4 and _int(v) and 0 <= v <= 65535
                 for k, v in args["counts"].items())):
             return f"{op}: counts are counter codes with a number of 0 or more"
-        if op in ("forge_item", "item_add") and not _PLACES.match(args["where"]):
+        if op == "forge_item" and not _PLACES.fullmatch(args["where"]):
             return f"{op}: where?"
-        if op in ("items_move_all", "items_remove_all") and not all(
+        if op == "item_add":
+            if args["where"] != "belt" and not _PLACES.fullmatch(args["where"]):
+                return f"{op}: where?"
+            if "fill" in args and (args["fill"] is not True or "count" in args):
+                return "item_add: fill is true without count"
+        if op == "items_move_all" and not all(
             _PLACES.fullmatch(args[k]) for k in ("from_where", "where") if k in args
+        ):
+            return f"{op}: where?"
+        if (
+            op == "items_remove_all"
+            and args["where"] != "belt"
+            and not _PLACES.fullmatch(args["where"])
         ):
             return f"{op}: where?"
         out.append((op, dict(args)))
@@ -346,9 +363,31 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         name = _name(mgr.run("forge_preview", {"spec": a["spec"]})["item"])
         return f"Make {name} in {_of(a['owner'])}'s {_to(a['where'], None, None)}"
     if op == "item_add":
+        item_name = tooltip.clean(mgr.tables.item_name(a["code"]) or a["code"])
+        if a.get("fill") is True:
+            if a["where"] == "belt" and stash_owner(a["owner"]) is None:
+                items = mgr._owner(a["owner"])[2]
+                belt_loc = EQUIP_SLOTS.index("belt")
+                worn = next(
+                    (
+                        o
+                        for o in items
+                        if o.mode == MODE_EQUIPPED and o.location == belt_loc
+                    ),
+                    None,
+                )
+                boxes = mgr.tables.belt_boxes(worn.code if worn else None)
+                have = sum(1 for o in items if o.mode == MODE_BELT)
+                if boxes is not None and have >= boxes:
+                    raise Refused(f"no room in the belt (all {boxes} slots full)")
+                if boxes is not None:
+                    return f"Fill {_of(a['owner'])}'s belt with {boxes - have} x {item_name}"
+            return f"Fill {_of(a['owner'])}'s {_to(a['where'], None, None)} with {item_name}"
         n = a.get("count", 1)
-        return (f"Add {n} x {tooltip.clean(mgr.tables.item_name(a['code']) or a['code'])} to "
-                f"{_of(a['owner'])}'s {_to(a['where'], None, None)}")
+        return (
+            f"Add {n} x {item_name} to "
+            f"{_of(a['owner'])}'s {_to(a['where'], None, None)}"
+        )
     if op == "stash_currency":
         hc = bool(a.get("hardcore"))
         old = mgr.load_stash(hc)[1].currency().get(a["code"], 0)
@@ -1021,6 +1060,7 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
            "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],
            "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
+           "belt_boxes": s.get("belt_boxes"),
            "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s),
            "base": class_base(mgr, sm["name"])}
     if s.get("corpse"):  # what it wore when it died, still lying on its corpse
