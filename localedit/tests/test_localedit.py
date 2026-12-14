@@ -788,6 +788,157 @@ class CharacterTab(LocalPage):
         tried = self.app.change("Phasinghydravid", out["steps"])
         self.assertIn("view", tried, tried)
 
+    def test_preview_shows_sockets_defense_ethereal_and_quantity_edits(self):
+        shako_id = next(
+            i
+            for i, r in enumerate(TABLES.uniques)
+            if r.get("index") == "Harlequin Crest"
+        )
+        self.mgr.run(
+            "forge_item",
+            {
+                "owner": self.who,
+                "where": "inventory",
+                "spec": {"quality": "unique", "id": shako_id},
+            },
+        )
+        items = self.mgr.run("items", {"owner": self.who})["items"]
+        shako = next(i for i in items if "Harlequin Crest" in i["name"])
+        opts = charview.item_options(self.mgr, self.who, shako["key"])
+        def_roll = next(r for r in opts["rolls"] if r["key"] == "def")
+        new_def = (
+            def_roll["min"] if def_roll["value"] != def_roll["min"] else def_roll["max"]
+        )
+
+        cases = [
+            (
+                {"sockets": 2},
+                lambda ch: (ch["old"]["sockets"], ch["new"]["sockets"]) == (0, 2),
+            ),
+            (
+                {"rolls": {"def": new_def}},
+                lambda ch: (
+                    ch["old"]["defense"] != ch["new"]["defense"]
+                    and ch["new"]["defense"] == new_def
+                ),
+            ),
+            (
+                {"ethereal": True},
+                lambda ch: (
+                    (ch["old"]["ethereal"], ch["new"]["ethereal"]) == (False, True)
+                ),
+            ),
+        ]
+        for changes, check_ch in cases:
+            out = self.change(
+                {
+                    "op": "item_edit",
+                    "args": {
+                        "owner": self.who,
+                        "key": shako["key"],
+                        "changes": changes,
+                    },
+                }
+            )
+            mine = next(d for d in out["details"] if d["who"] == self.who)
+            self.assertEqual(
+                (len(mine["changed"]), mine["added"], mine["removed"]),
+                (1, [], []),
+                changes,
+            )
+            self.assertTrue(check_ch(mine["changed"][0]), (changes, mine["changed"][0]))
+
+        stack = next(i for i in items if (i.get("quantity") or 0) > 10)
+        out = self.change(
+            {
+                "op": "item_edit",
+                "args": {
+                    "owner": self.who,
+                    "key": stack["key"],
+                    "changes": {"quantity": 7},
+                },
+            }
+        )
+        mine = next(d for d in out["details"] if d["who"] == self.who)
+        self.assertEqual(
+            (len(mine["changed"]), mine["added"], mine["removed"]), (1, [], [])
+        )
+        ch = mine["changed"][0]
+        self.assertEqual(
+            (ch["old"]["quantity"], ch["new"]["quantity"]), (stack["quantity"], 7)
+        )
+
+    def test_preview_pairs_in_place_base_upgrade_as_changed(self):
+        viper_id = next(
+            i
+            for i, r in enumerate(TABLES.uniques)
+            if r.get("index") == "Skin of the Vipermagi"
+        )
+        trang_id = next(
+            i
+            for i, r in enumerate(TABLES.sets)
+            if r.get("index") == "Trang-Oul's Claws"
+        )
+        for spec, label in (
+            ({"quality": "unique", "id": viper_id}, "Skin of the Vipermagi"),
+            ({"quality": "set", "id": trang_id}, "Trang-Oul's Claws"),
+        ):
+            self.mgr.run(
+                "forge_item", {"owner": self.who, "where": "inventory", "spec": spec}
+            )
+            it = next(
+                i
+                for i in self.mgr.run("items", {"owner": self.who})["items"]
+                if label in i["name"]
+            )
+            opts = charview.item_options(self.mgr, self.who, it["key"])
+            target = opts["upgrades"][0]["base"]
+            out = self.change(
+                {
+                    "op": "item_edit",
+                    "args": {
+                        "owner": self.who,
+                        "key": it["key"],
+                        "changes": {"upgrade": target},
+                    },
+                }
+            )
+            mine = next(d for d in out["details"] if d["who"] == self.who)
+            self.assertEqual(
+                (len(mine["changed"]), mine["added"], mine["removed"]),
+                (1, [], []),
+                label,
+            )
+            ch = mine["changed"][0]
+            self.assertNotEqual(ch["old"]["base"], ch["new"]["base"], label)
+            self.assertEqual(ch["name"], ch["new"]["name"], label)
+
+    def test_item_options_includes_upgrade_quantity_for_stackable_unique(self):
+        titans_id = next(
+            i
+            for i, r in enumerate(TABLES.uniques)
+            if r.get("index") == "Titan's Revenge"
+        )
+        self.mgr.run(
+            "forge_item",
+            {
+                "owner": self.who,
+                "where": "inventory",
+                "spec": {"quality": "unique", "id": titans_id},
+            },
+        )
+        titans = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if "Titan's Revenge" in i["name"]
+        )
+        opts = charview.item_options(self.mgr, self.who, titans["key"])
+        self.assertGreater((opts.get("quantity") or {}).get("max", 0), 1)
+        self.assertTrue(opts["upgrades"])
+        for u in opts["upgrades"]:
+            self.assertIsInstance(u.get("quantity"), dict, u)
+            self.assertGreater(u["quantity"]["max"], 1, u)
+
 
 class Updating(unittest.TestCase):
     """localedit/update.py (D-owner-2026-12-04-localedit.17): only the release's own installer, only when its

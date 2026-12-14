@@ -704,6 +704,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                        "lines": [tooltip.clean(x) for x in s.get("lines") or []]}
                       for s in u.get("steps") or []],
             "sockets": uo.get("sockets"),
+            "quantity": uo.get("quantity"),
         }
         if "corruptions" in o:
             entry["corruptions"] = _corruptions_view(uo.get("corruptions"))

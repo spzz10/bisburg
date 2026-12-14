@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the change preview shows defense, empty-socket, ethereal, quantity, and base-upgrade edits
+
+The "What changes, from what to what" preview used to compare items by name, place and stat lines alone, so an edit
+that changed only base defense, empty sockets (`0 -> N` or `N -> 0`), ethereal state, stack quantity, or durability
+did not appear as a changed item, and upgrading a unique or set item's base in place split into a removed item and a
+new one. Now those attributes are part of the item comparison and card summary, and in-place base upgrades (and
+rare/crafted renames) pair into a single **Changed** card showing the old-to-new transition for base, defense, sockets,
+ethereal state, quantity, durability, and requirements. When choosing a base upgrade in **Edit item**, the stack
+**Quantity** control now updates its maximum and clamps its value to the upgraded base's limit, matching **Sockets**.
+
 ## Unreleased: a character that loses its Horadric Cube gets back what was inside it, and keeps one cube
 
 The game cannot open a cube page without a cube, so an item left in there with no cube was lost to the player. Now

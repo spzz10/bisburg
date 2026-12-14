@@ -433,10 +433,23 @@ def _differs(real: SaveManager, sb: SaveManager, name: str) -> bool:
 # ------------------------------------------------------------------ what the player sees
 def _item(d: dict, owner: str = "") -> dict:
     where = d.get("where", "").split(" (")[0]
-    return {"name": d.get("name", "?"), "quality": d.get("quality", ""), "runeword": bool(d.get("runeword")),
-            "base": d.get("base", ""), "where": (owner + where).strip(), "lines": d.get("lines", []),
-            "req": d.get("req", {}), "sockets": d.get("sockets", 0), "socketed": d.get("socketed", []),
-            "ethereal": bool(d.get("ethereal")), "inv": d.get("inv", "")}
+    return {
+        "name": d.get("name", "?"),
+        "quality": d.get("quality", ""),
+        "runeword": bool(d.get("runeword")),
+        "base": d.get("base", ""),
+        "where": (owner + where).strip(),
+        "lines": d.get("lines", []),
+        "req": d.get("req", {}),
+        "sockets": d.get("sockets", 0),
+        "socketed": d.get("socketed", []),
+        "ethereal": bool(d.get("ethereal")),
+        "defense": d.get("defense"),
+        "quantity": d.get("quantity"),
+        "durability": d.get("durability"),
+        "unidentified": bool(d.get("unidentified")),
+        "inv": d.get("inv", ""),
+    }
 
 
 def _snap(mgr: SaveManager, file: str) -> dict:
@@ -481,21 +494,61 @@ def _counter_name(mgr: SaveManager, code: str) -> str:
 
 
 def _ikey(i: dict) -> tuple:
-    return (i["name"], tuple(i["lines"]), i["where"])
+    return (
+        i["name"],
+        tuple(i["lines"]),
+        i["where"],
+        i.get("defense"),
+        i.get("sockets", 0),
+        tuple(i.get("socketed") or ()),
+        bool(i.get("ethereal")),
+        i.get("quantity"),
+        i.get("durability"),
+        bool(i.get("unidentified")),
+    )
+
+
+def _title_without_base(i: dict) -> str:
+    name, base = i.get("name") or "", i.get("base") or ""
+    suffix = f" ({base})"
+    return name[: -len(suffix)] if base and name.endswith(suffix) else ""
 
 
 def _diff(file: str, a: dict | None, b: dict) -> dict:
     stash = b["kind"] == "stash"
-    who = ("Hardcore shared stash" if "_hc_" in file else "Shared stash") if stash else file[:-4]
-    out = {"who": who, "new": a is None, "class": b.get("class"), "rows": [], "skills": [],
-           "added": [], "removed": [], "moved": [], "changed": []}
+    who = (
+        ("Hardcore shared stash" if "_hc_" in file else "Shared stash")
+        if stash
+        else file[:-4]
+    )
+    out = {
+        "who": who,
+        "new": a is None,
+        "class": b.get("class"),
+        "rows": [],
+        "skills": [],
+        "added": [],
+        "removed": [],
+        "moved": [],
+        "changed": [],
+    }
     if stash:
         if not a or a["gold"] != b["gold"]:
-            out["rows"].append(["Gold", f"{a['gold']:,}" if a else "", f"{b['gold']:,}"])
+            out["rows"].append(
+                ["Gold", f"{a['gold']:,}" if a else "", f"{b['gold']:,}"]
+            )
         ac, bc = (a or {}).get("counters") or {}, b.get("counters") or {}
-        for k in sorted(set(ac) | set(bc)):   # the runes, gems, keys... kept as numbers: from-to like gold
+        for k in sorted(
+            set(ac) | set(bc)
+        ):  # the runes, gems, keys... kept as numbers: from-to like gold
             if ac.get(k, 0) != bc.get(k, 0):
-                out["rows"].append([f"{k} (counter)", f"{ac.get(k, 0):,}" if a else "", f"{bc.get(k, 0):,}"])
+                out["rows"].append(
+                    [
+                        f"{k} (counter)",
+                        f"{ac.get(k, 0):,}" if a else "",
+                        f"{bc.get(k, 0):,}",
+                    ]
+                )
     else:
         for k, v in b["rows"].items():
             old = a["rows"].get(k) if a else None
@@ -510,17 +563,69 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
     byk = {_ikey(i): i for i in (a["items"] if a else []) + b["items"]}
     removed = list((ca - cb).elements())
     added = list((cb - ca).elements())
-    for k in list(removed):          # same item, same properties, another place: a move
-        m = next((x for x in added if x[0] == k[0] and x[1] == k[1]), None)
+    for k in list(removed):  # same item, same properties, another place: a move
+        m = next((x for x in added if (x[0], x[1], x[3:]) == (k[0], k[1], k[3:])), None)
         if m:
             out["moved"].append({"name": k[0], "from": k[2], "to": m[2]})
             removed.remove(k)
             added.remove(m)
-    for k in list(removed):          # same item, same place, other lines: edited in place (perfect, reroll, socket...)
+    for k in list(
+        removed
+    ):  # same item, same place, other lines or attributes: edited in place
         m = next((x for x in added if x[0] == k[0] and x[2] == k[2]), None)
         if m:
-            out["changed"].append({"name": k[0], "where": k[2], "old": byk[k], "new": byk[m],
-                                   "lines": _line_diff(list(k[1]), list(m[1]))})
+            out["changed"].append(
+                {
+                    "name": k[0],
+                    "where": k[2],
+                    "old": byk[k],
+                    "new": byk[m],
+                    "lines": _line_diff(list(k[1]), list(m[1])),
+                }
+            )
+            removed.remove(k)
+            added.remove(m)
+    for k in list(
+        removed
+    ):  # same place, name changed in place (base upgrade, rare/crafted rename)
+        ok = byk[k]
+        q = ok.get("quality")
+        title = (
+            _title_without_base(ok)
+            if q in ("unique", "set") and not ok.get("runeword")
+            else ""
+        )
+        m = next(
+            (
+                x
+                for x in added
+                if x[2] == k[2]
+                and byk[x].get("quality") == q
+                and (
+                    (
+                        title
+                        and not byk[x].get("runeword")
+                        and _title_without_base(byk[x]) == title
+                    )
+                    or (
+                        q in ("rare", "crafted")
+                        and ok.get("base")
+                        and ok.get("base") == byk[x].get("base")
+                    )
+                )
+            ),
+            None,
+        )
+        if m:
+            out["changed"].append(
+                {
+                    "name": m[0],
+                    "where": k[2],
+                    "old": ok,
+                    "new": byk[m],
+                    "lines": _line_diff(list(k[1]), list(m[1])),
+                }
+            )
             removed.remove(k)
             added.remove(m)
     out["added"] = [byk[k] for k in added]
@@ -534,12 +639,12 @@ def _line_diff(a: list, b: list) -> list:
     out = []
     for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
-            out += [["", l] for l in a[i1:i2]]
+            out += [["", line] for line in a[i1:i2]]
         elif op == "replace" and i2 - i1 == j2 - j1:   # line for line: each old value next to its new one
             for x, y in zip(a[i1:i2], b[j1:j2]):
                 out += [["-", x], ["+", y]]
         else:
-            out += [["-", l] for l in a[i1:i2]] + [["+", l] for l in b[j1:j2]]
+            out += [["-", line] for line in a[i1:i2]] + [["+", line] for line in b[j1:j2]]
     return out
 
 

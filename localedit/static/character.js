@@ -863,9 +863,10 @@ const CV = (() => {
     const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) { eth.checked = !!eo.current; draft(eth, `${dp}:eth`, !!eo.current); }
     const qo = o.quantity, qty = qo && qo.max > 1 ? draft(num(qo.current, 1, qo.max), `${dp}:qty`, qo.current) : null;
+    const qtyLabel = qty ? h("span", { text: `Quantity (1 to ${qo.max})` }) : null;
     const sockLabel = sock ? h("span", { text: `Sockets (0 to ${so.max})` }) : null;
     const more = h("div", { class: "fgrid" });
-    if (qty) more.append(h("label", { class: "f" }, h("span", { text: `Quantity (1 to ${qo.max})` }), qty));
+    if (qty) more.append(h("label", { class: "f" }, qtyLabel, qty));
     if (sock) more.append(h("label", { class: "f" }, sockLabel, sock));
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
     if (more.childNodes.length) body.push(more);
@@ -882,6 +883,12 @@ const CV = (() => {
       usel.addEventListener("change", () => {
         const u = ups.find((x) => x.base === usel.value);
         if (defRoll) defRoll.inp.disabled = !!u;
+        if (qty) {
+          const maxQ = u && u.quantity ? u.quantity.max : qo.max;
+          qty.max = maxQ;
+          qtyLabel.textContent = `Quantity (1 to ${maxQ})`;
+          if (!qty.disabled && qty.value !== "" && Number(qty.value) > maxQ) qty.value = String(maxQ);
+        }
         if (sock) {
           const maxS = u && u.sockets ? u.sockets.max : so.max;
           sock.max = maxS;

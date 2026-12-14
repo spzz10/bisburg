@@ -187,6 +187,7 @@
   .item ul > li { margin:2px 0; padding:0; color:var(--mod); line-height:1.4; } .item ul > li::before { content:none; }
   .item .rq { color:var(--text-4); font-size:12px; margin-top:8px; }
   .item ul > li.was { color:var(--text-4); text-decoration:line-through; } .item ul > li.now { color:var(--ok); font-weight:600; }
+  .item .b .now, .item .rq .now { color:var(--ok); font-weight:600; }
   .item ul > li.now::before { content:"→ "; font-weight:400; }
   .item.gone { opacity:.55; } .item.gone .n { text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--c) 50%, transparent); }
   .q-unique { color:var(--q-unique); } .q-runeword { color:var(--q-runeword); } .q-set { color:var(--q-set); } .q-rare { color:var(--q-rare); }
@@ -596,31 +597,92 @@ window.addEventListener("pagehide", () => {
                             body: JSON.stringify({ tab: TAB }) }); } catch (e) {}
 });
 
+const fmtN = (n) => Number(n).toLocaleString("en-US");
+const sockText = (n) => (n === 1 ? "1 socket" : `${n} sockets`);
+const reqParts = (rq) => {
+  rq = rq || {};
+  return [rq.level ? `level ${rq.level}` : "", rq.str ? `strength ${rq.str}` : "", rq.dex ? `dexterity ${rq.dex}` : ""].filter(Boolean).join(", ");
+};
+
 function itemCard(it, gone) {
   const q = it.runeword ? "runeword" : it.quality;
   const c = el("div", "item iq-" + q + (gone ? " gone" : ""));
   const head = el("div", "ih"), tx = el("div");
   tx.append(el("div", "n q-" + q, it.name));
-  const sub = [it.where, it.sockets ? `${it.sockets} sockets` : "", (it.socketed || []).join(", ")].filter(Boolean).join(" · ");
+  const sub = [
+    it.where,
+    it.ethereal ? "ethereal" : "",
+    it.defense != null ? `defense ${fmtN(it.defense)}` : "",
+    it.quantity != null && it.quantity > 1 ? `quantity ${fmtN(it.quantity)}` : "",
+    it.sockets ? sockText(it.sockets) : "",
+    (it.socketed || []).join(", "),
+  ].filter(Boolean).join(" · ");
   if (sub) tx.append(el("div", "b", sub));
   head.append(tx);
   const im = gone ? null : CV.pic(it, "ipic");   // the game's own picture of it, from your install
   if (im) head.append(im);
   c.append(head);
   if (!gone && it.lines && it.lines.length) { const ul = el("ul"); it.lines.forEach((l) => ul.append(el("li", "", l))); c.append(ul); }
-  const rq = it.req || {}, r = [rq.level ? `level ${rq.level}` : "", rq.str ? `strength ${rq.str}` : "", rq.dex ? `dexterity ${rq.dex}` : ""].filter(Boolean);
-  if (!gone && r.length) c.append(el("div", "rq", "Needs " + r.join(", ")));
+  const rp = reqParts(it.req);
+  if (!gone && rp) c.append(el("div", "rq", "Needs " + rp));
   return c;
 }
 
 function changedCard(ch) {   // an item edited in place: its new card, each differing line old (struck) then new
-  const c = itemCard(ch.new, false), ul = el("ul");
-  const was = ch.old || {}, sub = c.querySelector(".b");
-  if (sub && was.sockets && ch.new.sockets && was.sockets !== ch.new.sockets)
-    sub.textContent = sub.textContent.replace(`${ch.new.sockets} sockets`, `${was.sockets} → ${ch.new.sockets} sockets`);
-  (ch.lines || []).forEach(([m, l]) => ul.append(el("li", m === "-" ? "was" : m === "+" ? "now" : "", l)));
-  const old = c.querySelector("ul");
-  if (old) old.replaceWith(ul); else c.querySelector(".ih").after(ul);
+  const now = ch.new || {}, was = ch.old || {};
+  const c = itemCard(now, false);
+  const nEl = c.querySelector(".n");
+  if (nEl && was.name && was.name !== now.name) {
+    const suf = now.base ? ` (${now.base})` : "";
+    if (was.base && now.base && was.base !== now.base && now.name.endsWith(suf))
+      nEl.textContent = `${now.name.slice(0, -suf.length)} (${was.base} → ${now.base})`;
+    else nEl.textContent = `${was.name} → ${now.name}`;
+  }
+  const subParts = [];
+  const pushSub = (text, changed = false) => { if (text) subParts.push([text, changed]); };
+  pushSub(now.where);
+  const wEth = !!was.ethereal, nEth = !!now.ethereal;
+  if (wEth !== nEth) pushSub(wEth ? "ethereal → not ethereal" : "not ethereal → ethereal", true);
+  else if (nEth) pushSub("ethereal");
+  if (was.defense != null && now.defense != null && was.defense !== now.defense)
+    pushSub(`defense ${fmtN(was.defense)} → ${fmtN(now.defense)}`, true);
+  else if (now.defense != null) pushSub(`defense ${fmtN(now.defense)}`);
+  if (was.quantity != null && now.quantity != null && was.quantity !== now.quantity)
+    pushSub(`quantity ${fmtN(was.quantity)} → ${fmtN(now.quantity)}`, true);
+  else if (now.quantity != null && now.quantity > 1) pushSub(`quantity ${fmtN(now.quantity)}`);
+  const wSock = was.sockets || 0, nSock = now.sockets || 0;
+  if (wSock !== nSock) pushSub(`${wSock} → ${sockText(nSock)}`, true);
+  else if (nSock) pushSub(sockText(nSock));
+  const wFill = (was.socketed || []).join(", "), nFill = (now.socketed || []).join(", ");
+  if (wFill !== nFill) pushSub(wFill && nFill ? `${wFill} → ${nFill}` : wFill ? `${wFill} → empty` : nFill, true);
+  else if (nFill) pushSub(nFill);
+  const upgraded = !!(was.base && now.base && was.base !== now.base);
+  if (!upgraded && was.durability && now.durability && was.durability !== now.durability)
+    pushSub(`durability ${was.durability} → ${now.durability}`, true);
+  if (!!was.unidentified !== !!now.unidentified)
+    pushSub(was.unidentified ? "unidentified → identified" : "identified → unidentified", true);
+  let subEl = c.querySelector(".b");
+  if (subParts.length) {
+    if (!subEl) { subEl = el("div", "b"); c.querySelector(".ih > div").append(subEl); }
+    subEl.textContent = "";
+    subParts.forEach(([txt, chg], i) => {
+      if (i) subEl.append(" · ");
+      subEl.append(chg ? el("span", "now", txt) : txt);
+    });
+  } else if (subEl) subEl.remove();
+  const oldUl = c.querySelector("ul");
+  if (ch.lines && ch.lines.length) {
+    const ul = el("ul");
+    ch.lines.forEach(([m, l]) => ul.append(el("li", m === "-" ? "was" : m === "+" ? "now" : "", l)));
+    if (oldUl) oldUl.replaceWith(ul); else c.querySelector(".ih").after(ul);
+  } else if (oldUl) oldUl.remove();
+  const wRp = reqParts(was.req), nRp = reqParts(now.req);
+  if (wRp !== nRp) {
+    let rqEl = c.querySelector(".rq");
+    if (!rqEl) { rqEl = el("div", "rq"); c.append(rqEl); }
+    rqEl.textContent = "";
+    rqEl.append("Needs ", el("span", "now", `${wRp || "none"} → ${nRp || "none"}`));
+  }
   return c;
 }
 
