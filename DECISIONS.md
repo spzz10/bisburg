@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Find in saves, under the character list
+
+The search box under the character list looks through every character (inventory, stash, cube, worn, belt,
+mercenary, corpse, socketed items) and both shared stashes, their counters too, and one click on a hit opens its
+character on the Character tab with the grid, doll or counters it is in and the item picked. A shared stash's hit
+opens the selected character when it plays with that stash, else the first that does (none: the list says so). It
+reads the saves only, so it works while the game runs, and it reads them as the Character tab shows them: with its
+unsaved changes, on the copy the tab already keeps, so a hit's place is where the item now is. A player's short
+name finds what it names ("soj", "cta", "wss"), a set or group name its pieces ("tal rasha", "organs"). Fixed in the
+search the chat uses too: a `.d2s` copied or renamed in Windows (the name inside it is not its file's) is skipped as
+the character list skips it, so it no longer shows the same items twice under the old name; a Save folder with no
+softcore shared stash yet no longer lists it as unreadable; the hardcore shared stash's counters are searched.
+
 ## Unreleased: Copy makes a second character from the open one
 
 A second character could only be made by copying its `.d2s` in Windows and pressing **Name it**, which kept every

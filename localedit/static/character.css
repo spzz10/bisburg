@@ -214,3 +214,14 @@
 :is(.cv, #cv-tip) .cnt .f:not(.has) input:not(:focus) { background:transparent; border-color:var(--line-2); color:var(--text-4); }
 :is(.cv, #cv-tip) .cnt .f.has input { border-color:color-mix(in srgb, var(--gold) 45%, var(--line-3)); font-weight:600; }
 .cv .card > input[type=search] { margin-top:8px; width:min(320px, 100%); font:inherit; font-size:13px; color:var(--text); background:var(--well); border:1px solid var(--line-3); border-radius:6px; padding:5px 8px; }
+
+/* Find in saves (the sidebar): a hit per row, its name in its quality's colour and where it is under it */
+#find-q { flex:none; width:100%; font-size:13px; margin-top:10px; }
+#find-list { flex:none; display:flex; flex-direction:column; gap:2px; margin-top:6px; max-height:46vh; overflow:auto; }
+#find-list .hint, #find-list .err { margin:4px 8px; font-size:12px; }
+.find-hit { display:flex; flex-direction:column; align-items:flex-start; gap:1px; width:100%; text-align:left; padding:5px 8px;
+  border:1px solid transparent; border-radius:8px; background:none; color:var(--text-1); cursor:pointer; font-size:13px; }
+.find-hit:hover, .find-hit:focus-visible { background:var(--well); border-color:var(--line-3); }
+.find-hit .fn { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.find-hit small { color:var(--text-3); font-size:11.5px; }
+.find-hit .q-tempered { color:var(--q-tempered); }

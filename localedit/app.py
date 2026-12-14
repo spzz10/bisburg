@@ -117,6 +117,23 @@ def _unsaved(s) -> dict:
     return {"unsaved_from": page} if page is not None else {}
 
 
+def _find_where(r: dict) -> str:
+    """Where a Find in saves hit is, in words: "Paladin · equipped head", "Shared stash · tab 3 (0,0)"."""
+    who = {"shared": "Shared stash", HC_SHARED: "Hardcore shared stash"}.get(r.get("owner"), str(r.get("owner")))
+    c, slot, at = r.get("container"), r.get("slot") or "", f"({r.get('x')},{r.get('y')})"
+    if c == "equipped":
+        c = slot if slot.startswith("swap ") else f"equipped {slot}"
+    elif c == "mercenary":
+        c = f"mercenary {slot}".strip()
+    elif c in ("inventory", "stash", "cube"):
+        c = f"{c} {at}"
+    elif c == "shared":
+        c = f"tab {r.get('tab')} {at}"
+    elif c == "currency":
+        c = f"counter × {r.get('count')}"
+    return f"{who} · {c}"
+
+
 def _save_key(p: Path) -> str:
     """A Save folder as one string, however it is spelled (case on Windows, a trailing slash, `..`)."""
     return os.path.normcase(str(Path(p).resolve()))
@@ -671,6 +688,60 @@ class App:
                                               keep=self.trial)}
             except Refused as e:
                 return {"error": str(e)}
+
+    def find_in_saves(self, q, steps=None) -> dict:
+        """Find in saves (the sidebar): items matching `q` on every character and in both shared stashes, as the
+        Character tab shows them (its unsaved `steps`, on its kept copy). A player's short name finds the item it
+        names ("soj", "cta", "wss"), a set or group name its pieces ("tal rasha", "organs"). Read-only, so it works
+        while the game runs; each hit says where it is in words (`where`)."""
+        rv = self.rv
+        raw = " ".join(str(q or "").split())[:60]
+        if rv is None or len(raw) < 2:
+            return {"results": [], "total": 0}
+        checked = charview.check(steps or [])
+        if isinstance(checked, str):
+            return {"error": checked}
+        m = rv.cat.find(raw)
+        named = ([m.entry] if m.entry else m.choices[:6]) if m.how in ("alias", "exact", "kind") else []
+        names = [n for n in dict.fromkeys(e.name for e in named + rv.cat.pieces(raw)[:6]) if n.lower() != raw.lower()]
+
+        def _search(mgr: SaveManager) -> tuple[list[dict], int]:
+            hits: list[dict] = []
+            most = 0
+
+            def run(query: str) -> int:
+                nonlocal most
+                try:
+                    r = mgr.run("find", {"query": query[:60], "limit": 40})
+                except Refused:
+                    return 0
+                hits.append(r["results"])
+                most = max(most, r["total"])
+                return len(r["results"])
+
+            f = catalog.fold(raw)
+            if not run(raw) and f and f != raw.lower():   # the search reads "Trang-Oul's" as its own words
+                run(f)
+            for n in names:
+                run(n)
+            return hits, most
+
+        with self.work:
+            try:
+                lists, most = rehearse.peek(self.mgr, checked, _search, keep=self.trial) if checked else _search(self.mgr)
+            except Refused as e:
+                return {"error": str(e)}
+        seen: set[tuple] = set()
+        out: list[dict] = []
+        for rs in lists:
+            n: dict[tuple, int] = {}
+            for r in rs:   # the same item matched by two names once; two like runes in one item stay two
+                k = tuple(r.get(x) for x in ("owner", "container", "tab", "slot", "x", "y", "code", "socketed_in", "key"))
+                n[k] = n.get(k, 0) + 1
+                if (k, n[k]) not in seen:
+                    seen.add((k, n[k]))
+                    out.append(dict(r, where=_find_where(r)))
+        return {"results": out[:40], "total": max(len(out), most)}
 
     def _catalog_cache(self, rv: Resolver) -> tuple[dict[int, int], dict[catalog.Entry, tuple[str, str]]]:
         """Each catalog entry's place in the catalog (by identity), and the (label, searched words) made so far
@@ -1665,6 +1736,7 @@ def make_handler(app: App):
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
                      "/api/find_items": lambda: app.find_items(body.get("q")),
+                     "/api/find": lambda: app.find_in_saves(body.get("q"), body.get("steps")),
                      "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where"),
                                                    body.get("steps"), body.get("base")),
                      "/api/build/bases": lambda: app.build_bases(body.get("q"), body.get("quality")),

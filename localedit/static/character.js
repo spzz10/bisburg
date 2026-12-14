@@ -1153,7 +1153,7 @@ const CV = (() => {
       return { x, inp, el: h("label", { class: "f" + (x.count ? " has" : "") }, h("span", { text: x.name }), inp) };
     });
     const box = h("div", { class: "fgrid cnt" }, rows.map((r) => r.el));
-    const q = h("input", { type: "search", placeholder: "Find a counter: ber, skull, key…", autocomplete: "off", spellcheck: "false" });
+    const q = h("input", { type: "search", id: "cv-cnt-q", placeholder: "Find a counter: ber, skull, key…", autocomplete: "off", spellcheck: "false" });
     draft(q, `cnt:${v.summary.hardcore ? "hc" : ""}:q`, "");
     q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(); rows.forEach((r) => { r.el.hidden = !!t && !r.x.name.toLowerCase().includes(t); }); });
     const apply = () => {
@@ -1618,7 +1618,7 @@ const CV = (() => {
     const c = v.corpse;
     if (!c || !c.count) return null;
     const n = c.count, names = (c.names || []).join(", ") + (n > (c.names || []).length ? " and more" : "");
-    return h("div", { class: "cv-note warn" },
+    return h("div", { class: "cv-note warn", id: "cv-corpse" },
       `Died: ${n} item${n === 1 ? " lies" : "s lie"} on its corpse (what it wore). The game gives ${n === 1 ? "it" : "them"} back when the corpse is picked up in town. `,
       h("button", { type: "button", class: "ghost", title: `Take back now: ${names}`, onclick: () => push({ op: "corpse_take", args: { name: v.name } }) }, n === 1 ? "Take it back" : "Take them back"));
   }
@@ -1735,13 +1735,35 @@ const CV = (() => {
       r.replaceChildren(h("div", { class: "hint cv-empty", text: (S.note && S.note.text) || (S.busy ? "Reading the character…" : "Pick a character on the left.") }));
       return;
     }
-    const v = S.view;
+    const v = S.view, j = S.jump && !S.busy && S.jump.name === v.name ? S.jump.hit : null;
+    if (j) { S.jump = null; aim(v, j); }
     r.replaceChildren(...[head(v), copyRow(v), corpseLine(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(v),
       h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null]
       .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;
     if (drafts) restoreDrafts(r, drafts);
+    if (j) land(r, j);
     busyMark();
+  }
+  // Find in saves: the hit's grid, doll and item on the character it opened, then what to bring into view
+  function aim(v, hit) {
+    const c = hit.container, sel = hit.key ? { owner: hit.owner, key: hit.key } : null;
+    S.edit = null; S.copy = false;
+    if (c === "shared") { S.place = `shared:${hit.tab}`; S.sel = sel; }
+    else if (c === "inventory" || c === "stash" || c === "cube") { S.place = c; S.sel = sel; }
+    else if (c === "equipped" || c === "belt") { S.doll = "char"; if (c === "equipped") S.swap = /^swap /.test(hit.slot || "") ? 2 : 1; S.sel = sel; }
+    else if (c === "mercenary") {
+      const its = (v.mercenary || {}).items || [], f = its.find((i) => i.where === `equipped ${hit.slot}`) || its.find((i) => i.name === hit.name);
+      S.doll = "merc"; S.sel = f ? { owner: "merc", key: f.key } : null;
+    }
+  }
+  function land(r, hit) {
+    let to = r.querySelector(".cv-top");
+    if (hit.container === "currency") {   // the counters card, filtered to the hit's counter
+      const q = r.querySelector("#cv-cnt-q");
+      if (q) { q.value = String(hit.name || "").replace(/\s+/g, " ").trim(); q.dispatchEvent(new Event("input", { bubbles: true })); to = q.closest(".card"); }
+    } else if (hit.container === "corpse") to = r.querySelector("#cv-corpse") || to;
+    if (to) to.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   // what was typed or picked and not tried yet, from the outgoing page: {key: {cur, base}} and the focused key
   function captureDrafts(r) {
@@ -1785,6 +1807,7 @@ const CV = (() => {
   }
   function follow(name) {
     if (name === S.name) return;
+    if (S.jump && S.jump.name !== name) S.jump = null;
     if (!S.pending.length && S.busy !== "try") unqueue();   // it ends in a fresh read: what waited on the old view goes
     foldSkills();   // untried skill clicks stay with the character they were made on: a step of theirs in the plan
     forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.copyOpen = false; S.stale = true; S.gen++;
@@ -1805,7 +1828,7 @@ const CV = (() => {
   function switched() {   // another Save folder (or game folder) is open: nothing of the old one's characters stays
     clearTimeout(S.skT); S.skillEdit = null; unqueue();
     S.pending = []; S.groups = []; S.plan = null; S.folded = false; S.sel = null; S.edit = null; S.build = null;
-    S.bk = null; S.copyOpen = false; S.note = null; S.copy = false; S.name = null; S.view = null;
+    S.bk = null; S.copyOpen = false; S.note = null; S.copy = false; S.name = null; S.view = null; S.jump = null;
     forget = true; S.stale = true; S.gen++; reread = false; why = ""; switching = true;
     render();
   }
@@ -1840,5 +1863,27 @@ const CV = (() => {
     const n = S.pending.length ? (S.plan ? S.plan.lines.length + (S.folded ? 1 : 0) : S.pending.length) : 0;
     return n + (clicks() ? 1 : 0) + S.queue.length;
   }
-  return { show, select, stale, switched, tick, pic, unsaved };   // pic: the chat's item cards show the same pictures
+  // Find in saves: a hit opens its character here (a shared stash's: the selected character or the first of that
+  // stash's mode), the unsaved changes kept as a click in the list keeps them; drawn once that character is read
+  function jump(hit) {
+    const hc = hit.owner === "hc shared", fits = (c) => !!c && c.editable && !!c.hardcore === hc, chars = (st && st.characters) || [];
+    let name = hit.owner;
+    if (hc || hit.owner === "shared") {
+      const c = [chars.find((x) => x.name === st.selected), ...chars].find(fits);
+      if (!c) {
+        const l = $("#find-list");
+        l.replaceChildren(el("div", "hint", `No ${hc ? "hardcore" : "softcore"} character in this Save folder to open the ${hc ? "hardcore " : ""}shared stash with.`));
+        l.hidden = false;
+        return;
+      }
+      name = c.name;
+    }
+    S.jump = { name, hit };
+    st.selected = name; renderState();
+    select(name);
+    if (root().hidden) showTab("character");
+    else if (!S.busy && S.view && S.view.name === name) render();
+  }
+  const pendingSteps = () => S.pending.slice();
+  return { show, select, stale, switched, tick, pic, unsaved, jump, pendingSteps };   // pic: the chat's item cards show the same pictures
 })();

@@ -95,14 +95,15 @@ def index_items(t, owner: str, items: list[Item], keys: list[str] | None, shared
     return out
 
 
-def index_currency(t, counts: dict[str, int]) -> list[dict]:
-    """Shared-stash currency counters (runes, gems, keys, maps...) that are not zero."""
+def index_currency(t, counts: dict[str, int], owner: str = "shared") -> list[dict]:
+    """Shared-stash currency counters (runes, gems, keys, maps...) that are not zero; `owner` "shared" or
+    "hc shared" (the hardcore stash's)."""
     out = []
     for code, n in counts.items():
         if n:
             d = t.item(code)
             out.append({"code": code, "name": clean(t.item_name(code)), "quality": "normal",
-                        "owner": "shared", "container": "currency", "count": n,
+                        "owner": owner, "container": "currency", "count": n,
                         "w": d.width if d else 1, "h": d.height if d else 1,
                         "inv": d.invfile if d else ""})
     return out

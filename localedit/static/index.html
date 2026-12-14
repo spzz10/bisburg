@@ -246,6 +246,9 @@
   <aside>
     <h2>Characters</h2>
     <div id="chars"></div>
+    <input type="search" id="find-q" class="field" placeholder="Find an item in your saves…" maxlength="60" spellcheck="false"
+           autocomplete="off" aria-label="Find an item in your saves" title="Every character's items and both shared stashes: names, short names (soj, cta), sets">
+    <div id="find-list" hidden></div>
     <h2 class="imp-h">Import from the PD2 armory</h2>
     <form id="imp" autocomplete="off">
       <input id="imp-src" maxlength="300" spellcheck="false" aria-label="Character name or armory link"
@@ -961,6 +964,37 @@ $("#quit").onclick = async () => {
 </script>
 <script src="/static/character.js"></script>
 <script>
+// Find in saves: every character's items and both shared stashes, with the Character tab's unsaved changes on them;
+// a hit opens it there. Read-only, so it works while the game runs.
+(() => {
+  const q = $("#find-q"), list = $("#find-list");
+  let timer = null;
+  const hide = () => { clearTimeout(timer); list.hidden = true; list.replaceChildren(); };
+  async function run() {
+    const text = q.value.trim();
+    if (text.length < 2) return hide();
+    let r;
+    try { r = await api("/api/find", { q: text, steps: CV.pendingSteps() }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    if (q.value.trim() !== text) return;   // typed on meanwhile: the newer search answers
+    const hits = r.results || [], rows = hits.map((hit) => {
+      const b = el("button", "find-hit"), top = el("span", "fn");
+      const tags = [hit.ethereal ? "eth" : "", hit.quantity != null ? `×${hit.quantity}` : hit.count != null ? `×${hit.count}` : "",
+        hit.socketed_in ? `in ${hit.socketed_in}` : ""].filter(Boolean);
+      top.append(el("b", "q-" + (hit.quality || "normal"), hit.name));
+      if (tags.length) top.append(el("small", "", " " + tags.join(" · ")));
+      b.type = "button"; b.append(top, el("small", "fw", hit.where || ""));
+      b.title = [hit.where, ...(hit.roll_lines || []).slice(0, 8).map((x) => x.range ? `${x.line} (${x.range})` : x.line)].join("\n");
+      b.addEventListener("click", () => CV.jump(hit));
+      return b;
+    });
+    if (r.error) rows.push(el("div", "err", r.error));
+    else if (!hits.length) rows.push(el("div", "hint", "No matching items in this Save folder."));
+    else if (r.total > hits.length) rows.push(el("div", "hint", `Showing ${hits.length} of ${r.total} matches.`));
+    list.replaceChildren(...rows); list.hidden = false;
+  }
+  q.addEventListener("input", () => { clearTimeout(timer); if (q.value.trim().length < 2) return hide(); timer = setTimeout(run, 180); });
+  q.addEventListener("keydown", (e) => { if (e.key === "Escape") { q.value = ""; hide(); } });
+})();
 window.addEventListener("beforeunload", e => { if (updating || poll.quit || !CV.unsaved()) return; e.preventDefault(); e.returnValue = ""; });
 poll().then(() => { if (location.hash === "#character") showTab("character"); });
 $("#q").focus();

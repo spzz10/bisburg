@@ -936,7 +936,8 @@ class SaveManager:
                 rolls: str = "any", owners: list | None = None) -> dict:
         """Find anywhere: items matching `query` on every character (inventory, personal stash,
         cube, worn, belt, mercenary, corpse; socketed items too) and in the shared stashes (the hardcore one
-        as owner "hc shared"), plus the softcore one's non-zero currency counters. Read-only, so it works while the game runs; a file
+        as owner "hc shared"), plus their non-zero currency counters. A save whose inside name is not its file's is
+        skipped, as op_list does not open it. Read-only, so it works while the game runs; a file
         that does not parse right now (the game may be writing it) is listed in `skipped`.
         Results carry their rolls' ranges; `sort` ("match", "best", "worst") and `rolls` ("any",
         "variable", "perfect", "worst") use the roll quality (DECISIONS 49). The query may be empty
@@ -962,6 +963,9 @@ class SaveManager:
             except Exception as e:  # noqa: BLE001 - one bad file must not hide the rest
                 skipped.append({"file": f.name, "error": str(e)[:200]})
                 continue
+            if ch.name.lower() != f.stem.lower():   # copied or renamed in Windows: not opened, as in op_list
+                skipped.append({"file": f.name, "error": f"name inside the file is {ch.name!r}, file is {f.stem!r}"})
+                continue
             searched += 1
             items = ch.items.items
             entries += finder.index_items(t, ch.name, items, item_keys(items), level=ch.level)
@@ -969,18 +973,20 @@ class SaveManager:
                 entries += finder.index_items(t, ch.name, ch.merc_items.items, None, section="mercenary")
             if ch.corpses:
                 entries += finder.index_items(t, ch.name, ch.corpses.items, None, section="corpse")
-        try:
-            _, st = self.load_stash()
-            items = st.items.items
-            entries += finder.index_items(t, "shared", items, item_keys(items), shared=True)
-            entries += finder.index_currency(t, st.currency())
-        except Exception as e:  # noqa: BLE001
-            skipped.append({"file": STASH_FILE, "error": str(e)[:200]})
+        if self._stash_path(False).exists():   # not there until a softcore character has been played
+            try:
+                _, st = self.load_stash()
+                items = st.items.items
+                entries += finder.index_items(t, "shared", items, item_keys(items), shared=True)
+                entries += finder.index_currency(t, st.currency())
+            except Exception as e:  # noqa: BLE001
+                skipped.append({"file": STASH_FILE, "error": str(e)[:200]})
         if self._stash_path(True).exists():   # the hardcore characters' shared stash, its own owner (D664.1)
             try:
                 _, st = self.load_stash(True)
                 items = st.items.items
                 entries += finder.index_items(t, HC_SHARED, items, item_keys(items), shared=True)
+                entries += finder.index_currency(t, st.currency(), owner=HC_SHARED)
             except Exception as e:  # noqa: BLE001
                 skipped.append({"file": HC_STASH_FILE, "error": str(e)[:200]})
         out = finder.search(entries, query, limit, t, sort, rolls, None if owners is None else set(owners))
