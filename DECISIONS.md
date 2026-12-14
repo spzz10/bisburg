@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Edit item renames a rare or crafted item, and repairs, recharges and identifies it
+
+An item imported from the PD2 armory as rare or crafted gets a default two-word name and a note to change it in the
+item editor, yet **Edit item** had no name control. It now shows the item's two name words as two lists, holding only
+the words the game can give that base (a word an outside save holds that is not on the list stays as it is until
+another is picked). **Repair** shows only when the item has lost durability or is broken, and **Recharge skills** only
+when a charged skill has spent charges, so neither can be ticked to change nothing. Repair is off while **Ethereal**
+is ticked: the game never repairs an ethereal item, and making one ethereal already fills its durability.
+**Identify** shows for an unidentified item, so it can then be worn; an unidentified set or unique item that holds
+the game's own roll values for identification (format 105) is left to the game, with the reason shown.
+
 ## Unreleased: open the Save folder the game wrote last, switch Save or game folders, and keep backups per folder
 
 An install under `Program Files` can have two Save folders: `<Diablo II>\Save` and the copy Windows keeps in

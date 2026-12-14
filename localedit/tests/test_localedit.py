@@ -18,10 +18,11 @@ from localedit import catalog, commands, ground, prompt
 from localedit import charview, rehearse
 from localedit.charview import describe
 from localedit.resolve import Resolver, merc_can_use
-from pd2save import gamecheck
+from pd2save import gamecheck, itemedit
+from pd2save.bits import get_bits, set_bits
 from pd2save.d2s import OFF_STATUS, Character, SharedStash
-from pd2save.items import MODE_SOCKET
-from pd2save.ops import HC_STASH_FILE, PartlyWritten, Refused, SaveManager
+from pd2save.items import FLAG_IDENTIFIED, MODE_SOCKET, parse_item
+from pd2save.ops import HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key
 
 from . import support as names
 from .support import SAVES, STASH, TABLES, Sandbox, assert_clean
@@ -1061,6 +1062,127 @@ class CharacterTab(LocalPage):
         for u in opts["upgrades"]:
             self.assertIsInstance(u.get("quantity"), dict, u)
             self.assertGreater(u["quantity"]["max"], 1, u)
+
+    def _played(self, key, fix=None, unid_rolls=False):
+        """The item as play leaves it (worn, broken, charges spent, unidentified), written into the file:
+        `fix` changes its decoded fields; unid_rolls makes it a format-105 unidentified unique with the
+        game's roll values (D444.1). Its new key."""
+        c = Character.parse(self.file.read_bytes(), TABLES)
+        n = next(n for n, x in enumerate(c.items.items) if item_key(x) == key)
+        it = c.items.items[n]
+        if unid_rolls:
+            dec = itemedit.decode(it, TABLES)
+            at = dec.name_at[1] + 1 + (96 if get_bits(bytes(it.raw), dec.name_at[1], 1) else 0)
+            v = int.from_bytes(it.raw, "little")
+            v = v & ((1 << at) - 1) | (1 | 0x2468ACE << 4) << at | v >> at << at + 36   # 1 value, 32 bits
+            raw = bytearray(v.to_bytes(len(it.raw) + 5, "little"))
+            set_bits(raw, 48, 10, 105)
+            set_bits(raw, 16 + FLAG_IDENTIFIED, 1, 0)
+            new = parse_item(bytes(raw), 0, TABLES)[0]
+        else:
+            pl = itemedit.plan(TABLES, it, None, view=False)
+            fix(pl.dec)
+            new = itemedit.build(TABLES, it, pl)
+        c.items.items[n] = new
+        self.file.write_bytes(c.to_bytes())
+        self.char(self.who)
+        return item_key(new)
+
+    def _edit(self, key, changes):
+        return {"op": "item_edit", "args": {"owner": self.who, "key": key, "changes": changes}}
+
+    def _mine(self, out):
+        mine = next(d for d in out["details"] if d["who"] == self.who)
+        self.assertEqual((len(mine["changed"]), mine["added"], mine["removed"]), (1, [], []))
+        return mine["changed"][0]
+
+    def test_a_rare_or_crafted_item_is_renamed_in_place(self):
+        it = next(i for i in self.view["items"] if i["where"] == "equipped gloves")
+        self.assertEqual(it["quality"], "crafted")
+        rn = charview.item_options(self.mgr, self.who, it["key"])["rare_name"]
+        pre, suf = dict(map(tuple, rn["prefixes"])), dict(map(tuple, rn["suffixes"]))
+        self.assertTrue(pre and suf and len(rn["current"]) == 2)
+        p = next(x for x in pre if x != rn["current"][0])
+        x = next(x for x in suf if x != rn["current"][1])
+        bad = next(b for b in range(256) if b not in pre)
+        for wrong in ([bad, x], [p], [p, 256], [p, True], "Doom Gyre"):
+            r = self.post("/api/change", {"name": self.who, "steps": [self._edit(it["key"], {"rare_name": wrong})]})
+            self.assertIn("error", r, wrong)
+        out = self.change(self._edit(it["key"], {"rare_name": [p, x]}))
+        self.assertIn(f'named "{pre[p]} {suf[x]}"', out["lines"][0])
+        ch = self._mine(out)
+        self.assertEqual((ch["old"]["name"], ch["new"]["name"].split(" (")[0]), (it["name"], f"{pre[p]} {suf[x]}"))
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+        now = self.post("/api/character", {"name": self.who})["view"]
+        self.assertEqual([i["name"] for i in now["items"] if i["where"] == "equipped gloves"], [ch["new"]["name"]])
+
+    def test_repair_and_recharge_are_offered_only_when_needed(self):
+        boots = next(i for i in self.view["items"] if i["where"] == "equipped feet")
+        o = charview.item_options(self.mgr, self.who, boots["key"])
+        self.assertEqual((o["repair"], o["recharge"], "durability" in o), (False, False, False))
+        key = self._played(boots["key"], lambda d: setattr(d, "dur", 3))
+        o = charview.item_options(self.mgr, self.who, key)
+        full = o["durability"]["max"]
+        self.assertEqual((o["repair"], o["durability"]), (True, {"current": 3, "max": full}))
+
+        def broke(d):
+            d.dur, d.flags = 0, d.flags | 1 << itemedit.FLAG_BROKEN
+        key = self._played(key, broke)
+        o = charview.item_options(self.mgr, self.who, key)
+        self.assertEqual((o["repair"], o["durability"]), (True, {"current": 0, "max": full, "broken": True}))
+        out = self.change(self._edit(key, {"repair": True}))
+        self.assertIn("repaired", out["lines"][0])
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+        now = next(i for i in self.mgr.run("items", {"owner": self.who})["items"] if i["where"] == "equipped feet")
+        o = self.mgr.run("item_edit_preview", {"owner": self.who, "key": now["key"]})["options"]
+        self.assertEqual((o["durability"], o["needs_repair"]), ({"current": full, "max": full}, False))
+
+        uid = next(i for i, r in enumerate(TABLES.uniques) if r.get("index") == "Nature's Peace")
+        self.mgr.run("forge_item", {"owner": self.who, "where": "inventory", "spec": {"quality": "unique", "id": uid}})
+        ring = next(i for i in self.mgr.run("items", {"owner": self.who})["items"] if "Nature's Peace" in i["name"])
+        o = charview.item_options(self.mgr, self.who, ring["key"])
+        self.assertEqual((o["recharge"], o["repair"]), (False, False))
+
+        def spent(d):
+            for m in itemedit._charged(TABLES, d):
+                m[2] &= ~0xFF
+        key = self._played(ring["key"], spent)
+        self.assertIs(charview.item_options(self.mgr, self.who, key)["recharge"], True)
+        out = self.change(self._edit(key, {"recharge": True}))
+        self.assertIn("recharged", out["lines"][0])
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+        now = next(i for i in self.mgr.run("items", {"owner": self.who})["items"] if "Nature's Peace" in i["name"])
+        self.assertEqual(now["key"], ring["key"])   # the charges are back to the same bytes as when it was made
+
+    def test_identify_lets_an_unidentified_item_be_worn(self):
+        gloves = next(i for i in self.view["items"] if i["where"] == "equipped gloves")
+        off = {"op": "item_move", "args": {"owner": self.who, "key": gloves["key"], "where": "stash"}}
+        self.assertEqual(len(self.post("/api/apply", {"id": self.change(off)["id"]})["done"]), 1)
+        held = next(i for i in self.stored(self.post("/api/character", {"name": self.who})["view"], "stash")
+                    if i["name"] == gloves["name"])
+        key = self._played(held["key"], lambda d: setattr(d, "flags", d.flags & ~(1 << FLAG_IDENTIFIED)))
+        o = charview.item_options(self.mgr, self.who, key)
+        self.assertEqual((o["identify"], o["repair"], "identify_why" in o), (True, False, False))
+        wear = {"op": "equip_item", "args": {"name": self.who, "owner": self.who, "key": key, "slot": "gloves"}}
+        self.assertIn("not identified", self.post("/api/change", {"name": self.who, "steps": [wear]})["error"])
+        out = self.change(self._edit(key, {"identify": True}))
+        self.assertIn("identified", out["lines"][0])
+        ch = self._mine(out)
+        self.assertEqual((ch["old"]["unidentified"], ch["new"]["unidentified"]), (True, False))
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+        now = next(i for i in self.stored(self.post("/api/character", {"name": self.who})["view"], "stash")
+                   if i["name"] == gloves["name"])
+        wear["args"]["key"] = now["key"]
+        out = self.change(wear)
+        self.assertEqual([i["name"] for i in out["view"]["items"] if i["where"] == "equipped gloves"], [gloves["name"]])
+
+        uid = next(i for i, r in enumerate(TABLES.uniques) if r.get("index") == "Harlequin Crest")
+        self.mgr.run("forge_item", {"owner": self.who, "where": "inventory", "spec": {"quality": "unique", "id": uid}})
+        shako = next(i for i in self.mgr.run("items", {"owner": self.who})["items"] if "Harlequin Crest" in i["name"])
+        key = self._played(shako["key"], unid_rolls=True)
+        o = charview.item_options(self.mgr, self.who, key)
+        self.assertIs(o["identify"], False)
+        self.assertIn("identify this item in the game", o["identify_why"])
 
 
 class Updating(unittest.TestCase):

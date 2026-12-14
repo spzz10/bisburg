@@ -1206,7 +1206,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     changed = {k: new_vals[k] for k in sorted(asked) if new_vals[k] != was[k].value or was[k].outside}
     if changed:
         norm["rolls"] = changed
-    lists = {"main": dec.main, **{f"bonus{k}": l for k, l in enumerate(dec.bonus)}}
+    lists = {"main": dec.main, **{f"bonus{k}": b for k, b in enumerate(dec.bonus)}}
     if dec.rw is not None:
         lists["rw"] = dec.rw
     for lname in lists:
@@ -1499,20 +1499,29 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     if not view:
         return Plan(dec, kids, removed, taken, norm, [], notes, {}, unstacked)
     # ---- what can be changed (for forms and the chat)
+    unid = not dec.flags >> FLAG_IDENTIFIED & 1
+    unid_locked = unid and bool(dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4)
+    broken = bool(dec.flags >> FLAG_BROKEN & 1)
     options = {
         "sockets": {"current": dec.sockets, "max": 0 if runeword else mxs, "changeable": not runeword and mxs > 0,
                     **({"why": "a runeword's sockets make the runeword"} if runeword else
                        {} if mxs > 0 else {"why": "this base cannot have sockets"})},
         "ethereal": {"current": eth_now, "can_set": ethereal_why(t, dec, src, True) is None and not eth_now,
                      "can_clear": eth_now and ethereal_why(t, dec, src, False) is None},
-        "identify": not dec.flags >> FLAG_IDENTIFIED & 1,
-        "repair": bool(dec.maxdur) and not eth_now and bool(dec.flags >> FLAG_IDENTIFIED & 1),
+        "identify": unid and not unid_locked,
+        "repair": bool(dec.maxdur) and not eth_now and not unid,
         "recharge": bool(_charged(t, dec)),
+        "needs_recharge": any((m[2] & 0xFF) != (m[2] >> 8 & 0xFF) for m in _charged(t, dec)),
         "personalize": personalize_why(t, dec) is None,
         "fillers": [c.code.strip() for c in kids],
     }
+    if unid_locked:
+        options["identify_why"] = ("identify this item in the game (Cain or a scroll): it holds values the game uses "
+                                   "when it identifies it")
     if dec.maxdur:
-        options["durability"] = {"current": dec.dur, "max": _effective_maxdur(t, dec)}
+        options["durability"] = {"current": dec.dur, "max": _effective_maxdur(t, dec),
+                                 **({"broken": True} if broken else {})}
+        options["needs_repair"] = options["repair"] and (dec.dur != options["durability"]["max"] or broken)
     if dec.qty_at is not None:
         options["quantity"] = {"current": dec.quantity, "max": _total_max_stack(t, dec)}
     if not options["ethereal"]["can_set"] and not eth_now:

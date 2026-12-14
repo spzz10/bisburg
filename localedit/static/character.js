@@ -841,6 +841,15 @@ const CV = (() => {
       return { r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) };
     });
     const body = [];
+    const rn = o.rare_name, rnIds = rn ? [rn.prefixes.map(([id]) => id), rn.suffixes.map(([id]) => id)] : null;
+    const rnSel = rn ? [0, 1].map((i) => {
+      const cur = (rn.current || [])[i], list = i ? rn.suffixes : rn.prefixes;
+      const opts = cur != null && !rnIds[i].includes(cur) ? [[cur, "(current)"], ...list] : list;   // an outside save's word stays as it is
+      const s = h("select", { "aria-label": i ? "Second name word" : "First name word" }, opts.map(([id, n]) => h("option", { value: String(id), text: n })));
+      s.value = String(cur ?? list[0][0]);
+      return draft(s, `${dp}:rn:${i}`, s.value);
+    }) : null;
+    if (rnSel) body.push(h("label", { class: "f" }, h("span", { text: "Name" }), h("div", { class: "bld-name" }, rnSel)));
     if (rolls.length) {
       body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
         h("span", { class: "ed-line", text: clean(r.line) }), inp,
@@ -870,7 +879,18 @@ const CV = (() => {
     if (qty) more.append(h("label", { class: "f" }, qtyLabel, qty));
     if (sock) more.append(h("label", { class: "f" }, sockLabel, sock));
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
+    const box = (on, key) => (on ? draft(h("input", { type: "checkbox" }), `${dp}:${key}`, false) : null);
+    const idBox = box(o.identify, "id"), repBox = box(o.repair, "rep"), rechBox = box(o.recharge, "rech");
+    const du = o.durability;
+    if (idBox) more.append(h("label", { class: "chk" }, idBox, "Identify"));
+    if (repBox) more.append(h("label", { class: "chk" }, repBox, `Repair (${du ? `${du.current}/${du.max}${du.broken ? ", broken" : ""}` : "durability"})`));
+    if (rechBox) more.append(h("label", { class: "chk" }, rechBox, "Recharge skills"));
+    if (repBox && eth) {   // D2 never repairs an ethereal item, and making it ethereal already fills its durability
+      const sync = () => { repBox.disabled = eth.checked; };
+      eth.addEventListener("change", sync); sync();
+    }
     if (more.childNodes.length) body.push(more);
+    if (!o.identify && o.identify_why) body.push(h("div", { class: "hint", text: `Identify: ${o.identify_why}.` }));
     if (fill) body.push(fill.el);
     if (!sock && so.why) body.push(h("div", { class: "hint", text: `Sockets: ${so.why}.` }));
     if (!eth && eo.why) body.push(h("div", { class: "hint", text: `Ethereal: ${eo.why}.` }));
@@ -1009,6 +1029,16 @@ const CV = (() => {
       if (eth && eth.checked !== !!eo.current) ch.ethereal = eth.checked;
       const qn = qty ? whole(qty) : null;
       if (qn !== null && qn !== qo.current) ch.quantity = qn;
+      if (rnSel) {
+        const [p, x] = rnSel.map((s) => Number(s.value)), cur = rn.current || [];
+        if (p !== cur[0] || x !== cur[1]) {
+          if (!rnIds[0].includes(p) || !rnIds[1].includes(x)) { S.note = { text: "Pick both name words from their lists to rename the item.", cls: "warn" }; render(); return; }
+          ch.rare_name = [p, x];
+        }
+      }
+      if (idBox && idBox.checked) ch.identify = true;
+      if (repBox && repBox.checked && !(eth && eth.checked)) ch.repair = true;
+      if (rechBox && rechBox.checked) ch.recharge = true;
       if (fill) {
         const f = fill.value();
         if (f.error) { S.note = { text: f.error, cls: "warn" }; render(); return; }

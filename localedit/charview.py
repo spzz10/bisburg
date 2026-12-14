@@ -78,7 +78,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
 }
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
-                "quantity", "upgrade", "desecrate"}
+                "quantity", "upgrade", "desecrate", "rare_name", "recharge", "identify"}
 _SPEC_KEYS = {
     "quality",
     "id",
@@ -186,8 +186,11 @@ def _changes_bad(ch: dict) -> str | None:
     if not isinstance(r, dict) or len(r) > 40 or not all(isinstance(k, str) and len(k) <= 8 and _int(v)
                                                          for k, v in r.items()):
         return "rolls are numbers by roll"
-    if "perfect" in ch and ch["perfect"] is not True or "repair" in ch and ch["repair"] is not True:
-        return "perfect and repair are yes or left out"
+    if any(k in ch and ch[k] is not True for k in ("perfect", "repair", "recharge", "identify")):
+        return "perfect, repair, recharge and identify are yes or left out"
+    if "rare_name" in ch and not (isinstance(ch["rare_name"], list) and len(ch["rare_name"]) == 2
+                                  and all(_int(x) and 0 <= x <= 255 for x in ch["rare_name"])):
+        return "a rare name is two name words"   # which words this base can have is pd2save's to check
     if "sockets" in ch and not (_int(ch["sockets"]) and 0 <= ch["sockets"] <= 6):
         return "0 to 6 sockets"
     if "ethereal" in ch and not isinstance(ch["ethereal"], bool):
@@ -585,8 +588,15 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
                         f"with the runes' own stats (ask the chat for {rw} to have the runeword)")
     if "quantity" in ch:
         said.append(f"quantity {before.get('quantity', '?')} -> {ch['quantity']}")
+    if "rare_name" in ch:
+        title, tail = _name(after), f" ({after.get('base')})"
+        said.append(f'named "{title[:-len(tail)] if after.get("base") and title.endswith(tail) else title}"')
+    if ch.get("identify"):
+        said.append("identified")
     if ch.get("repair"):
         said.append("repaired")
+    if ch.get("recharge"):
+        said.append("recharged")
     where = f"{a['owner']}'s mercenary" if merc and _of_char(a["owner"]) else "the mercenary" if merc else (
         (before.get("where") or "?") + _of_char(a["owner"]))
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
@@ -720,6 +730,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                "desecration_can": can, "desecration_why": o["desecration"].get("why"),
                "desecration_after_corrupt": not can and "corruptions" in o,
                "desecration_odds": o.get("desecration_odds")}
+    rn = o.get("rare_name") or {}
     rolls = []
     for r in pv.get("rolls") or []:
         if not r.get("editable"):
@@ -739,7 +750,11 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
             "upgrades": upgrades,
             "upgrade_why": o.get("upgrade_why"),
-            "repair": bool(o.get("repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
+            "repair": bool(o.get("needs_repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
+            **({"durability": o.get("durability")} if o.get("needs_repair") else {}),
+            "recharge": bool(o.get("needs_recharge")), "identify": bool(o.get("identify")),
+            **({"identify_why": o["identify_why"]} if o.get("identify_why") else {}),
+            **({"rare_name": o["rare_name"]} if rn.get("prefixes") and rn.get("suffixes") else {}),
             "corruption_left": _left_out(o.get("corruptions")),
             **_socket_choices(mgr, owner, pv)}
 

@@ -189,7 +189,7 @@
 .cv .bld .fgrid { margin:10px 0 6px; align-items:end; }
 .cv .bld .f.wide { grid-column:span 2; }
 .cv .bld select { max-width:100%; color:var(--text); background:var(--well); border:1px solid var(--line-3); border-radius:6px; padding:5px 6px; font:inherit; font-size:13px; }
-.cv .bld .bld-name { display:flex; gap:6px; } .cv .bld .bld-name select { flex:1 1 0; min-width:0; }
+:is(.cv .bld, .cv .ed) .bld-name { display:flex; gap:6px; } :is(.cv .bld, .cv .ed) .bld-name select { flex:1 1 0; min-width:0; }
 .cv .bld .act-row { margin:6px 0; }
 .cv .bld .bld-filter { width:100%; box-sizing:border-box; margin:8px 0; font:inherit; font-size:13px; color:var(--text); background:var(--well); border:1px solid var(--line-3); border-radius:6px; padding:6px 9px; }
 .cv .bld .bld-filter:focus { outline:none; border-color:var(--accent); }
