@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 
-from pd2save import forge, tooltip
+from pd2save import forge, merc as mercmod, tooltip
 from pd2save.d2s import QUEST_NAMES
 from pd2save.items import MODE_EQUIPPED
 from pd2save.ops import (
@@ -322,7 +322,7 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     if op == "equip_item":
         it = _item(mgr, a["owner"], a["key"])
         hand = f" (weapon set {'II' if a.get('weapon_set') == 2 else 'I'})" if a.get("weapon_set") else ""
-        return f"{a['name']}: put on {_name(it)}" + (f" in the {a['slot']}{hand}" if a.get("slot") else "")
+        return f"{a['name']}: put on {_name(it)}" + (f" in the {a['slot']}{hand}" if a.get("slot") else hand)
     if op == "merc_equip":
         return f"{a['name']}'s mercenary: put on {_name(_item(mgr, a['owner'], a['key']))}"
     if op == "merc_unequip":
@@ -374,7 +374,36 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
             said.append(f"level {merc.get('level', '-')} -> {a['level']}")
         if a.get("revive"):
             said.append("revived")
-        return f"{a['name']}'s mercenary: " + ", ".join(said)
+        off_note = ""
+        if merc.get("present") and merc.get("items") and ("type" in a or "level" in a):
+            _, ch = mgr.load_char(a["name"])
+            types = mgr._merc_types()
+            st = mgr._merc_state(ch, types)
+            if st is not None:
+                info = types[a["type"]] if "type" in a else st["info"]
+                max_lvl = mercmod.max_merc_level(mgr.tables)
+                new_level = a["level"] if "level" in a else st["level"]
+                level_ok = (
+                    1 <= new_level <= min(ch.level, max_lvl)
+                    if "level" in a
+                    else 1 <= new_level <= max_lvl
+                )
+                items = list(ch.merc_items.items) if ch.merc_items else []
+                if level_ok and items:
+                    _, moved = mgr._merc_gear_eviction(
+                        ch,
+                        info["act"],
+                        new_level,
+                        mercmod.base_stats(info, new_level),
+                        items,
+                    )
+                    if moved:
+                        places = " and ".join(sorted({lbl for _, lbl in moved}))
+                        if len(moved) == 1:
+                            off_note = f" ({mgr._item_name(moved[0][0])} moved to the {places})"
+                        else:
+                            off_note = f" ({len(moved)} items that do not fit moved to the {places})"
+        return f"{a['name']}'s mercenary: " + ", ".join(said) + off_note
     if op == "set_quests":
         state = "done" if a["done"] else "not done"
         if a.get("quests"):

@@ -655,7 +655,7 @@ const CV = (() => {
 
   /* ---- paper doll, belt, mercenary */
   const slotOf = (it) => String(it.where || "").replace(/^equipped /, "");
-  function doll(owner, lay, items, merc) {
+  function doll(owner, lay, items, merc, dead) {
     const k = PITCH / ((lay.cell && lay.cell[0]) || 29), TABS = merc ? 0 : 22;
     const px = (n) => `${Math.round(n)}px`;
     const by = {};
@@ -700,7 +700,7 @@ const CV = (() => {
     }
     const box = h("div", { class: "doll", style: { width: px(lay.width * k), height: px(lay.height * k + TABS) } }, kids);
     if (merc) {   // a stored item of the character or the shared stash, dropped anywhere on the mercenary
-      const ok = () => S.drag && S.drag.owner !== "merc" && S.drag.it.mode === 0;
+      const ok = () => !dead && S.drag && S.drag.owner !== "merc" && S.drag.it.mode === 0;
       box.addEventListener("dragover", (e) => { if (!ok()) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; box.classList.add("drop-on"); });
       box.addEventListener("dragleave", (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("drop-on"); });
       box.addEventListener("drop", (e) => { if (!ok()) return; e.preventDefault(); const d = S.drag; endDrag();
@@ -718,7 +718,7 @@ const CV = (() => {
       else {
         out.push(h("div", { class: "merc-head" }, h("b", { text: m.name || "Mercenary" }),
           h("span", { class: "hint", text: ` ${m.hireling} · ${m.variant} · level ${m.level}${m.dead ? " · dead" : ""}` })));
-        if (m.panel && m.panel.slots) out.push(doll("merc", m.panel, m.items || [], true));
+        if (m.panel && m.panel.slots) out.push(doll("merc", m.panel, m.items || [], true, !!m.dead));
         out.push(h("div", { class: "hint", text: m.dead ? "Dead: revive it below to change its gear."
           : "Drop an item here to give it; drag one out to take it off." }));
       }
@@ -774,13 +774,18 @@ const CV = (() => {
     if (!it) return h("div", { class: "cv-col cv-insp" }, h("div", { class: "hint", text: "Click an item to see it and choose where it goes. " +
       "Or drag: between the grids, onto a slot to put it on, onto the mercenary to give it. Hold Ctrl while dropping to copy instead of moving." }));
     const owner = S.sel.owner, m = v.mercenary || {}, tabs = v.stash && v.stash.grid ? v.stash.tabs || 0 : 0;
-    const btn = (label, step, title, cls) => h("button", { type: "button", class: cls || "", title, onclick: () => push(step) }, label);
+    const btn = (label, step, title, cls, disabled) => h("button", { type: "button", class: cls || "", title, disabled: !!disabled, onclick: () => push(step) }, label);
     const rows = [];
     const row = (k, ...kids) => rows.push(h("div", { class: "act-row" }, h("span", { class: "seg-k", text: k }), kids));
     if (owner === "merc") {
       const off = (where) => ({ op: "merc_unequip", args: { name: v.name, slot: slotOf(it), where } });
-      row("Take off into", btn("Inventory", off("inventory")), btn("Stash", off("stash")), btn("Cube", off("cube")));
-      if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), off(`shared:${i + 1}`), `Shared stash tab ${i + 1}`, "sq")));
+      const dead = !!m.dead;
+      const why = dead ? "Revive the mercenary first to take its gear off" : undefined;
+      row("Take off into", btn("Inventory", off("inventory"), why, "", dead), btn("Stash", off("stash"), why, "", dead), btn("Cube", off("cube"), why, "", dead));
+      if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), off(`shared:${i + 1}`), why || `Shared stash tab ${i + 1}`, "sq", dead)));
+      if (dead) rows.push(h("div", { class: "act-row" },
+        h("span", { class: "hint", text: "Mercenary is dead: revive it to take off or swap its gear." }),
+        btn("Revive", { op: "set_mercenary", args: { name: v.name, revive: true } })));
     } else {
       const cp = S.copy;
       rows.push(h("div", { class: "act-row" }, h("label", { class: "chk" },
@@ -788,9 +793,19 @@ const CV = (() => {
       const go = (where, to) => { const args = { owner, key: it.key, where }; if (to !== owner) args.to_owner = to; return { op: cp ? "item_copy" : "item_move", args }; };
       row(cp ? "Copy into" : it.mode === 1 ? "Take off into" : "Move to", btn("Inventory", go("inventory", v.name)), btn("Stash", go("stash", v.name)), btn("Cube", go("cube", v.name)));
       if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), go(`shared:${i + 1}`, stashOwner()), `Shared stash tab ${i + 1}`, "sq")));
-      const wear = !cp && it.mode === 0 && (it.kind === "armor" || it.kind === "weapon" || /^(ring|amul)/.test(it.type || ""));
-      if (wear) row("Wear", btn(`Put on ${v.name}`, { op: "equip_item", args: { name: v.name, owner, key: it.key } }, "What is in that slot comes back to where this item was"),
-        m.present && !m.dead && it.kind ? btn("Give to mercenary", { op: "merc_equip", args: { name: v.name, owner, key: it.key } }) : null);
+      const slots = it.slots || [];
+      const wear = !cp && it.mode === 0 && slots.length > 0;
+      if (wear) {
+        const eqArgs = { name: v.name, owner, key: it.key };
+        const set2 = (slots.includes("right hand") || slots.includes("left hand")) && S.swap === 2;
+        if (set2) eqArgs.weapon_set = 2;
+        if (slots.length === 2 && slots.includes("right ring") && slots.includes("left ring")) {
+          const worn = new Set(v.items.filter((x) => x.mode === 1).map(slotOf));
+          if (worn.has("right ring") && !worn.has("left ring")) eqArgs.slot = "left ring";
+        }
+        row("Wear", btn(`Put on ${v.name}${set2 ? " (set II)" : ""}`, { op: "equip_item", args: eqArgs }, "What is in that slot comes back to where this item was"),
+          m.present && !m.dead && (it.merc_acts || []).includes(m.act) ? btn("Give to mercenary", { op: "merc_equip", args: { name: v.name, owner, key: it.key } }) : null);
+      }
       const others = ((st && st.characters) || []).filter((c) => c.editable !== false).map((c) => c.name).filter((n) => n && n !== v.name);
       if (others.length) {
         const who = h("select", { "aria-label": "Another character" }, others.map((n) => h("option", { value: n, text: n })));

@@ -57,6 +57,25 @@ def base_max_durability(d, ethereal: bool = False) -> int:
     del ethereal   # same either way in PD2 (D296.1)
     return 0 if d.nodurability else min(d.durability, 255)
 
+
+def _merc_wears(t: Tables, act: int, code: str) -> bool:
+    """Whether an act `act` mercenary can wear an item of base `code` (pd2save.merc rules)."""
+    from . import merc
+
+    d = t.item(code)
+    rule = merc.GEAR_RULES.get(act)
+    if d is None or rule is None:
+        return False
+    cls = (t.type_row.get(d.type, {}).get("Class", "") or "").strip()
+    if cls and cls not in rule["classes"]:
+        return False
+    if any(t.is_type(code, ty) for ty in merc.ARMOR_SLOTS):
+        return True
+    if any(t.is_type(code, ty) for ty in rule["weapon"]):
+        return rule["two_handed"] or not d.twohanded
+    return any(t.is_type(code, ty) for ty in rule["left"])
+
+
 MODE_STORED, MODE_EQUIPPED, MODE_BELT, MODE_CURSOR, MODE_SOCKET = 0, 1, 2, 4, 6
 # Page values as PD2 writes them (checked against real saves: the personal stash is
 # page 6 in PD2, not vanilla's 5). Shared-stash items use page 6 too, with the
@@ -490,6 +509,15 @@ class Item:
                   for i, slot in enumerate(tooltip.GEM_SLOTS)}
             d["gem_lines"] = {k: v for k, v in gl.items() if v}
         d["req"] = self.requirements(t)
+        if bdef is not None and not bdef.quest and not self.flag(FLAG_QUEST):
+            from . import sheet
+
+            slots = [s for s in sheet.slot_choices(t, self) if s != "charm"]
+            if slots:
+                d["slots"] = slots
+                d["merc_acts"] = [
+                    act for act in range(1, 6) if _merc_wears(t, act, self.code)
+                ]
         if bdef and bdef.kind == "weapon":
             dmg = {}
             if bdef.maxdam:

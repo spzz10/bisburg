@@ -3637,11 +3637,62 @@ class SaveManager:
         })
         return out
 
+    def _merc_gear_eviction(
+        self, ch: Character, act: int, new_level: int, stats: dict, items: list[Item]
+    ) -> tuple[list[Item], list[tuple[Item, str]]]:
+        """Move any worn mercenary item that no longer fits `act`/`new_level` into the character's
+        inventory or stash, largest first. Returns (kept_items, [(item, place_label), ...]); raises
+        Refused before anything is written when any evicted item does not fit."""
+        t = self.tables
+        kept = list(items)
+        evicted: list[Item] = []
+        while True:
+            bad = None
+            for it in kept:
+                others = [o for o in kept if o is not it]
+                try:
+                    loc = mercmod.check_item(t, act, new_level, stats, it, others)
+                except mercmod.MercError:
+                    bad = it
+                    break
+                if it.mode != MODE_EQUIPPED or it.location != loc:
+                    bad = it
+                    break
+            if bad is None:
+                break
+            kept.remove(bad)
+            evicted.append(bad)
+        if not evicted:
+            return kept, []
+
+        def area(o: Item) -> int:
+            d = t.item(o.code)
+            return d.width * d.height if d else 1
+
+        evicted.sort(key=lambda o: (-area(o), o.location))
+        places = [parse_where("inventory"), parse_where("stash")]
+        moved: list[tuple[Item, str]] = []
+        for o in evicted:
+            try:
+                c = self._place_first(
+                    ch.items.items, o, places, ch.class_id, None, None, False
+                )
+            except Refused as e:
+                raise Refused(
+                    f"no room in the inventory or stash for {len(evicted)} mercenary "
+                    f"item{'s' if len(evicted) != 1 else ''} that no longer fit "
+                    f"({', '.join(self._item_name(x) for x in evicted)}): make room first"
+                ) from e
+            ch.items.items.append(o)
+            moved.append((o, c.label))
+        return kept, moved
+
     def op_set_mercenary(self, name: str, type: int | None = None, merc_name: str | None = None,
                          level: int | None = None, revive: bool = False) -> dict:
         """Change the merc: type (Hireling.txt Id: act, variant and difficulty), name (one of the type's
         names), level (experience set to match), revive. A character without a merc gets one of
-        `type` (hired). One write, one backup; worn gear is checked against the new type and level."""
+        `type` (hired). One write, one backup; on a type or level change, worn items that no longer fit
+        are moved into the character's inventory or stash."""
         revive = _bool(revive, "revive")
         for v, label in ((type, "type"), (level, "level")):
             if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
@@ -3661,16 +3712,22 @@ class SaveManager:
         if type is not None and type not in types:
             raise Refused(f"mercenary type {type} is not in this build's Hireling.txt (expansion rows)")
         info = types[type] if type is not None else st["info"]
-        cap = min(ch.level, mercmod.max_merc_level(t))
+        max_lvl = mercmod.max_merc_level(t)
+        cap = min(ch.level, max_lvl)
         if level is not None:
             new_level = level
         elif st is not None:
             new_level = st["level"]
         else:  # a new hire: the type's hiring level, as low as the character allows
             new_level = min(info["hire_level"], cap)
-        if not 1 <= new_level <= cap:
-            raise Refused(f"mercenary level must be 1-{cap} (not above {ch.name}'s level, "
-                          f"and the game stops mercenaries at {mercmod.max_merc_level(t)})")
+        if level is not None or st is None:
+            if not 1 <= new_level <= cap:
+                raise Refused(
+                    f"mercenary level must be 1-{cap} (not above {ch.name}'s level, "
+                    f"and the game stops mercenaries at {max_lvl})"
+                )
+        elif not 1 <= new_level <= max_lvl:
+            raise Refused(f"mercenary level must be 1-{max_lvl}")
         nm = mercmod.names(t, info) or []
         if merc_name is not None:
             hits = [i for i, n in enumerate(nm) if n.strip().lower() == merc_name.strip().lower()]
@@ -3683,23 +3740,28 @@ class SaveManager:
         else:
             name_index = 0  # what the game itself does with a name past the type's last one
         items = list(ch.merc_items.items) if ch.merc_items else []
-        stats = mercmod.base_stats(info, new_level)
-        problems = mercmod.check_gear(t, info["act"], new_level, stats, items)
-        if problems:
-            raise Refused("the mercenary's gear does not fit that type/level; unequip first: " + "; ".join(problems))
+        kept: list[Item] = items
+        moved: list[tuple[Item, str]] = []
+        if st is not None and (type is not None or level is not None) and items:
+            stats = mercmod.base_stats(info, new_level)
+            kept, moved = self._merc_gear_eviction(ch, info["act"], new_level, stats, items)
         flags = st["flags"] if st is not None else 0
         if revive:
             flags &= ~mercmod.MERC_DEAD
         seed = st["seed"] if st is not None else random.randrange(1, 1 << 32)
         exp = mercmod.exp_for_level(info["exp_per_lvl"], new_level)
         if st is not None and level in (None, st["level"]) and \
-                mercmod.level_for_exp(info, st["experience"], mercmod.max_merc_level(t)) == new_level:
+                mercmod.level_for_exp(info, st["experience"], max_lvl) == new_level:
             exp = st["experience"]  # same level: keep the progress made inside it
         mercmod.write_header(ch.prefix, flags=flags, seed=seed, name_index=name_index, mid=info["id"], exp=exp)
         if st is None:
             ch.set_merc_items([])
+        elif moved:
+            ch.set_merc_items(kept)
         res = self._save_char(p, ch, "set_mercenary", {"name": name, "type": type, "merc_name": merc_name,
                                                        "level": level, "revive": revive})
+        if moved:
+            res["took_off"] = [{"item": self._item_name(o), "to": lbl} for o, lbl in moved]
         res["mercenary"] = self._merc_view(ch)
         return res
 

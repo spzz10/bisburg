@@ -2,6 +2,23 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: mercenary revives never deadlock, misfitting gear stores itself on type or level change, and the item inspector handles quivers and weapon set II
+
+- Reviving or renaming an existing mercenary without changing its type or level no longer checks its worn gear
+  or refuses when its saved level is above a lowered character's level: a dead mercenary wearing a broken item
+  or relying on set bonuses can always be revived, matching NPC resurrection in town.
+- Changing an existing mercenary's type or level now moves any worn item that no longer fits (including items
+  whose Strength or Dexterity requirements fail once another worn item comes off) into the character's
+  inventory or personal stash, largest first, instead of refusing until every item is taken off by hand. If
+  there is no room in the inventory or stash, the change is refused before writing anything. The Character
+  tab's pending plan names what will move.
+- Item descriptions now include table-driven wearable `slots` (from `ItemTypes.txt`, covering PD2 quivers as
+  well as weapons, armor, rings and amulets) and `merc_acts` (the mercenary acts that can wear that base).
+  In the Character tab's item inspector: PD2 quivers show **Wear** (and **Give to mercenary** for Act 1
+  Rogues), **Give to mercenary** is hidden for items the current mercenary cannot wear, **Put on** follows
+  Weapon Set II when swap II is open and fills an empty second ring finger before replacing the first ring,
+  and a dead mercenary blocks drag-drop and disables take-off buttons beside an inline **Revive** button.
+
 ## Unreleased: Find in saves, under the character list
 
 The search box under the character list looks through every character (inventory, stash, cube, worn, belt,
