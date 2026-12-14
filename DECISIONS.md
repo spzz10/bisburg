@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a character that died shows the items on its corpse, and one press takes them back
+
+A save keeps what a character wore when it died in a corpse block after its item list, and the game gives it back
+when the corpse is picked up in town. The Character tab read only the item list, so such a character showed empty
+slots and no word about where the gear was. It now shows one line under the header with how many items lie on the
+corpse (their names in the button's hint) and **Take them back**. Two rules: when the character wears nothing now,
+the items saved as worn go back on the slots the game saved them on, unchanged; when it wears something now (and
+for any corpse item not saved as worn) they go into the inventory, else the personal stash, largest first, never
+the cube, a shared stash or a slot. An item that finds no room stays on the corpse, and the change is refused with
+the words to make room when nothing fits, or when something does not fit and the save holds more than one corpse
+(only a single corpse is rewritten). Socketed items stay in their item, the died mark is left alone (Revive is its
+own button), and the preview lists each item as moved from the corpse. The chat does not have this step.
+
 ## Unreleased: Edit item renames a rare or crafted item, and repairs, recharges and identifies it
 
 An item imported from the PD2 armory as rare or crafted gets a default two-word name and a note to change it in the

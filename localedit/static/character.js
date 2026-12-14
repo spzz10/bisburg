@@ -1579,6 +1579,14 @@ const CV = (() => {
       sm.hardcore && sm.died ? h("button", { type: "button", class: "ghost", title: "Make this dead hardcore character playable again", onclick: () => push({ op: "revive_character", args: { name: v.name } }) }, "Revive") : null,
       h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; refresh(); } }, "Reload"));
   }
+  function corpseLine(v) {   // a character that died: what it wore lies on its corpse, not on the slots
+    const c = v.corpse;
+    if (!c || !c.count) return null;
+    const n = c.count, names = (c.names || []).join(", ") + (n > (c.names || []).length ? " and more" : "");
+    return h("div", { class: "cv-note warn" },
+      `Died: ${n} item${n === 1 ? " lies" : "s lie"} on its corpse (what it wore). The game gives ${n === 1 ? "it" : "them"} back when the corpse is picked up in town. `,
+      h("button", { type: "button", class: "ghost", title: `Take back now: ${names}`, onclick: () => push({ op: "corpse_take", args: { name: v.name } }) }, n === 1 ? "Take it back" : "Take them back"));
+  }
   function pendingBar() {
     const out = [];
     if (S.note) out.push(h("div", { class: `cv-note ${S.note.cls || ""}`, text: S.note.text }));
@@ -1693,7 +1701,7 @@ const CV = (() => {
       return;
     }
     const v = S.view;
-    r.replaceChildren(...[head(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(v),
+    r.replaceChildren(...[head(v), corpseLine(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(v),
       h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null]
       .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;

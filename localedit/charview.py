@@ -56,6 +56,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     # the game's respec: every skill or stat point back to spend, or some attributes lowered ({stat: by how much})
     "respec": {"name": (str, True), "skills": (bool, False), "stats": (bool, False), "lower": (dict, False)},
     "revive_character": {"name": (str, True)},
+    "corpse_take": {"name": (str, True)},   # what a character wore when it died, taken back from its corpse
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
     # an item changed in place (pd2save's item editor checks every part against the game's tables)
     "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
@@ -402,6 +403,23 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         if not sm.get("died"):
             raise Refused(f"{a['name']} is not dead")
         return f"{a['name']}: revived (a dead hardcore character, playable again)"
+    if op == "corpse_take":
+        s = mgr.run("show", {"name": a["name"], "section": "all"})
+        n = len((s.get("corpse") or {}).get("items") or [])
+        if not n:
+            raise Refused(f"{a['name']} has no items lying on a corpse")
+        wears = any(
+            str(i.get("where") or "").startswith("equipped")
+            for i in s.get("items") or []
+        )
+        return (
+            f"{a['name']}: {n} item{'s' if n != 1 else ''} taken back from its corpse, "
+            + (
+                "into the inventory or stash because it wears other items now"
+                if wears
+                else "worn again on the slots they were on"
+            )
+        )
     if op == "respec":
         said, got = respec_words(mgr, a["name"], a)
         if not got["skill_points"] and not got["stat_points"]:
@@ -969,6 +987,9 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
            "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
            "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s),
            "base": class_base(mgr, sm["name"])}
+    if s.get("corpse"):  # what it wore when it died, still lying on its corpse
+        lying = s["corpse"]["items"]
+        out["corpse"] = {"count": len(lying), "names": [_name(i) for i in lying[:12]]}
     if stats:
         out["sheet"] = sheet(mgr, sm["name"])
     return out

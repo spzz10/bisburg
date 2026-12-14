@@ -215,6 +215,9 @@ class Character:
     pd_tail: bytes = b""         # the PD2 "pd" block at the end (kept raw)
     # where the merc item list sits in after_items ([start, end); start == end: no list)
     merc_span: tuple[int, int] | None = None
+    # the corpse block, at offset 0 of after_items: each corpse's 12 header bytes, and where the block ends
+    corpse_heads: list[bytes] = field(default_factory=list)
+    corpse_end: int = 4
 
     # ---------------------------------------------------------------- parse
     @classmethod
@@ -271,11 +274,14 @@ class Character:
         n = int.from_bytes(data[off + 2:off + 4], "little")
         p = off + 4
         corpse_items: list[Item] = []
+        self.corpse_heads = []
         for _ in range(n):
+            self.corpse_heads.append(bytes(data[p:p + 12]))
             p += 12
             lst, p = parse_item_list(data, p, t)
             corpse_items.extend(lst.items)
         self.corpses = ItemList(b"JM", corpse_items)
+        self.corpse_end = p - off
         if self.expansion:
             if data[p:p + 2] != b"jf":
                 raise SaveFormatError("mercenary section 'jf' missing")
@@ -393,6 +399,27 @@ class Character:
         self.after_items = self.after_items[:a] + new + self.after_items[b:]
         self.merc_span = (a, a + len(new))
         self.merc_items = ItemList(b"JM", list(items)) if items is not None else None
+
+    def set_corpse_items(self, items: list[Item]) -> None:
+        """Replace the corpse block: no corpse when `items` is empty, else the one corpse with these items (its
+        12 header bytes kept). The mercenary list lies after the block, so its span moves by the length change."""
+        items = list(items)
+        if items and len(self.corpse_heads) != 1:
+            raise ValueError(
+                "corpse items can be rewritten only in a save with exactly one corpse"
+            )
+        new = (
+            b"JM\x01\x00" + self.corpse_heads[0] + ItemList(b"JM", items).to_bytes()
+            if items
+            else b"JM\x00\x00"
+        )
+        by = len(new) - self.corpse_end
+        self.after_items = new + self.after_items[self.corpse_end :]
+        self.corpse_end = len(new)
+        self.corpse_heads = self.corpse_heads[:1] if items else []
+        self.corpses = ItemList(b"JM", items)
+        if self.merc_span is not None:
+            self.merc_span = (self.merc_span[0] + by, self.merc_span[1] + by)
 
     # ------------------------------------------------------------- stats
     def get_stat(self, ident: int | str) -> int:

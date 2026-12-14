@@ -472,6 +472,7 @@ def _snap(mgr: SaveManager, file: str) -> dict:
     items = [_item(i) for i in s.get("items", [])]
     if merc.get("present"):
         items += [_item(i, "mercenary ") for i in merc.get("items", [])]
+    items += [_item(i, "corpse ") for i in (s.get("corpse") or {}).get("items", [])]
     quests = {d: f"{sum(q['done'] for a in acts for q in a['quests'])}/{sum(len(a['quests']) for a in acts)}"
               for d, acts in (s.get("quests") or {}).items()}
     wps = {d: f"{sum(1 for w in ws if w['on'])}/{len(ws)}" for d, ws in (s.get("waypoints") or {}).items()}

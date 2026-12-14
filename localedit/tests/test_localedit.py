@@ -21,7 +21,7 @@ from localedit.resolve import Resolver, merc_can_use
 from pd2save import gamecheck, itemedit
 from pd2save.bits import get_bits, set_bits
 from pd2save.d2s import OFF_STATUS, Character, SharedStash
-from pd2save.items import FLAG_IDENTIFIED, MODE_SOCKET, parse_item
+from pd2save.items import FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, PAGE_INVENTORY, ItemList, parse_item
 from pd2save.ops import HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key
 
 from . import support as names
@@ -1338,6 +1338,159 @@ class Revive(Sandbox):
         with self.assertRaises(Refused) as r:
             self.mgr.run("revive_character", {"name": self.name})
         self.assertIn("only a hardcore character stays dead", str(r.exception))
+
+
+class Corpse(Sandbox):
+    """What a character wore when it died lies on its corpse: shown, and taken back onto its slots (wearing nothing
+    now) or into the inventory or stash. No test save has a corpse, so one is written here."""
+
+    who = "PaladinHammerdi"
+    HEAD = bytes(range(1, 13))  # a corpse's 12 header bytes, kept as they are
+
+    def die(self, keep: int = 0) -> None:
+        """The worn items (but the first `keep`) go onto one corpse, as the game writes a death."""
+        self.file = self.save / f"{self.who}.d2s"
+        self.alive = Character.parse(self.file.read_bytes(), TABLES)
+        ch = Character.parse(self.file.read_bytes(), TABLES)
+        lost = [i for i in ch.items.items if i.mode == MODE_EQUIPPED][keep:]
+        ch.items.items[:] = [i for i in ch.items.items if all(i is not o for o in lost)]
+        self.assertEqual(ch.after_items[:4], b"JM\x00\x00")
+        ch.after_items = (
+            b"JM\x01\x00"
+            + self.HEAD
+            + ItemList(b"JM", lost).to_bytes()
+            + ch.after_items[4:]
+        )
+        self.file.write_bytes(ch.to_bytes())
+        self.n = len(lost)
+
+    def test_the_view_reports_the_corpse_and_its_count(self):
+        self.die()
+        v = charview.view(self.mgr, self.who)
+        self.assertEqual(
+            (v["corpse"]["count"], len(v["corpse"]["names"])), (self.n, min(self.n, 12))
+        )
+        self.assertEqual(
+            [i for i in v["items"] if i["where"].startswith("equipped")], []
+        )
+        self.assertNotIn("corpse", charview.view(self.mgr, self.name))
+        self.assertNotIn(
+            "corpse", self.mgr.run("show", {"name": self.name, "section": "all"})
+        )
+
+    def test_corpse_items_go_back_on_their_slots_when_nothing_is_worn(self):
+        self.die()
+        res = self.mgr.run("corpse_take", {"name": self.who})
+        c = self.char(self.who)
+        self.assertEqual(
+            (len(res["worn"]), res["stored"], res["left"]), (self.n, [], 0)
+        )
+        self.assertEqual((c.after_items[:4], c.corpses.items), (b"JM\x00\x00", []))
+        self.assertEqual(
+            sorted(i.to_bytes() for i in c.items.items),
+            sorted(i.to_bytes() for i in self.alive.items.items),
+        )
+        self.assertEqual(c.merc_items.to_bytes(), self.alive.merc_items.to_bytes())
+        with self.assertRaises(Refused) as r:
+            self.mgr.run("corpse_take", {"name": self.who})
+        self.assertIn("no items lying on a corpse", str(r.exception))
+
+    def test_a_mercenary_change_after_a_corpse_take_still_works(self):
+        self.die()
+        ch = Character.parse(
+            self.file.read_bytes(), TABLES
+        )  # the same object: fewer corpse items, then the merc's
+        ch.set_corpse_items(ch.corpses.items[:3])
+        ch.set_merc_items(ch.merc_items.items[:2])
+        back = Character.parse(ch.to_bytes(), TABLES)
+        self.assertEqual(
+            (len(back.corpses.items), len(back.merc_items.items), back.corpse_heads),
+            (3, 2, [self.HEAD]),
+        )
+        self.assertEqual(
+            (back.to_bytes(), back.pd_tail), (ch.to_bytes(), self.alive.pd_tail)
+        )
+        self.mgr.run("corpse_take", {"name": self.who})
+        slot = self.mgr.run("show", {"name": self.who, "section": "mercenary"})[
+            "mercenary"
+        ]["items"][0]["where"]
+        self.mgr.run(
+            "merc_unequip",
+            {"name": self.who, "slot": slot.split(" ", 1)[1], "where": "stash"},
+        )
+        c = self.char(self.who)
+        self.assertEqual(len(c.merc_items.items), len(self.alive.merc_items.items) - 1)
+        self.assertEqual(len(c.items.items), len(self.alive.items.items) + 1)
+
+    def test_corpse_items_go_to_the_inventory_or_stash_when_something_is_worn(self):
+        self.die(keep=1)
+        self.assertIn(
+            "because it wears other items now",
+            describe(self.mgr, "corpse_take", {"name": self.who}),
+        )
+        res = self.mgr.run("corpse_take", {"name": self.who})
+        c = self.char(self.who)
+        self.assertEqual(
+            (res["worn"], len(res["stored"]), res["left"]), ([], self.n, 0)
+        )
+        self.assertLessEqual({x["to"] for x in res["stored"]}, {"inventory", "stash"})
+        self.assertEqual(sum(i.mode == MODE_EQUIPPED for i in c.items.items), 1)
+        self.assertEqual(
+            (len(c.items.items), c.corpses.items), (len(self.alive.items.items), [])
+        )
+
+    def test_corpse_items_without_room_stay_on_the_corpse(self):
+        self.die(keep=1)
+        for where in ("inventory", "stash"):
+            self.mgr.run(
+                "item_add",
+                {"owner": self.who, "code": "rvl", "where": where, "fill": True},
+            )
+        full = self.file.read_bytes()
+        with self.assertRaises(Refused) as r:
+            self.mgr.run("corpse_take", {"name": self.who})
+        self.assertIn("make room in the inventory or stash", str(r.exception))
+        self.assertEqual(self.file.read_bytes(), full)
+        ch = Character.parse(
+            full, TABLES
+        )  # one free cell: one ring or amulet fits, the rest stays
+        ch.items.items.remove(
+            next(
+                i
+                for i in ch.items.items
+                if i.code.strip() == "rvl" and i.page == PAGE_INVENTORY
+            )
+        )
+        self.file.write_bytes(ch.to_bytes())
+        res = self.mgr.run("corpse_take", {"name": self.who})
+        c = self.char(self.who)
+        self.assertEqual(
+            (res["worn"], len(res["stored"]), res["left"]), ([], 1, self.n - 1)
+        )
+        self.assertEqual(
+            (len(c.corpses.items), c.corpse_heads), (self.n - 1, [self.HEAD])
+        )
+        self.assertEqual(c.merc_items.to_bytes(), self.alive.merc_items.to_bytes())
+
+    def test_the_corpse_step_is_accepted_and_previewed_as_moved(self):
+        self.die()
+        step = {"op": "corpse_take", "args": {"name": self.who}}
+        self.assertEqual(charview.check([step]), [("corpse_take", {"name": self.who})])
+        plan = rehearse.rehearse_steps(
+            self.mgr,
+            charview.check([step]),
+            describe,
+            lambda sb: charview.view(sb, self.who),
+        )
+        self.assertIn(
+            f"{self.n} items taken back from its corpse, worn again", plan.steps[0].line
+        )
+        mine = next(d for d in plan.details if d["who"] == self.who)
+        self.assertEqual(
+            (len(mine["moved"]), mine["added"], mine["removed"]), (self.n, [], [])
+        )
+        self.assertTrue(all(m["from"] == "corpse " + m["to"] for m in mine["moved"]))
+        self.assertNotIn("corpse", plan.view)
 
 
 REAL_REPLACE = os.replace   # captured before any test patches it

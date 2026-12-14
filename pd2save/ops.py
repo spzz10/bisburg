@@ -99,7 +99,7 @@ WRITE_OPS = {
     "set_waypoints", "set_progress", "item_add", "item_remove", "item_move", "item_copy", "clone", "restore",
     "stash_gold", "stash_currency", "stash_counters", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
-    "fix_socketed_gems", "respec", "stash_take", "revive_character",
+    "fix_socketed_gems", "respec", "stash_take", "revive_character", "corpse_take",
     "items_move_all", "items_remove_all", "take_file_name",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
@@ -871,6 +871,12 @@ class SaveManager:
             out["equip_layout"] = self.tables.equip_layout(ch.class_id)
         if section in ("mercenary", "all"):
             out["mercenary"] = self._merc_view(ch)
+        # what it wore when it died; a character without corpse items has no such key
+        if section in ("corpse", "all") and ch.corpses and ch.corpses.items:
+            out["corpse"] = {
+                "corpses": len(ch.corpse_heads),
+                "items": self._items_view(ch.corpses.items, level=ch.level),
+            }
         if section in ("pd2", "all"):
             out["pd2"] = ch.pd2_view()
             out["pd2"]["account_stats"] = self._account_stats_view(ch.hardcore)
@@ -1950,6 +1956,62 @@ class SaveManager:
             if ch._raw(cur) != raw:   # a pool the file lacks gets no zero entry
                 ch._set_raw(cur, raw)
         return self._save_char(p, ch, "revive_character", {"name": name})
+
+    def op_corpse_take(self, name: str) -> dict:
+        """Take back what a character wore when it died (the items on its corpse). A character that wears
+        nothing now gets them back on the slots the game saved; otherwise, and for any item not saved as worn,
+        they go into the inventory, else the stash. One that finds no room stays on the corpse. The 'died' bit
+        is not touched."""
+        p, ch = self.load_char(name)
+        lying = list(ch.corpses.items) if ch.corpses else []
+        if not lying:
+            raise Refused(f"{name} has no items lying on a corpse")
+        items = ch.items.items
+        # Wearing nothing now: the worn set the game saved goes back as it is (a second corpse's item for a
+        # slot already filled is stored instead).
+        worn: list[Item] = []
+        if not any(o.mode == MODE_EQUIPPED for o in items):
+            for it in lying:
+                slot_free = all(o.location != it.location for o in worn)
+                if it.mode == MODE_EQUIPPED and slot_free:
+                    worn.append(it)
+        items.extend(worn)
+
+        def area(o: Item) -> int:
+            d = self.tables.item(o.code)
+            return d.width * d.height if d else 1
+
+        places = [parse_where("inventory"), parse_where("stash")]
+        stored: list[tuple[Item, str]] = []
+        left: list[Item] = []
+        rest = [o for o in lying if all(o is not w for w in worn)]
+        for it in sorted(
+            rest, key=lambda o: -area(o)
+        ):  # largest first, as _evict_cube_items does
+            try:
+                c = self._place_first(items, it, places, ch.class_id, None, None, False)
+            except Refused:
+                left.append(it)
+                continue
+            items.append(it)
+            stored.append((it, c.label))
+        if left and (len(ch.corpse_heads) != 1 or not (worn or stored)):
+            raise Refused(
+                f"no room for {len(left)} of the {len(lying)} corpse item{'s' if len(lying) != 1 else ''}: "
+                "make room in the inventory or stash first"
+            )
+        ch.set_corpse_items([o for o in lying if any(o is x for x in left)])
+        res = self._save_char(p, ch, "corpse_take", {"name": name})
+        said = [o.describe(self.tables, rolls=False)["name"] for o in worn]
+        res.update(
+            worn=said,
+            left=len(left),
+            stored=[
+                {"item": o.describe(self.tables, rolls=False)["name"], "to": lbl}
+                for o, lbl in stored
+            ],
+        )
+        return res
 
     def op_set_stats(self, name: str, **stats: int) -> dict:
         """Set stats. Raising or lowering vitality or energy moves max life, stamina and mana by what the game's
