@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a character or shared stash no longer in the Save folder can be brought back from its backups
+
+A character deleted (or renamed) in Windows, or a shared stash file that went missing, left its copies in BISburg's
+backups with no way to reach them: the Backups list was reached only from a file that was still there, and a Put back
+never makes a file again. Now the character list has a collapsed **Not in the Save folder any more** section for
+characters BISburg kept copies of, and its Backups button opens their list; a missing shared stash is reached from a
+character of its mode. Nothing is ever recreated without that explicit Put back press. It brings back that one file
+only, from the copy picked: the other files the same change wrote stay as they are now, since putting them back would
+undo later play on files that are still there, and putting back a stash never writes the other mode's stash. When that
+change also wrote other files, a warning says so first: an item it moved between them may then be in both. Undo after
+it does not delete the file again (its backup has no earlier copy of it, and BISburg never deletes a save file); Undo
+says so and clears itself. A save renamed in Windows still holds its character, so that name is not listed as gone.
+
 ## Unreleased: Undo puts back every file of the last change in one write
 
 Undo used to put back each file of the last change on its own. When a change had moved an item between a character

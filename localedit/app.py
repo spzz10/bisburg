@@ -422,17 +422,21 @@ class App:
 
     # ------------------------------------------------------------ api
     def state(self) -> dict:
-        chars = []
+        chars, gone = [], []
         rv = self.rv   # bound once: a PD2 update followed meanwhile sets self.rv to None
         if rv is not None:
             with self.work:
+                listed = rv.characters()
                 chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "died", "mercenary")},
                           "editable": c.get("editable") is not False, **_why_not(c)}
-                         for c in rv.characters()]
+                         for c in listed]
+                # a save renamed in Windows still holds its character under its old name: that one is not gone
+                inside = {str(c.get("name") or "").lower() for c in listed if c.get("renamed")}
+                gone = [g for g in rv.mgr.gone_files() if g["name"].lower() not in inside]
         # while the tables are read (start-up, a PD2 update) the list is empty: the selection stays as it is
         if rv is not None and self.selected not in [c["name"] for c in chars if c["editable"]]:
             self.selected = next((c["name"] for c in chars if c["editable"]), None)
-        return {"version": __version__, "characters": chars, "selected": self.selected,
+        return {"version": __version__, "characters": chars, "gone": gone, "selected": self.selected,
                 "save_dir": str(self.save or ""), "data_dir": str(self.data),
                 "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
                 "tables_note": self.tables_note, "tables_gen": self.tables_gen,
@@ -503,6 +507,10 @@ class App:
             try:
                 return {"view": charview.view(self.mgr, str(name or ""), stats is True)}
             except Refused as e:
+                g = None if self._char_file(name) else self._gone_file(name)
+                if g:   # never made here: only a Put back in its Backups writes it again
+                    return {"error": f"{g.stem} is no longer in the Save folder (deleted or renamed). BISburg kept "
+                                     "copies of it: open Backups to bring one back."}
                 return {"error": str(e)}
 
     def change(self, name: str | None, steps, stats=False) -> dict:
@@ -1036,6 +1044,23 @@ class App:
                 return f
         return None
 
+    def _gone_file(self, name) -> Path | None:
+        """Where a character no longer in the Save folder would go back (its name as its newest copy spells it),
+        when BISburg kept copies of it; else None."""
+        name = str(name or "")
+        try:
+            validate_name(name)
+        except ValueError:
+            return None
+        want = f"{name}.d2s".lower()
+        if not self.mgr.has_backups(want):
+            return None
+        for b in self.mgr.run("backups", {"name": name})["backups"]:
+            for fn in b["files"]:
+                if fn.lower() == want:
+                    return self.mgr.save_dir / fn
+        return None
+
     def _label(self, bid: str, log: dict) -> str:
         if bid in log["labels"]:
             return log["labels"][bid]
@@ -1063,27 +1088,33 @@ class App:
                 rows = self.mgr.run("backups", {"name": f.stem})["backups"]
             except Refused as e:
                 return {"error": str(e)}
-            log, shas, out = self._log(), {}, []
+            log, shas, out, here = self._log(), {}, [], f.exists()
             members = self.mgr.group_backups({b["group"] for b in rows if b.get("group")})
             for press in self._fold(rows):
                 b, g = press[-1], press[-1].get("group")   # the oldest row: the copy from before the press
                 files = self._press_files(members[g]) if g else self._backup_files(b["id"])
                 others = self._others(files, f)
                 row = {"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log),
-                       "same": self._same(files, shas),
+                       "same": here and self._same(files, shas),
                        "also": [_file_words(x) for x in others if self._save_file(x) or x in STASH_FILES],
                        "gone": [Path(x).stem for x in others if not self._save_file(x) and x not in STASH_FILES]}
                 if g:
                     row.update(more=len(press) - 1, group=g)
                 out.append(row)
             played = self._played(f, rows, log)
-        return {"name": c.stem, "file": _file_words(f.name), "backups": out, "played": played}
+        res = {"name": (c or f).stem, "file": _file_words(f.name), "backups": out, "played": played}
+        if not here:   # no longer in the Save folder: Put back brings this one file back
+            res["gone"] = True
+        return res
 
     def _bk_target(self, name, stash: bool) -> tuple:
         """(character file, the file its backups list is of, error): the character's .d2s, or with `stash` the shared
         stash of its mode (the hardcore one for a hardcore character)."""
         c = self._char_file(name)
         if not c:
+            g = None if stash else self._gone_file(name)   # deleted or renamed since: its copies can bring it back
+            if g:
+                return None, g, None
             return None, None, f"No character named {name!r} in the Save folder."
         if not stash:
             return c, c, None
@@ -1092,7 +1123,7 @@ class App:
         except (Refused, OSError) as e:
             return c, None, str(e)
         f = self.mgr.save_dir / (HC_STASH_FILE if hc else STASH_FILE)
-        if not f.exists():
+        if not f.exists() and not self.mgr.has_backups(f.name):
             return c, None, f"No {_file_words(f.name)} in the Save folder."
         return c, f, None
 
@@ -1151,6 +1182,8 @@ class App:
     def _played(self, f: Path, rows: list | None, log: dict) -> bool:
         """True when the file is not as BISburg last wrote it: the game (or something else) wrote it since.
         `rows`: that file's backups (read here when None), for a file written before changes.json was kept."""
+        if not f.is_file():   # no longer in the Save folder: nothing in it to lose
+            return False
         w = log["written"].get(f.name)
         if w:
             return hashlib.sha256(f.read_bytes()).hexdigest() != w
@@ -1210,13 +1243,16 @@ class App:
     def restore(self, name, backup, force: bool = False, stash: bool = False) -> dict:
         """Put back a copy from a character's Backups list (or with `stash` from its shared stash's). When the change
         that copy was kept before also wrote other save files, they all go back together, so an item it moved
-        between them is neither lost nor doubled; Undo puts all of them back again."""
+        between them is neither lost nor doubled; Undo puts all of them back again. A file no longer in the Save folder
+        (a deleted character, a shared stash) comes back alone, from the copy picked: never with the other files."""
         if not self.mgr:
             return {"error": self.problem or "No Save folder yet."}
         why = self._not_now()
         if why:
             return {"error": why}
-        if not self._char_file(name) or not isinstance(backup, str):
+        with self.work:   # the backups are read as no write is making one
+            known = self._char_file(name) or self._gone_file(name)
+        if not isinstance(backup, str) or not known:
             return {"error": "Which character, and which copy?"}
         if self.mgr.game_running():
             return {"game_running": True, "error": "Diablo II is running: close it, then press Put back again. Nothing was put back."}
@@ -1238,19 +1274,32 @@ class App:
                 ids = self.mgr.group_backups({g})[g]
             label = self._label(row["id"], log)
             others = self._others(self._press_files(ids) if g else self._backup_files(backup), f)
+            back = not f.exists()   # no longer in the Save folder: this one file comes back, the others stay
+            who = _cap(_file_words(f.name))
+            if back and g:   # the press's oldest copy of it: the file as it was just before the press
+                backup = next((b for b in ids if f.name.lower() in {x.lower() for x in self._backup_files(b)}),
+                              row["id"])
             if not force:
-                try:
-                    warn = self._restore_warn(f, rows, log, backup, others, label, g, max(ids, default=None))
-                except Refused as e:
-                    return {"error": str(e)}
+                if back:
+                    warn = (f"{who} alone is brought back as it was before \"{label}\". That change also wrote "
+                            f"{_and([_file_words(x) for x in others])}; those stay as they are now, so an item it "
+                            "moved between them may be in both.") if others else None
+                else:
+                    try:
+                        warn = self._restore_warn(f, rows, log, backup, others, label, g, max(ids, default=None))
+                    except Refused as e:
+                        return {"error": str(e)}
                 if warn:
                     return {"warn": warn}
             when = time.strftime("%H:%M", time.localtime(row.get("time") or 0))
-            line = f"{_cap(_file_words(f.name))} put back as it was before \"{label}\" ({when})"
-            if more:
+            line = f"{who} {'brought' if back else 'put'} back as it was before \"{label}\" ({when})"
+            if more and not back:
                 line += f" and {more} more change{'' if more == 1 else 's'} saved with it"
             args = {"name": "shared" if f.name in STASH_FILES else f.stem, "backup": backup}
-            if g:
+            if back:   # that one file from that copy; a stash alone, never the other mode's, which is still here
+                if f.name in STASH_FILES:
+                    args["files"] = {f.name: backup}
+            elif g:
                 args["group"] = g   # every file that press wrote, each from its oldest copy, in one write
             elif others:
                 args["whole"] = True   # every file that change wrote, in one write
@@ -1272,7 +1321,11 @@ class App:
             if also:
                 line += f", together with {_and(also)}"
             self._note_writes([(r, line)])
+            # Undo then finds no earlier copy of a brought-back file and leaves it: nothing here ever deletes a file
             self._remember({x: r.get("backup") for x in r.get("files", [])}, [line], [])
+        if back:
+            return {"done": line + ". Changes saved after that copy and play since are not in it",
+                    "files": r.get("files", []), "brought": True}
         return {"done": line, "files": r.get("files", [])}
 
     def take_file_name(self, file) -> dict:

@@ -365,6 +365,7 @@ class SaveManager:
         # The caller's press (one Do it, Undo or Put back): every backup made while it is set shares it, so the
         # Backups list shows the press as one row and putting it back returns every file it wrote.
         self.group: str | None = None
+        self._gone: tuple | None = None   # _held() and gone_files(): what each was worked out on, and its answer
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
     @classmethod
@@ -1862,6 +1863,62 @@ class SaveManager:
                     if g in out:
                         out[g].append(d.name)
         return out
+
+    def _held(self) -> dict[str, list[tuple]]:
+        """{save file name, lower-cased: [(backup time, the name as that backup spells it, its press, damaged)], newest
+        first} over every backup Put back may use (all but take_file_name's, whose copy every write refuses). Read
+        again only when the backups folder changes (each backup is a new folder in it; the count too, as two made
+        within one clock tick of Windows can leave the same time on it)."""
+        try:
+            stamp = (self.backup_dir.stat().st_mtime_ns, len(os.listdir(self.backup_dir)))
+        except OSError:
+            return {}
+        if self._gone and self._gone[0] == stamp:
+            return self._gone[1]
+        held: dict[str, list[tuple]] = {}
+        with contextlib.suppress(OSError):
+            for d in sorted(self.backup_dir.iterdir(), reverse=True):   # ids sort by time: newest first
+                with contextlib.suppress(OSError):
+                    m = self.backup_meta(d.name) if d.is_dir() else None
+                    if m is None or m.get("op") == "take_file_name":
+                        continue
+                    t = m.get("time") if isinstance(m.get("time"), (int, float)) else 0
+                    for fn in m["files"]:
+                        held.setdefault(str(fn).lower(), []).append((t, str(fn), _group_of(m) or d.name,
+                                                                     bool(m.get("damaged"))))
+        self._gone = (stamp, held, None)
+        return held
+
+    def gone_files(self) -> list[dict]:
+        """Characters BISburg kept copies of that are no longer in the Save folder, newest first, at most 20:
+        {file, name, time (the newest backup holding it), count (the presses holding it)}. Kept until the backups
+        folder or the Save folder's character files change, so the page's frequent state poll stays cheap."""
+        held = self._held()
+        try:
+            here = frozenset(f.name.lower() for f in self.save_dir.glob("*.d2s"))
+        except OSError:
+            return []
+        if self._gone and self._gone[2] and self._gone[2][0] == here:
+            return [dict(g) for g in self._gone[2][1]]
+        out = []
+        for key, copies in held.items():
+            copies = [c for c in copies if not c[3]]   # a damaged record is not offered here
+            if not copies or not key.endswith(".d2s") or key in here:
+                continue
+            try:
+                validate_name(copies[0][1][:-4])
+            except ValueError:
+                continue
+            out.append({"file": copies[0][1], "name": copies[0][1][:-4], "time": max(c[0] for c in copies),
+                        "count": len({c[2] for c in copies})})
+        out = sorted(out, key=lambda g: -g["time"])[:20]
+        if self._gone:
+            self._gone = (self._gone[0], self._gone[1], (here, out))
+        return [dict(g) for g in out]
+
+    def has_backups(self, file_name: str) -> bool:
+        """True when a backup Put back may use (any but take_file_name's) holds `file_name`, in any case."""
+        return bool(self._held().get(str(file_name).lower()))
 
     # ------------------------------------------------------------ character writes
     def _save_char(self, path: Path, ch: Character, op: str, args: dict) -> dict:

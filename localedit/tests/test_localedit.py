@@ -463,6 +463,44 @@ class LocalPage(Sandbox):
                 self.mgr.run("restore", {"name": self.name, "backup": bid, "group": bad})
         self.assertEqual(f.read_bytes(), now)
 
+    def test_a_deleted_character_is_listed_and_brought_back_only_by_a_press(self):
+        f, _ = self._applied_then()
+        bid = self.mgr.run("backups", {"name": self.name})["backups"][0]["id"]
+        copy = (self.mgr.backup_dir / bid / f.name).read_bytes()
+        f.unlink()
+        gone = json.loads(self.req("/api/state")[1])["gone"]
+        self.assertEqual([(g["name"], g["file"], g["count"]) for g in gone], [(self.name, f.name, 1)])
+        err = json.loads(self.req("/api/character", {"name": self.name})[1])["error"]
+        self.assertTrue(err.startswith(f"{self.name} is no longer in the Save folder"), err)
+        self.assertFalse(f.exists())   # looking never makes it
+        r = json.loads(self.req("/api/backups", {"name": self.name})[1])
+        self.assertEqual((r["name"], r.get("gone"), r["played"]), (self.name, True, False))
+        self.assertEqual([(b["id"], b["same"]) for b in r["backups"]], [(bid, False)])
+        out = json.loads(self.req("/api/restore", {"name": self.name, "id": bid})[1])
+        self.assertIn(f"{self.name} brought back as it was before", out.get("done", ""), out)
+        self.assertEqual(out["files"], [f.name])
+        self.assertEqual(f.read_bytes(), copy)
+        self.assertEqual(json.loads(self.req("/api/state")[1])["gone"], [])
+        self.assertIn("view", json.loads(self.req("/api/character", {"name": self.name})[1]))
+        self.assertIn("error", json.loads(self.req("/api/undo", {})[1]))   # no earlier copy: Undo clears itself
+        self.assertEqual(f.read_bytes(), copy)   # and never deletes the file
+
+    def test_a_renamed_save_is_not_listed_as_gone(self):
+        f, _ = self._applied_then()
+        f.rename(self.save / "Other.d2s")   # renamed in Windows: the character inside is still self.name
+        self.assertEqual([g["name"] for g in self.mgr.gone_files()], [self.name])
+        self.assertEqual(json.loads(self.req("/api/state")[1])["gone"], [])
+
+    def test_a_deleted_character_without_backups_is_not_listed(self):
+        f = self.save / f"{self.name}.d2s"
+        f.unlink()
+        self.assertEqual(json.loads(self.req("/api/state")[1])["gone"], [])
+        r = json.loads(self.req("/api/backups", {"name": self.name})[1])
+        self.assertTrue(r["error"].startswith("No character named"), r)
+        r = json.loads(self.req("/api/restore", {"name": self.name, "id": "x"})[1])
+        self.assertEqual(r["error"], "Which character, and which copy?")
+        self.assertFalse(f.exists())
+
 
 class PatchFollow(LocalPage):
     """A PD2 update made while the app is open: read once the install holds still; until then nothing is written."""
@@ -650,6 +688,43 @@ class CharacterTab(LocalPage):
                          "stamp": {STASH.name: (0, 0), HC_STASH_FILE: (0, 0)}, "files": [STASH.name, HC_STASH_FILE]}
         warn = self.post("/api/undo", {})["warn"]
         self.assertTrue(warn.startswith("the hardcore shared stash, the shared stash changed since"), warn)
+
+    def test_a_deleted_character_comes_back_alone_after_a_move_with_the_stash(self):
+        stash = self.save / STASH.name
+        self._moved_to_the_stash()
+        now = stash.read_bytes()
+        self.file.unlink()
+        r = self.post("/api/backups", {"name": self.who})
+        self.assertTrue(r["gone"])
+        bid = r["backups"][0]["id"]
+        self.assertEqual(r["backups"][0]["also"], ["the shared stash"])
+        warn = self.post("/api/restore", {"name": self.who, "id": bid})["warn"]
+        self.assertTrue(warn.startswith(f"{self.who} alone is brought back"), warn)
+        self.assertIn("also wrote the shared stash", warn)
+        self.assertFalse(self.file.exists())
+        out = self.post("/api/restore", {"name": self.who, "id": bid, "force": True})
+        self.assertEqual(out["files"], [self.file.name], out)
+        self.assertEqual(self.file.read_bytes(), self.before)
+        self.assertEqual(stash.read_bytes(), now)   # the item moved is in both now, as the warning said
+
+    def test_a_deleted_shared_stash_comes_back_alone(self):
+        stash, hc = self.save / STASH.name, self.save / HC_STASH_FILE
+        before = stash.read_bytes()
+        self._moved_to_the_stash()
+        now, char_now = stash.read_bytes(), self.file.read_bytes()
+        hc.write_bytes(before)   # the hardcore one is here: never put back with it
+        bid = self.mgr.run("backups", {"name": STASH.stem})["backups"][0]["id"]
+        (self.mgr.backup_dir / bid / HC_STASH_FILE).write_bytes(now)   # an older copy a bare "shared" would write
+        stash.unlink()
+        v = self.post("/api/character", {"name": self.who})["view"]["stash"]
+        self.assertEqual((v["present"], v["backed_up"]), (False, True))
+        self.assertIn("BISburg kept copies of it", v["note"])
+        r = self.post("/api/backups", {"name": self.who, "stash": True})
+        self.assertEqual(([b["id"] for b in r["backups"]], r.get("gone")), ([bid], True))
+        self.assertIn(self.who, self.post("/api/restore", {"name": self.who, "id": bid, "stash": True})["warn"])
+        out = self.post("/api/restore", {"name": self.who, "id": bid, "stash": True, "force": True})
+        self.assertEqual(out["files"], [STASH.name], out)
+        self.assertEqual((stash.read_bytes(), hc.read_bytes(), self.file.read_bytes()), (before, before, char_now))
 
     def test_a_later_step_works_on_what_an_earlier_one_made(self):
         it = self.stored(self.view, "inventory")[0]

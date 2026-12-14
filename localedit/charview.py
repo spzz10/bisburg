@@ -939,8 +939,15 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
                  "writable": (st.get("summary") or {}).get("writable", True)}
         stash["counters"] = _counters(mgr, hc)   # empty when the stash's format is not mapped
     except (Refused, OSError, ValueError) as e:
+        sf = HC_STASH_FILE if hc else STASH_FILE
         stash = {"owner": HC_SHARED if hc else "shared", "items": [], "note": str(e),
-                 "present": (mgr.save_dir / (HC_STASH_FILE if hc else STASH_FILE)).is_file()}
+                 "present": (mgr.save_dir / sf).is_file()}
+        if not stash["present"]:   # gone from the Save folder: its Backups can put a copy back
+            stash["backed_up"] = mgr.has_backups(sf)
+            if stash["backed_up"]:
+                kind = "hardcore shared stash" if hc else "shared stash"
+                stash["note"] = (f"No {kind} file in the Save folder. BISburg kept copies of it: Backups, then "
+                                 f"{kind.capitalize()}, puts one back.")
     merc = s.get("mercenary") or {}
     out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
            "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],

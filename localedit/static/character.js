@@ -1577,7 +1577,7 @@ const CV = (() => {
     let r;
     try { r = await api("/api/backups", { name: S.name, stash: bk.stash }); } catch (e) { r = { error: "BISburg did not answer." }; }
     if (S.bk !== bk || bk.name !== S.name) return;   // closed, switched or another character meanwhile
-    bk.list = r.backups || []; bk.played = !!r.played; bk.file = r.file || ""; bk.err = r.error || null; render();
+    bk.list = r.backups || []; bk.played = !!r.played; bk.file = r.file || ""; bk.gone = !!r.gone; bk.err = r.error || null; render();
   }
   async function putBack(id, force) {
     const bk = S.bk;
@@ -1589,8 +1589,10 @@ const CV = (() => {
     if (r.warn) { bk.warn = { id, text: r.warn }; render(); return; }
     if (r.error) { bk.err = r.error; render(); poll(); return; }
     const many = (r.files || []).length > 1;
-    S.note = { text: `${r.done}. ${many ? "The files as they were are" : "The file as it was is"} kept too: "Undo last change" brings ${many ? "them" : "it"} back.`, cls: "done" };
-    S.bk = null; forget = true; await load(); poll();
+    S.note = { text: r.brought ? `${r.done}.`   // the file was not there: there is no earlier one for Undo to bring back
+      : `${r.done}. ${many ? "The files as they were are" : "The file as it was is"} kept too: "Undo last change" brings ${many ? "them" : "it"} back.`, cls: "done" };
+    S.bk = null; forget = true; await load(); await poll();
+    if (r.brought && !bk.stash) select(bk.name);   // the character is in the list again: it opens as any other
   }
   function backupsCard(v) {
     const bk = S.bk;
@@ -1599,28 +1601,30 @@ const CV = (() => {
     const when = (t) => (t ? new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
     let body;
     if (!bk.list) body = h("div", { class: "hint", text: bk.err || "Reading the backups…" });
-    else if (!bk.list.length) body = h("div", { class: "hint", text: `No backups of ${bk.stash ? stashWord : "this character"} yet: one is kept each time BISburg saves a change.` });
+    else if (!bk.list.length) body = h("div", { class: "hint", text: bk.gone ? `No copies of ${bk.stash ? stashWord : bk.name} are left in BISburg's backups.`
+      : `No backups of ${bk.stash ? stashWord : "this character"} yet: one is kept each time BISburg saves a change.` });
     else body = h("ol", { class: "bk-list" }, bk.list.map((b) => {
       const btn = h("button", { type: "button", onclick: () => putBack(b.id) }, bk.busy === b.id ? "Putting back…" : "Put back");
       btn.disabled = !!bk.busy || !!S.pending.length || b.same;
       const warn = bk.warn && bk.warn.id === b.id ? h("div", { class: "bk-warn" }, h("div", { class: "hint warn", text: bk.warn.text }),
         h("div", { class: "acts-r" }, h("button", { type: "button", onclick: () => putBack(b.id, true) }, "Put back anyway"),
           h("button", { type: "button", onclick: () => { bk.warn = null; render(); } }, "Keep my play"))) : null;
-      const also = (b.also || []).length ? h("div", { class: "hint", text: `Also puts back: ${b.also.join(", ")}` }) : null;
+      const also = (b.also || []).length ? h("div", { class: "hint", text: bk.gone ? `That change also wrote (left as they are now): ${b.also.join(", ")}` : `Also puts back: ${b.also.join(", ")}` }) : null;
       const gone = (b.gone || []).length ? h("div", { class: "hint", text: `Not put back (no longer in the Save folder): ${b.gone.join(", ")}` }) : null;
       return h("li", {}, h("div", { class: "bk-row" }, h("span", { class: "bk-t", text: when(b.time) }),
         h("span", { class: "bk-l" }, "Before: ", h("b", { text: b.label })),
         b.more > 0 ? h("span", { class: "hint", text: `and ${b.more} more change${b.more === 1 ? "" : "s"} saved with it` }) : null,
         b.same ? h("span", { class: "hint", text: "same as now" }) : null, btn), also, gone, warn);
     }));
-    const shown = !!v && !!v.stash && (!v.stash.note || v.stash.present);   // a damaged stash file still has backups; a missing one has none
+    const shown = !!v && !!v.stash && (!v.stash.note || v.stash.present || v.stash.backed_up);   // a damaged or missing stash file with copies kept
     const seg = shown ? h("div", { class: "seg" }, [[false, v.summary.name], [true, v.summary.hardcore ? "Hardcore shared stash" : "Shared stash"]].map(([st, label]) =>
       h("button", { type: "button", class: bk.stash === st ? "on" : "", onclick: () => { if (bk.stash !== st && !bk.busy) toggleBackups(true, st); } }, label))) : null;
     const file = bk.stash ? stashWord : "this character";
     return h("div", { class: "card bk" },
       h("div", { class: "cv-p-head" }, h("h3", { text: "Backups" }), seg,
         h("button", { type: "button", class: "ghost", onclick: () => toggleBackups(false) }, "Close")),
-      h("div", { class: "hint", text: `Each copy is ${file} as it was just before one Do it (every change that press saved). Putting it back also puts back the other files that press wrote, so an item it moved is neither lost nor doubled. Putting one back keeps a copy of the files as they are now, so Undo can bring them back.` }),
+      h("div", { class: "hint", text: bk.gone ? `${bk.stash ? stashWord.replace(/^t/, "T") : bk.name} is no longer in the Save folder. Put back brings this one file back as it was just before that Do it; the other files that press wrote stay as they are now.`
+        : `Each copy is ${file} as it was just before one Do it (every change that press saved). Putting it back also puts back the other files that press wrote, so an item it moved is neither lost nor doubled. Putting one back keeps a copy of the files as they are now, so Undo can bring them back.` }),
       S.pending.length ? h("div", { class: "hint warn", text: "Do it or Discard all the unsaved changes first." }) : null,
       bk.played ? h("div", { class: "hint warn", text: `The game has saved ${bk.file || file} since BISburg last did: putting a copy back loses that play.` }) : null,
       bk.err && bk.list ? h("div", { class: "cv-note err", text: bk.err }) : null, body);

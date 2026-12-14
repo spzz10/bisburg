@@ -108,6 +108,7 @@
   .char small .hc { color:var(--bad); }
   .char.off { cursor:default; opacity:.6; } .char.off:hover { background:none; } .char.off small { white-space:normal; }
   .char.off .lv { color:var(--text-4); }
+  details.gone { margin:8px 0 4px; } details.gone summary { cursor:pointer; color:var(--text-3); font-size:12.5px; padding:4px 8px; }
   aside h2.imp-h { margin-top:22px; }
   #imp { display:grid; gap:7px; margin:0 6px; }
   #imp input { width:100%; font-size:13px; }
@@ -353,6 +354,21 @@ function renderState() {
     d.onclick = () => { st.selected = c.name; renderState(); CV.select(c.name); if (tab === "chat") $("#q").focus(); };
     d.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); d.onclick(); } };
     box.append(d);
+  }
+  if ((st.gone || []).length) {   // BISburg kept copies of these: only a Put back in their Backups writes one again
+    const det = el("details", "gone"), when = (t) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+    det.open = renderState.goneOpen === true; det.ontoggle = () => { renderState.goneOpen = det.open; };
+    det.append(el("summary", "", `Not in the Save folder any more (${st.gone.length})`));
+    for (const c of st.gone) {
+      const d = el("div", "char off"), t = el("span", "cname");
+      t.append(el("b", "", c.name), el("small", "", "deleted or renamed · newest copy " + when(c.time)));
+      const bb = el("button", "ghost", "Backups"); bb.type = "button";
+      bb.title = "Bring back a copy BISburg kept of this character";
+      bb.onclick = () => showTab("character", c.name);
+      d.append(t, bb);
+      det.append(d);
+    }
+    box.append(det);
   }
   if (!st.characters.length && st.tables === "ready") box.append(el("div", "hint", "No single-player characters in this folder."));
   if (st.tables === "loading") box.append(el("div", "hint", "Reading the game's tables (first start: about a minute)…"));
