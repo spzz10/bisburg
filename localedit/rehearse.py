@@ -12,11 +12,13 @@ The real files are only read (`show`, `stash`); `stamp()` lets the app refuse a 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import random
 import re
 import shutil
+import stat
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -62,7 +64,12 @@ def _copy(real: SaveManager, dest: Path) -> SaveManager:
     save.mkdir(parents=True)
     for g in SAVE_GLOBS:
         for f in real.save_dir.glob(g):
-            shutil.copy2(f, save / f.name)
+            dst = save / f.name
+            shutil.copy2(f, dst)
+            with contextlib.suppress(OSError):
+                mode = dst.stat().st_mode
+                if not (mode & stat.S_IWRITE):
+                    dst.chmod(mode | stat.S_IWRITE)
     data = dest / "data"
     data.mkdir()
     if real.template_dir.is_dir():

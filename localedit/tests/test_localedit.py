@@ -1724,3 +1724,124 @@ class KeptTrial(Sandbox):
         top.set_position(MODE_SOCKET, top.location, top.x, top.y, top.page)
         self.assertTrue(any(p.endswith("is in socket mode but not inside an item")
                             for p in gamecheck.character_problems(ch, TABLES)))
+
+
+class SaveFolderAccess(LocalPage):
+    """Read-only save files and protected Save folders: rehearsal still works, protected folders warn up front,
+    and failed applies stay retryable."""
+
+    def test_readonly_save_rehearses_and_stays_retryable(self):
+        target = self.save / f"{self.name}.d2s"
+        other = next(p for p in sorted(self.save.glob("*.d2s")) if p != target)
+        before = target.read_bytes()
+        target.chmod(0o444)
+        other.chmod(0o444)
+        try:
+            # Chat rehearsal works cleanly on a read-only save
+            pl = rehearse.rehearse(self.app.rv, [{"do": "gold", "gold": 4321}], self.name)
+            self.assertEqual(len(pl.steps), 1)
+            self.assertEqual(pl.asks, [])
+
+            # Character tab rehearsal works cleanly, including _with_points rollback when stat points fall short
+            heavy_steps = [
+                ("set_level", {"name": self.name, "level": 70}),
+                ("set_stats", {"name": self.name, "strength": 1, "statpts": 0}),
+                ("item_add", {"owner": self.name, "code": "uar", "where": "stash"}),
+            ]
+            pl_pre = rehearse.rehearse_steps(self.mgr, heavy_steps, describe)
+            self.assertIsNone(pl_pre.failed)
+            key = rehearse.peek(
+                self.mgr,
+                heavy_steps,
+                lambda sb: next(
+                    i["key"]
+                    for i in sb.run("items", {"owner": self.name})["items"]
+                    if i.get("where", "").startswith("stash") and i.get("code") == "uar"
+                ),
+            )
+            pl_fail = rehearse.rehearse_steps(
+                self.mgr,
+                [*heavy_steps, ("equip_item", {"name": self.name, "owner": self.name, "key": key, "slot": "torso"})],
+                describe,
+            )
+            self.assertEqual(pl_fail.failed, 3)
+            self.assertTrue(pl_fail.asks)
+            self.assertIn("strength", pl_fail.asks[0].question.lower())
+
+            # Plan via app.plan -> app.apply refuses with no orphan backup, keeps plan retryable, names only target
+            planned = self.app.plan(None, self.name, [{"do": "gold", "gold": 4321}])
+            pid = planned["id"]
+            self.assertIsNotNone(pid)
+            backups_before = sorted(self.mgr.backup_dir.iterdir()) if self.mgr.backup_dir.exists() else []
+            res = self.app.apply(pid)
+            self.assertEqual(res["done"], [])
+            self.assertTrue(res.get("retry"))
+            self.assertIn(pid, self.app.plans)
+            self.assertIn(target.name, res["error"])
+            self.assertNotIn(other.name, res["error"])
+            self.assertIn("read-only", res["error"])
+            backups_after = sorted(self.mgr.backup_dir.iterdir()) if self.mgr.backup_dir.exists() else []
+            self.assertEqual(backups_after, backups_before)
+            self.assertEqual(target.read_bytes(), before)
+
+            # After restoring write permission, retrying the exact same plan id succeeds
+            target.chmod(0o644)
+            res2 = self.app.apply(pid)
+            self.assertEqual(len(res2["done"]), 1)
+            self.assertNotIn("error", res2)
+            self.assertEqual(self.char().get_stat("gold"), 4321)
+        finally:
+            for p in (target, other):
+                if p.exists():
+                    p.chmod(0o644)
+
+    def test_program_files_and_error_classification(self):
+        from localedit import winsys
+
+        self.assertTrue(winsys.under_program_files(r"C:\Program Files (x86)\Diablo II\Save"))
+        self.assertTrue(winsys.under_program_files(r"D:\Program Files\Diablo II\Save"))
+        self.assertFalse(winsys.under_program_files(r"C:\Games\Diablo II\Save"))
+
+        pf_path = Path(r"C:\Program Files (x86)\Diablo II\Save")
+        win5 = PermissionError(errno.EACCES, "Access is denied")
+        win5.winerror = 5
+        for err in (PermissionError(errno.EACCES, "denied"), PermissionError(errno.EPERM, "not permitted"), win5):
+            with (
+                mock.patch.object(self.app.mgr, "save_dir", pf_path),
+                mock.patch.object(winsys, "can_write", return_value=err),
+            ):
+                msg = self.app._check_save()
+            self.assertIn("Run as administrator", msg)
+            self.assertIn("outside Program Files", msg)
+
+        enospc = OSError(errno.ENOSPC, "No space left on device")
+        win32 = PermissionError(errno.EACCES, "sharing violation")
+        win32.winerror = 32
+        for err in (enospc, win32):
+            with (
+                mock.patch.object(self.app.mgr, "save_dir", pf_path),
+                mock.patch.object(winsys, "can_write", return_value=err),
+            ):
+                self.assertEqual(self.app._check_save(), "")
+                self.assertEqual(self.app.save_problem, "")
+
+    def test_save_check_endpoint_updates_and_clears_state(self):
+        from localedit import winsys
+
+        denied = PermissionError(errno.EACCES, "Access is denied")
+        with mock.patch.object(winsys, "can_write", return_value=denied):
+            st, body = self.req("/api/save_check", {})
+            self.assertEqual(st, 200)
+            out = json.loads(body)
+            self.assertFalse(out["ok"])
+            self.assertIn("access was denied", out["save_problem"])
+            state = json.loads(self.req("/api/state")[1])
+            self.assertEqual(state["save_problem"], out["save_problem"])
+
+        st, body = self.req("/api/save_check", {})
+        self.assertEqual(st, 200)
+        out = json.loads(body)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["save_problem"], "")
+        state = json.loads(self.req("/api/state")[1])
+        self.assertEqual(state["save_problem"], "")

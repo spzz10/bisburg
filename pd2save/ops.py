@@ -31,6 +31,7 @@ import json
 import os
 import random
 import re
+import stat as statmod
 import time
 import uuid
 import zlib
@@ -616,6 +617,9 @@ class SaveManager:
             writes = [(p, self._compact_fillers(p, data)[0]) for p, data in writes]
             for p, (_, data) in zip(paths, writes):
                 self._validate(p, data)
+            for p in paths:
+                if p.exists() and not (p.stat().st_mode & statmod.S_IWRITE):
+                    raise PermissionError(errno.EACCES, "Save file is marked read-only", str(p))
             bid = self._backup(paths, op, args)  # raises -> nothing written
             done: list[Path] = []
             try:

@@ -237,7 +237,7 @@ const CV = (() => {
     S.busy = false; later();
     const n = (res.done || []).length;
     if (S.drop === d) {   // (after a Discard all the files are read again whatever the answer)
-      if (res.game_running) {   // nothing written: the edits and the plan stay for when the game is closed
+      if (res.game_running || res.retry) {   // nothing written: the edits and the plan stay to try again
         S.note = { text: res.error, cls: "err" }; render(); poll();
         if (S.gen !== g) await redo(S.note);
         return;

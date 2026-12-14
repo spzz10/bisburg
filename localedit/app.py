@@ -144,6 +144,7 @@ class App:
         self._index: dict[int, int] = {}
         self._labels: dict[catalog.Entry, tuple[str, str]] = {}
         self.trial = rehearse.Trial()        # the Character tab's tried copy, kept between its changes
+        self.save_problem = ""
         self._open(game, save)
         self.model_url = model_url
         llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
@@ -218,6 +219,63 @@ class App:
         self.rv = None
         self.tables_state = "loading" if self.mgr else "none"
         self.tables_note = ""
+        self._check_save()
+
+    def _check_save(self) -> str:
+        """Probe whether BISburg can create files in the Save folder; report protected folders, not transient errors."""
+        if self.mgr is None:
+            self.save_problem = ""
+            return ""
+        save = self.mgr.save_dir
+        e = winsys.can_write(save)
+        if e is None or not winsys.is_access_error(e):
+            self.save_problem = ""
+            return ""
+        if winsys.under_program_files(save):
+            self.save_problem = (
+                f"Windows does not let BISburg change files in {save}: it is under Program Files, which only "
+                "programs started as administrator may write to. Press Quit, then start BISburg with a right-click "
+                "and Run as administrator, or move Project Diablo 2 to a folder outside Program Files (for example "
+                "C:\\Games\\Diablo II). Until then nothing can be saved."
+            )
+        else:
+            self.save_problem = (
+                f"Windows does not let BISburg change files in {save} (access was denied). Check that the folder is "
+                "not read-only and that Windows Security (Controlled folder access) or your antivirus allows BISburg, "
+                "then press Check again. Until then nothing can be saved."
+            )
+        return self.save_problem
+
+    def save_check(self) -> dict:
+        with self.work:
+            p = self._check_save()
+        return {"ok": not p, "save_problem": p}
+
+    def _write_reason(self, e: OSError, targets: set[str] | None = None) -> str:
+        """A file-write error in plain words (no trailing period), naming a protected Save folder or read-only file."""
+        if not winsys.is_access_error(e) or not self.mgr:
+            return _os_reason(e)
+        prob = self._check_save()
+        if prob:
+            return prob.rstrip(".")
+        want = set(targets or ())
+        for fn in (getattr(e, "filename", None), getattr(e, "filename2", None)):
+            if fn:
+                try:
+                    p = Path(fn)
+                    if p.parent.resolve() == self.mgr.save_dir.resolve():
+                        want.add(p.name)
+                except OSError:
+                    pass
+        if want:
+            ro = winsys.read_only_files(self.mgr.save_dir, only=want)
+            if ro:
+                one = len(ro) == 1
+                return (
+                    f"{_and(ro)} {'is' if one else 'are'} marked read-only: in Windows Explorer right-click "
+                    f"{'it' if one else 'each file'}, choose Properties, clear Read-only, then try again"
+                )
+        return _os_reason(e)
 
     def _follow_patch(self) -> None:
         """A PD2 patch or new season since the last start: read the install's new tables and use them.
@@ -441,7 +499,8 @@ class App:
                 "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
                 "tables_note": self.tables_note, "tables_gen": self.tables_gen,
                 "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
-                "problem": self.problem, "problem_kind": self.problem_kind, "game_dir": str(self.game or ""),
+                "problem": self.problem, "problem_kind": self.problem_kind, "save_problem": self.save_problem,
+                "game_dir": str(self.game or ""),
                 "config_error": self.cfg_error, "can_undo": bool(self.last), "updates": self.updates.status(),
                 "idle_minutes": self.idle_minutes, "classes": commands.CLASSES}
 
@@ -838,7 +897,8 @@ class App:
                     done.append(s.line + " (partly saved)")
                     self._note_writes([({"backup": e.backup, "files": e.files}, done[-1])])
                     self._remember(first_backup, done, p.get("created", []))
-                    why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause)
+                    targets = set(p.get("stamp", {})) | set(e.files)
+                    why = self._write_reason(e.cause, targets) if isinstance(e.cause, OSError) else str(e.cause)
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {why}. {saved}"
                                                    f"{_cap(_and([_file_words(f) for f in e.files]))} kept this change "
                                                    "and the rest did not. Press Undo (or Put back in Backups) once the "
@@ -846,12 +906,16 @@ class App:
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
                     return {"done": done, "error": f"Stopped at \"{s.line}\": {e}", **_unsaved(s)}
-                except OSError as e:   # Windows: the file locked by antivirus/OneDrive/a backup tool, or the disk full
+                except OSError as e:   # Windows: locked, read-only, protected folder, or disk full
                     # the failed step was rolled back itself (when it could not be, _commit raised PartlyWritten)
+                    why = self._write_reason(e, set(p.get("stamp", {})))
+                    if not done:   # nothing written: the plan waits so the player can fix access and press Do it again
+                        self.plans[str(pid)] = p
+                        return {"done": [], "retry": True,
+                                "error": f"Stopped at \"{s.line}\": {why}. Nothing was written."}
                     self._remember(first_backup, done, p.get("created", []))
-                    saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
-                             + ". Undo puts those back." if done else "Nothing was written.")
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": {_os_reason(e)}. {saved}", **_unsaved(s)}
+                    saved = "Already saved: " + "; ".join(f'"{d}"' for d in done) + ". Undo puts those back."
+                    return {"done": done, "error": f"Stopped at \"{s.line}\": {why}. {saved}", **_unsaved(s)}
                 except Exception as e:   # a bug: keep Undo for what was saved, and leave the traceback for a report
                     self._remember(first_backup, done, p.get("created", []))
                     log = error_log(self.data, f"applying the step \"{s.op}\"")
@@ -965,7 +1029,11 @@ class App:
                     self.last = None if not rest else {
                         **last, "by_file": rest, "restore": [(nm(f), b) for f, b in rest.items()],
                         "files": sorted(rest), "stamp": rehearse.stamp(self.mgr.save_dir, set(rest))}
-                    why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause).rstrip(".")
+                    why = (
+                        self._write_reason(e.cause, set(by_file))
+                        if isinstance(e.cause, OSError)
+                        else str(e.cause).rstrip(".")
+                    )
                     said = f"Undo stopped part-way: {why}. Put back: {_and([_file_words(f) for f in e.files])}."
                     if rest:
                         still = _cap(_and([_file_words(f) for f in rest]))
@@ -979,7 +1047,9 @@ class App:
                                          "can put back, so it is cleared."}
                     return kept(f"Nothing was put back: {e}")
                 except OSError as e:   # locked by another program or the disk full: _commit put every file back
-                    return kept(f"Nothing was put back: {_os_reason(e)}. Press Undo again once the file is free.")
+                    return kept(
+                        f"Nothing was put back: {self._write_reason(e, set(by_file))}. Press Undo again once the file is free."
+                    )
                 except Exception as e:   # a bug: nothing is back (_commit rolled back), so Undo stays
                     log = error_log(self.data, "undoing")
                     return kept(f"BISburg hit a bug ({type(e).__name__}: {e}). Nothing was put back. {_bug_where(log)}")
@@ -1021,6 +1091,7 @@ class App:
     def _note_writes(self, results: list) -> None:
         if not results or not self.mgr:
             return
+        self.save_problem = ""
         log = self._log()
         for r, label in results:
             if r.get("backup"):
@@ -1303,10 +1374,11 @@ class App:
                 args["group"] = g   # every file that press wrote, each from its oldest copy, in one write
             elif others:
                 args["whole"] = True   # every file that change wrote, in one write
+            targets = {f.name} if back else {f.name, *others}
             try:
                 r = self.mgr.run("restore", args)   # makes its own backup first
             except PartlyWritten as e:   # some files went back and could not be returned as they were
-                why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause)
+                why = self._write_reason(e.cause, targets) if isinstance(e.cause, OSError) else str(e.cause)
                 words = _and([_file_words(x) for x in e.files])
                 self._note_writes([({"backup": e.backup, "files": e.files}, line + " (partly)")])
                 self._remember({x: e.backup for x in e.files}, [line + " (partly)"], [])   # Undo returns them too
@@ -1316,7 +1388,7 @@ class App:
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was put back: {e}"}
             except OSError as e:   # locked or the disk full: _commit rolled back
-                return {"error": f"Nothing was put back: {_os_reason(e)}."}
+                return {"error": f"Nothing was put back: {self._write_reason(e, targets)}."}
             also = [_file_words(x) for x in self._others(dict.fromkeys(r.get("files", [])), f)]
             if also:
                 line += f", together with {_and(also)}"
@@ -1343,12 +1415,12 @@ class App:
             try:
                 r = self.mgr.run("take_file_name", {"file": file})
             except PartlyWritten as e:   # the write failed and the file could not be put back as it was
-                why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause)
+                why = self._write_reason(e.cause, {file}) if isinstance(e.cause, OSError) else str(e.cause)
                 return {"error": f"{file} could not be written ({why}); it may hold the new name now. Press Name it again."}
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was written: {e}"}
             except OSError as e:   # locked or the disk full: _commit rolled back
-                return {"error": f"Nothing was written: {_os_reason(e)}."}
+                return {"error": f"Nothing was written: {self._write_reason(e, {file})}."}
             stem = Path(r["files"][0]).stem
             line = f"{stem} now has its file's name (it was {r.get('was')}); it opens in the game and here"
             self._note_writes([(r, line)])
@@ -1481,6 +1553,7 @@ def make_handler(app: App):
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),
                      "/api/game_dir": lambda: app.use_game_dir(body.get("path")),
+                     "/api/save_check": app.save_check,
                      "/api/tables/retry": lambda: app.retry_tables(),
                      "/api/bye": lambda: app.bye(body.get("tab")),
                      "/api/update/check": lambda: (app.updates.check(force=True), {"ok": True})[1],

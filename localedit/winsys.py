@@ -9,10 +9,14 @@ characters, it is the one the game reads, so it wins.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
+import stat
 import subprocess
 import sys
-from pathlib import Path
+import threading
+from pathlib import Path, PureWindowsPath
 
 WINDOWS = sys.platform == "win32"
 APP_NAME = "BISburg"
@@ -155,3 +159,83 @@ def game_running() -> bool:
     if r.returncode != 0:
         return True   # tasklist failed: unknown = running
     return b"game.exe" in r.stdout.lower()
+
+
+def is_access_error(e: OSError) -> bool:
+    """True only for genuine permission or write-protect errors; False for sharing locks and disk-full."""
+    win, no = getattr(e, "winerror", None), e.errno
+    if win in (32, 33, 39, 112) or no in (errno.EBUSY, errno.ENOSPC):
+        return False
+    return (
+        win in (5, 19)
+        or no in (errno.EACCES, errno.EPERM, errno.EROFS)
+        or isinstance(e, PermissionError)
+    )
+
+
+def can_write(folder: Path) -> OSError | None:
+    """Create and remove a tiny probe file in `folder`; return None on success or the OSError on failure."""
+    probe = Path(folder) / f".bisburg-write-test-{os.getpid()}-{threading.get_ident()}.tmp"
+    try:
+        probe.unlink(missing_ok=True)
+    except OSError as e:
+        return e
+    try:
+        with open(probe, "xb") as f:
+            f.write(b"0")
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            probe.unlink(missing_ok=True)
+        return e
+    for _ in range(2):
+        try:
+            probe.unlink(missing_ok=True)
+            break
+        except OSError:
+            pass
+    return None
+
+
+def under_program_files(path: Path | str) -> bool:
+    """True when `path` sits inside a Windows Program Files folder (works on Linux for Windows path strings)."""
+    parts = tuple(p.lower() for p in PureWindowsPath(str(path)).parts)
+    if any(p == "program files" or p.startswith("program files (") for p in parts):
+        return True
+    for env in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        raw = os.environ.get(env, "").strip()
+        if not raw:
+            continue
+        wp = PureWindowsPath(raw)
+        ep = tuple(p.lower() for p in wp.parts)
+        if wp.name and len(parts) >= len(ep) and parts[: len(ep)] == ep:
+            return True
+    return False
+
+
+def read_only_files(folder: Path, only: set[str] | None = None) -> list[str]:
+    """Sorted names of save files in `folder` marked read-only (restricted to `only` when provided)."""
+    p = Path(folder)
+    want = {n.lower() for n in only} if only is not None else None
+    try:
+        dir_ok = os.access(p, os.W_OK)
+    except OSError:
+        dir_ok = False
+    out: list[str] = []
+    seen: set[str] = set()
+    for g in ("*.d2s", "*.stash"):
+        try:
+            matches = list(p.glob(g))
+        except OSError:
+            continue
+        for f in matches:
+            if f.name in seen:
+                continue
+            if want is not None and f.name.lower() not in want:
+                continue
+            try:
+                if not (f.stat().st_mode & stat.S_IWRITE) or (dir_ok and not os.access(f, os.W_OK)):
+                    seen.add(f.name)
+                    out.append(f.name)
+            except OSError:
+                continue
+    return sorted(out)

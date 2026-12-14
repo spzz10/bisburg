@@ -117,6 +117,8 @@
   .folder { color:var(--text-4); font-size:11.5px; line-height:1.4; margin:auto 8px 0; padding-top:18px; word-break:break-all; }
   .hint { color:var(--text-3); font-size:13px; }
   aside .hint { margin:0 8px 8px; }
+  aside .err { margin:0 8px 10px; font-size:12.5px; line-height:1.4; }
+  aside .err button { margin-top:6px; display:block; font-size:12.5px; }
 
   section.stage { display:grid; grid-template-rows:auto 1fr; min-height:0; min-width:0; }
   .tabs { display:flex; gap:22px; padding:0 24px; border-bottom:1px solid var(--line-1); }
@@ -307,11 +309,35 @@ function renderState() {
   chip.title = m.state === "asleep" ? "Unloaded to free your graphics card; it wakes on your next message." :
     m.slower && m.state === "running" ? slowerWhy(m) : (m.error || "");
   const g = $("#game");
-  g.textContent = st.game_running ? "game running: close it to save" : "game closed";
-  g.className = "chip " + (st.game_running ? "warn" : "ok");
+  if (st.game_running) {
+    g.textContent = "game running: close it to save";
+    g.className = "chip warn";
+    g.title = "";
+  } else if (st.save_problem) {
+    g.textContent = "cannot save: folder is protected";
+    g.className = "chip bad";
+    g.title = st.save_problem;
+  } else {
+    g.textContent = "game closed";
+    g.className = "chip ok";
+    g.title = "";
+  }
   $("#undo").disabled = !st.can_undo;
   renderUpdate();
   const box = $("#chars"); box.replaceChildren();
+  if (st.save_problem) {
+    const notice = el("div", "err", st.save_problem);
+    const cb = el("button", "ghost", "Check again"); cb.type = "button";
+    cb.onclick = async () => {
+      cb.disabled = true;
+      try { await api("/api/save_check", {}); }
+      catch (e) {}
+      try { await poll(); }
+      finally { cb.disabled = false; }
+    };
+    notice.append(" ", cb);
+    box.append(notice);
+  }
   if (st.tables_note) box.append(el("div", "hint", st.tables_note));
   for (const c of st.characters) {
     if (c.editable === false) {   // does not open: say why, and it cannot be picked
@@ -775,7 +801,7 @@ function planCard(r) {
         CV.stale(); poll(); return;
       }
       w.done();
-      if (res.game_running) {   // nothing written, the plan waits: press again once the game is closed
+      if (res.game_running || res.retry) {   // nothing written, the plan waits: press again once it is ready
         yes.disabled = no.disabled = false;
         acts.replaceChildren(yes, no, el("div", "err", res.error)); poll(); return;
       }

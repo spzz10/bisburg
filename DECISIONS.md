@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: read-only saves still preview cleanly, protected Save folders warn up front, and failed writes stay retryable
+
+Copying a read-only `.d2s` or `.stash` file into the throwaway preview folder used to keep its read-only bit, so
+trying a change crashed the preview instead of showing what would happen. Now the throwaway copy is always made
+writable, while the real save check refuses to write a read-only file up front (before creating a backup or touching
+another file) and names the exact file(s) to clear in Windows Explorer. When the `Save` folder itself cannot be
+written to (for example under `Program Files` without administrator rights, or blocked by Controlled folder access),
+BISburg checks write access once on open, shows the reason and a **Check again** button in the sidebar (and in the
+status chip) without mislabeling a full disk or brief file lock as a protected folder, and keeps a waiting plan in
+place when **Do it** fails before writing anything so the player can fix access and press **Do it** again without
+redoing the request.
+
 ## Unreleased: a character or shared stash no longer in the Save folder can be brought back from its backups
 
 A character deleted (or renamed) in Windows, or a shared stash file that went missing, left its copies in BISburg's
