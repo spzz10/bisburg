@@ -2,6 +2,22 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: socketing a plain base forms its runeword in place, and a runeword's sockets can be cleared
+
+- Filling every socket of an inferior, normal, or superior base with a valid runeword's runes in order now
+  forms the runeword in place instead of leaving plain runes in the sockets. The base keeps its own stats
+  (staffmods, automagic, superior bonuses, ethereal, and its existing base defense — matching the game, which
+  does not re-roll or bump base defense when a runeword completes). The runeword's own rolls default to
+  perfect and can be set or re-rolled in the same edit, and the Character tab adds a **Make runeword** picker
+  that sets the socket count and fills the runes (preferring owned runes and stacks first).
+- An existing runeword's sockets stay locked against direct socket or filler edits, and instead expose
+  `clear_runeword` (**Empty sockets (the Hel + Town Portal recipe)**): it removes the runeword flag, ID,
+  runeword stats, and runes (destroying the runes rather than returning them to inventory, matching the cube
+  recipe) while keeping the socketed base intact and clamping durability to the base's effective maximum.
+- Both directions pair into a single Changed card on the preview when the base stays in place, and worn
+  character or mercenary edits still pass through the existing requirement checks so forming a higher-level
+  runeword or clearing a stat-granting runeword on equipped gear is refused when requirements fail.
+
 ## Unreleased: a character can be made hardcore or softcore
 
 - **Make hardcore** / **Make softcore** on the Character tab is an ordinary pending change (`set_hardcore`): tried

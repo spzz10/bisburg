@@ -1236,6 +1236,389 @@ class CharacterTab(LocalPage):
         self.assertIs(o["identify"], False)
         self.assertIn("identify this item in the game", o["identify_why"])
 
+    def test_in_place_runeword_formation_preserves_base_and_replays_rolls(self):
+        from pd2save import forge as fg
+
+        # 1. Superior + automagic + ethereal Sacred Targe -> Spirit in place
+        pab_am = next(
+            i
+            for i, r in enumerate(TABLES.automagic, 1)
+            if r.get("spawnable", "").strip() == "1"
+            and fg._types_ok(TABLES, "pab", r, "itype", "etype", 7, 5)
+            and any(r.get(f"mod{k}code", "").strip() == "res-all" for k in range(1, 4))
+        )
+        sup_row = next(
+            i
+            for i, r in enumerate(TABLES.quality_items)
+            if fg.superior_ok(TABLES, i, "pab") is None
+            and any(r.get(f"mod{k}code", "").strip() == "ac%" for k in range(1, 3))
+        )
+        self.mgr.run(
+            "forge_item",
+            {
+                "owner": self.who,
+                "where": "stash",
+                "spec": {
+                    "quality": "superior",
+                    "id": sup_row,
+                    "base": "pab",
+                    "automagic": pab_am,
+                    "ethereal": True,
+                    "sockets": 0,
+                },
+            },
+        )
+        st = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "pab"
+        )
+        # untouched round-trip check via itemedit.plan(..., None)
+        ch_obj = Character.parse(self.file.read_bytes(), TABLES)
+        raw_it = next(x for x in ch_obj.items.items if x.code.strip() == "pab")
+        self.assertEqual(
+            itemedit.build(
+                TABLES, raw_it, itemedit.plan(TABLES, raw_it, None)
+            ).to_bytes(),
+            raw_it.to_bytes(),
+        )
+
+        opts = charview.item_options(self.mgr, self.who, st["key"])
+        self.assertIs(opts["clear_runeword"], False)
+        self.assertIn("Spirit", [w["name"] for w in opts["runewords"]])
+
+        spirit_runes = ["r07", "r10", "r09", "r11"]
+        pv = self.mgr.run(
+            "item_edit_preview",
+            {
+                "owner": self.who,
+                "key": st["key"],
+                "changes": {"sockets": 4, "fillers": spirit_runes},
+            },
+        )
+        self.assertTrue(pv["after"].get("runeword"))
+        self.assertIn("Spirit", pv["after"]["name"])
+        self.assertEqual(pv["after"]["quality"], "superior")
+        self.assertTrue(pv["after"].get("ethereal"))
+        self.assertEqual(pv["after"].get("automagic"), st.get("automagic"))
+        # base defense must NOT be bumped by runeword formation
+        self.assertEqual(pv["after"]["defense"], st["defense"])
+        self.assertTrue(any(k.startswith("r") for k in pv["changes"].get("rolls", {})))
+
+        # Replaying pl.changes (including r* rolls from preview) must succeed without "no roll r*"
+        pv_replay = self.mgr.run(
+            "item_edit_preview",
+            {"owner": self.who, "key": st["key"], "changes": pv["changes"]},
+        )
+        self.assertEqual(pv_replay["changes"], pv["changes"])
+        self.assertTrue(pv_replay["after"].get("runeword"))
+
+        # Custom r* roll override + out-of-range refusal
+        r_roll = next(
+            r for r in pv["rolls"] if r["key"].startswith("r") and r["min"] < r["max"]
+        )
+        pv_custom = self.mgr.run(
+            "item_edit_preview",
+            {
+                "owner": self.who,
+                "key": st["key"],
+                "changes": {
+                    "sockets": 4,
+                    "fillers": spirit_runes,
+                    "rolls": {r_roll["key"]: r_roll["min"]},
+                },
+            },
+        )
+        self.assertEqual(pv_custom["changes"]["rolls"][r_roll["key"]], r_roll["min"])
+        with self.assertRaises(itemedit.EditError):
+            itemedit.plan(
+                TABLES,
+                raw_it,
+                {
+                    "sockets": 4,
+                    "fillers": spirit_runes,
+                    "rolls": {r_roll["key"]: r_roll["max"] + 50},
+                },
+            )
+
+        # Preview pairs plain base -> runeword into one Changed card, and plan line says "made into Spirit"
+        out = self.change(
+            self._edit(st["key"], {"sockets": 4, "fillers": spirit_runes})
+        )
+        self.assertIn("made into Spirit", out["lines"][0])
+        ch = self._mine(out)
+        self.assertEqual((ch["old"]["runeword"], ch["new"]["runeword"]), (False, True))
+        self.assertIn("Spirit", ch["name"])
+
+        # 2. Staffmod preservation: Bone Wand with a single-skill stat -> White (Dol + Io)
+        self.mgr.run("item_add", {"owner": self.who, "where": "stash", "code": "bwn"})
+        wand = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "bwn"
+        )
+        ss_id = TABLES.stat("item_singleskill").id
+
+        def add_staffmod(d):
+            have = itemedit.stat_dict(d.main)
+            have[(ss_id, 67)] = 3  # +3 Teeth
+            d.main = itemedit.set_stats(TABLES, d.main, have, d.cols)
+
+        wkey = self._played(wand["key"], add_staffmod)
+        wpv = self.mgr.run(
+            "item_edit_preview",
+            {
+                "owner": self.who,
+                "key": wkey,
+                "changes": {"sockets": 2, "fillers": ["r14", "r16"]},
+            },
+        )
+        self.assertTrue(wpv["after"].get("runeword"))
+        self.assertIn("White", wpv["after"]["name"])
+        self.mgr.run(
+            "item_edit", {"owner": self.who, "key": wkey, "changes": wpv["changes"]}
+        )
+        ch_after = Character.parse(self.file.read_bytes(), TABLES)
+        white_it = next(x for x in ch_after.items.items if x.code.strip() == "bwn")
+        self.assertEqual(
+            itemedit.stat_dict(itemedit.decode(white_it, TABLES).main).get((ss_id, 67)),
+            3,
+        )
+
+        # 3. Inferior base (quality 1) also offers runewords and forms in place
+        sup_mon = next(
+            i
+            for i in range(len(TABLES.quality_items))
+            if fg.superior_ok(TABLES, i, "uit") is None
+        )
+        self.mgr.run(
+            "forge_item",
+            {
+                "owner": self.who,
+                "where": "stash",
+                "spec": {
+                    "quality": "superior",
+                    "id": sup_mon,
+                    "base": "uit",
+                    "sockets": 4,
+                },
+            },
+        )
+        ch_m = Character.parse(self.file.read_bytes(), TABLES)
+        mon_it = next(x for x in ch_m.items.items if x.code.strip() == "uit")
+        dec_m = itemedit.decode(mon_it, TABLES)
+        dec_m.main = []
+        raw_m = bytearray(itemedit.encode(dec_m, TABLES))
+        set_bits(
+            raw_m, 150, 4, 1
+        )  # quality 3 (superior) -> 1 (inferior), keeping 3-bit quality_row
+        inf_it = parse_item(bytes(raw_m), 0, TABLES)[0]
+        ch_m.items.items[ch_m.items.items.index(mon_it)] = inf_it
+        self.file.write_bytes(ch_m.to_bytes())
+        inf_desc = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "uit"
+        )
+        self.assertEqual(inf_desc["quality"], "inferior")
+        inf_opts = charview.item_options(self.mgr, self.who, inf_desc["key"])
+        self.assertIn("Spirit", [w["name"] for w in inf_opts["runewords"]])
+        inf_pv = self.mgr.run(
+            "item_edit_preview",
+            {
+                "owner": self.who,
+                "key": inf_desc["key"],
+                "changes": {"fillers": spirit_runes},
+            },
+        )
+        self.assertTrue(inf_pv["after"].get("runeword"))
+        self.assertEqual(inf_pv["after"]["quality"], "inferior")
+
+        # 4. Chat resolve._c_edit appends "-> Spirit" to the plan line
+        from localedit.resolve import Resolver
+
+        rv = Resolver(self.mgr)
+        plan = rv.resolve(
+            [{"do": "edit", "item": "monarch", "fill": ["tal", "thul", "ort", "amn"]}],
+            self.who,
+            "put tal thul ort amn in my monarch",
+        )
+        self.assertEqual(len(plan.steps), 1)
+        self.assertIn("-> Spirit", plan.steps[0].line)
+
+    def test_in_place_runeword_refuses_worn_and_merc_requirement_violations(self):
+        from pd2save.ops import Refused
+
+        # Low-level character wearing a 4os Crystal Sword (req lvl 0): socketing Spirit (req lvl 25) is refused
+        for it in list(self.mgr.run("items", {"owner": self.who})["items"]):
+            if it.get("mode") == MODE_EQUIPPED:
+                self.mgr.run("item_remove", {"owner": self.who, "key": it["key"]})
+        self.mgr.run("set_level", {"name": self.who, "level": 20})
+        self.mgr.run("set_stats", {"name": self.who, "strength": 60})
+        self.mgr.run(
+            "item_add",
+            {"owner": self.who, "where": "inventory", "code": "crs", "sockets": 4},
+        )
+        cs = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "crs"
+        )
+        self.mgr.run(
+            "equip_item",
+            {
+                "name": self.who,
+                "owner": self.who,
+                "key": cs["key"],
+                "slot": "right hand",
+            },
+        )
+        worn_cs = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["where"] == "equipped right hand"
+        )
+        with self.assertRaises(Refused) as ctx:
+            self.mgr.run(
+                "item_edit",
+                {
+                    "owner": self.who,
+                    "key": worn_cs["key"],
+                    "changes": {"fillers": ["r07", "r10", "r09", "r11"]},
+                },
+            )
+        self.assertIn("level", str(ctx.exception).lower())
+
+        # Mercenary at level 20 wearing a 4os Voulge (req lvl 0): socketing Insight (req lvl 27) is refused
+        act2 = next(x["id"] for x in self.view["mercenary"]["types"] if x["act"] == 2)
+        self.mgr.run("set_mercenary", {"name": self.who, "type": act2, "level": 20})
+        self.mgr.run(
+            "item_add",
+            {"owner": self.who, "where": "inventory", "code": "vou", "sockets": 4},
+        )
+        vou = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "vou"
+        )
+        self.mgr.run(
+            "merc_equip", {"name": self.who, "owner": self.who, "key": vou["key"]}
+        )
+        merc_vou = next(
+            i
+            for i in self.post("/api/character", {"name": self.who})["view"][
+                "mercenary"
+            ]["items"]
+            if i["code"] == "vou"
+        )
+        with self.assertRaises(Refused) as mctx:
+            self.mgr.run(
+                "item_edit",
+                {
+                    "owner": self.who,
+                    "key": merc_vou["key"],
+                    "merc": True,
+                    "changes": {"fillers": ["r08", "r03", "r07", "r12"]},
+                },
+            )
+        self.assertIn("level", str(mctx.exception).lower())
+
+    def test_clear_runeword_hel_unsocketing_and_preview_pairing(self):
+        from pd2save import forge as fg
+
+        # Forge a Spirit in a Superior Ethereal Sacred Targe
+        spirit_id = next(
+            i
+            for i, r in enumerate(TABLES.runes)
+            if r.get("complete", "").strip() == "1"
+            and fg.runeword_label(TABLES, r) == "Spirit"
+            and fg.runeword_bases_ok(TABLES, r, "pab")
+        )
+        self.mgr.run(
+            "forge_item",
+            {
+                "owner": self.who,
+                "where": "stash",
+                "spec": {
+                    "quality": "runeword",
+                    "id": spirit_id,
+                    "base": "pab",
+                    "ethereal": True,
+                },
+            },
+        )
+        rw = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "pab"
+        )
+        opts = charview.item_options(self.mgr, self.who, rw["key"])
+        self.assertIs(opts["clear_runeword"], True)
+        self.assertIs(opts["sockets"]["changeable"], False)
+        self.assertIn("runeword", opts["sockets"]["why"])
+
+        # Refuse combining clear_runeword with sockets, fillers, or rw rolls
+        ch_obj = Character.parse(self.file.read_bytes(), TABLES)
+        rw_it = next(x for x in ch_obj.items.items if x.code.strip() == "pab")
+        rw_roll = next(r for r in opts["rolls"] if r["key"].startswith("r"))
+        for bad in (
+            {"clear_runeword": True, "sockets": 3},
+            {"clear_runeword": True, "fillers": []},
+            {"clear_runeword": True, "rolls": {rw_roll["key"]: rw_roll["min"]}},
+        ):
+            with self.assertRaises(itemedit.EditError):
+                itemedit.plan(TABLES, rw_it, bad)
+
+        # Verify durability clamping when clearing a runeword whose rw list added maxdurability%
+        dur_pct_id = TABLES.stat("item_maxdurability_percent").id
+
+        def boost_rw_dur(d):
+            have = itemedit.stat_dict(d.rw)
+            have[(dur_pct_id, 0)] = 50
+            d.rw = itemedit.set_stats(TABLES, d.rw, have, d.cols)
+            d.dur = itemedit._effective_maxdur(TABLES, d)
+
+        rw_key = self._played(rw["key"], boost_rw_dur)
+        ch_obj = Character.parse(self.file.read_bytes(), TABLES)
+        rw_boosted = next(x for x in ch_obj.items.items if x.code.strip() == "pab")
+        boosted_dec = itemedit.decode(rw_boosted, TABLES)
+        cleared_plan = itemedit.plan(TABLES, rw_boosted, {"clear_runeword": True})
+        self.assertLess(cleared_plan.dec.dur, boosted_dec.dur)
+        self.assertEqual(
+            cleared_plan.dec.dur, itemedit._effective_maxdur(TABLES, cleared_plan.dec)
+        )
+        self.assertFalse(any(r["key"].startswith("r") for r in cleared_plan.rolls))
+        self.assertEqual(cleared_plan.removed, [])
+        self.assertTrue(cleared_plan.options["sockets"]["changeable"])
+        self.assertIs(cleared_plan.options["clear_runeword"], False)
+
+        # Preview + Apply via CharacterTab: paired into 1 Changed card, runes destroyed, base intact
+        out = self.change(self._edit(rw_key, {"clear_runeword": True}))
+        self.assertIn(
+            "runeword removed (sockets emptied, runes destroyed)", out["lines"][0]
+        )
+        ch = self._mine(out)
+        self.assertEqual((ch["old"]["runeword"], ch["new"]["runeword"]), (True, False))
+        self.assertEqual(ch["new"]["sockets"], 4)
+        self.assertEqual(ch["new"]["socketed"], [])
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+
+        after_it = next(
+            i
+            for i in self.mgr.run("items", {"owner": self.who})["items"]
+            if i["code"] == "pab"
+        )
+        self.assertFalse(after_it.get("runeword"))
+        self.assertEqual(after_it["sockets"], 4)
+        self.assertEqual(after_it.get("socketed", []), [])
+        self.assertTrue(after_it.get("ethereal"))
+        # Refuses clear_runeword on a non-runeword
+        ch_now = Character.parse(self.file.read_bytes(), TABLES)
+        plain_it = next(x for x in ch_now.items.items if x.code.strip() == "pab")
+        with self.assertRaises(itemedit.EditError) as err:
+            itemedit.plan(TABLES, plain_it, {"clear_runeword": True})
+        self.assertIn("not a runeword", str(err.exception))
+
 
 class Updating(unittest.TestCase):
     """localedit/update.py (D-owner-2026-12-04-localedit.17): only the release's own installer, only when its

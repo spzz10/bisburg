@@ -80,8 +80,8 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "stash_counters": {"counts": (dict, True), "hardcore": (bool, False)},
 }
 DIFFS = ("normal", "nightmare", "hell")
-_CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "unsocket_to", "repair",
-                "quantity", "upgrade", "desecrate", "rare_name", "recharge", "identify"}
+_CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "clear_runeword", "unsocket_to",
+                "repair", "quantity", "upgrade", "desecrate", "rare_name", "recharge", "identify"}
 _SPEC_KEYS = {
     "quality",
     "id",
@@ -189,8 +189,8 @@ def _changes_bad(ch: dict) -> str | None:
     if not isinstance(r, dict) or len(r) > 40 or not all(isinstance(k, str) and len(k) <= 8 and _int(v)
                                                          for k, v in r.items()):
         return "rolls are numbers by roll"
-    if any(k in ch and ch[k] is not True for k in ("perfect", "repair", "recharge", "identify")):
-        return "perfect, repair, recharge and identify are yes or left out"
+    if any(k in ch and ch[k] is not True for k in ("perfect", "repair", "recharge", "identify", "clear_runeword")):
+        return "perfect, repair, recharge, identify and clear_runeword are yes or left out"
     if "rare_name" in ch and not (isinstance(ch["rare_name"], list) and len(ch["rare_name"]) == 2
                                   and all(_int(x) and 0 <= x <= 255 for x in ch["rare_name"])):
         return "a rare name is two name words"   # which words this base can have is pd2save's to check
@@ -622,6 +622,8 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         said.append("every roll perfect")
     elif named:
         said.append(", ".join(named[:4]) + (f" and {len(named) - 4} more rolls" if len(named) > 4 else ""))
+    if ch.get("clear_runeword"):
+        said.append("runeword removed (sockets emptied, runes destroyed)")
     if "sockets" in ch:
         said.append(f"{ch['sockets']} socket{'' if ch['sockets'] == 1 else 's'}")
     if "ethereal" in ch:
@@ -638,10 +640,8 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
             dests = list(dict.fromkeys(_unsocket_place(lbl, a["owner"]) for lbl in pv.get("unsocketed_to") or ()))
             to = ", ".join(dests) if dests else f"the {ch['unsocket_to']}"
             said.append(f"{', '.join(tooltip.clean(x) for x in pv['removed'])} to {to}")
-        rw = _spelled(mgr.tables, after)
-        if rw:
-            said.append(f"these runes spell {rw}, but put in here they make no runeword: it stays a plain item "
-                        f"with the runes' own stats (ask the chat for {rw} to have the runeword)")
+    if not before.get("runeword") and after.get("runeword"):
+        said.append(f"made into {_name(after)}")
     if "quantity" in ch:
         said.append(f"quantity {before.get('quantity', '?')} -> {ch['quantity']}")
     if "rare_name" in ch:
@@ -679,28 +679,24 @@ def _counters(mgr: SaveManager, hc: bool) -> dict:
             "list": [{"code": c, "name": _counter_name(mgr.tables, c), "count": n} for c, n in st.currency().items()]}
 
 
-def _runewords(t, code: str) -> list[dict]:
-    """The enabled runewords whose types take base `code`: their names and runes in order."""
+def _runewords(t, code: str, max_sockets: int = 6) -> list[dict]:
+    """The enabled, usable runewords whose types take base `code` and fit in `max_sockets`."""
     out, seen = [], set()
     for r in t.runes:
         rr = forge.runes_of(r)
-        if r.get("complete", "").strip() == "1" and rr and tuple(rr) not in seen and forge.runeword_bases_ok(t, r, code):
-            seen.add(tuple(rr))   # the game takes the first row with these runes (forge.game_runeword_id)
+        if (
+            r.get("complete", "").strip() == "1"
+            and rr
+            and len(rr) <= max_sockets
+            and tuple(rr) not in seen
+            and forge.runeword_bases_ok(t, r, code)
+            and forge._usable_runeword(t, r) is None
+        ):
+            seen.add(
+                tuple(rr)
+            )  # the game takes the first row with these runes (forge.game_runeword_id)
             out.append({"name": forge.runeword_label(t, r), "runes": rr})
     return out
-
-
-def _spelled(t, after: dict) -> str | None:
-    """The runeword the item's fillers would spell in the game: runes that fill a plain (normal or superior)
-    base's every socket in a runeword's order. The editor puts them in as plain runes, so it is said."""
-    if after.get("runeword") or after.get("quality") not in ("normal", "superior"):
-        return None
-    names = [tooltip.clean(x) for x in after.get("socketed") or []]
-    if not names or len(names) != after.get("sockets"):
-        return None
-    by_name = {tooltip.clean(t.item_name(c) or ""): c for c in t.gems}
-    have = [by_name.get(n) for n in names]
-    return next((w["name"] for w in _runewords(t, after.get("code") or "") if w["runes"] == have), None)
 
 
 def _corruptions_view(every) -> list[dict]:
@@ -803,7 +799,8 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
     return {"key": key, "owner": owner, "merc": bool(merc),
             "location": (pv.get("before") or {}).get("location"), **des,
             "rolls": rolls,
-            "sockets": o.get("sockets"), "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
+            "sockets": o.get("sockets"), "clear_runeword": bool(o.get("clear_runeword")),
+            "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
             "upgrades": upgrades,
             "upgrade_why": o.get("upgrade_why"),
             "repair": bool(o.get("needs_repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
@@ -840,9 +837,10 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
     stacked = {s["key"] for s in stacks}
     own = [{"key": i["key"], "name": tooltip.clean(i.get("name") or i["code"]), "where": i.get("where") or ""}
            for i in held if i["key"] not in stacked and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))]
-    plain = before.get("quality") in ("normal", "superior") and not before.get("runeword")
+    plain = before.get("quality") in ("inferior", "normal", "superior") and not before.get("runeword")
+    max_s = so.get("max") or 0
     return {"socketed": [tooltip.clean(x) for x in before.get("socketed") or []], "gems": gems, "owned": own,
-            "stacks": stacks, "runewords": _runewords(t, before.get("code") or "") if plain else []}
+            "stacks": stacks, "runewords": _runewords(t, before.get("code") or "", max_s) if plain else []}
 
 
 def _stack_name(t, i: dict) -> str:

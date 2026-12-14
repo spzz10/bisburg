@@ -867,19 +867,21 @@ const CV = (() => {
       return draft(s, `${dp}:rn:${i}`, s.value);
     }) : null;
     if (rnSel) body.push(h("label", { class: "f" }, h("span", { text: "Name" }), h("div", { class: "bld-name" }, rnSel)));
+    let perfBtn = null, randBtn = null;
     if (rolls.length) {
+      perfBtn = h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
+        if (!inp.disabled && r.perfect_value !== null && r.perfect_value !== undefined) inp.value = String(r.perfect_value);
+      }) }, "All perfect");
+      randBtn = h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
+        if (inp.disabled) return;
+        if (Array.isArray(r.choices) && r.choices.length) {
+          inp.value = String(r.choices[Math.floor(Math.random() * r.choices.length)].value);
+        } else inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
+      }) }, "Random");
       body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
         h("span", { class: "ed-line", text: clean(r.line) }), inp,
         Array.isArray(r.choices) && r.choices.length ? null : h("span", { class: "hint", text: `${r.min} to ${r.max}` })))),
-        h("div", { class: "act-row" },
-          h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
-            if (r.perfect_value !== null && r.perfect_value !== undefined) inp.value = String(r.perfect_value);
-          }) }, "All perfect"),
-          h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
-            if (Array.isArray(r.choices) && r.choices.length) {
-              inp.value = String(r.choices[Math.floor(Math.random() * r.choices.length)].value);
-            } else inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
-          }) }, "Random")));
+        h("div", { class: "act-row" }, perfBtn, randBtn));
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
     const so = o.sockets || {}, eo = o.ethereal || {};
     const sock = so.changeable ? draft(num(so.current, 0, so.max), `${dp}:sock`, so.current) : null;
@@ -898,6 +900,7 @@ const CV = (() => {
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
     const box = (on, key) => (on ? draft(h("input", { type: "checkbox" }), `${dp}:${key}`, false) : null);
     const idBox = box(o.identify, "id"), repBox = box(o.repair, "rep"), rechBox = box(o.recharge, "rech");
+    const clearRwBox = box(o.clear_runeword, "clear_rw");
     const du = o.durability;
     if (idBox) more.append(h("label", { class: "chk" }, idBox, "Identify"));
     if (repBox) more.append(h("label", { class: "chk" }, repBox, `Repair (${du ? `${du.current}/${du.max}${du.broken ? ", broken" : ""}` : "durability"})`));
@@ -907,6 +910,18 @@ const CV = (() => {
       eth.addEventListener("change", sync); sync();
     }
     if (more.childNodes.length) body.push(more);
+    if (clearRwBox) {
+      const syncRw = () => {
+        const on = clearRwBox.checked;
+        for (const { inp } of rolls) inp.disabled = on;
+        if (perfBtn) perfBtn.disabled = on;
+        if (randBtn) randBtn.disabled = on;
+      };
+      clearRwBox.addEventListener("change", syncRw);
+      syncRw();
+      body.push(h("label", { class: "chk" }, clearRwBox,
+        "Empty sockets (the Hel + Town Portal recipe: removes the runeword and destroys its runes, keeping the base)"));
+    }
     if (!o.identify && o.identify_why) body.push(h("div", { class: "hint", text: `Identify: ${o.identify_why}.` }));
     if (fill) body.push(fill.el);
     if (!sock && so.why) body.push(h("div", { class: "hint", text: `Sockets: ${so.why}.` }));
@@ -1036,7 +1051,7 @@ const CV = (() => {
     } else if (o.desecration_why) body.push(h("div", { class: "hint", text: `Desecration: ${o.desecration_why}.` }));
     const go = () => {
       const ch = {}, rr = {};
-      for (const { r, inp } of rolls) { const n = whole(inp); if (n !== null && n !== r.value) rr[r.key] = n; }
+      for (const { r, inp } of rolls) { if (inp.disabled) continue; const n = whole(inp); if (n !== null && n !== r.value) rr[r.key] = n; }
       if (usel && usel.value !== "") { ch.upgrade = usel.value; delete rr.def; }
       if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (dsel && dsel.value !== "") { ch.desecrate = Number(dsel.value); for (const { r, inp } of din) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
@@ -1056,6 +1071,7 @@ const CV = (() => {
       if (idBox && idBox.checked) ch.identify = true;
       if (repBox && repBox.checked && !(eth && eth.checked)) ch.repair = true;
       if (rechBox && rechBox.checked) ch.recharge = true;
+      if (clearRwBox && clearRwBox.checked) ch.clear_runeword = true;
       if (fill) {
         const f = fill.value();
         if (f.error) { S.note = { text: f.error, cls: "warn" }; render(); return; }
@@ -1083,10 +1099,16 @@ const CV = (() => {
 
   /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune or gem stack */
   function fillPicker(o, sock, dp, isShared) {
-    const now = o.socketed || [], stacks = o.stacks || [];
+    const now = o.socketed || [], stacks = o.stacks || [], rws = o.runewords || [];
     const stackOf = (v) => stacks.find((x) => `stack:${x.key}` === v);
+    const runeLabel = (c) => {
+      const g = o.gems.find((x) => x.code === c);
+      return g ? g.name.replace(/ Rune$/, "") : c;
+    };
     const box = h("div", { class: "ed-socks" }), hint = h("div", { class: "hint" });
     const emptyText = isShared ? "Empty (it stays in the shared stash)" : "Empty (it goes to the inventory, or stash/cube if full)";
+    const rwSel = rws.length ? h("select", { "aria-label": "Make runeword" }) : null;
+    const rwWrap = rwSel ? h("label", { class: "f" }, h("span", { text: "Make runeword" }), rwSel) : null;
     let sels = [];
     const choices = (i) => {
       const sel = h("select", { "aria-label": `Socket ${i + 1}` });
@@ -1104,23 +1126,75 @@ const CV = (() => {
       sel.addEventListener("change", spell);
       return sel;
     };
-    function spell() {   // the runes, in order, that would spell a runeword in the game: said, not made
+    function syncRwList() {
+      if (!rwSel) return;
+      const maxS = Number(sock.max) || 0;
+      const locked = sock.disabled;
+      const curS = Number(sock.value) || 0;
+      const avail = rws.filter((w) => (locked ? w.runes.length === curS : w.runes.length <= maxS));
+      rwSel.replaceChildren(
+        h("option", { value: "", text: "Choose a runeword to fill its runes…" }),
+        ...avail.map((w) => h("option", { value: String(rws.indexOf(w)), text: `${w.name} (${w.runes.map(runeLabel).join(" + ")})` }))
+      );
+      rwSel.value = "";
+      rwWrap.hidden = !avail.length;
+    }
+    function spell() {   // the runes, in order, that form a runeword in this plain base
       const n = sels.length, picked = sels.map((s) => s.value);
       const codes = picked.map((v) => v.startsWith("code:") ? v.slice(5)
         : v.startsWith("key:") ? (o.gems.find((g) => g.name === (o.owned.find((x) => `key:${x.key}` === v) || {}).name) || {}).code
         : v.startsWith("stack:") ? (stackOf(v) || {}).code
         : v.startsWith("from:") ? (o.gems.find((g) => g.name === clean(now[Number(v.slice(5))])) || {}).code : null);
-      const rw = n && codes.every(Boolean) ? (o.runewords || []).find((w) => w.runes.length === n && w.runes.every((c, i) => c === codes[i])) : null;
-      hint.textContent = rw ? `These runes spell ${rw.name}. Put in here they make no runeword: it stays a plain item with the runes' own stats. Ask the chat for ${rw.name} to have the runeword.` : "";
-      hint.className = rw ? "hint warn" : "hint";
+      const rw = n && codes.every(Boolean) ? rws.find((w) => w.runes.length === n && w.runes.every((c, i) => c === codes[i])) : null;
+      hint.textContent = rw ? `Makes the runeword ${rw.name} in this base (perfect rolls; the base's own stats stay).` : "";
+      hint.className = "hint";
     }
     const draw = () => {
       const n = Math.max(0, Math.min(Number(sock.max), Number(sock.value) || 0));
       const was = sels.map((s) => s.value);
       sels = Array.from({ length: n }, (_, i) => { const s = choices(i); if (i < was.length) s.value = was[i]; return s; });
       box.replaceChildren(...sels.map((s, i) => h("label", { class: "f" }, h("span", { text: `Socket ${i + 1}` }), s)));
+      syncRwList();
       spell();
     };
+    if (rwSel) {
+      rwSel.addEventListener("change", () => {
+        if (rwSel.value === "") return;
+        const rw = rws[Number(rwSel.value)];
+        if (!rw) return;
+        if (!sock.disabled && Number(sock.value) !== rw.runes.length) {
+          sock.value = String(rw.runes.length);
+          sock.dispatchEvent(new Event("input", { bubbles: true }));
+        } else {
+          draw();
+        }
+        const usedKeys = new Set();
+        const usedStacks = new Map();
+        rw.runes.forEach((code, i) => {
+          const sel = sels[i];
+          if (!sel) return;
+          const gem = o.gems.find((g) => g.code === code);
+          const gname = gem ? gem.name : null;
+          const own = gname ? o.owned.find((x) => x.name === gname && !usedKeys.has(x.key)) : null;
+          let pick = "";
+          if (own) {
+            usedKeys.add(own.key);
+            pick = `key:${own.key}`;
+          } else {
+            const st = stacks.find((x) => x.code === code && (usedStacks.get(x.key) || 0) < x.most);
+            if (st) {
+              usedStacks.set(st.key, (usedStacks.get(st.key) || 0) + 1);
+              pick = `stack:${st.key}`;
+            } else {
+              pick = `code:${code}`;
+            }
+          }
+          if ([...sel.options].some((opt) => opt.value === pick)) sel.value = pick;
+        });
+        rwSel.value = "";
+        spell();
+      });
+    }
     sock.addEventListener("input", draw);
     draw();
     const all = (v) => {   // one of the owner's: the others of that name first, then new ones of it
@@ -1139,7 +1213,7 @@ const CV = (() => {
       });
       spell();
     };
-    const el = h("div", { class: "ed-fill" }, h("div", { class: "hint", text: "What goes in each socket" }), box,
+    const el = h("div", { class: "ed-fill" }, h("div", { class: "hint", text: "What goes in each socket" }), rwWrap, box,
       h("div", { class: "act-row" }, h("button", { type: "button", onclick: () => sels.length && all(sels[0].value) }, "Same as socket 1 in all"),
         h("button", { type: "button", onclick: () => all("") }, "Empty all")), hint);
     return { el, draw, value: () => {

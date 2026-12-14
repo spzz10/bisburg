@@ -597,7 +597,7 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
             added.remove(m)
     for k in list(
         removed
-    ):  # same place, name changed in place (base upgrade, rare/crafted rename)
+    ):  # same place, name changed in place (base upgrade, rare/crafted rename, runeword formed/cleared)
         ok = byk[k]
         q = ok.get("quality")
         title = (
@@ -621,6 +621,11 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
                         q in ("rare", "crafted")
                         and ok.get("base")
                         and ok.get("base") == byk[x].get("base")
+                    )
+                    or (
+                        bool(ok.get("runeword")) != bool(byk[x].get("runeword"))
+                        and (ok.get("base") or ok.get("name"))
+                        == (byk[x].get("base") or byk[x].get("name"))
                     )
                 )
             ),

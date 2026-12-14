@@ -16,7 +16,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from pd2save import forge, newchar
+from pd2save import forge, newchar, tooltip
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
 from pd2save.ops import HC_SHARED, SHARED_TABS, Refused, SaveManager
@@ -2330,7 +2330,12 @@ class Resolver:
                                                 "merc": it["merc"]})
         if not p2.get("changes"):
             return Ask(f"{it['name']} already is like that.")
-        return self._edit_step(who, it, p2["changes"], f"Change {it['name']} ({self._at(who, it)}): " + ", ".join(said))
+        line = f"Change {it['name']} ({self._at(who, it)}): " + ", ".join(said)
+        if not (p2.get("before") or {}).get("runeword") and (p2.get("after") or {}).get(
+            "runeword"
+        ):
+            line += f" -> {tooltip.clean(p2['after']['name'])}"
+        return self._edit_step(who, it, p2["changes"], line)
 
     def _as_new(self, cmd: dict, selected):
         """An edit of an item the character does not have, in a request that does not say "my": the new item

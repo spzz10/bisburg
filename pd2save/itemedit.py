@@ -28,7 +28,9 @@ Changes (plain JSON, all optional):
   fillers    what sits in the sockets, in order: a gem/rune code (made new), a jewel spec (a forge spec
              with a jewel base, made new as the forge makes it; D307.3), {"from": n} = the item's own n-th
              filler (0-based), {"key": item key} = a gem, rune or jewel from the same owner's grids. Left
-             out: the current fillers stay. A key that names a stack (quantity 2 or more, or an old
+             out: the current fillers stay. Filling every socket of an inferior, normal, or superior base
+             with a valid runeword's runes forms the runeword in place (keeping the base's own stats and
+             defense; its rolls default to perfect and may be set via `rolls` or `reroll`). A key that names a stack (quantity 2 or more, or an old
              rune or gem stack item, code ending in "s") gives one off it, as PD2's unstack does (brain
              unstack-one-to-a-place): a new item of quantity 1, the stack's quantity minus one; the same
              key may come again, once per item taken. An old stack (ItemTypes runs, gsm: no socket item
@@ -36,6 +38,8 @@ Changes (plain JSON, all optional):
              (character-save-old-pd-version-converts-stacks), and keeps its last one (the game leaves a
              stack of one as it is); a socketable stack's last one goes in whole. Plan.unstacked holds
              {key: how many} for the caller to lower the quantities.
+  clear_runeword  true: empty an existing runeword's sockets (like Hel + Scroll of Town Portal), destroying
+             its runes and removing the runeword while keeping the socketed base intact.
   unsocket_to  where removed fillers go (inventory, stash, cube, shared:<tab>); left out: they are gone
   ethereal   true / false (weapons and armour with durability, set items too as in PD2; never inferior items)
   identify   true
@@ -85,8 +89,8 @@ MAX_STACK = 511       # ITEMS_GetTotalMaxStack caps at 511 (and the quantity fie
 MAX_BRUTE = 4000      # roll ranges up to this many values are searched value by value
 MAX_PAIRS = 400_000   # two rolls sharing a stat: at most this many value pairs are tried
 MAX_SPLITS = 20_000   # three or more rolls sharing a stat: at most this many legal splits are compared
-CHANGE_KEYS = ("rolls", "perfect", "reroll", "sockets", "fillers", "unsocket_to", "ethereal", "identify",
-               "repair", "recharge", "quantity", "personalize", "rare_name", "corrupt", "desecrate",
+CHANGE_KEYS = ("rolls", "perfect", "reroll", "sockets", "fillers", "clear_runeword", "unsocket_to", "ethereal",
+               "identify", "repair", "recharge", "quantity", "personalize", "rare_name", "corrupt", "desecrate",
                "upgrade")
 
 
@@ -133,6 +137,7 @@ class Decoded:
     unique_id: int = -1
     set_id: int = -1
     runeword_id: int = -1
+    rw_at: tuple = (0, 0)         # (start, end) bits of the 16-bit runeword id, or (pos, pos) where it would go
     magic: tuple = (0, 0)
     rare_prefixes: list = field(default_factory=list)
     rare_suffixes: list = field(default_factory=list)
@@ -224,8 +229,10 @@ def decode(it: Item, t: Tables) -> Decoded:
         r.skip(16)
     else:
         raise ItemParseError(f"invalid item quality {q}")
+    rw0 = r.pos
     if flags >> FLAG_RUNEWORD & 1:
         dec.runeword_id = r.read(16)
+    dec.rw_at = (rw0, r.pos)
     start = r.pos
     if flags >> FLAG_PERSONALIZED & 1:
         dec.name = _read_name(r)
@@ -321,7 +328,9 @@ def _encode(dec: Decoded, t: Tables, version: int, cols: int) -> bytes:
     w.write_bytes(ITEM_HEADER)
     w.write(dec.flags, 32)
     w.write(version, 10)
-    _copy(w, raw, 58, dec.name_at[0])
+    _copy(w, raw, 58, dec.rw_at[0])
+    if dec.flags >> FLAG_RUNEWORD & 1:
+        w.write(dec.runeword_id, 16)
     if dec.flags >> FLAG_PERSONALIZED & 1:
         for ch in dec.name or "":
             w.write(ord(ch), 7)
@@ -362,8 +371,8 @@ def _encode(dec: Decoded, t: Tables, version: int, cols: int) -> bytes:
     _write_records(w, t, dec.main, cols, dec.id_bits)
     for lst in dec.bonus:
         _write_records(w, t, lst, cols, dec.id_bits)
-    if dec.rw is not None:
-        _write_records(w, t, dec.rw, cols, dec.id_bits)
+    if dec.flags >> FLAG_RUNEWORD & 1:
+        _write_records(w, t, dec.rw or [], cols, dec.id_bits)
     w.align()
     return w.getvalue()
 
@@ -1085,6 +1094,26 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     if src.refused:
         notes.append(f"rolls cannot be changed: {src.refused}")
 
+    # ---- clear an existing runeword's sockets in place (Hel + Scroll of Town Portal)
+    was_runeword = dec.runeword_id >= 0
+    clear_rw = False
+    if changes.get("clear_runeword") is not None:
+        if changes["clear_runeword"] is not True:
+            raise EditError("clear_runeword is true")
+        if not was_runeword:
+            raise EditError("this item is not a runeword")
+        if "sockets" in changes or "fillers" in changes:
+            raise EditError("clear the runeword first, then change its sockets")
+        clear_rw = True
+        editable = [r for r in editable if r.list != "rw"]
+        keys = [r.key for r in editable]
+        dec.flags &= ~(1 << FLAG_RUNEWORD)
+        dec.runeword_id = -1
+        dec.rw = None
+        if dec.maxdur and dec.dur is not None:
+            dec.dur = min(dec.dur, _effective_maxdur(t, dec))
+        norm["clear_runeword"] = True
+
     # ---- corrupt / desecrate in place (D288.3): which outcome, and the rolls it adds
     given = changes.get("rolls") or {}
     if not isinstance(given, dict):
@@ -1171,6 +1200,158 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 if not dr[0] <= up_dur <= dr[1]:
                     raise EditError(f"roll dur (durability): {up_dur} is outside the cube's range {dr[0]}-{dr[1]}")
             new_keys.append("dur")
+
+    # ---- sockets, fillers and in-place runeword formation
+    eff_code = up_steps[-1]["to"] if up_steps else dec.code
+    mxs = fg.max_sockets(t, eff_code, dec.ilvl)
+    cor_sockets = None
+    if new_props:
+        st_sock: dict = {}
+        for p in new_props:
+            if any(f == 14 for f, _, _ in p.funcs):
+                p.stats(t, new_bdef or bdef, weapon, new_rolls.get(p.key), dec.ilvl, {}, st_sock, throw)
+        if "sockets" in st_sock:
+            if "sockets" in changes:
+                raise EditError("this corruption sets the sockets itself; leave sockets out")
+            cor_sockets = min(max(st_sock["sockets"], 1), mxs) if mxs else 0
+            dec.sockets = cor_sockets
+    kids = [] if clear_rw else list(it.children)
+    removed: list = []
+    taken: list = []
+    unstacked: dict = {}
+    if "sockets" in changes or "fillers" in changes:
+        if dec.runeword_id >= 0:
+            raise EditError("a runeword's sockets and runes make the runeword; they are not changed")
+    if "sockets" in changes:
+        n = fg._int_arg(changes["sockets"], "sockets")
+        if not 0 <= n <= mxs:
+            raise EditError(f"a {tooltip.clean(t.item_name(eff_code))} of item level {dec.ilvl} can have "
+                            f"0-{mxs} sockets (asked: {n})")
+        if n != dec.sockets:
+            norm["sockets"] = n
+        dec.sockets = n
+    if "fillers" in changes:
+        fl = changes["fillers"]
+        if not isinstance(fl, list):
+            raise EditError("fillers is a list")
+        new_kids, used_from, norm_fl = [], set(), list(fl)
+        for i, f in enumerate(fl):
+            if isinstance(f, str):
+                code = f.strip()
+                if code not in t.gems or t.item(code) is None:
+                    raise EditError(f"socket filler {code!r} is not a gem or rune of this build")
+                new_kids.append(build_item(t, code, guid=rnd.getrandbits(32)))
+            elif isinstance(f, dict) and "quality" in f:
+                # a jewel made new from a forge spec, as the forge's own fillers take it (D307.3)
+                try:
+                    sub = fg.plan(t, f, 1)
+                except fg.ForgeError as e:
+                    raise EditError(f"socket filler {i + 1}: {e}") from e
+                if not t.is_type(sub["spec"]["base"], "jewl"):
+                    raise EditError("only gems, runes and jewels go in sockets")
+                if sub["spec"].get("sockets"):
+                    raise EditError("a jewel in a socket has no sockets")
+                norm_fl[i] = sub["spec"]
+                new_kids.append(fg._encode(t, sub["fields"], rnd))
+            elif isinstance(f, dict) and set(f) == {"from"}:
+                j = fg._int_arg(f["from"], "filler from")
+                if not 0 <= j < len(kids) or j in used_from:
+                    raise EditError(f"the item has no filler {j} to keep")
+                used_from.add(j)
+                new_kids.append(kids[j])
+            elif isinstance(f, dict) and set(f) == {"key"}:
+                k = f["key"]
+                if not isinstance(k, str) or not stored or k not in stored or k in taken:
+                    raise EditError(f"item {k} is not stored on this owner (list items again)")
+                s = stored[k]
+                one, most = stack_of(t, s)
+                if one is not None:
+                    if unstacked.get(k, 0) >= most:
+                        raise EditError(f"the stack of {tooltip.clean(t.item_name(one))} gives at most {most} "
+                                        f"(it holds {decode(s, t).quantity}"
+                                        + ("; the game keeps a stack's last one" if most < decode(s, t).quantity
+                                           else "") + ")")
+                    unstacked[k] = unstacked.get(k, 0) + 1
+                    new_kids.append(build_item(t, one, quantity=1, guid=rnd.getrandbits(32)))
+                    continue
+                if not (s.code.strip() in t.gems or t.is_type(s.code, "jewl")):
+                    raise EditError("only gems, runes and jewels go in sockets")
+                if s.children:
+                    raise EditError("a socketed item cannot go in a socket")
+                taken.append(k)
+                new_kids.append(Item(raw=bytearray(s.raw), code=s.code, flags=s.flags))
+            else:
+                raise EditError("a filler is a gem/rune code, a jewel spec, {\"from\": n} or {\"key\": item key}")
+        removed = [c for j, c in enumerate(kids) if j not in used_from]
+        if [id(c) for c in new_kids] != [id(c) for c in kids]:
+            norm["fillers"] = norm_fl
+        kids = new_kids
+    if len(kids) > dec.sockets:
+        raise EditError(f"{len(kids)} socketed items for {dec.sockets} sockets: take fillers out first "
+                        "(fillers) or keep more sockets")
+    if dec.sockets:
+        dec.flags |= 1 << FLAG_SOCKETED
+    else:
+        dec.flags &= ~(1 << FLAG_SOCKETED)
+    if "unsocket_to" in changes and changes["unsocket_to"] is not None:
+        if not isinstance(changes["unsocket_to"], str):
+            raise EditError("unsocket_to is a place (inventory, stash, cube, shared:<tab>)")
+        if removed:
+            norm["unsocket_to"] = changes["unsocket_to"]
+    for i, c in enumerate(kids):
+        if c.mode != MODE_SOCKET or c.x != i:
+            c = Item(
+                raw=bytearray(c.raw), children=c.children, code=c.code, flags=c.flags
+            )
+            c.set_position(MODE_SOCKET, 0, i, 0, 0)
+            kids[i] = c
+
+    rw_row = None
+    rw_id = None
+    rw_props: list = []
+    rw_rolls: dict = {}
+    if (
+        not was_runeword
+        and dec.quality in (1, 2, 3)
+        and ("sockets" in norm or "fillers" in norm)
+        and dec.sockets > 0
+        and len(kids) == dec.sockets
+    ):
+        have_runes = [c.code.strip() for c in kids]
+        for r in t.runes:
+            if (
+                r.get("complete", "").strip() == "1"
+                and fg.runes_of(r) == have_runes
+                and fg.runeword_bases_ok(t, r, dec.code)
+                and fg._usable_runeword(t, r) is None
+            ):
+                rw_id = fg.game_runeword_id(t, r, dec.code)
+                if rw_id is not None:
+                    rw_row = r
+                break
+    if rw_row is not None:
+        rw_name = fg.runeword_label(t, rw_row)
+        try:
+            rw_props = fg._row_props(
+                t, rw_row, ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r", rw_name
+            )
+        except fg.ForgeError as e:
+            raise EditError(str(e)) from None
+        for p in rw_props:
+            if not p.rolls():
+                continue
+            v = p.perfect
+            if rr is True or (isinstance(rr, list) and p.key in rr):
+                v = rnd.randint(p.lo, p.hi)
+            if p.key in given:
+                v = fg._int_arg(given[p.key], f"roll {p.key}")
+                if not p.lo <= v <= p.hi:
+                    raise EditError(
+                        f"roll {p.key} ({p.code}): {v} is outside its range {p.lo}-{p.hi}"
+                    )
+            rw_rolls[p.key] = v
+        new_keys += [p.key for p in rw_props if p.rolls()]
+
     given = {k: v for k, v in given.items() if k not in new_keys}
 
     def _old_keys(arg):   # perfect / reroll lists may name the new outcome's rolls too
@@ -1195,6 +1376,8 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         r = next((x for x in reading.rolls if x.key == k), None)
         if r is None:
             raise EditError(f"no roll {k} on this item (see the rolls list)")
+        if clear_rw and r.list == "rw":
+            raise EditError(f"roll {k} cannot be changed when clearing the runeword")
         if not r.editable:
             raise EditError(f"roll {k} cannot be changed: {r.why or 'its value cannot be told'}")
         v = fg._int_arg(v, f"roll {k}")
@@ -1272,11 +1455,6 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         for k, v in add.items():
             have[k] = have.get(k, 0) + v
         dec.main = set_stats(t, dec.main, have, dec.cols)
-        if "sockets" in state:   # a socket corruption: the count the game gives (as the forge)
-            if "sockets" in changes:
-                raise EditError("this corruption sets the sockets itself; leave sockets out")
-            mx = fg.max_sockets(t, dec.code, dec.ilvl)
-            dec.sockets = min(max(state["sockets"], 1), mx) if mx else 0
         bumps = fg.defense_bumps(t, dec.code, new_props)
         if bumps and dec.defense is not None:
             # each enhanced-defense property sets the base defense to max(defense + 1, maxac + 1)
@@ -1316,102 +1494,42 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 dec.defense = ethereal_defense(base) if want else base
             mx = base_max_durability(bdef, want)
             if dec.dur_at is not None and mx and dec.maxdur:
-                dec.maxdur = mx   # the base's full max either way in PD2 (D296.1)
+                dec.maxdur = mx  # the base's full max either way in PD2 (D296.1)
                 dec.dur = _effective_maxdur(t, dec)
             norm["ethereal"] = want
             eth_now = want
 
-    # ---- sockets and fillers
-    runeword = dec.runeword_id >= 0
-    mxs = fg.max_sockets(t, dec.code, dec.ilvl)
-    kids = list(it.children)
-    removed: list = []
-    taken: list = []
-    unstacked: dict = {}
-    if "sockets" in changes or "fillers" in changes:
-        if runeword:
-            raise EditError("a runeword's sockets and runes make the runeword; they are not changed")
-    if "sockets" in changes:
-        n = fg._int_arg(changes["sockets"], "sockets")
-        if not 0 <= n <= mxs:
-            raise EditError(f"a {tooltip.clean(t.item_name(dec.code))} of item level {dec.ilvl} can have "
-                            f"0-{mxs} sockets (asked: {n})")
-        if n != dec.sockets:
-            norm["sockets"] = n
-        dec.sockets = n
-    if "fillers" in changes:
-        fl = changes["fillers"]
-        if not isinstance(fl, list):
-            raise EditError("fillers is a list")
-        new_kids, used_from, norm_fl = [], set(), list(fl)
-        for i, f in enumerate(fl):
-            if isinstance(f, str):
-                code = f.strip()
-                if code not in t.gems or t.item(code) is None:
-                    raise EditError(f"socket filler {code!r} is not a gem or rune of this build")
-                new_kids.append(build_item(t, code, guid=rnd.getrandbits(32)))
-            elif isinstance(f, dict) and "quality" in f:
-                # a jewel made new from a forge spec, as the forge's own fillers take it (D307.3)
-                try:
-                    sub = fg.plan(t, f, 1)
-                except fg.ForgeError as e:
-                    raise EditError(f"socket filler {i + 1}: {e}") from e
-                if not t.is_type(sub["spec"]["base"], "jewl"):
-                    raise EditError("only gems, runes and jewels go in sockets")
-                if sub["spec"].get("sockets"):
-                    raise EditError("a jewel in a socket has no sockets")
-                norm_fl[i] = sub["spec"]
-                new_kids.append(fg._encode(t, sub["fields"], rnd))
-            elif isinstance(f, dict) and set(f) == {"from"}:
-                j = fg._int_arg(f["from"], "filler from")
-                if not 0 <= j < len(kids) or j in used_from:
-                    raise EditError(f"the item has no filler {j} to keep")
-                used_from.add(j)
-                new_kids.append(kids[j])
-            elif isinstance(f, dict) and set(f) == {"key"}:
-                k = f["key"]
-                if not isinstance(k, str) or not stored or k not in stored or k in taken:
-                    raise EditError(f"item {k} is not stored on this owner (list items again)")
-                s = stored[k]
-                one, most = stack_of(t, s)
-                if one is not None:
-                    if unstacked.get(k, 0) >= most:
-                        raise EditError(f"the stack of {tooltip.clean(t.item_name(one))} gives at most {most} "
-                                        f"(it holds {decode(s, t).quantity}"
-                                        + ("; the game keeps a stack's last one" if most < decode(s, t).quantity
-                                           else "") + ")")
-                    unstacked[k] = unstacked.get(k, 0) + 1
-                    new_kids.append(build_item(t, one, quantity=1, guid=rnd.getrandbits(32)))
-                    continue
-                if not (s.code.strip() in t.gems or t.is_type(s.code, "jewl")):
-                    raise EditError("only gems, runes and jewels go in sockets")
-                if s.children:
-                    raise EditError("a socketed item cannot go in a socket")
-                taken.append(k)
-                new_kids.append(Item(raw=bytearray(s.raw), code=s.code, flags=s.flags))
-            else:
-                raise EditError("a filler is a gem/rune code, a jewel spec, {\"from\": n} or {\"key\": item key}")
-        removed = [c for j, c in enumerate(kids) if j not in used_from]
-        if [id(c) for c in new_kids] != [id(c) for c in kids]:
-            norm["fillers"] = norm_fl
-        kids = new_kids
-    if len(kids) > dec.sockets:
-        raise EditError(f"{len(kids)} socketed items for {dec.sockets} sockets: take fillers out first "
-                        "(fillers) or keep more sockets")
-    if dec.sockets:
-        dec.flags |= 1 << FLAG_SOCKETED
-    else:
-        dec.flags &= ~(1 << FLAG_SOCKETED)
-    if "unsocket_to" in changes and changes["unsocket_to"] is not None:
-        if not isinstance(changes["unsocket_to"], str):
-            raise EditError("unsocket_to is a place (inventory, stash, cube, shared:<tab>)")
-        if removed:
-            norm["unsocket_to"] = changes["unsocket_to"]
-    for i, c in enumerate(kids):
-        if c.mode != MODE_SOCKET or c.x != i:
-            c = Item(raw=bytearray(c.raw), children=c.children, code=c.code, flags=c.flags)
-            c.set_position(MODE_SOCKET, 0, i, 0, 0)
-            kids[i] = c
+    if rw_row is not None:
+        rw_add: dict = {}
+        rw_state: dict = {}
+        for p in rw_props:
+            p.stats(
+                t, bdef, weapon, rw_rolls.get(p.key), dec.ilvl, rw_add, rw_state, throw
+            )
+            if p.rolls():
+                added_rolls.append(
+                    Roll(
+                        p.key,
+                        p.source,
+                        p,
+                        "rw",
+                        rw_rolls[p.key],
+                        old=_contrib(
+                            t, p, bdef, weapon, rw_rolls[p.key], dec.ilvl, throw
+                        ),
+                    )
+                )
+        dec.rw = set_stats(t, [], rw_add, dec.cols)
+        dec.flags |= 1 << FLAG_RUNEWORD
+        dec.runeword_id = rw_id
+        if (
+            dec.maxdur
+            and dec.dur is not None
+            and any(f == 13 for p in rw_props for f, _, _ in p.funcs)
+        ):
+            dec.dur = _effective_maxdur(t, dec)
+        if rw_rolls:
+            norm.setdefault("rolls", {}).update(rw_rolls)
 
     # ---- identify, repair, recharge, quantity, personalize
     if changes.get("identify") is not None:
@@ -1499,6 +1617,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     if not view:
         return Plan(dec, kids, removed, taken, norm, [], notes, {}, unstacked)
     # ---- what can be changed (for forms and the chat)
+    runeword = dec.runeword_id >= 0
     unid = not dec.flags >> FLAG_IDENTIFIED & 1
     unid_locked = unid and bool(dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4)
     broken = bool(dec.flags >> FLAG_BROKEN & 1)
@@ -1506,6 +1625,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         "sockets": {"current": dec.sockets, "max": 0 if runeword else mxs, "changeable": not runeword and mxs > 0,
                     **({"why": "a runeword's sockets make the runeword"} if runeword else
                        {} if mxs > 0 else {"why": "this base cannot have sockets"})},
+        "clear_runeword": runeword,
         "ethereal": {"current": eth_now, "can_set": ethereal_why(t, dec, src, True) is None and not eth_now,
                      "can_clear": eth_now and ethereal_why(t, dec, src, False) is None},
         "identify": unid and not unid_locked,
@@ -1555,6 +1675,8 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     after = []
     for r in reading.rolls:
         if up_steps and r.key == "def":
+            continue
+        if clear_rw and r.list == "rw":
             continue
         if r.key in changed:
             nr = Roll(r.key, r.source, r.prop, r.list, changed[r.key], r.why, False, shares=list(r.shares))
