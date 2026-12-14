@@ -2265,12 +2265,39 @@ class SaveManager:
         return {**self._save_char(p, ch, "set_progress", {"name": name, "difficulty": difficulty}), "rewards": got}
 
     def op_clone(self, name: str, new_name: str) -> dict:
+        """A second character made from `name` under `new_name`: everything copied as is
+        (corpse, mercenary, died marks), but its own and its mercenary's items get new ids,
+        as Copy to gives one item. The .key/.ma0-.ma3/.map files are not copied: the game
+        makes them again for the new name."""
         _, ch = self.load_char(name)
+        # a .d2s of that name in any letter case, when there is one
         dst = self._char_path(new_name, must_exist=False)
-        if dst.exists():
-            raise Refused(f"{dst.name} already exists")
+        if new_name.upper() in ("CON", "PRN", "AUX", "NUL"):
+            raise Refused(
+                f"{new_name} is a name Windows keeps for itself: pick another"
+            )
+        want = f"{new_name}.d2s".lower()
+        here = any(f.name.lower() == want for f in self.save_dir.iterdir())
+        if here or dst.exists() or dst.is_symlink():
+            raise Refused(f"a character named {new_name} is already in this folder")
+        # Backups would list that deleted one's copies, and put them back, over this one
+        if self.has_backups(want):
+            raise Refused(
+                f"BISburg keeps copies of a character called {new_name} that is no "
+                "longer in the Save folder: pick another name, or bring that one back "
+                "from its Backups"
+            )
+        for it in ch.items.items:
+            self._new_guid(it)
+        if ch.merc_items is not None:
+            merc = ch.merc_items.items
+            for it in merc:
+                self._new_guid(it)
+            ch.set_merc_items(merc)
         ch.name = new_name
-        return self._save_char(dst, ch, "clone", {"name": name, "new_name": new_name})
+        res = self._save_char(dst, ch, "clone", {"name": name, "new_name": new_name})
+        res["from"] = name
+        return res
 
     def op_take_file_name(self, file: str) -> dict:
         """A save whose file was renamed (the name inside it is not the file's): write the file's name into it, so

@@ -410,6 +410,58 @@ class LocalPage(Sandbox):
         self.assertEqual([(self.save / f).read_bytes() for f in ("Other.d2s", f"{self.name}.d2s")], [orig, orig])
         self.assertFalse(self.mgr.backup_dir.exists() and any(self.mgr.backup_dir.iterdir()))
 
+    def test_copy_character_makes_a_new_save_with_new_item_ids(self):
+        src = "PaladinHammerdi"
+        orig = (self.save / f"{src}.d2s").read_bytes()
+        body = {"name": src, "new_name": " Other "}
+        r = json.loads(self.req("/api/copy_character", body)[1])
+        self.assertEqual(r.get("name"), "Other", r)
+        a, b = self.char(src), self.char("Other")
+        self.assertEqual(b.name, "Other")
+        self.assertEqual(b.level, a.level)
+        self.assertEqual(len(b.items.items), len(a.items.items))
+
+        def ids(items):  # the items _new_guid gives a new id
+            keep = [
+                it for it in items if not (it.compact or it.flag(16) or it.flag(25))
+            ]
+            return [get_bits(it.raw, 111, 32) for it in keep]
+
+        for x, y in ((a.items, b.items), (a.merc_items, b.merc_items)):
+            self.assertTrue(ids(x.items))
+            self.assertFalse([i for i, j in zip(ids(x.items), ids(y.items)) if i == j])
+        self.assertEqual(b.after_items[: b.corpse_end], a.after_items[: a.corpse_end])
+        self.assertEqual((self.save / f"{src}.d2s").read_bytes(), orig)
+        st = json.loads(self.req("/api/state")[1])
+        self.assertIn("Other", [c["name"] for c in st["characters"] if c["editable"]])
+        self.assertEqual((st["can_undo"], st["selected"]), (False, "Other"))
+
+    def test_copy_character_refusals_write_nothing(self):
+        self.mgr.run("clone", {"name": self.name, "new_name": "Gone"})
+        self.mgr.run("set_gold", {"name": "Gone", "gold": 5})  # Gone has a backup now
+        (self.save / "Gone.d2s").unlink()
+
+        def files():
+            return {f.name: f.read_bytes() for f in self.save.iterdir()}
+
+        before = files()
+        for new, why in (
+            (self.name.swapcase(), "already in this folder"),
+            ("ab1", "2-15 letters"),
+            ("Con", "Windows keeps"),
+            ("Gone", "no longer in the Save folder"),
+            ("  ", "Type a name"),
+        ):
+            body = {"name": self.name, "new_name": new}
+            r = json.loads(self.req("/api/copy_character", body)[1])
+            self.assertIn(why, r.get("error", ""), (new, r))
+            self.assertEqual(files(), before, new)
+        self.running = True
+        body = {"name": self.name, "new_name": "Fresh"}
+        r = json.loads(self.req("/api/copy_character", body)[1])
+        self.assertTrue(r.get("game_running"), r)
+        self.assertEqual(files(), before)
+
     def test_a_backup_that_does_not_open_is_not_put_back(self):
         f, _ = self._applied_then()
         bk = json.loads(self.req("/api/backups", {"name": self.name})[1])["backups"]

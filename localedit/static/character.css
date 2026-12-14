@@ -11,6 +11,10 @@
 .cv .cv-note { border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:10px; font-size:14px; background:var(--panel); }
 .cv .cv-note.err { color:var(--bad); border-color:var(--bad-line); } .cv .cv-note.done { color:var(--ok); border-color:var(--ok-line); }
 .cv .cv-note.warn { color:var(--warn); border-color:var(--warn-line); }
+/* Copy: the new name row under the head */
+.cv .cv-copy { display:flex; align-items:center; gap:10px; flex-wrap:wrap; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; background:var(--panel); }
+.cv .cv-copy input { font:inherit; font-size:14px; color:var(--text); background:var(--well); border:1px solid var(--line-3); border-radius:6px; padding:5px 8px; width:14em; }
+.cv .cv-copy input:focus { outline:none; border-color:var(--accent); } .cv .cv-copy .hint { flex-basis:100%; }
 .cv .cv-pending { position:sticky; top:-20px; z-index:5; background:var(--surface-2); border:1px solid var(--accent-line); border-radius:12px;
               padding:12px 16px; margin-bottom:14px; box-shadow:var(--e-2); }
 .cv .cv-p-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }

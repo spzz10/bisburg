@@ -1500,6 +1500,57 @@ class App:
         self.save_cfg(selected=stem)
         return {"done": line, "name": stem}
 
+    def copy_character(self, name, new_name) -> dict:
+        """The Character tab's Copy: a second character made from an open one, under the
+        name the player typed, in one press."""
+        if not self.mgr:
+            return {"error": self.problem or "No Save folder yet."}
+        why = self._not_now()
+        if why:
+            return {"error": why}
+        if not isinstance(name, str) or not isinstance(new_name, str):
+            return {"error": "Which character, and what name?"}
+        new = new_name.strip()
+        if not new:
+            return {"error": "Type a name for the copy."}
+        with self.work:
+            listed = self.mgr.run("list")["characters"]
+        if not any(c.get("editable") is True and c.get("name") == name for c in listed):
+            return {"error": "Which character?"}
+        if self.mgr.game_running():
+            return {
+                "game_running": True,
+                "error": "Diablo II is running: close it, then press Copy again. "
+                "Nothing was written.",
+            }
+        file = f"{new}.d2s"
+        with self.work, self._press():
+            try:
+                r = self.mgr.run("clone", {"name": name, "new_name": new})
+            except PartlyWritten as e:  # the new file could not be taken away again
+                why = str(e.cause)
+                if isinstance(e.cause, OSError):
+                    why = self._write_reason(e.cause, {file})
+                return {
+                    "error": f"{file} could not be written ({why}), and it may be in "
+                    f"the Save folder now, unfinished: delete it in Windows. {name} is "
+                    "unchanged."
+                }
+            except (Refused, GameRunning) as e:
+                return {"error": f"Nothing was written: {e}"}
+            except OSError as e:  # locked or the disk full: _commit rolled back
+                why = self._write_reason(e, {file})
+                return {"error": f"Nothing was written: {why}."}
+            new = Path(r["files"][0]).stem
+            line = f"Copied {name} to {new} (a new save; {name} is unchanged)"
+            self._note_writes([(r, line)])
+            # Not an Undo step: Undo never deletes a save; and an earlier Undo kept would
+            # undo a change the player did not just make.
+            self.last = None
+        self.selected = new
+        self.save_cfg(selected=new)
+        return {"done": line, "name": new}
+
     def settings(self, body: dict) -> dict:
         if "updates" in body:
             self.updates.enabled = bool(body["updates"])
@@ -1609,6 +1660,7 @@ def make_handler(app: App):
                      "/api/restore": lambda: app.restore(body.get("name"), body.get("id"), bool(body.get("force")),
                                                          bool(body.get("stash"))),
                      "/api/take_file_name": lambda: app.take_file_name(body.get("file")),
+                     "/api/copy_character": lambda: app.copy_character(body.get("name"), body.get("new_name")),
                      "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
                      "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
                      "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),

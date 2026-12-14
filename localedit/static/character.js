@@ -6,7 +6,7 @@
    Nothing here writes. Every control adds a step to `S.pending`; the whole list is tried on a copy of the Save
    folder (/api/change) and the tab then draws that copy, so the next change is made on what these made. "Do it"
    applies the plan the last trial gave (/api/apply), exactly like a chat request. Uses the page's own api(), $,
-   st, poll() and detailsBlock(). */
+   st, poll(), say() and detailsBlock(). */
 const CV = (() => {
   const CELL = 36, GAP = 2, PITCH = CELL + GAP, PAD = 7;   // one grid cell in px (character.css --cell, --gap)
   const SLOT_LABEL = { head: "Helm", neck: "Amulet", torso: "Armor", "right hand": "Weapon", "left hand": "Shield",
@@ -1576,8 +1576,43 @@ const CV = (() => {
         h("span", {}, "Items ", h("b", { text: fmt(sm.items) }))),
       h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
       h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character and of the shared stash, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
+      h("button", { type: "button", class: `ghost${S.copyOpen ? " on" : ""}`, title: "Make a second character from this one, under a new name", onclick: () => toggleCopy() }, "Copy"),
       sm.hardcore && sm.died ? h("button", { type: "button", class: "ghost", title: "Make this dead hardcore character playable again", onclick: () => push({ op: "revive_character", args: { name: v.name } }) }, "Revive") : null,
       h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; refresh(); } }, "Reload"));
+  }
+  /* ---- Copy: a second character made from the saved file, under a name the player types, in one press */
+  function toggleCopy(on) {
+    S.copyOpen = on === undefined ? !S.copyOpen : !!on;
+    render();
+    const i = S.copyOpen && $("#cv-copy-name");
+    if (i) i.focus();
+  }
+  async function copyIt(v) {
+    const new_name = (S.copyName || "").trim();
+    if (S.copyBusy || unsaved() > 0 || !new_name) return;
+    S.copyBusy = true; render();
+    let r;
+    try { r = await api("/api/copy_character", { name: v.name, new_name }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    S.copyBusy = false;
+    if (r.error) { S.note = { text: r.error, cls: "err" }; render(); return; }   // the typed name stays in the row
+    S.copyOpen = false; S.copyName = "";
+    S.note = { text: `${r.done}.`, cls: "done" };
+    say("bot done", r.done);
+    st.selected = r.name; await poll(); select(r.name);
+  }
+  function copyRow(v) {
+    if (!S.copyOpen) return null;
+    const held = unsaved() > 0;
+    const inp = h("input", { id: "cv-copy-name", maxlength: 15, autocomplete: "off", spellcheck: "false", placeholder: "New name (2-15 letters)",
+      oninput: (e) => { S.copyName = e.target.value; },
+      onkeydown: (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleCopy(false); } } });
+    inp.value = S.copyName || ""; draft(inp, "copy:name", "");   // the focus stays in it across redraws
+    const go = h("button", { type: "submit", class: "primary" }, S.copyBusy ? "Copying…" : "Make the copy");
+    go.disabled = held || !!S.copyBusy;
+    return h("form", { class: "cv-copy", onsubmit: (e) => { e.preventDefault(); copyIt(v); } }, inp, go,
+      h("button", { type: "button", onclick: () => toggleCopy(false) }, "Cancel"),
+      h("div", { class: held ? "hint warn" : "hint", text: held ? "Do it or Discard all the unsaved changes first: the copy is made from the saved file."
+        : "A new save with everything this character has; this one is not changed. Its items get new ids, as Copy to gives one item." }));
   }
   function corpseLine(v) {   // a character that died: what it wore lies on its corpse, not on the slots
     const c = v.corpse;
@@ -1701,7 +1736,7 @@ const CV = (() => {
       return;
     }
     const v = S.view;
-    r.replaceChildren(...[head(v), corpseLine(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(v),
+    r.replaceChildren(...[head(v), copyRow(v), corpseLine(v), ...pendingBar(), h("div", { class: "hint", id: "cv-busy", hidden: true, text: "Trying it on a copy of your save…" }), backupsCard(v),
       h("div", { class: "cv-top" }, dollCol(v), gridCol(v), inspector(v)), buildCard(v), statsCard(v), countersCard(v), progressCard(v), skillsCard(v), S.stats ? statsWin(v) : null]
       .filter((c) => c !== null && c !== undefined && c !== false));   // a card with nothing to show is left out, not written as "null"
     r.scrollTop = top;
@@ -1752,7 +1787,7 @@ const CV = (() => {
     if (name === S.name) return;
     if (!S.pending.length && S.busy !== "try") unqueue();   // it ends in a fresh read: what waited on the old view goes
     foldSkills();   // untried skill clicks stay with the character they were made on: a step of theirs in the plan
-    forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.stale = true; S.gen++;
+    forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.copyOpen = false; S.stale = true; S.gen++;
     if (S.note && S.note.read && S.note.read !== name) S.note = null;
     if (!S.pending.length) S.view = null;
   }
@@ -1770,7 +1805,7 @@ const CV = (() => {
   function switched() {   // another Save folder (or game folder) is open: nothing of the old one's characters stays
     clearTimeout(S.skT); S.skillEdit = null; unqueue();
     S.pending = []; S.groups = []; S.plan = null; S.folded = false; S.sel = null; S.edit = null; S.build = null;
-    S.bk = null; S.note = null; S.copy = false; S.name = null; S.view = null;
+    S.bk = null; S.copyOpen = false; S.note = null; S.copy = false; S.name = null; S.view = null;
     forget = true; S.stale = true; S.gen++; reread = false; why = ""; switching = true;
     render();
   }

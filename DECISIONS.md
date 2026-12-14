@@ -2,6 +2,22 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Copy makes a second character from the open one
+
+A second character could only be made by copying its `.d2s` in Windows and pressing **Name it**, which kept every
+item's id, so the two saves held pairs of items with one id: BISburg never makes such a pair when it copies one item.
+The Character tab now has **Copy** next to **Backups**: a small row takes the new name, and **Make the copy** writes
+the new save at once. It is one press and not a pending step, because it changes nothing the tab shows: the open
+character stays as it is, so there is nothing to try on a copy first, and the copy is made from the saved file (the
+press is off while there are unsaved changes). It is refused, with nothing written, for a name the game does not
+allow, for one a save in the folder already has in any letter case, for CON, PRN, AUX and NUL (Windows keeps those
+names for itself), and for the name of a deleted character BISburg still keeps copies of: its Backups would list those
+copies, and Put back could write one over the new character. The copy has everything the character has (level, stats,
+skills, quests, waypoints, gold, hardcore and died marks, corpse, mercenary), but every item in its own list and on
+its mercenary gets a new id, as **Copy to** gives one item; the corpse items and the golem are copied byte for byte.
+It is not an Undo step: Undo never deletes a save, and an earlier Undo kept would undo a change the player did not
+just make. The `.key`/`.ma0`-`.ma3`/`.map` files are not copied: the game makes them again for the new name.
+
 ## Unreleased: a character that died shows the items on its corpse, and one press takes them back
 
 A save keeps what a character wore when it died in a corpse block after its item list, and the game gives it back
