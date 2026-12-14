@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Undo puts back every file of the last change in one write
+
+Undo used to put back each file of the last change on its own. When a change had moved an item between a character
+and the shared stash and one of the two files was held by another program, the other went back alone, so the item
+was doubled or lost until the next Undo. Now Undo writes every file of the change in one write: all of them go back
+or none do, a failed write is put back as it was, and the press makes one backup (one Backups row). A file the change
+made (it had no earlier copy) is left as it is and named, and a character deleted in Windows since is not made again
+and is named; a press that can only meet such files clears Undo instead of failing every time. The warning that a
+file changed since names the hardcore shared stash as such.
+
 ## Unreleased: the change preview shows defense, empty-socket, ethereal, quantity, and base-upgrade edits
 
 The "What changes, from what to what" preview used to compare items by name, place and stat lines alone, so an edit

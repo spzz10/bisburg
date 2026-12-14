@@ -21,7 +21,7 @@ from localedit.resolve import Resolver, merc_can_use
 from pd2save import gamecheck
 from pd2save.d2s import OFF_STATUS, Character, SharedStash
 from pd2save.items import MODE_SOCKET
-from pd2save.ops import PartlyWritten, Refused, SaveManager
+from pd2save.ops import HC_STASH_FILE, PartlyWritten, Refused, SaveManager
 
 from . import support as names
 from .support import SAVES, STASH, TABLES, Sandbox, assert_clean
@@ -603,6 +603,54 @@ class CharacterTab(LocalPage):
         self.post("/api/undo", {})
         self.assertEqual(self.file.read_bytes(), self.before)
 
+    def _moved_to_the_stash(self):
+        it = self.stored(self.view, "inventory")[0]
+        out = self.change({"op": "item_move", "args": {"owner": self.who, "key": it["key"], "where": "shared:2",
+                                                       "to_owner": "shared", "x": 0, "y": 0}})
+        self.assertEqual(len(self.post("/api/apply", {"id": out["id"]})["done"]), 1)
+
+    def test_undo_of_a_move_to_the_stash_puts_back_both_files_or_neither(self):
+        stash = self.save / STASH.name
+        stash_before = stash.read_bytes()
+        self._moved_to_the_stash()
+        moved = (self.file.read_bytes(), stash.read_bytes())
+        self.assertNotEqual(moved, (self.before, stash_before))
+        real = self.mgr._put_file
+        for bad in (STASH.name, self.file.name):   # whichever file goes first, the other failing puts it back
+            def put(p, data, bad=bad):
+                if p.name == bad:
+                    raise OSError(errno.ENOSPC, "full")
+                return real(p, data)
+            with mock.patch.object(self.mgr, "_put_file", side_effect=put):
+                r = self.post("/api/undo", {})
+            self.assertTrue(r["error"].startswith("Nothing was put back"), r)
+            self.assertEqual((self.file.read_bytes(), stash.read_bytes()), moved)   # never one file without the other
+            self.assertIs(json.loads(self.req("/api/state")[1])["can_undo"], True)
+        dirs = set(self.mgr.backup_dir.iterdir())
+        r = self.post("/api/undo", {})   # no "changed since" warning: the rolled-back write was not play
+        self.assertCountEqual(r["files"], [self.who, "shared"])
+        self.assertEqual((self.file.read_bytes(), stash.read_bytes()), (self.before, stash_before))
+        self.assertEqual(len(set(self.mgr.backup_dir.iterdir()) - dirs), 1)   # one write: one Backups row
+        self.assertIs(json.loads(self.req("/api/state")[1])["can_undo"], False)
+
+    def test_undo_leaves_a_stash_the_change_made_and_puts_back_the_rest(self):
+        stash = self.save / STASH.name
+        now = stash.read_bytes()
+        self.post("/api/apply", {"id": self.change({"op": "set_gold", "args": {"name": self.who, "gold": 7}})["id"]})
+        last = self.app.last
+        last["by_file"][STASH.name] = last["by_file"][f"{self.who}.d2s"]   # that backup holds no stash
+        r = self.post("/api/undo", {})
+        self.assertEqual(r["files"], [self.who], r)
+        self.assertIn("Left as it is: the shared stash (this change made it", r["note"])
+        self.assertEqual((self.file.read_bytes(), stash.read_bytes()), (self.before, now))
+        self.assertIsNone(self.app.last)
+
+    def test_a_hardcore_stash_change_is_named_in_the_undo_warning(self):
+        self.app.last = {"restore": [], "by_file": {}, "lines": ["x"], "created": [],
+                         "stamp": {STASH.name: (0, 0), HC_STASH_FILE: (0, 0)}, "files": [STASH.name, HC_STASH_FILE]}
+        warn = self.post("/api/undo", {})["warn"]
+        self.assertTrue(warn.startswith("the hardcore shared stash, the shared stash changed since"), warn)
+
     def test_a_later_step_works_on_what_an_earlier_one_made(self):
         it = self.stored(self.view, "inventory")[0]
         out_to = {"op": "item_move", "args": {"owner": self.who, "key": it["key"], "where": "shared:2",
@@ -1150,6 +1198,21 @@ class CommitRollback(Sandbox):
         self.assertEqual(self.waits, [])   # a full disk is never tried again
         self.assertEqual(self.char_path.read_bytes(), self.before)
         self.assertEqual(self.tmp_left(), [])
+
+    def test_undo_files_are_checked_before_anything_is_written(self):
+        bid = self.mgr.run("set_gold", {"name": self.name, "gold": 7})["backup"]
+        now, dirs = self.char_path.read_bytes(), sorted(self.mgr.backup_dir.iterdir())
+        ok = {self.char_path.name: bid}
+        for extra, why in (({"files": [self.char_path.name]}, "1 to 64"), ({"files": {}}, "1 to 64"),
+                           ({"files": {"../" + self.char_path.name: bid}}, "bad file"),
+                           ({"files": {"x/" + STASH.name: bid}}, "bad file"),
+                           ({"files": {self.char_path.name: "../" + bid}}, "no backup"),
+                           ({"files": {self.char_path.name: "nope"}}, "no backup"),
+                           ({"files": ok, "whole": True}, "only one of"),
+                           ({"files": ok, "group": "abcdef12"}, "only one of")):
+            with self.assertRaisesRegex(Refused, why, msg=extra):
+                self.mgr.run("restore", {"name": self.name, "backup": bid, **extra})
+        self.assertEqual((self.char_path.read_bytes(), sorted(self.mgr.backup_dir.iterdir())), (now, dirs))
 
     def test_a_rollback_that_fails_is_reported_not_hidden(self):
         full, onto_char = OSError(errno.ENOSPC, "full"), []

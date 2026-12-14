@@ -46,8 +46,8 @@ from pathlib import Path
 from pd2save import forge
 from pd2save.d2s import validate_name
 from pd2save.items import CUBE_CODE
-from pd2save.ops import (HC_SHARED, HC_STASH_FILE, STASH_FILE, STASH_FILES, GameRunning, PartlyWritten, Refused,
-                         SaveManager)
+from pd2save.ops import (HC_SHARED, HC_STASH_FILE, NOTHING_BACK, STASH_FILE, STASH_FILES, GameRunning,
+                         PartlyWritten, Refused, SaveManager)
 
 from . import __version__, affixes, armory, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer, reserved_ports_help
@@ -899,17 +899,18 @@ class App:
     def _remember(self, first_backup: dict, done: list, created: list) -> None:
         if not done:
             return
-        restore, files = [], set()
+        restore, by_file = [], {}
         for f, b in first_backup.items():
             if not b:
                 continue
             name = "shared" if f.endswith(".stash") else f[:-4]
             if name not in created:
                 restore.append((name, b))
-                files.add(f)
+                by_file[f] = b   # Undo puts every one of these back in one write
         # the files as this change left them: Undo tells when the game has written them since (play would be lost)
-        stamp = rehearse.stamp(self.mgr.save_dir, files)
-        self.last = {"restore": restore, "lines": done, "created": list(created), "stamp": stamp, "files": sorted(files)}
+        stamp = rehearse.stamp(self.mgr.save_dir, set(by_file))
+        self.last = {"restore": restore, "by_file": by_file, "lines": done, "created": list(created), "stamp": stamp,
+                     "files": sorted(by_file)}
 
     def undo(self, force: bool = False) -> dict:
         last = self.last
@@ -922,42 +923,72 @@ class App:
             return {"game_running": True, "error": "Diablo II is running: close it, then press Undo again. Nothing was put back."}
         if not force and "stamp" in last:
             now = rehearse.stamp(self.mgr.save_dir, set(last.get("files", [])))
-            moved = sorted({n[:-4] if n.endswith(".d2s") else "the shared stash"
-                            for n in set(now) | set(last["stamp"]) if now.get(n) != last["stamp"].get(n)})
+            moved = sorted({_file_words(n) for n in set(now) | set(last["stamp"])
+                            if now.get(n) != last["stamp"].get(n)})
             if moved:
                 return {"warn": (f"{', '.join(moved)} changed since this change was saved (did you play?). "
                                  "Undo puts back the files from before the change, so that play would be lost too."),
                         "lines": last["lines"]}
-        out, errs, left, wrote = [], [], [], []
+
+        def nm(f: str) -> str:
+            return "shared" if f.endswith(".stash") else f[:-4]
+
+        def kept(error: str) -> dict:   # nothing went back and Undo stays
+            if not force and "stamp" in last:   # checked just above: a write put back as it was is not play
+                self.last = {**last, "stamp": rehearse.stamp(self.mgr.save_dir, set(last.get("files", [])))}
+            return {"error": error}
+        by_file = last.get("by_file")
+        if by_file is None:   # never: every Undo since _remember keeps it
+            by_file = {f: b for n, b in last["restore"] for f in last.get("files", []) if nm(f) == n}
+        lines = "; ".join(last["lines"])
+        r = {"files": [], "skipped": [], "no_copy": []}   # a press that only made characters: nothing to put back
         with self.work, self._press():
-            for name, b in last["restore"]:
+            if by_file:   # every file of the change in one write: all of it goes back, or none of it
+                first = next(iter(by_file))
                 try:
-                    wrote.append((self.mgr.run("restore", {"name": name, "backup": b}), "Undo: " + "; ".join(last["lines"])))
-                    out.append(name)
-                except (Refused, GameRunning) as e:   # keep it: pressing Undo again tries the rest
-                    errs.append(f"{name}: {str(e).rstrip('.')}")
-                    left.append((name, b))
-                except OSError as e:   # locked by another program or the disk full: the same, in plain words
-                    errs.append(f"{name}: {_os_reason(e)}")
-                    left.append((name, b))
-                except Exception as e:   # a bug: the file is not back, so Undo stays for it
-                    log = error_log(self.data, f"undoing {name}")
-                    errs.append(f"{name}: BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}")
-                    left.append((name, b))
-            self._note_writes(wrote)
-            if left:   # Undo stays until every file is back; the warning compares only the files still to put back
-                keep = {n for n, _ in left}
-                lf = [f for f in last.get("files", []) if ("shared" if f.endswith(".stash") else f[:-4]) in keep]
-                self.last = {**last, "restore": left, "files": lf, "stamp": rehearse.stamp(self.mgr.save_dir, set(lf))}
-            else:
-                self.last = None
-        if left:
-            back = f"Put back: {', '.join(out)}. " if out else ""
-            return {"files": out, "error": back + "Not put back yet: " + "; ".join(errs) + ". Press Undo again to try the rest."}
-        res = {"undone": last["lines"], "files": out}
+                    r = self.mgr.run("restore", {"name": nm(first), "backup": by_file[first], "files": by_file})
+                except GameRunning:
+                    return {"game_running": True,
+                            "error": "Diablo II is running: close it, then press Undo again. Nothing was put back."}
+                except PartlyWritten as e:   # e.files already hold what Undo put back; the rest still hold the change
+                    self._note_writes([({"backup": e.backup, "files": e.files}, "Undo (partly): " + lines)])
+                    back = {f.lower() for f in e.files}
+                    rest = {f: b for f, b in by_file.items() if f.lower() not in back}
+                    self.last = None if not rest else {
+                        **last, "by_file": rest, "restore": [(nm(f), b) for f, b in rest.items()],
+                        "files": sorted(rest), "stamp": rehearse.stamp(self.mgr.save_dir, set(rest))}
+                    why = _os_reason(e.cause) if isinstance(e.cause, OSError) else str(e.cause).rstrip(".")
+                    said = f"Undo stopped part-way: {why}. Put back: {_and([_file_words(f) for f in e.files])}."
+                    if rest:
+                        still = _cap(_and([_file_words(f) for f in rest]))
+                        said += (f" {still} still hold{'s' if len(rest) == 1 else ''} the change. "
+                                 "Press Undo again once the file is free.")
+                    return {"error": said}
+                except Refused as e:
+                    if str(e).startswith(NOTHING_BACK):   # only files the change made, or gone since: never can go back
+                        self.last = None
+                        return {"error": f"Nothing was put back: {str(e)[len(NOTHING_BACK):]}. Undo has nothing it "
+                                         "can put back, so it is cleared."}
+                    return kept(f"Nothing was put back: {e}")
+                except OSError as e:   # locked by another program or the disk full: _commit put every file back
+                    return kept(f"Nothing was put back: {_os_reason(e)}. Press Undo again once the file is free.")
+                except Exception as e:   # a bug: nothing is back (_commit rolled back), so Undo stays
+                    log = error_log(self.data, "undoing")
+                    return kept(f"BISburg hit a bug ({type(e).__name__}: {e}). Nothing was put back. {_bug_where(log)}")
+            self.last = None
+            if r["files"]:
+                self._note_writes([(r, "Undo: " + lines)])
+        res = {"undone": last["lines"], "files": list(dict.fromkeys(nm(f) for f in r["files"]))}
+        notes = []
         if last.get("created"):
-            res["note"] = (f"New characters are not removed by Undo ({', '.join(last['created'])}): delete them on "
-                           "the game's character screen if you don't want them.")
+            notes.append(f"New characters are not removed by Undo ({', '.join(last['created'])}): delete them on "
+                         "the game's character screen if you don't want them.")
+        left = [f"{s} (it is no longer in the Save folder)" for s in r["skipped"]]
+        left += [f"{_file_words(f)} (this change made it; there was no earlier copy)" for f in r["no_copy"]]
+        if left:
+            notes.append("Left as it is: " + "; ".join(left) + ".")
+        if notes:
+            res["note"] = " ".join(notes)
         return res
 
     # ------------------------------------------------------------ backups of one character, kept across restarts

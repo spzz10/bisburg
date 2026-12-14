@@ -149,6 +149,7 @@ CARRY_PLACES = ("stash", "cube", "inventory")
 MINMAX_MAX_STEPS = 60  # a min-max plan's steps: worn items, charms and the mercenary's items (D307.4)
 MAX_EXPORT_BYTES = 1024 * 1024  # a .d2s is a few KB; the reply limit on the far side is 4 MB
 QUEUE_OPS = {"apply_staged", "unstage"}
+NOTHING_BACK = "nothing to put back: "   # an Undo whose files the change made or are gone since
 
 
 class Refused(Exception):
@@ -2158,15 +2159,22 @@ class SaveManager:
         res["was"] = old
         return res
 
-    def op_restore(self, name: str, backup: str, whole: bool = False, group: str | None = None) -> dict:
+    def op_restore(self, name: str, backup: str, whole: bool = False, group: str | None = None,
+                   files: dict | None = None) -> dict:
         """Put back `name`'s file (a character, or "shared" for each shared stash) from a backup. With `whole`, every
         save file that backup holds goes back in one write, so an item its change moved between two files is neither
         lost nor doubled; a character no longer in the Save folder is not recreated but listed in "skipped".
         With `group`, every save file the backups of that press hold goes back the same way, each from its oldest
-        copy (the file as it was just before the press); a file the press made (no copy) is left alone."""
+        copy (the file as it was just before the press); a file the press made (no copy) is left alone.
+        With `files` (save file name -> backup id, Undo), each of those files goes back from its own backup, all
+        in one write; see _restore_files."""
         bdir = (self.backup_dir / backup).resolve()
         if bdir.parent != self.backup_dir.resolve() or not bdir.is_dir():
             raise Refused(f"no backup {backup!r}")
+        if sum((bool(whole), group is not None, files is not None)) > 1:
+            raise Refused("give only one of whole, group or files")
+        if files is not None:
+            return self._restore_files(name, backup, files)
         if group is not None:
             if not isinstance(group, str) or not re.fullmatch(r"[0-9a-f]{8,32}", group):
                 raise Refused(f"bad backup group {group!r}")
@@ -2228,6 +2236,52 @@ class SaveManager:
             raise Refused(f"{where} has no {STASH_FILE}" if shared else f"{where} has no file for {name}")
         res = self._commit(writes, "restore", args)
         return {"backup": res["backup"], "files": res["files"], "skipped": skipped}
+
+    def _restore_files(self, name: str, backup: str, files) -> dict:
+        """Undo: each save file in `files` from its own backup, in one write, so all of it goes back or none does.
+        A character no longer in the Save folder is listed in "skipped" and never recreated; a file its backup
+        holds no copy of (the change made it) is listed in "no_copy" and left as it is, never deleted."""
+        if not isinstance(files, dict) or not files or len(files) > 64:
+            raise Refused("files must name 1 to 64 save files and their backups")
+        root = self.backup_dir.resolve()
+        here = {f.stem.lower(): f for f in self.save_dir.glob("*.d2s")}
+        writes: list[tuple[Path, bytes]] = []
+        skipped, no_copy = [], []
+        for key, bid in files.items():
+            if not isinstance(key, str) or not isinstance(bid, str):
+                raise Refused("bad files to put back")
+            bdir = (self.backup_dir / bid).resolve()
+            if bdir.parent != root or not bdir.is_dir():
+                raise Refused(f"no backup {bid!r}")
+            if key in STASH_FILES:
+                if (bdir / key).is_file():
+                    writes.append((self.save_dir / key, (bdir / key).read_bytes()))
+                else:
+                    no_copy.append(key)
+                continue
+            stem = key[:-4]
+            try:
+                if not key.lower().endswith(".d2s"):
+                    raise ValueError
+                validate_name(stem)
+            except ValueError:
+                raise Refused(f"bad file to put back {key!r}") from None
+            cur = here.get(stem.lower())
+            if cur is None:   # deleted from the Save folder since: never recreated
+                skipped.append(stem)
+                continue
+            copy = [f for f in bdir.glob("*.d2s") if f.stem.lower() == stem.lower()]
+            if not copy:   # that press made the file: left as it is
+                no_copy.append(key)
+            elif all(p != cur for p, _ in writes):
+                writes.append((cur, copy[0].read_bytes()))
+        if not writes:
+            words = {STASH_FILE: "the shared stash", HC_STASH_FILE: "the hardcore shared stash"}
+            why = [f"{s} is not in the Save folder" for s in skipped]
+            why += [f"the change made {words.get(k, k[:-4])}, it had no earlier copy" for k in no_copy]
+            raise Refused(NOTHING_BACK + "; ".join(why))
+        res = self._commit(writes, "restore", {"name": name, "backup": backup, "files": files})
+        return {"backup": res["backup"], "files": res["files"], "skipped": skipped, "no_copy": no_copy}
 
     def op_fix_socketed_gems(self, name: str | None = None) -> dict:
         """Write every gem and rune in a socket compact, in one character (`name`) or in every character and
