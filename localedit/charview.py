@@ -58,6 +58,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "respec": {"name": (str, True), "skills": (bool, False), "stats": (bool, False), "lower": (dict, False)},
     "revive_character": {"name": (str, True)},
     "corpse_take": {"name": (str, True)},   # what a character wore when it died, taken back from its corpse
+    "set_hardcore": {"name": (str, True), "hardcore": (bool, True)},   # softcore <-> hardcore, nothing else
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
     # an item changed in place (pd2save's item editor checks every part against the game's tables)
     "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
@@ -435,6 +436,11 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         if not sm.get("died"):
             raise Refused(f"{a['name']} is not dead")
         return f"{a['name']}: revived (a dead hardcore character, playable again)"
+    if op == "set_hardcore":
+        mgr.hardcore_plan(a["name"], a["hardcore"])   # the operation's own refusals, on the file as it is now
+        if a["hardcore"]:
+            return f"{a['name']}: made hardcore (uses the hardcore shared stash from now on)"
+        return f"{a['name']}: made softcore (uses the softcore shared stash from now on)"
     if op == "corpse_take":
         # the operation's own numbers: what fits now, and where each goes
         _, ch, worn, stored, left = mgr.corpse_plan(a["name"])

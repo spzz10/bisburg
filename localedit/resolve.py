@@ -2914,14 +2914,15 @@ class Resolver:
                     f"Make {name} ({cmd['quality']}: {lines}; item level {spec['ilvl']}, perfect rolls) in {place}")
 
     def _c_new_character(self, cmd, selected):
-        lvl = cmd.get("level", 1)
-        line = f"New {cmd['class']} called {cmd['name']}, level {lvl}"
+        lvl, hc = cmd.get("level", 1), cmd.get("hardcore") is True   # only the page's tick sends it
+        line = f"New {'hardcore ' if hc else ''}{cmd['class']} called {cmd['name']}, level {lvl}"
         try:
             if newchar.plan(self.t, lvl)[0] >= 2:   # Normal Act II done: new_character adds the cube
                 line += " (with a Horadric Cube)"
         except Exception:
             pass
-        return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl}, line)
+        return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl,
+                                      **({"hardcore": True} if hc else {})}, line)
 
 
 def _flat(r):

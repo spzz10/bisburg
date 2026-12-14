@@ -1594,6 +1594,11 @@ const CV = (() => {
       h("button", { type: "button", class: `ghost${S.stats ? " on" : ""}`, id: "cv-stats-btn", title: "The game's advanced stats page (the 8 key), in a window you can move", onclick: () => toggleStats() }, "Stats (8)"),
       h("button", { type: "button", class: `ghost${S.bk ? " on" : ""}`, title: "Earlier copies of this character and of the shared stash, kept before each change: put one back", onclick: () => toggleBackups() }, "Backups"),
       h("button", { type: "button", class: `ghost${S.copyOpen ? " on" : ""}`, title: "Make a second character from this one, under a new name", onclick: () => toggleCopy() }, "Copy"),
+      sm.hardcore && sm.died ? h("button", { type: "button", class: "ghost", disabled: true, title: "Revive it first" }, "Make softcore")
+        : h("button", { type: "button", class: "ghost", title: sm.hardcore
+          ? "Make this character softcore: it plays with the softcore shared stash and its stash gold. Nothing else changes."
+          : "Make this character hardcore: it plays with the hardcore shared stash and its stash gold. Nothing else changes.",
+        onclick: () => push({ op: "set_hardcore", args: { name: v.name, hardcore: !sm.hardcore } }) }, sm.hardcore ? "Make softcore" : "Make hardcore"),
       sm.hardcore && sm.died ? h("button", { type: "button", class: "ghost", title: "Make this dead hardcore character playable again", onclick: () => push({ op: "revive_character", args: { name: v.name } }) }, "Revive") : null,
       h("button", { type: "button", class: "ghost", title: "Read the files again", onclick: () => { forget = true; refresh(); } }, "Reload"));
   }

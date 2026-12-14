@@ -480,6 +480,7 @@ def _snap(mgr: SaveManager, file: str) -> dict:
     return {
         "kind": "character", "class": sm.get("class"), "items": items,
         "rows": {
+            "Mode": "hardcore" if sm.get("hardcore") else "softcore",
             **({"Dead": "yes" if sm.get("died") else "no"} if sm.get("hardcore") else {}),
             "Level": sm.get("level"), "Strength": stv.get("strength"), "Dexterity": stv.get("dexterity"),
             "Vitality": stv.get("vitality"), "Energy": stv.get("energy"),

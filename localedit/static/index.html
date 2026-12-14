@@ -113,6 +113,8 @@
   #imp, #newc { display:grid; gap:7px; margin:0 6px; }
   #imp input, #newc input, #newc select { width:100%; font-size:13px; }
   #imp button, #newc button { font-size:13px; }
+  #newc .newc-hc { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--text-2); }
+  #newc .newc-hc input { width:auto; margin:0; }
   #imp .imp-note, #newc .imp-note { color:var(--text-4); font-size:12px; margin:0; }
   .folder { color:var(--text-4); font-size:11.5px; line-height:1.4; margin:auto 8px 0; padding-top:18px; word-break:break-all; }
   .folder button { font-size:12px; padding:3px 8px; margin-top:4px; } .folder .frow { margin-top:6px; gap:6px; }
@@ -254,6 +256,7 @@
       <input id="newc-name" maxlength="15" spellcheck="false" aria-label="New character's name" placeholder="Name">
       <select id="newc-class" aria-label="Class"></select>
       <input id="newc-level" type="number" min="1" max="99" value="1" aria-label="Level">
+      <label class="newc-hc"><input type="checkbox" id="newc-hc"> Hardcore</label>
       <button id="newc-go">Preview</button>
       <p class="imp-note">Works without the model. Arrives with the quests and waypoints a character of that level would have.</p>
     </form>
@@ -936,10 +939,11 @@ $("#newc").onsubmit = async (ev) => {   // no model: the command goes as it is; 
   if (!(level >= 1 && level <= 99)) { say("bot err", "Level must be 1 to 99."); return; }
   if (tab !== "chat") showTab("chat");
   busy = true; $("#send").disabled = $("#imp-go").disabled = $("#newc-go").disabled = true;
-  say("me", `New level ${level} ${cls} called ${name}`);
+  const hc = $("#newc-hc").checked, cmd = { do: "new_character", name, class: cls, level, ...(hc ? { hardcore: true } : {}) };
+  say("me", `New ${hc ? "hardcore " : ""}level ${level} ${cls} called ${name}`);
   const w = working("Trying it on a copy of your save…");
-  try { const r = await api("/api/plan", { commands: [{ do: "new_character", name, class: cls, level }], selected: st && st.selected });
-        w.done(); planCard(r); if (r.id) $("#newc-name").value = ""; }
+  try { const r = await api("/api/plan", { commands: [cmd], selected: st && st.selected });
+        w.done(); planCard(r); if (r.id) { $("#newc-name").value = ""; $("#newc-hc").checked = false; } }
   catch (e) { w.done(); say("bot err", "BISburg did not answer."); }
   busy = false; $("#send").disabled = $("#imp-go").disabled = $("#newc-go").disabled = false; poll();
 };

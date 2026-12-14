@@ -364,6 +364,14 @@ class Character:
     def hardcore(self) -> bool:
         return bool(self.status & 0x04)
 
+    @hardcore.setter
+    def hardcore(self, v: bool) -> None:
+        """Set or clear only the 'hardcore' bit (0x04) of the status byte."""
+        if v:
+            self.prefix[OFF_STATUS] |= 0x04
+        else:
+            self.prefix[OFF_STATUS] &= ~0x04 & 0xFF
+
     @property
     def died(self) -> bool:
         return bool(self.status & 0x08)

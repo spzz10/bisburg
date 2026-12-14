@@ -102,7 +102,7 @@ WRITE_OPS = {
     "stash_gold", "stash_currency", "stash_counters", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
     "fix_socketed_gems", "respec", "stash_take", "revive_character", "corpse_take",
-    "items_move_all", "items_remove_all", "take_file_name",
+    "items_move_all", "items_remove_all", "take_file_name", "set_hardcore",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
@@ -2001,6 +2001,39 @@ class SaveManager:
                 ch._set_raw(cur, raw)
         return self._save_char(p, ch, "revive_character", {"name": name})
 
+    def hardcore_plan(self, name: str, hardcore) -> tuple[Path, Character]:
+        """What set_hardcore checks, on a fresh read of the file; the step's plan line (charview.describe)
+        refuses with the same words. A dead hardcore character is revived first, so the life refill stays in
+        op_revive_character; corpse items are taken back first, as a hardcore character has no corpse."""
+        hc = _bool(hardcore, "hardcore")
+        p, ch = self.load_char(name)
+        if ch.hardcore == hc:
+            raise Refused(f"{name} is already {'hardcore' if hc else 'softcore'}")
+        if ch.hardcore and ch.died:
+            raise Refused(f"revive {name} first (Revive), then switch it")
+        if hc and ch.corpses and ch.corpses.items:
+            raise Refused(f"{name} has items lying on its corpse: press Take them back first "
+                          "(a hardcore character has no corpse to pick up)")
+        return p, ch
+
+    def op_set_hardcore(self, name: str, hardcore: bool) -> dict:
+        """Switch a character between softcore and hardcore: only the status byte's hardcore bit changes (and,
+        going hardcore, its 'died' bit is cleared); items, stash, mercenary, quests and title stay."""
+        p, ch = self.hardcore_plan(name, hardcore)
+        ch.hardcore = hardcore
+        if hardcore:
+            ch.died = False   # a softcore character that has died would otherwise be a dead hardcore one
+        res = self._save_char(p, ch, "set_hardcore", {"name": name, "hardcore": hardcore})
+        kind, other = ("hardcore", "softcore") if hardcore else ("softcore", "hardcore")
+        f = HC_STASH_FILE if hardcore else STASH_FILE
+        res["notes"] = [
+            f"{name} now uses the {kind} shared stash ({f}) and its stash gold; what lies in the {other} shared "
+            f"stash stays there for {other} characters"
+            + ("." if (self.save_dir / f).exists() else f", and the game makes {f} the first time a {kind} "
+               "character opens its stash.")
+        ]
+        return res
+
     def corpse_plan(
         self, name: str
     ) -> tuple[Path, Character, list[Item], list[tuple[Item, str]], list[Item]]:
@@ -2527,7 +2560,7 @@ class SaveManager:
             ch.set_progress(difficulty)
         return self._save_char(dst, ch, "create", {"name": name, "class": char_class})
 
-    def op_new_character(self, name: str, char_class: str, level: int = 1) -> dict:
+    def op_new_character(self, name: str, char_class: str, level: int = 1, hardcore: bool = False) -> dict:
         """An empty character to build on (bisburg.com's start page, D934.1): the shipped level-1 template only
         (never a character of the folder), turned into the class as `create` does, levelled with its points to
         spend, and the quests, waypoints and difficulty a character of that level plausibly has (newchar.plan,
@@ -2543,11 +2576,14 @@ class SaveManager:
             raise Refused(f"level must be 1-{t.max_level()}")
         if not isinstance(name, str):
             raise Refused("name must be text")
+        hc = _bool(hardcore, "hardcore")
         dst = self._new_char_path(name)
         ch = Character.parse(self._template_bytes(None), t)
         if ch.level != 1:
             raise Refused("the template must be a level-1 character")
         ch.name = name
+        if hc:
+            ch.hardcore = True
         self._make_class(ch, cid)
         if level > 1:
             ch.set_level(level, grant_points=True)
@@ -2555,7 +2591,8 @@ class SaveManager:
         newchar.apply(ch, done)
         # Normal Act II done: the game gives the Horadric Cube in that act, so the character has one too
         cube = self._give_cube(ch, random.getrandbits(32)) if done[0] >= 2 else None
-        res = self._save_char(dst, ch, "new_character", {"name": name, "class": CLASSES[cid], "level": level})
+        res = self._save_char(dst, ch, "new_character", {"name": name, "class": CLASSES[cid], "level": level,
+                                                         **({"hardcore": True} if hc else {})})
         res["progress"] = newchar.describe(done)
         res["cube"] = cube
         return res

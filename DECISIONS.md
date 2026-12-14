@@ -2,6 +2,21 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a character can be made hardcore or softcore
+
+- **Make hardcore** / **Make softcore** on the Character tab is an ordinary pending change (`set_hardcore`): tried
+  on the copy, saved by Do it with one backup, undone by Undo. Only the status byte's hardcore bit changes, and
+  going hardcore also clears its "died" bit, since a softcore character that has died would otherwise become a
+  dead hardcore one. Items, the personal stash, the mercenary, quests and the title stay as they are.
+- Three refusals: the character is already in that mode; a dead hardcore character going softcore must be
+  revived first, so the life refill stays in one place (Revive); and a character with items lying on its corpse
+  must press **Take them back** before going hardcore, because a hardcore character has no corpse to pick up.
+- The two shared stashes are separate files (`pd2_shared.stash`, `pd2_hc_shared.stash`), each with its own stash
+  gold. Nothing moves between them: the switched character simply plays with the other one, and what lies in the
+  first stays there for the characters of that mode. A missing hardcore stash file is made by the game.
+- The **New character** form gets a **Hardcore** tick. The chat does not read "hardcore", "hc" or "softcore" on
+  purpose: the model's commands are unchanged, and a word in a sentence should never decide a character's mode.
+
 ## Unreleased: a New character form that needs no model, and one naming rule for every new save
 
 - **New character**, under the character list, takes a name, a class and a level (1 to 99) and sends the same

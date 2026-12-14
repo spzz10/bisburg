@@ -1204,7 +1204,7 @@ class App:
 
     # ------------------------------------------------------------ backups of one character, kept across restarts
     _OP_WORDS = {"set_level": "Level changed", "set_stats": "Stats changed", "set_skills": "Skills changed",
-                 "respec": "Points given back", "revive_character": "Revived", "corpse_take": "Corpse items taken back", "set_gold": "Gold changed", "set_quests": "Quests changed",
+                 "respec": "Points given back", "revive_character": "Revived", "set_hardcore": "Mode changed", "corpse_take": "Corpse items taken back", "set_gold": "Gold changed", "set_quests": "Quests changed",
                  "set_waypoints": "Waypoints changed", "stash_counters": "Stash counters changed",
                  "set_progress": "Progress changed", "item_add": "Item added", "item_remove": "Item removed",
                  "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",

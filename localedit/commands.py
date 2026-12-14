@@ -128,7 +128,8 @@ PAGE_COMMANDS: dict[str, dict] = {
 # Fields only the app's own "Which one?" buttons put in a command, never the model (not in SCHEMA): a new unique,
 # set item or runeword's rolls the request chose ("a hellfire with 20 all res"), read from the player's words
 # when the question was raised, as the click does not send those words again.
-PICK_FIELDS: dict[str, dict] = {"give": {"set": _SET}, "equip": {"set": _SET}}
+PICK_FIELDS: dict[str, dict] = {"give": {"set": _SET}, "equip": {"set": _SET},
+                               "new_character": {"hardcore": {"type": "boolean"}}}
 
 SCHEMA: dict = {
     "type": "object",
