@@ -438,7 +438,8 @@ const CV = (() => {
     const owner = S.place.startsWith("shared:") ? stashOwner() : v.name;
     const here = placeItems(v, S.place);
     const noCube = S.place === "cube" && !v.items.some((i) => i.code === "box") ? h("div", { class: "act-row" },
-      h("span", { class: "hint", text: `${v.name} has no Horadric Cube, so nothing can be put in here.` }),
+      h("span", { class: "hint", text: here.length > 0 ? `${v.name} has no Horadric Cube: add one so the game can open these items.`
+        : `${v.name} has no Horadric Cube, so nothing can be put in here.` }),
       h("button", { type: "button", onclick: () => push({ op: "item_add", args: { owner: v.name, code: "box", where: "inventory" } }) },
         "Add a Horadric Cube")) : null;
     return h("div", { class: "cv-col fit" }, h("div", { class: "cv-bar" }, seg, shared), noCube,

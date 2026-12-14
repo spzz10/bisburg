@@ -2776,6 +2776,47 @@ class SaveManager:
             moved.append((o, c.label))
         return moved
 
+    def _evict_cube_items(self, ch: Character) -> list[tuple[Item, str]]:
+        """Move the items stored inside the Horadric Cube into the character's inventory or stash once it
+        has no cube left, since the game cannot open a cube page without one. Larger items are placed first;
+        refused (before anything is written) when one finds no room."""
+        if any(o.code.strip() == CUBE_CODE for o in ch.items.items):
+            return []
+        inside = [
+            o for o in ch.items.items if o.mode == MODE_STORED and o.page == PAGE_CUBE
+        ]
+        if not inside:
+            return []
+
+        def area(o: Item) -> int:
+            d = self.tables.item(o.code)
+            return d.width * d.height if d else 1
+
+        inside.sort(key=lambda o: (-area(o), o.y, o.x))
+        places = [parse_where("inventory"), parse_where("stash")]
+        moved: list[tuple[Item, str]] = []
+        for o in inside:
+            try:
+                c = self._place_first(
+                    ch.items.items, o, places, ch.class_id, None, None, False
+                )
+            except Refused as e:
+                raise Refused(
+                    f"no room in the inventory, stash for {len(inside)} item{'s' if len(inside) != 1 else ''} "
+                    "from inside the Horadric Cube"
+                ) from e
+            moved.append((o, c.label))
+        return moved
+
+    def _cube_moved(self, res: dict, cube_moved: list[tuple[Item, str]]) -> None:
+        """Name in `res` where each item from inside a lost Horadric Cube went (and any charm note)."""
+        if cube_moved:
+            res["cube_moved"] = [
+                {"item": o.describe(self.tables, rolls=False)["name"], "to": lbl}
+                for o, lbl in cube_moved
+            ]
+            self._charm_notes(res, [o for o, _ in cube_moved])
+
     def _place(self, items: list[Item], it: Item, c: Container, class_id: int,
                x: int | None, y: int | None, owner_is_stash: bool) -> None:
         if c.in_stash_file != owner_is_stash:
@@ -3035,6 +3076,11 @@ class SaveManager:
             and it.location == EQUIP_SLOTS.index("belt")
             else []
         )
+        cube_moved = (
+            self._evict_cube_items(obj)
+            if isinstance(obj, Character) and it.code.strip() == CUBE_CODE
+            else []
+        )
         res = self._commit(
             [(p, obj.to_bytes())], "item_remove", {"owner": owner, "key": key}
         )
@@ -3044,6 +3090,7 @@ class SaveManager:
                 {"item": o.describe(self.tables, rolls=False)["name"], "to": lbl}
                 for o, lbl in belt_moved
             ]
+        self._cube_moved(res, cube_moved)
         return res
 
     def _new_guid(self, it: Item) -> None:
@@ -3068,6 +3115,15 @@ class SaveManager:
             moved.children = [Item(raw=bytearray(ch.raw), children=ch.children, code=ch.code,
                                    flags=ch.flags) for ch in it.children]
             self._new_guid(moved)
+        # one Horadric Cube per character (into the cube itself, _place gives its own reason)
+        if (
+            moved.code.strip() == CUBE_CODE
+            and stash_owner(to_owner) is None
+            and (copy or not same)
+            and any(c.page != PAGE_CUBE for c in places)
+            and any(o.code.strip() == CUBE_CODE for o in titems)
+        ):
+            raise Refused(f"{tobj.name} already has a Horadric Cube")
         if same and not copy:
             titems.remove(it)
         c = self._place_first(titems, moved, places, tcid, x, y, stash_owner(to_owner) is not None)
@@ -3080,6 +3136,14 @@ class SaveManager:
             and isinstance(obj, Character)
             and it.mode == MODE_EQUIPPED
             and it.location == EQUIP_SLOTS.index("belt")
+            else []
+        )
+        cube_moved = (
+            self._evict_cube_items(obj)
+            if not copy
+            and not same
+            and isinstance(obj, Character)
+            and it.code.strip() == CUBE_CODE
             else []
         )
         writes = [(tp, tobj.to_bytes())]
@@ -3098,6 +3162,7 @@ class SaveManager:
                 for o, lbl in belt_moved
             ]
         self._charm_notes(res, [moved])
+        self._cube_moved(res, cube_moved)
         return res
 
     def op_item_copy(self, owner: str, key: str, where: str, to_owner: str | None = None,
@@ -3180,16 +3245,28 @@ class SaveManager:
 
         batch.sort(key=lambda it: (-area(it), it.y, it.x))
         not_cube = [c for c in places if c.page != PAGE_CUBE]
+        stash_to = stash_owner(to_owner) is not None
+        # a character keeps one Horadric Cube: to another character who has one, it stays
+        has_cube = (
+            not same
+            and not stash_to
+            and any(o.code.strip() == CUBE_CODE for o in titems)
+        )
         # the Horadric Cube, when the cube is the only place to go to, stays where it is
-        stays = [not not_cube and it.code.strip() == "box" for it in batch]
+        stays = [
+            (not not_cube or has_cube) and it.code.strip() == "box" for it in batch
+        ]
         left = [it for it, s in zip(batch, stays) if s]
         go = [it for it, s in zip(batch, stays) if not s]
         if not go:
+            if has_cube:
+                raise Refused(
+                    f"nothing to move: only the Horadric Cube is there, and {tobj.name} already has one"
+                )
             raise Refused(
                 "nothing to move: only the Horadric Cube is there, and it does not go inside the cube"
             )
         labels = ", ".join(c.label for c in places)
-        stash_to = stash_owner(to_owner) is not None
         moved: list[Item] = []
         placed: dict[str, int] = {}
         for it in go:
@@ -3219,6 +3296,14 @@ class SaveManager:
             titems.append(new)
             moved.append(new)
             placed[c.label] = placed.get(c.label, 0) + 1
+        # what was inside a cube that went to another file comes out into the cells the move freed
+        cube_moved = (
+            self._evict_cube_items(obj)
+            if not same
+            and isinstance(obj, Character)
+            and any(it.code.strip() == CUBE_CODE for it in go)
+            else []
+        )
         writes = [(tp, tobj.to_bytes())]
         if not same:
             writes.append((p, obj.to_bytes()))
@@ -3231,6 +3316,7 @@ class SaveManager:
             moved=len(moved), placed=placed, left=[self._item_name(it) for it in left]
         )
         self._charm_notes(res, moved)
+        self._cube_moved(res, cube_moved)
         return res
 
     def op_items_remove_all(self, owner: str, where: str) -> dict:

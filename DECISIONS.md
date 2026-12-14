@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a character that loses its Horadric Cube gets back what was inside it, and keeps one cube
+
+The game cannot open a cube page without a cube, so an item left in there with no cube was lost to the player. Now
+deleting a character's Horadric Cube, moving it to another character or the shared stash, or moving every item of the
+grid that holds it to another file takes what was inside the cube out into the character's inventory (charms in the
+rows where they count) or else its stash, largest items first, in the same write; the result names where each went.
+When there is no room for all of them, nothing is written and the reply says how many items need room. A character also
+keeps one cube, because a second does nothing: copying a cube to a character that has one, or moving one to it, is
+refused, and **Move all** to such a character moves everything else and leaves the cube where it was (as it already
+did for a move into the cube). A character's own cube still moves between its inventory and stash, and a whole
+inventory can still go to a shared stash tab and come back. A cube page that holds items but has no cube (a save made
+elsewhere) now says to add one so the game can open them.
+
 ## Unreleased: a save renamed in Windows can take its file's name in one press
 
 A save whose file was renamed or copied in Windows keeps the old name inside it, and neither the game nor BISburg

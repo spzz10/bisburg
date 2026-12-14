@@ -1122,6 +1122,144 @@ class CommitRollback(Sandbox):
         with self.assertRaisesRegex(Refused, "nothing to delete"):
             mgr.run("items_remove_all", {"owner": w, "where": "inventory"})
 
+    # a character that loses its Horadric Cube gets back what was inside it; a character keeps one cube
+    def cube_filled(self, w: str = "PaladinHammerdi") -> str:
+        """w's six other inventory items put inside its cube; the cube's key (the inventory holds only it)."""
+        self.mgr.run(
+            "items_move_all", {"owner": w, "from_where": "inventory", "where": "cube"}
+        )
+        self.assertEqual(len(self.mgr.stored_items(w, "cube")), 6)
+        return next(
+            d["key"]
+            for d in self.mgr.run("items", {"owner": w})["items"]
+            if d["code"] == "box"
+        )
+
+    def assert_cube_emptied(self, w: str, res: dict, where: str = "inventory") -> None:
+        self.assertEqual(len(res["cube_moved"]), 6)
+        self.assertEqual({m["to"] for m in res["cube_moved"]}, {where})
+        self.assertEqual(self.mgr.stored_items(w, "cube"), [])
+        back = self.mgr.stored_items(w, where)
+        charms = [i for i in back if TABLES.is_type(i.code, "char")]
+        self.assertEqual((len(back), len(charms)), (6, 3))
+        self.assertTrue(all(i.y >= 4 for i in charms), [(i.x, i.y) for i in charms])
+        assert_clean(self, self.save / f"{w}.d2s")
+
+    def test_deleting_the_horadric_cube_takes_out_what_was_inside(self):
+        w = "PaladinHammerdi"
+        res = self.mgr.run("item_remove", {"owner": w, "key": self.cube_filled()})
+        self.assert_cube_emptied(w, res)
+
+    def test_a_horadric_cube_moved_to_another_character_leaves_its_items_behind(self):
+        w = "PaladinHammerdi"
+        res = self.mgr.run(
+            "item_move",
+            {
+                "owner": w,
+                "key": self.cube_filled(),
+                "where": "inventory",
+                "to_owner": "eeeee",
+            },
+        )
+        self.assert_cube_emptied(w, res)
+        self.assertEqual(
+            [i.code.strip() for i in self.mgr._owner("eeeee")[2]].count("box"), 1
+        )
+        assert_clean(self, self.save / "eeeee.d2s")
+
+    def test_a_whole_inventory_moved_off_takes_the_items_out_of_its_cube(self):
+        w = "PaladinHammerdi"
+        self.cube_filled()
+        res = self.mgr.run(
+            "items_move_all",
+            {
+                "owner": w,
+                "from_where": "inventory",
+                "where": "shared:1",
+                "to_owner": "shared",
+            },
+        )
+        self.assertEqual((res["moved"], res["left"]), (1, []))
+        self.assert_cube_emptied(w, res)
+
+    def test_no_room_for_the_cubes_items_writes_nothing(self):
+        w, mgr = "PaladinHammerdi", self.mgr
+        key = self.cube_filled()
+        mgr.run(
+            "item_add",
+            {"owner": w, "code": "isc", "where": "inventory, stash", "fill": True},
+        )
+        files = {f.name: f.read_bytes() for f in self.save.iterdir()}
+        folders = self.folders()
+        why = (
+            "no room in the inventory, stash for 6 items from inside the Horadric Cube"
+        )
+        with self.assertRaisesRegex(Refused, why):
+            mgr.run("item_remove", {"owner": w, "key": key})
+        with self.assertRaisesRegex(Refused, why):
+            mgr.run(
+                "item_move",
+                {"owner": w, "key": key, "where": "inventory", "to_owner": "eeeee"},
+            )
+        self.assertEqual({f.name: f.read_bytes() for f in self.save.iterdir()}, files)
+        self.assertEqual(self.folders(), folders)
+
+    def test_a_character_keeps_one_horadric_cube(self):
+        w, other, mgr = "PaladinHammerdi", "Phasinghydravid", self.mgr
+        key = next(
+            d["key"]
+            for d in mgr.run("items", {"owner": w})["items"]
+            if d["code"] == "box"
+        )
+        files = {f.name: f.read_bytes() for f in self.save.iterdir()}
+        with self.assertRaisesRegex(Refused, f"{w} already has a Horadric Cube"):
+            mgr.run("item_copy", {"owner": w, "key": key, "where": "stash"})
+        for op in ("item_copy", "item_move"):
+            with self.assertRaisesRegex(
+                Refused, f"{other} already has a Horadric Cube"
+            ):
+                mgr.run(
+                    op,
+                    {
+                        "owner": w,
+                        "key": key,
+                        "where": "inventory, stash",
+                        "to_owner": other,
+                    },
+                )
+        self.assertEqual({f.name: f.read_bytes() for f in self.save.iterdir()}, files)
+        # its own cube still moves between its inventory and stash
+        mgr.run("item_move", {"owner": w, "key": key, "where": "stash"})
+        self.assertEqual(
+            [i.code.strip() for i in mgr.stored_items(w, "stash")].count("box"), 1
+        )
+
+    def test_move_all_to_a_character_with_a_cube_leaves_the_cube(self):
+        w, other, mgr = "PaladinHammerdi", "Phasinghydravid", self.mgr
+        a = {
+            "owner": w,
+            "from_where": "inventory",
+            "where": "inventory, stash",
+            "to_owner": other,
+        }
+        self.assertIn(
+            "6 items (the Horadric Cube stays)", describe(mgr, "items_move_all", a)
+        )
+        res = mgr.run("items_move_all", a)
+        self.assertEqual(
+            (res["moved"], res["left"], res.get("cube_moved")),
+            (6, [names.base("box")], None),
+        )
+        self.assertEqual(
+            [i.code.strip() for i in mgr.stored_items(w, "inventory")], ["box"]
+        )
+        self.assertEqual([i.code.strip() for i in mgr._owner(other)[2]].count("box"), 1)
+        why = f"nothing to move: only the Horadric Cube is there, and {other} already has one"
+        with self.assertRaisesRegex(Refused, why):
+            describe(mgr, "items_move_all", a)
+        with self.assertRaisesRegex(Refused, why):
+            mgr.run("items_move_all", a)
+
 
 class KeptTrial(Sandbox):
     """The Character tab's tried copy is kept from one change to the next (rehearse.Trial): a change runs only

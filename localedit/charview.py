@@ -18,7 +18,15 @@ import re
 
 from pd2save import forge, tooltip
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import HC_SHARED, HC_STASH_FILE, STASH_FILE, Refused, SaveManager, attr_pools
+from pd2save.ops import (
+    HC_SHARED,
+    HC_STASH_FILE,
+    STASH_FILE,
+    Refused,
+    SaveManager,
+    attr_pools,
+    stash_owner,
+)
 from pd2save.tables import CLASSES
 
 MAX_STEPS = 40
@@ -261,13 +269,27 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         src, dest = _to(a["from_where"], None, None), _to(a["where"], None, None)
         if not there:
             raise Refused(f"nothing to move: the {src} is empty")
+        to = a.get("to_owner") or a["owner"]
+        # a character keeps one Horadric Cube: moved to another character who has one, it stays
+        has_cube = (
+            to.lower() != a["owner"].lower()
+            and stash_owner(to) is None
+            and any(o.code.strip() == "box" for o in mgr._owner(to)[2])
+        )
         # the Horadric Cube does not go inside the cube: it stays, as the operation leaves it
-        n = sum(1 for it in there if not (dest == "cube" and it.code.strip() == "box"))
+        n = sum(
+            1
+            for it in there
+            if not ((dest == "cube" or has_cube) and it.code.strip() == "box")
+        )
         if not n:
+            if has_cube:
+                raise Refused(
+                    f"nothing to move: only the Horadric Cube is there, and {to} already has one"
+                )
             raise Refused(
                 "nothing to move: only the Horadric Cube is there, and it does not go inside the cube"
             )
-        to = a.get("to_owner") or a["owner"]
         what = _items_n(n) + (" (the Horadric Cube stays)" if n < len(there) else "")
         if (
             a["where"].strip().lower().startswith("shared")
