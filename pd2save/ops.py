@@ -1957,23 +1957,33 @@ class SaveManager:
                 ch._set_raw(cur, raw)
         return self._save_char(p, ch, "revive_character", {"name": name})
 
-    def op_corpse_take(self, name: str) -> dict:
-        """Take back what a character wore when it died (the items on its corpse). A character that wears
-        nothing now gets them back on the slots the game saved; otherwise, and for any item not saved as worn,
-        they go into the inventory, else the stash. One that finds no room stays on the corpse. The 'died' bit
-        is not touched."""
+    def corpse_plan(
+        self, name: str
+    ) -> tuple[Path, Character, list[Item], list[tuple[Item, str]], list[Item]]:
+        """What corpse_take does, worked out on a fresh read of the file and not written: the path, the
+        character with the items moved, the items worn again, the stored ones as (item, place) and the ones
+        left on the corpse. The step's plan line (charview.describe) reads the same numbers. Refused as the
+        operation is: no corpse items, or no room."""
         p, ch = self.load_char(name)
         lying = list(ch.corpses.items) if ch.corpses else []
         if not lying:
             raise Refused(f"{name} has no items lying on a corpse")
         items = ch.items.items
-        # Wearing nothing now: the worn set the game saved goes back as it is (a second corpse's item for a
-        # slot already filled is stored instead).
+        # Wearing nothing now: the worn set the game saved goes back as it is. Corpses are read as one list,
+        # so an item for a slot already filled, or one the other hand's item cannot be held with (a second
+        # corpse's shield beside a two-handed weapon), is stored instead: the game refuses such a save.
         worn: list[Item] = []
         if not any(o.mode == MODE_EQUIPPED for o in items):
             for it in lying:
-                slot_free = all(o.location != it.location for o in worn)
-                if it.mode == MODE_EQUIPPED and slot_free:
+                taken = any(o.location == it.location for o in worn)
+                if it.mode != MODE_EQUIPPED or taken:
+                    continue
+                # the other hand of the same weapon set, when `it` is held in a hand
+                pair = next(
+                    (h for h in sheetmod.HANDS.values() if it.location in h), ()
+                )
+                other = next((o for o in worn if o.location in pair), None)
+                if not sheetmod.hands_misfit(self.tables, it, other, ch.class_id):
                     worn.append(it)
         items.extend(worn)
 
@@ -1983,24 +1993,31 @@ class SaveManager:
 
         places = [parse_where("inventory"), parse_where("stash")]
         stored: list[tuple[Item, str]] = []
-        left: list[Item] = []
+        full: list[Item] = []
         rest = [o for o in lying if all(o is not w for w in worn)]
-        for it in sorted(
-            rest, key=lambda o: -area(o)
-        ):  # largest first, as _evict_cube_items does
+        # largest first, as _evict_cube_items does
+        for it in sorted(rest, key=lambda o: -area(o)):
             try:
                 c = self._place_first(items, it, places, ch.class_id, None, None, False)
             except Refused:
-                left.append(it)
+                full.append(it)
                 continue
             items.append(it)
             stored.append((it, c.label))
-        if left and (len(ch.corpse_heads) != 1 or not (worn or stored)):
+        if full and (len(ch.corpse_heads) != 1 or not (worn or stored)):
             raise Refused(
-                f"no room for {len(left)} of the {len(lying)} corpse item{'s' if len(lying) != 1 else ''}: "
+                f"no room for {len(full)} of the {len(lying)} corpse item{'s' if len(lying) != 1 else ''}: "
                 "make room in the inventory or stash first"
             )
-        ch.set_corpse_items([o for o in lying if any(o is x for x in left)])
+        return p, ch, worn, stored, [o for o in lying if any(o is x for x in full)]
+
+    def op_corpse_take(self, name: str) -> dict:
+        """Take back what a character wore when it died (the items on its corpse). A character that wears
+        nothing now gets them back on the slots the game saved; otherwise, and for any item not saved as worn,
+        they go into the inventory, else the stash. One that finds no room stays on the corpse. The 'died' bit
+        is not touched."""
+        p, ch, worn, stored, left = self.corpse_plan(name)
+        ch.set_corpse_items(left)
         res = self._save_char(p, ch, "corpse_take", {"name": name})
         said = [o.describe(self.tables, rolls=False)["name"] for o in worn]
         res.update(

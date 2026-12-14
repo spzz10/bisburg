@@ -10,7 +10,10 @@ slots and no word about where the gear was. It now shows one line under the head
 corpse (their names in the button's hint) and **Take them back**. Two rules: when the character wears nothing now,
 the items saved as worn go back on the slots the game saved them on, unchanged; when it wears something now (and
 for any corpse item not saved as worn) they go into the inventory, else the personal stash, largest first, never
-the cube, a shared stash or a slot. An item that finds no room stays on the corpse, and the change is refused with
+the cube, a shared stash or a slot. A save with more than one corpse is read as one list, so an item for a slot
+already filled, or one that cannot be held with the other hand's item (a shield beside a two-handed weapon), is
+stored instead of worn: the game refuses a save that wears both. The line of the pending change counts what really
+moves and names what stays. An item that finds no room stays on the corpse, and the change is refused with
 the words to make room when nothing fits, or when something does not fit and the save holds more than one corpse
 (only a single corpse is rewritten). Socketed items stay in their item, the died mark is left alone (Revive is its
 own button), and the preview lists each item as moved from the corpse. The chat does not have this step.

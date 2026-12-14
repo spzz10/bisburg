@@ -18,6 +18,7 @@ import re
 
 from pd2save import forge, tooltip
 from pd2save.d2s import QUEST_NAMES
+from pd2save.items import MODE_EQUIPPED
 from pd2save.ops import (
     HC_SHARED,
     HC_STASH_FILE,
@@ -404,21 +405,21 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
             raise Refused(f"{a['name']} is not dead")
         return f"{a['name']}: revived (a dead hardcore character, playable again)"
     if op == "corpse_take":
-        s = mgr.run("show", {"name": a["name"], "section": "all"})
-        n = len((s.get("corpse") or {}).get("items") or [])
-        if not n:
-            raise Refused(f"{a['name']} has no items lying on a corpse")
-        wears = any(
-            str(i.get("where") or "").startswith("equipped")
-            for i in s.get("items") or []
-        )
-        return (
-            f"{a['name']}: {n} item{'s' if n != 1 else ''} taken back from its corpse, "
-            + (
-                "into the inventory or stash because it wears other items now"
-                if wears
-                else "worn again on the slots they were on"
+        # the operation's own numbers: what fits now, and where each goes
+        _, ch, worn, stored, left = mgr.corpse_plan(a["name"])
+        to = " and ".join(sorted({place for _, place in stored}))
+        if worn and stored:
+            said = f": {len(worn)} worn again, {len(stored)} into the {to}"
+        elif worn:
+            said = f", worn again on the slot{' it was' if len(worn) == 1 else 's they were'} on"
+        else:  # nothing went on a slot: it wears other items now, or none was saved as worn
+            wears = any(o.mode == MODE_EQUIPPED for o in ch.items.items)
+            said = f", into the {to}" + (
+                " because it wears other items now" if wears else ""
             )
+        return (
+            f"{a['name']}: {_items_n(len(worn) + len(stored))} taken back from its corpse{said}"
+            + (f" ({len(left)} without room left on the corpse)" if left else "")
         )
     if op == "respec":
         said, got = respec_words(mgr, a["name"], a)

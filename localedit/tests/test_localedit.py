@@ -21,7 +21,7 @@ from localedit.resolve import Resolver, merc_can_use
 from pd2save import gamecheck, itemedit
 from pd2save.bits import get_bits, set_bits
 from pd2save.d2s import OFF_STATUS, Character, SharedStash
-from pd2save.items import FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, PAGE_INVENTORY, ItemList, parse_item
+from pd2save.items import FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, PAGE_INVENTORY, ItemList, build_item, parse_item
 from pd2save.ops import HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key
 
 from . import support as names
@@ -1451,6 +1451,11 @@ class Corpse(Sandbox):
             self.mgr.run("corpse_take", {"name": self.who})
         self.assertIn("make room in the inventory or stash", str(r.exception))
         self.assertEqual(self.file.read_bytes(), full)
+        with self.assertRaises(
+            Refused
+        ) as r:  # the plan line refuses as the operation does
+            describe(self.mgr, "corpse_take", {"name": self.who})
+        self.assertIn("make room in the inventory or stash", str(r.exception))
         ch = Character.parse(
             full, TABLES
         )  # one free cell: one ring or amulet fits, the rest stays
@@ -1462,6 +1467,18 @@ class Corpse(Sandbox):
             )
         )
         self.file.write_bytes(ch.to_bytes())
+        plan = rehearse.rehearse_steps(
+            self.mgr,
+            charview.check([{"op": "corpse_take", "args": {"name": self.who}}]),
+            describe,
+            lambda sb: charview.view(sb, self.who),
+        )
+        self.assertIn(
+            "1 item taken back from its corpse, into the inventory because it wears other items now "
+            f"({self.n - 1} without room left on the corpse)",
+            plan.steps[0].line,
+        )
+        self.assertEqual(plan.view["corpse"]["count"], self.n - 1)
         res = self.mgr.run("corpse_take", {"name": self.who})
         c = self.char(self.who)
         self.assertEqual(
@@ -1471,6 +1488,37 @@ class Corpse(Sandbox):
             (len(c.corpses.items), c.corpse_heads), (self.n - 1, [self.HEAD])
         )
         self.assertEqual(c.merc_items.to_bytes(), self.alive.merc_items.to_bytes())
+
+    def test_corpse_hands_that_cannot_be_held_together_are_not_both_worn(self):
+        self.die()
+        ch = Character.parse(self.file.read_bytes(), TABLES)
+        shield = next(i for i in ch.corpses.items if i.location == 5)
+        maul = build_item(
+            TABLES, "mau", guid=7
+        )  # two-handed, on corpse 1; the shield on corpse 2
+        maul.set_position(MODE_EQUIPPED, 4, 0, 0, 0)
+        two = b"".join(
+            self.HEAD + ItemList(b"JM", [i]).to_bytes() for i in (maul, shield)
+        )
+        ch.after_items = b"JM\x02\x00" + two + ch.after_items[ch.corpse_end :]
+        self.file.write_bytes(ch.to_bytes())
+        self.assertEqual(len(self.char(self.who).corpse_heads), 2)
+        said = describe(self.mgr, "corpse_take", {"name": self.who})
+        self.assertIn(
+            "2 items taken back from its corpse: 1 worn again, 1 into the inventory",
+            said,
+        )
+        res = self.mgr.run("corpse_take", {"name": self.who})
+        c = self.char(self.who)
+        worn = [
+            (i.code.strip(), i.location)
+            for i in c.items.items
+            if i.mode == MODE_EQUIPPED
+        ]
+        self.assertEqual((worn, len(res["worn"]), res["left"]), ([("mau", 4)], 1, 0))
+        self.assertEqual(
+            ([x["to"] for x in res["stored"]], c.corpses.items), (["inventory"], [])
+        )
 
     def test_the_corpse_step_is_accepted_and_previewed_as_moved(self):
         self.die()
