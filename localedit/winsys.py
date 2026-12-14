@@ -3,8 +3,8 @@
 PD2 keeps single-player saves in `<Diablo II>\\Save` (not `Saved Games`, not `Save\\ProjectD2`, which holds the
 online characters). The install is found through the registry's `InstallPath` (HKCU, then HKLM's 32-bit view), kept only
 when `ProjectD2\\ProjectDiablo.dll` is there, then a few usual folders. An unelevated game under Program Files may
-have its writes redirected to `%LOCALAPPDATA%\\VirtualStore`: when that copy of the Save folder holds
-characters, it is the one the game reads, so it wins.
+have its writes redirected to `%LOCALAPPDATA%\\VirtualStore`: when both copies of the Save folder hold
+characters, the one with the character the game wrote last wins, and the page can switch to the other.
 """
 
 from __future__ import annotations
@@ -130,16 +130,56 @@ def find_game() -> Path | None:
     return None
 
 
+def _virtual_store(game: Path) -> Path | None:
+    """Where Windows redirects an unelevated game's writes under Program Files, or None (not Windows, no
+    LOCALAPPDATA, or the same folder as `game / "Save"`)."""
+    local = os.environ.get("LOCALAPPDATA") if WINDOWS else None
+    if not local:
+        return None
+    rel = str(game)[len(game.drive):].lstrip("\\/")
+    vs = Path(local) / "VirtualStore" / rel / "Save"
+    return None if os.path.normcase(str(vs)) == os.path.normcase(str(game / "Save")) else vs
+
+
+def legacy_save_dir_for(game: Path) -> Path:
+    """The Save folder the builds before per-folder backups picked (VirtualStore whenever it held a character): the
+    Save folder an existing data/backups was made for, so it stays that folder's backups."""
+    vs = _virtual_store(game)
+    if vs and vs.is_dir() and any(vs.glob("*.d2s")):
+        return vs
+    return game / "Save"
+
+
+def save_dirs_of(game: Path | None) -> list[Path]:
+    """The Save folders of this install that exist: `<game>\\Save`, then its VirtualStore copy."""
+    if not game:
+        return []
+    vs = _virtual_store(game)
+    return [p for p in [game / "Save"] + ([vs] if vs else []) if p.is_dir()]
+
+
+def _newest_d2s(p: Path) -> int | None:
+    try:
+        return max((f.stat().st_mtime_ns for f in p.glob("*.d2s")), default=None)
+    except OSError:
+        return None
+
+
+def save_candidates(game: Path | None) -> list[Path]:
+    """The Save folders of this install with a character in them, the one the game wrote last first (on a tie
+    `<game>\\Save`)."""
+    found = [(t, i, p) for i, p in enumerate(save_dirs_of(game)) if (t := _newest_d2s(p)) is not None]
+    return [p for _, _, p in sorted(found, key=lambda x: (-x[0], x[1]))]
+
+
 def save_dir_for(game: Path) -> Path:
-    save = game / "Save"
-    if WINDOWS:
-        local = Path(os.environ.get("LOCALAPPDATA") or "")
-        drive = game.drive
-        rel = str(game)[len(drive):].lstrip("\\/")
-        vs = local / "VirtualStore" / rel / "Save"
-        if vs.is_dir() and any(vs.glob("*.d2s")):
-            return vs
-    return save
+    """The Save folder to open: the one holding the character the game wrote last (an install under Program Files
+    can have old characters left in VirtualStore and newer ones in `<game>\\Save`, or the other way round)."""
+    if cands := save_candidates(game):
+        return cands[0]
+    if dirs := save_dirs_of(game):
+        return dirs[0]
+    return game / "Save"
 
 
 def game_running() -> bool:

@@ -2,6 +2,20 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: open the Save folder the game wrote last, switch Save or game folders, and keep backups per folder
+
+An install under `Program Files` can have two Save folders: `<Diablo II>\Save` and the copy Windows keeps in
+`%LOCALAPPDATA%\VirtualStore` for a game started without administrator rights. BISburg used to open the
+VirtualStore copy whenever it held any character, so a player whose newer games went to `<Diablo II>\Save` saw
+characters from years ago. Now it opens the folder holding the character the game wrote last (`<Diablo II>\Save` on
+a tie). Under the character list, **Change** takes another Project Diablo 2 folder, and when the install's other Save
+folder also holds characters, **Use that one** switches to it; a folder picked there stays picked on the next start,
+and picking another game folder forgets it. Both refuse while the Character tab has unsaved changes, and a game folder
+without a Save folder yet is refused without closing the one open now. Each Save folder keeps its own backups and its
+own record of what BISburg last wrote, so a same-named character or shared stash in the other folder never shows up
+in **Backups**, **Not in the Save folder any more**, or the "did you play?" warning. The backups made before this
+stay with the Save folder those builds opened.
+
 ## Unreleased: read-only saves still preview cleanly, protected Save folders warn up front, and failed writes stay retryable
 
 Copying a read-only `.d2s` or `.stash` file into the throwaway preview folder used to keep its read-only bit, so

@@ -117,6 +117,11 @@ def _unsaved(s) -> dict:
     return {"unsaved_from": page} if page is not None else {}
 
 
+def _save_key(p: Path) -> str:
+    """A Save folder as one string, however it is spelled (case on Windows, a trailing slash, `..`)."""
+    return os.path.normcase(str(Path(p).resolve()))
+
+
 class App:
     def __init__(self, port: int = PORT, save_dir: str | None = None, game_dir: str | None = None,
                  llama_dir: str | None = None, model_url: str | None = None, data_dir: str | None = None,
@@ -129,8 +134,12 @@ class App:
         cfg = self._read_cfg()
         self.tables_dir = tables_dir
         game = Path(game_dir or cfg.get("game_dir") or "") if (game_dir or cfg.get("game_dir")) else winsys.find_game()
-        save = Path(save_dir or cfg.get("save_dir") or "") if (save_dir or cfg.get("save_dir")) else (
-            winsys.save_dir_for(game) if game else None)
+        # a Save folder given or chosen on the page stays (pinned); else the one the game wrote last
+        pin = save_dir or (cfg.get("save_dir") if isinstance(cfg.get("save_dir"), str) else None)
+        self.save_pinned = bool(save_dir) or bool(pin and Path(pin).is_dir())
+        save = Path(pin) if self.save_pinned else (winsys.save_dir_for(game) if game else None)
+        if pin and not self.save_pinned and not self.cfg_error:   # a chosen Save folder that is gone
+            self.save_cfg(drop=("save_dir",))
         tpl = _template_source()
         if tpl:
             (self.data / "templates").mkdir(exist_ok=True)
@@ -145,15 +154,15 @@ class App:
         self._labels: dict[catalog.Entry, tuple[str, str]] = {}
         self.trial = rehearse.Trial()        # the Character tab's tried copy, kept between its changes
         self.save_problem = ""
+        self.plans: dict[str, dict] = {}
+        self.last: dict | None = None        # the last change made: {"restore": [(name, backup)], "lines": [...]}
+        self.selected: str | None = cfg.get("selected")
         self._open(game, save)
         self.model_url = model_url
         llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
         self.model = ModelServer(self.data, llama if llama.exists() else None, cfg.get("model"))
         self.updates = Updates(bool(cfg.get("updates", True)))
         self.idle_minutes = int(cfg.get("idle_minutes", 10))
-        self.plans: dict[str, dict] = {}
-        self.last: dict | None = None        # the last change made: {"restore": [(name, backup)], "lines": [...]}
-        self.selected: str | None = cfg.get("selected")
         self.token = secrets.token_urlsafe(24)
         self.work = threading.Lock()         # one request at a time against the Save folder
         self.pics = threading.Lock()         # one reader of the install's pictures at a time
@@ -184,10 +193,12 @@ class App:
         self.cfg_error = ""
         return cfg
 
-    def save_cfg(self, **kw) -> bool:
+    def save_cfg(self, drop: tuple[str, ...] = (), **kw) -> bool:
         cfg = self._read_cfg()
         if self.cfg_error:
             return False
+        for k in drop:
+            cfg.pop(k, None)
         cfg.update(kw)
         self.cfg_path.write_text(json.dumps(cfg, indent=1))
         return True
@@ -214,12 +225,36 @@ class App:
         if self.tables_dir and not self.problem:   # development: a fixed table set instead of the install's
             from pd2save.tables import load_tables
             tables = load_tables(self.tables_dir)
-        self.mgr = (SaveManager(save, game, self.data, tables=tables, game_running=winsys.game_running)
+        self.mgr = (SaveManager(save, game, self.data, tables=tables, game_running=winsys.game_running,
+                                backup_dir=self._backups_for(save))
                     if not self.problem else None)
         self.rv = None
         self.tables_state = "loading" if self.mgr else "none"
         self.tables_note = ""
         self._check_save()
+
+    def _backups_for(self, save: Path) -> Path:
+        """The backups folder of this Save folder: data/backups for the one it was made for (backups_home in the
+        config, the Save folder the builds before this one opened), data/backups-<hash> for any other, so two Save
+        folders never mix their backups (same-named characters, the shared stash)."""
+        key = _save_key(save)
+        cfg = self._read_cfg()
+        if self.cfg_error and "backups_home" not in cfg:
+            return self.data / "backups"
+        home = cfg.get("backups_home")
+        home = _save_key(Path(home)) if isinstance(home, str) and home else ""
+        if not home:
+            old = self.data / "backups"
+            if old.is_dir() and any(old.iterdir()):
+                prev = cfg.get("save_dir") if isinstance(cfg.get("save_dir"), str) else ""
+                prev = prev or (str(winsys.legacy_save_dir_for(self.game)) if self.game else "")
+                home = _save_key(Path(prev)) if prev else key
+            else:
+                home = key
+            self.save_cfg(backups_home=home)
+        if key == home:
+            return self.data / "backups"
+        return self.data / f"backups-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:10]}"
 
     def _check_save(self) -> str:
         """Probe whether BISburg can create files in the Save folder; report protected folders, not transient errors."""
@@ -412,17 +447,39 @@ class App:
         save = winsys.save_dir_for(game)
         if self.rv and self.game and str(self.game) == str(game) and self.save == save:
             return {"ok": True}
-        with self.work:
-            self._open(game, save)
         if not save.is_dir():
+            if self.mgr is not None:   # the Save folder open now stays open
+                return {"error": f"Project Diablo 2 is in {game}, but it has no Save folder yet ({save}). Start PD2 "
+                                 "once and make a character first."}
+            with self.work:
+                self._open(game, save)   # first set-up: the card asks for a character instead of the folder
             return {"error": self.problem}
-        if self.cfg_error:
-            saved = False
-        else:
-            keep = {"game_dir": str(game)}
-            if "save_dir" in self._read_cfg():   # an old Save folder of another install would win next start
-                keep["save_dir"] = str(save)
-            saved = self.save_cfg(**keep)
+        with self.work:
+            self.save_pinned = False     # the Save folder this install wrote last, not one of another install
+            self._open(game, save)
+            self.last, self.plans, self.selected = None, {}, None
+        saved = False if self.cfg_error else self.save_cfg(drop=("save_dir",), game_dir=str(game))
+        threading.Thread(target=self._load_tables, daemon=True).start()
+        return {"ok": True, "saved": saved}
+
+    def use_save_dir(self, path) -> dict:
+        """The player picked the other Save folder of this install (its VirtualStore copy, or back): open it and keep
+        it chosen. Only a Save folder of the install open now is taken."""
+        raw = str(path or "").strip().strip('"').strip("'").strip()
+        try:
+            want = _save_key(Path(raw)) if raw else ""
+        except (OSError, ValueError):
+            want = ""
+        chosen = next((d for d in winsys.save_dirs_of(self.game) if want and _save_key(d) == want), None)
+        if chosen is None:
+            return {"error": "That is not a Save folder of this Project Diablo 2 install."}
+        if self.save and _save_key(chosen) == _save_key(self.save):
+            return {"ok": True}
+        with self.work:
+            self.save_pinned = True
+            self._open(self.game, chosen)
+            self.last, self.plans, self.selected = None, {}, None
+        saved = False if self.cfg_error else self.save_cfg(save_dir=str(chosen))
         threading.Thread(target=self._load_tables, daemon=True).start()
         return {"ok": True, "saved": saved}
 
@@ -494,8 +551,13 @@ class App:
         # while the tables are read (start-up, a PD2 update) the list is empty: the selection stays as it is
         if rv is not None and self.selected not in [c["name"] for c in chars if c["editable"]]:
             self.selected = next((c["name"] for c in chars if c["editable"]), None)
+        other = ""
+        if self.game and self.save:   # the install's other Save folder with characters in it, for the page's switch
+            here = _save_key(self.save)
+            other = next((str(p) for p in winsys.save_candidates(self.game) if _save_key(p) != here), "")
         return {"version": __version__, "characters": chars, "gone": gone, "selected": self.selected,
-                "save_dir": str(self.save or ""), "data_dir": str(self.data),
+                "save_dir": str(self.save or ""), "save_pinned": self.save_pinned, "save_other": other,
+                "data_dir": str(self.data),
                 "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
                 "tables_note": self.tables_note, "tables_gen": self.tables_gen,
                 "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
@@ -1079,11 +1141,17 @@ class App:
                  "items_move_all": "Items moved", "items_remove_all": "Items removed",
                  "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied"}
 
+    def _changes_path(self) -> Path:
+        """changes.json of the Save folder open now, beside (never inside) its backups folder: data/changes.json for
+        data/backups, data/changes-<hash>.json for data/backups-<hash>."""
+        b = self.mgr.backup_dir.name if self.mgr else ""
+        return self.data / (f"changes-{b[8:]}.json" if b.startswith("backups-") else "changes.json")
+
     def _log(self) -> dict:
         """changes.json in the app's data folder: a plain label per backup id (the line the player saw), and
         the hash of each save file as BISburg last wrote it (so a restore can tell when the game wrote it since)."""
         try:
-            d = json.loads((self.data / "changes.json").read_text())
+            d = json.loads(self._changes_path().read_text())
         except (OSError, ValueError):
             d = {}
         return {"labels": dict(d.get("labels") or {}), "written": dict(d.get("written") or {})}
@@ -1101,10 +1169,11 @@ class App:
                 if p.exists():
                     log["written"][f] = hashlib.sha256(p.read_bytes()).hexdigest()
         log["labels"] = dict(sorted(log["labels"].items())[-1000:])
-        tmp = self.data / ".changes.json.tmp"
+        dest = self._changes_path()
+        tmp = self.data / f".{dest.name}.tmp"
         try:
             tmp.write_text(json.dumps(log, indent=1))
-            os.replace(tmp, self.data / "changes.json")
+            os.replace(tmp, dest)
         except OSError:
             pass   # the labels are a nicety: a write that failed is still made and backed up
 
@@ -1553,6 +1622,7 @@ def make_handler(app: App):
                      "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
                      "/api/settings": lambda: app.settings(body),
                      "/api/game_dir": lambda: app.use_game_dir(body.get("path")),
+                     "/api/save_dir": lambda: app.use_save_dir(body.get("path")),
                      "/api/save_check": app.save_check,
                      "/api/tables/retry": lambda: app.retry_tables(),
                      "/api/bye": lambda: app.bye(body.get("tab")),

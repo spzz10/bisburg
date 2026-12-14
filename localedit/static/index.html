@@ -115,6 +115,9 @@
   #imp button { font-size:13px; }
   #imp .imp-note { color:var(--text-4); font-size:12px; margin:0; }
   .folder { color:var(--text-4); font-size:11.5px; line-height:1.4; margin:auto 8px 0; padding-top:18px; word-break:break-all; }
+  .folder button { font-size:12px; padding:3px 8px; margin-top:4px; } .folder .frow { margin-top:6px; gap:6px; }
+  .folder .field { font-size:12px; min-width:0; } .folder .other { margin-top:8px; }
+  aside .folder .hint, aside .folder .err { margin:4px 0 0; font-size:11.5px; }
   .hint { color:var(--text-3); font-size:13px; }
   aside .hint { margin:0 8px 8px; }
   aside .err { margin:0 8px 10px; font-size:12.5px; line-height:1.4; }
@@ -398,7 +401,7 @@ function renderState() {
   }
   if (!st.characters.length && st.tables === "ready") box.append(el("div", "hint", "No single-player characters in this folder."));
   if (st.tables === "loading") box.append(el("div", "hint", "Reading the game's tables (first start: about a minute)…"));
-  $("#folder").textContent = st.save_dir ? "Save folder: " + st.save_dir : "";
+  folderBox();
   setupCard();
   if (panelEl && !panelEl.contains(document.activeElement)) fillPanel();
   CV.tick();
@@ -551,6 +554,58 @@ function gameFolder() {
   if (folderMsg && folderMsg !== st.problem) setupEl.append(el("div", "err", folderMsg));
   setupEl.append(el("div", "hint", "The folder with Game.exe and the ProjectD2 folder in it. In Windows Explorer: " +
     "open it, click the address bar, copy, and paste it here."));
+}
+
+// The Save folder in use, and a way to change it: another PD2 folder, or this install's other Save folder (the
+// VirtualStore copy Windows keeps for a game under Program Files). The form stays as it is while it is typed in.
+let changing = false, changeTyped = null, changeMsg = null;
+function folderBox() {
+  const box = $("#folder");
+  if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+  box.replaceChildren();
+  if (!st.save_dir) return;
+  box.append(el("div", "", "Save folder: " + st.save_dir));
+  if (!changing) {
+    const cb = el("button", "ghost", "Change"); cb.type = "button";
+    cb.title = "Use the characters of another Project Diablo 2 folder";
+    cb.onclick = () => { changing = true; changeMsg = null; folderBox(); const f = $("#folder-game"); if (f) f.focus(); };
+    box.append(cb);
+  } else {
+    const f = el("input", "field"); f.id = "folder-game"; f.spellcheck = false; f.placeholder = "D:\\Games\\Diablo II";
+    f.value = changeTyped ?? (st.game_dir || ""); f.setAttribute("aria-label", "Project Diablo 2 folder");
+    const go = el("button", "primary", "Use this folder"); go.type = "button";
+    const no = el("button", "ghost", "Cancel"); no.type = "button";
+    f.oninput = () => { changeTyped = f.value; };
+    f.onkeydown = (e) => { if (e.key === "Enter") go.click(); else if (e.key === "Escape") no.click(); };
+    go.onclick = () => { changeTyped = f.value; switchFolder("/api/game_dir", f.value, go); };
+    no.onclick = () => { changing = false; changeTyped = null; changeMsg = null; folderBox(); };
+    const row = el("div", "frow"); row.append(f);
+    const acts = el("div", "frow"); acts.append(go, no);
+    box.append(row, acts, el("div", "hint", "The folder with Game.exe and the ProjectD2 folder in it."));
+  }
+  if (st.save_other) {
+    const o = el("div", "other", "This install has another Save folder with characters: " + st.save_other + ". " +
+      (st.save_pinned ? "You chose this one." : "BISburg opened the one written last."));
+    const ub = el("button", "ghost", "Use that one"); ub.type = "button";
+    ub.onclick = () => switchFolder("/api/save_dir", st.save_other, ub);
+    box.append(o, ub);
+  }
+  if (changeMsg) box.append(el("div", "err", changeMsg));
+}
+async function switchFolder(path, value, b) {
+  changeMsg = null;
+  if (CV.unsaved() > 0) { changeMsg = "Save or discard the unsaved changes on the Character tab first."; folderBox(); return; }
+  if ($("#folder").contains(document.activeElement)) document.activeElement.blur();
+  b.disabled = true;
+  let r;
+  try { r = await api(path, { path: value }); }
+  catch (e) { r = { error: "BISburg did not answer." }; }
+  b.disabled = false;
+  if (r.error) { changeMsg = r.error; folderBox(); return; }
+  changing = false; changeTyped = null;
+  st.selected = null; CV.switched(); await poll();
+  say("bot done", "Now editing the characters in " + st.save_dir + "." +
+    (r.saved === false ? " It is not kept for next time while the settings file is broken." : ""));
 }
 
 function tablesProblem() {   // the game's tables could not be read: one next step and Try again

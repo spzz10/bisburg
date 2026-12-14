@@ -345,7 +345,8 @@ class SaveManager:
                  tables: Tables | None = None,
                  game_running: Callable[[], bool] = game_running_proc,
                  clock: Callable[[], float] = time.time, writes_enabled: bool = True,
-                 checks_dir: str | Path | None = None, durable: bool = True):
+                 checks_dir: str | Path | None = None, durable: bool = True,
+                 backup_dir: str | Path | None = None):
         self.writes_enabled = writes_enabled
         # Writes and backups flushed to disk before they count. False only for a throwaway copy of a Save folder
         # (localedit.rehearse): the same temp file, swap, read-back check and validation, without the flushes.
@@ -354,7 +355,8 @@ class SaveManager:
         self.save_dir = Path(save_dir).resolve()
         self.game_dir = Path(game_dir) if game_dir else None
         self.data_dir = Path(data_dir)
-        self.backup_dir = self.data_dir / "backups"
+        # one folder of backups per Save folder (localedit.app._backups_for); data_dir/backups by default
+        self.backup_dir = Path(backup_dir) if backup_dir is not None else self.data_dir / "backups"
         self.queue_file = self.data_dir / "staged.json"
         self.template_dir = self.data_dir / "templates"
         # pd2save with its tests, for the patch check's suite run (deploy/savehost/install.sh, D293.3)

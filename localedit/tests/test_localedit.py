@@ -1845,3 +1845,164 @@ class SaveFolderAccess(LocalPage):
         self.assertEqual(out["save_problem"], "")
         state = json.loads(self.req("/api/state")[1])
         self.assertEqual(state["save_problem"], "")
+
+
+class SaveFolders(unittest.TestCase):
+    """An install with two Save folders (`<game>\\Save` and its VirtualStore copy): the one the game wrote last
+    opens, the page switches between them, and each keeps its own backups and changes.json."""
+
+    who = "PaladinHammerdi"
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from localedit import winsys
+        self.winsys = winsys
+        self.tmp = Path(tempfile.mkdtemp(suffix="_bisburg"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.game = self.pd2("Diablo II")
+        self.gs = self.game / "Save"
+        self.vs = self.tmp / "local" / "VirtualStore" / str(self.game).lstrip("\\/") / "Save"
+        self.data = self.tmp / "data"
+        for p in (mock.patch.object(winsys, "WINDOWS", True),
+                  mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.tmp / "local")}),
+                  mock.patch.object(winsys, "game_running", return_value=False),
+                  mock.patch("pd2save.tables.load_tables", return_value=TABLES)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def pd2(self, name: str) -> Path:
+        game = self.tmp / name
+        (game / "ProjectD2").mkdir(parents=True)
+        (game / "ProjectD2" / "ProjectDiablo.dll").write_bytes(b"")
+        return game
+
+    def fill(self, folder: Path, t: int | None = None) -> Path:
+        import shutil
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in [p for p in SAVES if p.stem == self.who] + [STASH]:
+            shutil.copy(f, folder / f.name)
+        if t is not None:
+            os.utime(folder / f"{self.who}.d2s", ns=(t, t))
+        return folder
+
+    def open(self, ready=True, **kw):
+        from localedit import app as appmod
+        a = appmod.App(port=0, data_dir=str(self.data), tables_dir="fixture", model_url="http://127.0.0.1:9", **kw)
+        self.addCleanup(a.trial.close)
+        if ready:
+            self.ready(a)
+        return a
+
+    def ready(self, a):
+        import time
+        a._load_tables()
+        end = time.time() + 5
+        while a.tables_state != "ready" and time.time() < end:   # the switch's own reader thread
+            time.sleep(0.01)
+        self.assertEqual(a.tables_state, "ready", a.problem)
+
+    def write(self, a, *steps):
+        out = a.change(self.who, list(steps))
+        self.assertIn("id", out, out)
+        self.assertTrue(a.apply(out["id"])["done"])
+
+    def cfg(self) -> dict:
+        return json.loads((self.data / "config.json").read_text())
+
+    def test_the_folder_the_game_wrote_last_opens(self):
+        pick = self.winsys.save_dir_for
+        self.assertEqual(pick(self.game), self.gs)                 # neither folder there
+        self.gs.mkdir()
+        self.vs.mkdir(parents=True)
+        self.assertEqual(pick(self.game), self.gs)                 # neither holds a character
+        self.fill(self.vs, 2_000_000_000_000_000_000)
+        self.assertEqual(pick(self.game), self.vs)                 # only VirtualStore does
+        self.fill(self.gs, 1_000_000_000_000_000_000)
+        self.assertEqual(pick(self.game), self.vs)                 # VirtualStore written last
+        self.assertEqual(self.winsys.legacy_save_dir_for(self.game), self.vs)
+        self.fill(self.gs, 3_000_000_000_000_000_000)
+        self.assertEqual(pick(self.game), self.gs)                 # <game>\Save written last
+        self.assertEqual(self.winsys.save_candidates(self.game), [self.gs, self.vs])
+        self.fill(self.vs, 3_000_000_000_000_000_000)
+        self.assertEqual(pick(self.game), self.gs)                 # a tie: <game>\Save
+        (self.vs / f"{self.who}.d2s").unlink()
+        self.assertEqual(pick(self.game), self.gs)                 # only <game>\Save holds one
+        with mock.patch.object(self.winsys, "WINDOWS", False):
+            self.assertEqual(self.winsys.save_dirs_of(self.game), [self.gs])
+
+    def test_switching_folders(self):
+        self.fill(self.gs, 1_000_000_000_000_000_000)
+        self.fill(self.vs, 2_000_000_000_000_000_000)
+        a = self.open(game_dir=str(self.game))
+        st = a.state()
+        self.assertEqual((a.save, st["save_pinned"], st["save_other"]), (self.vs, False, str(self.gs)))
+        old = a.mgr.backup_dir
+        a.last, a.plans, a.selected = {"lines": ["x"]}, {"p": {}}, self.who
+        for bad in (str(self.tmp), str(self.game), "", None):       # not a Save folder of this install
+            self.assertIn("error", a.use_save_dir(bad))
+            self.assertEqual((a.save, a.selected, a.mgr.backup_dir), (self.vs, self.who, old))
+        self.assertEqual(a.use_save_dir(str(self.gs)), {"ok": True, "saved": True})
+        self.assertEqual((a.save, a.last, a.plans, a.selected), (self.gs, None, {}, None))
+        self.assertNotEqual(a.mgr.backup_dir, old)
+        self.ready(a)
+        st = a.state()
+        self.assertEqual((st["save_dir"], st["save_pinned"], st["save_other"]), (str(self.gs), True, str(self.vs)))
+        self.assertEqual(self.cfg()["save_dir"], str(self.gs))
+        self.assertEqual(a.use_save_dir(str(self.gs) + os.sep), {"ok": True})   # the one open now: nothing to do
+
+    def test_each_folder_keeps_its_own_backups_and_written_hashes(self):
+        self.fill(self.gs, 2_000_000_000_000_000_000)
+        self.fill(self.vs, 1_000_000_000_000_000_000)
+        a = self.open(game_dir=str(self.game))
+        self.assertEqual(a.save, self.gs)
+        self.write(a, {"op": "set_gold", "args": {"name": self.who, "gold": 1234}},
+                   {"op": "stash_counters", "args": {"counts": {"r01": 5}}})
+        labels = [b["label"] for b in a.backups(self.who, stash=True)["backups"]]
+        self.assertTrue(labels and a.state()["can_undo"])
+        a.use_save_dir(str(self.vs))
+        self.ready(a)
+        st = a.state()
+        self.assertEqual((st["gone"], st["can_undo"]), ([], False))
+        self.assertFalse(a.mgr.backup_dir.exists() and any(a.mgr.backup_dir.iterdir()))
+        for stash in (False, True):
+            r = a.backups(self.who, stash=stash)
+            self.assertEqual((r["backups"], r["played"]), ([], False))
+        self.write(a, {"op": "stash_counters", "args": {"counts": {"r02": 7}}})
+        a.use_save_dir(str(self.gs))
+        self.ready(a)
+        r = a.backups(self.who, stash=True)
+        self.assertEqual(([b["label"] for b in r["backups"]], r["played"]), (labels, False))
+        self.assertFalse(a.backups(self.who)["played"])
+        self.assertTrue(all(p.is_dir() for p in a.mgr.backup_dir.iterdir()))
+        self.assertEqual(sorted(p.name for p in self.data.glob("changes*.json")),
+                         sorted(["changes.json", f"changes-{a._backups_for(self.vs).name[8:]}.json"]))
+
+    def test_legacy_backups_a_gone_pin_and_another_install(self):
+        from localedit.app import _save_key
+        self.fill(self.gs, 2_000_000_000_000_000_000)
+        self.fill(self.vs, 1_000_000_000_000_000_000)
+        (self.data / "backups" / "20260101-000000-old").mkdir(parents=True)   # made by a build before this one
+        (self.data / "config.json").write_text(json.dumps({"save_dir": str(self.tmp / "gone" / "Save")}))
+        a = self.open(game_dir=str(self.game))
+        self.assertEqual((a.save, a.save_pinned, a.state()["save_pinned"]), (self.gs, False, False))
+        self.assertNotIn("save_dir", self.cfg())
+        self.assertEqual(self.cfg()["backups_home"], _save_key(self.winsys.legacy_save_dir_for(self.game)))
+        self.assertTrue(a.mgr.backup_dir.name.startswith("backups-"))
+        a.use_save_dir(str(self.vs))
+        self.assertEqual(a.mgr.backup_dir, self.data / "backups")   # the old backups stay with VirtualStore
+        self.ready(a)
+        other = self.pd2("Other PD2")
+        self.fill(other / "Save")
+        self.assertEqual(a.use_game_dir(str(other)), {"ok": True, "saved": True})
+        self.assertEqual((a.game, a.save, a.save_pinned, a.selected), (other, other / "Save", False, None))
+        self.assertNotIn("save_dir", self.cfg())
+        self.assertEqual(self.cfg()["game_dir"], str(other))
+        self.ready(a)
+        mgr, bare = a.mgr, self.pd2("Bare PD2")                        # PD2 never started: no Save folder
+        self.assertIn("no Save folder yet", a.use_game_dir(str(bare))["error"])
+        self.assertEqual((a.mgr, a.game, a.problem), (mgr, other, ""))  # the open folder stays open
+        b = self.open(ready=False, game_dir=str(self.tmp / "not PD2"))
+        self.assertEqual((b.problem_kind, b.mgr), ("no_game", None))
+        self.assertIn("error", b.use_game_dir(str(bare)))
+        self.assertEqual((b.problem_kind, b.game), ("no_save", bare))

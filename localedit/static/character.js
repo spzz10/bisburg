@@ -48,6 +48,7 @@ const CV = (() => {
   let reread = false;   // Diablo II was closed, or the app read the game's new tables: a re-read of the files is owed
   let why = "";         // what the owed re-read says when nothing is pending ("" says nothing)
   let forget = false;   // the next render() does not carry drafts over (another character, saved, discarded)
+  let switching = false;   // another Save folder was opened: its first read of the tables is not a PD2 update
   const clean = (s) => String(s ?? "").replace(/(?:Ã¿|ÿ)c./g, "");
   const fmt = (n) => (n === null || n === undefined || n === "" ? "–" : Number(n).toLocaleString("en-US"));
   const initials = (s) => String(s || "?").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
@@ -1728,11 +1729,24 @@ const CV = (() => {
   }
   function select(name) { follow(name); if (S.stale && !root().hidden) refresh(); }       // another character in the list
   function stale(note) { S.stale = true; S.gen++; if (note) S.note = note; if (!root().hidden) refresh(); }   // the files changed elsewhere (chat, Undo)
+  function switched() {   // another Save folder (or game folder) is open: nothing of the old one's characters stays
+    clearTimeout(S.skT); S.skillEdit = null; unqueue();
+    S.pending = []; S.groups = []; S.plan = null; S.folded = false; S.sel = null; S.edit = null; S.build = null;
+    S.bk = null; S.note = null; S.copy = false; S.name = null; S.view = null;
+    forget = true; S.stale = true; S.gen++; reread = false; why = ""; switching = true;
+    render();
+  }
   function tick() {
     const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running;
     const on = !!(st && st.game_running);
     if (ran === true && !on) { reread = true; why = "Diablo II was closed: the tab now shows the character as the game saved it."; }
     ran = on;
+    if (switching) {   // the new folder's characters are read once its tables are: then its selected one is shown
+      if (!st || st.tables === "loading") return;
+      switching = false; gen = st.tables_gen;
+      if (st.selected) select(st.selected); else render();
+      return;
+    }
     if (st && st.tables_gen != null) {   // a page opened mid-session only records it; the start-up read (0->1) is quiet
       if (gen !== null && st.tables_gen !== gen) {
         reread = true;
@@ -1753,5 +1767,5 @@ const CV = (() => {
     const n = S.pending.length ? (S.plan ? S.plan.lines.length + (S.folded ? 1 : 0) : S.pending.length) : 0;
     return n + (clicks() ? 1 : 0) + S.queue.length;
   }
-  return { show, select, stale, tick, pic, unsaved };   // pic: the chat's item cards show the same pictures
+  return { show, select, stale, switched, tick, pic, unsaved };   // pic: the chat's item cards show the same pictures
 })();
