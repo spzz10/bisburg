@@ -280,8 +280,8 @@ const CV = (() => {
 
   /* ---- item tiles and the tooltip */
   const isSel = (owner, it) => !!S.sel && S.sel.owner === owner && S.sel.key === it.key;
-  function tile(owner, it, w, hh) {
-    const t = h("div", { class: `it q-${qcls(it)}${w === 1 ? " tiny" : ""}${isSel(owner, it) ? " sel" : ""}`, draggable: "true",
+  function tile(owner, it, w, hh, locked) {
+    const t = h("div", { class: `it q-${qcls(it)}${w === 1 ? " tiny" : ""}${isSel(owner, it) ? " sel" : ""}`, draggable: locked ? "false" : "true",
       tabindex: "0", role: "button", "aria-label": `${names(it)[0]}, ${it.where || ""}` });
     const p = pic(it);
     if (p) t.append(p);
@@ -300,6 +300,7 @@ const CV = (() => {
     t.addEventListener("mousemove", moveTip);
     t.addEventListener("mouseleave", hideTip);
     t.addEventListener("dragstart", (e) => {
+      if (locked) { e.preventDefault(); return; }   // a dead mercenary's gear: selectable, never dragged off
       const r = t.getBoundingClientRect();
       S.drag = { owner, key: it.key, it, w, h: hh,
         gx: Math.min(w - 1, Math.max(0, Math.floor((e.clientX - r.left) / PITCH))),
@@ -667,7 +668,7 @@ const CV = (() => {
       const it = by[name];
       let box;
       if (it) {
-        box = tile(owner, it, ...size(it));
+        box = tile(owner, it, ...size(it), merc && !!dead);
         box.classList.add("dslot"); box.classList.toggle("tiny", w * k < 44);
         if (w * k < 44) box.querySelector(".lbl").textContent = initials(names(it)[0]);
       } else box = h("div", { class: "dslot vacant" }, h("span", { text: SLOT_LABEL[key] || key }));
@@ -797,8 +798,9 @@ const CV = (() => {
       const wear = !cp && it.mode === 0 && slots.length > 0;
       if (wear) {
         const eqArgs = { name: v.name, owner, key: it.key };
-        const set2 = (slots.includes("right hand") || slots.includes("left hand")) && S.swap === 2;
-        if (set2) eqArgs.weapon_set = 2;
+        const hand = slots.includes("right hand") || slots.includes("left hand");
+        const set2 = hand && S.swap === 2;
+        if (hand) eqArgs.weapon_set = S.swap;   // the open I/II tab, as a drop on the doll does (else the save's active set)
         if (slots.length === 2 && slots.includes("right ring") && slots.includes("left ring")) {
           const worn = new Set(v.items.filter((x) => x.mode === 1).map(slotOf));
           if (worn.has("right ring") && !worn.has("left ring")) eqArgs.slot = "left ring";

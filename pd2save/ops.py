@@ -3720,7 +3720,9 @@ class SaveManager:
             new_level = st["level"]
         else:  # a new hire: the type's hiring level, as low as the character allows
             new_level = min(info["hire_level"], cap)
-        if level is not None or st is None:
+        type_changed = st is not None and type is not None and type != st["id"]
+        level_changed = st is not None and level is not None and level != st["level"]
+        if st is None or level_changed:
             if not 1 <= new_level <= cap:
                 raise Refused(
                     f"mercenary level must be 1-{cap} (not above {ch.name}'s level, "
@@ -3742,9 +3744,11 @@ class SaveManager:
         items = list(ch.merc_items.items) if ch.merc_items else []
         kept: list[Item] = items
         moved: list[tuple[Item, str]] = []
-        if st is not None and (type is not None or level is not None) and items:
+        if (type_changed or level_changed) and items:
             stats = mercmod.base_stats(info, new_level)
-            kept, moved = self._merc_gear_eviction(ch, info["act"], new_level, stats, items)
+            kept, moved = self._merc_gear_eviction(
+                ch, info["act"], new_level, stats, items
+            )
         flags = st["flags"] if st is not None else 0
         if revive:
             flags &= ~mercmod.MERC_DEAD
@@ -4674,7 +4678,8 @@ class SaveManager:
         try:
             loc = mercmod.slot_for(t, st["info"]["act"], it)
             d = t.item(it.code)
-            if it.flag(FLAG_QUEST) or (d and d.quest):
+            # the tables decide: flag bit 0 is also set on ordinary items a hireling wore
+            if d and d.quest:
                 raise mercmod.MercError("quest items cannot be given to a mercenary")
             cls = mercmod._type_class(t, it)
             if cls and cls not in mercmod.GEAR_RULES[st["info"]["act"]]["classes"]:
@@ -4820,7 +4825,8 @@ class SaveManager:
         if src in ("self", "shared", "other") and it.mode != MODE_STORED:
             raise Refused("only an item in an inventory, stash or cube can be put on (it is already worn; "
                           "copy = true puts on a copy)")
-        if it.flag(FLAG_QUEST) or (t.item(it.code) and t.item(it.code).quest):
+        # the tables decide, not flag bit 0: it is also set on gear a hireling wore
+        if t.item(it.code) and t.item(it.code).quest:
             raise Refused("quest items are not put on here")
         if not it.compact and not it.flag(FLAG_IDENTIFIED):
             raise Refused("the item is not identified")

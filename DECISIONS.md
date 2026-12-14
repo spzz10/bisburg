@@ -18,6 +18,13 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   Rogues), **Give to mercenary** is hidden for items the current mercenary cannot wear, **Put on** follows
   Weapon Set II when swap II is open and fills an empty second ring finger before replacing the first ring,
   and a dead mercenary blocks drag-drop and disables take-off buttons beside an inline **Revive** button.
+- **Put on** always names the open I/II tab for a hand item, as a drop on the doll does: left out, the operation
+  uses the set the save was left on, which put a Set I weapon on Set II for a character saved on swap.
+- A dead mercenary's worn items cannot be dragged off (they stay selectable for **Revive** and **Edit item**).
+- Only the tables decide what is a quest item for wearing (`Misc.txt` quest), never item flag bit 0: the game sets
+  that bit on ordinary items a hireling wore, so gear taken off a mercenary could otherwise never be put on.
+- A type or level sent unchanged with a revive or rename (the same type id, the same level) counts as no change:
+  no level cap, no gear check.
 
 ## Unreleased: Find in saves, under the character list
 

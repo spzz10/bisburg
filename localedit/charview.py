@@ -380,16 +380,18 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
             types = mgr._merc_types()
             st = mgr._merc_state(ch, types)
             if st is not None:
-                info = types[a["type"]] if "type" in a else st["info"]
+                type_changed = a.get("type") is not None and a["type"] != st["id"]
+                level_changed = a.get("level") is not None and a["level"] != st["level"]
+                info = types[a["type"]] if type_changed else st["info"]
                 max_lvl = mercmod.max_merc_level(mgr.tables)
-                new_level = a["level"] if "level" in a else st["level"]
+                new_level = a["level"] if level_changed else st["level"]
                 level_ok = (
                     1 <= new_level <= min(ch.level, max_lvl)
-                    if "level" in a
+                    if level_changed
                     else 1 <= new_level <= max_lvl
                 )
                 items = list(ch.merc_items.items) if ch.merc_items else []
-                if level_ok and items:
+                if (type_changed or level_changed) and level_ok and items:
                     _, moved = mgr._merc_gear_eviction(
                         ch,
                         info["act"],

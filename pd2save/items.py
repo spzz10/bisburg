@@ -509,7 +509,8 @@ class Item:
                   for i, slot in enumerate(tooltip.GEM_SLOTS)}
             d["gem_lines"] = {k: v for k, v in gl.items() if v}
         d["req"] = self.requirements(t)
-        if bdef is not None and not bdef.quest and not self.flag(FLAG_QUEST):
+        # the tables decide, not flag bit 0: it is also set on gear a hireling wore (merc.check_item)
+        if bdef is not None and not bdef.quest:
             from . import sheet
 
             slots = [s for s in sheet.slot_choices(t, self) if s != "charm"]
