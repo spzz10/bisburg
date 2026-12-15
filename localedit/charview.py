@@ -96,7 +96,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
 }
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "clear_runeword", "unsocket_to",
-                "repair", "quantity", "upgrade", "desecrate", "rare_name", "recharge", "identify"}
+                "repair", "quantity", "upgrade", "desecrate", "rare_name", "recharge", "identify", "personalize"}
 _SPEC_KEYS = {
     "quality",
     "id",
@@ -241,6 +241,9 @@ def _changes_bad(ch: dict) -> str | None:
         return "which corruption?"
     if "desecrate" in ch and not _int(ch["desecrate"]):
         return "which desecration?"
+    if "personalize" in ch and not (ch["personalize"] is None or (isinstance(ch["personalize"], str)
+                                                                  and 2 <= len(ch["personalize"]) <= 15)):
+        return "personalize is a name of 2 to 15 letters, or null to remove it"   # the exact rules are pd2save's
     f = ch.get("fillers", [])
     if not isinstance(f, list) or len(f) > 6 or not all(
             (isinstance(x, str) and 0 < len(x) <= 4) or (isinstance(x, dict) and len(x) == 1 and (
@@ -753,6 +756,8 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         said.append("repaired")
     if ch.get("recharge"):
         said.append("recharged")
+    if "personalize" in ch:
+        said.append(f"personalized as {ch['personalize']}" if ch["personalize"] else "personalization removed")
     where = f"{a['owner']}'s mercenary" if merc and _of_char(a["owner"]) else "the mercenary" if merc else (
         (before.get("where") or "?") + _of_char(a["owner"]))
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
@@ -906,6 +911,8 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "repair": bool(o.get("needs_repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
             **({"durability": o.get("durability")} if o.get("needs_repair") else {}),
             "recharge": bool(o.get("needs_recharge")), "identify": bool(o.get("identify")),
+            "personalize": bool(o.get("personalize")),
+            **({"personalized": o["personalized"]} if o.get("personalized") else {}),
             **({"identify_why": o["identify_why"]} if o.get("identify_why") else {}),
             **({"rare_name": o["rare_name"]} if rn.get("prefixes") and rn.get("suffixes") else {}),
             "corruption_left": _left_out(o.get("corruptions")),

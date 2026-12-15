@@ -457,7 +457,17 @@ def _item(d: dict, owner: str = "") -> dict:
         "durability": d.get("durability"),
         "unidentified": bool(d.get("unidentified")),
         "inv": d.get("inv", ""),
+        "personalized": d.get("personalized") or "",
+        "set_lines": _set_lines(d),
     }
+
+
+def _set_lines(d: dict) -> list:
+    """A set item's own bonus lines, flat, each with what turns its list on (" (2 Items)"; Item.describe's
+    set_requires), so a preview shows them and an edited partial-set roll diffs like any other line."""
+    lists = d.get("set_lines") or []
+    reqs = list(d.get("set_requires") or []) + [""] * len(lists)
+    return [f"{line} {req}" if req else line for lst, req in zip(lists, reqs) for line in lst]
 
 
 def _snap(mgr: SaveManager, file: str) -> dict:
@@ -515,6 +525,8 @@ def _ikey(i: dict) -> tuple:
         i.get("quantity"),
         i.get("durability"),
         bool(i.get("unidentified")),
+        i.get("personalized", ""),
+        tuple(i.get("set_lines") or ()),
     )
 
 
@@ -591,6 +603,7 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
                     "old": byk[k],
                     "new": byk[m],
                     "lines": _line_diff(list(k[1]), list(m[1])),
+                    "set_lines": _line_diff(list(byk[k].get("set_lines") or ()), list(byk[m].get("set_lines") or ())),
                 }
             )
             removed.remove(k)
@@ -639,6 +652,7 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
                     "old": ok,
                     "new": byk[m],
                     "lines": _line_diff(list(k[1]), list(m[1])),
+                    "set_lines": _line_diff(list(ok.get("set_lines") or ()), list(byk[m].get("set_lines") or ())),
                 }
             )
             removed.remove(k)

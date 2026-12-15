@@ -193,6 +193,7 @@
   .item .ipic { flex:none; max-width:46px; max-height:58px; object-fit:contain; margin:-2px -2px 0 0; filter:drop-shadow(0 2px 3px rgba(0,0,0,.55)); }
   .item ul { list-style:none; margin:8px 0 0; padding:8px 0 0; border-top:1px solid var(--line-1); }
   .item ul > li { margin:2px 0; padding:0; color:var(--mod); line-height:1.4; } .item ul > li::before { content:none; }
+  .item ul.sl > li { color:var(--game-green); } .item ul + ul.sl { margin-top:0; padding-top:0; border-top:0; }
   .item .rq { color:var(--text-4); font-size:12px; margin-top:8px; }
   .item ul > li.was { color:var(--text-4); text-decoration:line-through; } .item ul > li.now { color:var(--ok); font-weight:600; }
   .item .b .now, .item .rq .now { color:var(--ok); font-weight:600; }
@@ -722,11 +723,17 @@ const reqParts = (rq) => {
   return [rq.level ? `level ${rq.level}` : "", rq.str ? `strength ${rq.str}` : "", rq.dex ? `dexterity ${rq.dex}` : ""].filter(Boolean).join(", ");
 };
 
+// Anya's personalization goes first, with the game's English possessive: "Hammy's Shako", "Bess' Shako"
+function persTitle(it, title) {
+  const p = String(it.personalized || "").replace(/(?:Ã¿|ÿ)c./g, "");
+  return p ? `${p}${/[sS]$/.test(p) ? "'" : "'s"} ${title}` : title;
+}
+
 function itemCard(it, gone) {
   const q = it.runeword ? "runeword" : it.quality;
   const c = el("div", "item iq-" + q + (gone ? " gone" : ""));
   const head = el("div", "ih"), tx = el("div");
-  tx.append(el("div", "n q-" + q, it.name));
+  tx.append(el("div", "n q-" + q, persTitle(it, it.name)));
   const sub = [
     it.where,
     it.ethereal ? "ethereal" : "",
@@ -741,6 +748,9 @@ function itemCard(it, gone) {
   if (im) head.append(im);
   c.append(head);
   if (!gone && it.lines && it.lines.length) { const ul = el("ul"); it.lines.forEach((l) => ul.append(el("li", "", l))); c.append(ul); }
+  if (!gone && it.set_lines && it.set_lines.length) {   // the set item's own partial-set bonuses, in the game's green
+    const ul = el("ul", "sl"); it.set_lines.forEach((l) => ul.append(el("li", "", l))); c.append(ul);
+  }
   const rp = reqParts(it.req);
   if (!gone && rp) c.append(el("div", "rq", "Needs " + rp));
   return c;
@@ -750,11 +760,12 @@ function changedCard(ch) {   // an item edited in place: its new card, each diff
   const now = ch.new || {}, was = ch.old || {};
   const c = itemCard(now, false);
   const nEl = c.querySelector(".n");
-  if (nEl && was.name && was.name !== now.name) {
+  const persCh = (was.personalized || "") !== (now.personalized || "");
+  if (nEl && was.name && (was.name !== now.name || persCh)) {
     const suf = now.base ? ` (${now.base})` : "";
-    if (was.base && now.base && was.base !== now.base && now.name.endsWith(suf))
-      nEl.textContent = `${now.name.slice(0, -suf.length)} (${was.base} → ${now.base})`;
-    else nEl.textContent = `${was.name} → ${now.name}`;
+    if (!persCh && was.base && now.base && was.base !== now.base && now.name.endsWith(suf))
+      nEl.textContent = persTitle(now, `${now.name.slice(0, -suf.length)} (${was.base} → ${now.base})`);
+    else nEl.textContent = `${persTitle(was, was.name)} → ${persTitle(now, now.name)}`;
   }
   const subParts = [];
   const pushSub = (text, changed = false) => { if (text) subParts.push([text, changed]); };
@@ -788,12 +799,20 @@ function changedCard(ch) {   // an item edited in place: its new card, each diff
       subEl.append(chg ? el("span", "now", txt) : txt);
     });
   } else if (subEl) subEl.remove();
-  const oldUl = c.querySelector("ul");
+  const oldUl = c.querySelector("ul:not(.sl)");
   if (ch.lines && ch.lines.length) {
     const ul = el("ul");
     ch.lines.forEach(([m, l]) => ul.append(el("li", m === "-" ? "was" : m === "+" ? "now" : "", l)));
     if (oldUl) oldUl.replaceWith(ul); else c.querySelector(".ih").after(ul);
   } else if (oldUl) oldUl.remove();
+  const oldSl = c.querySelector("ul.sl");
+  if (Array.isArray(ch.set_lines)) {   // the partial-set bonuses, diffed the same way
+    if (ch.set_lines.length) {
+      const ul = el("ul", "sl");
+      ch.set_lines.forEach(([m, l]) => ul.append(el("li", m === "-" ? "was" : m === "+" ? "now" : "", l)));
+      if (oldSl) oldSl.replaceWith(ul); else (c.querySelector("ul:not(.sl)") || c.querySelector(".ih")).after(ul);
+    } else if (oldSl) oldSl.remove();
+  }
   const wRp = reqParts(was.req), nRp = reqParts(now.req);
   if (wRp !== nRp) {
     let rqEl = c.querySelector(".rq");

@@ -2,6 +2,23 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: set items show their partial-set bonuses, and Edit item personalizes
+
+- An item's tooltip and the change preview show a set item's own partial-set bonus lists in the game's green,
+  each with what turns it on, as the game's tooltip does: "(2 Items)" for a list that counts the set's items
+  worn (SetItems.txt `add func` 2), the other set item's name for one that needs that item worn (`add func` 1),
+  nothing for one that is always on. `Item.describe` keeps `set_lines` as it was and adds `set_requires`, one
+  label per list. The tooltip also shows the roll range of a rolled base defense.
+- A set item with no `add func` (Sazabi's Cobalt Redeemer, Sazabi's Mental Sheath) has every bonus list it
+  saves always on, as D2MOO ItemMods.cpp gives them (`PROPMODE_SET`); the character sheet used to leave them out.
+- **Edit item** personalizes an item as Anya's quest does: a name of 2 to 15 letters (the game's character-name
+  rule, checked by pd2save), **Use <character>** fills in the character's own, and **Clear** takes the name off.
+  An item that cannot be personalized any more (broken, no-sell) keeps its name read-only, but Clear still works,
+  so a name is never stuck. The title reads "Hammy's Shako" ("Bess' Shako" for a name ending in s), as the game
+  writes it; a grid tile keeps the bare name, where space is short.
+- The change preview counts a new, changed or removed name, and a changed partial-set roll, as an edit of that
+  item in place (one card, old and new), never as an empty preview or an item removed and another added.
+
 ## Unreleased: move items between the grids and the shared stash's counters on the Character tab
 
 - **Take** beside a shared-stash counter takes one of that item off the counter into the grid open now: a

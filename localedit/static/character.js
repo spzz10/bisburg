@@ -60,6 +60,11 @@ const CV = (() => {
     if (base && n.endsWith(` (${base})`)) return [n.slice(0, -(base.length + 3)), base];
     return [n, base && !n.includes(base) ? base : ""];
   }
+  /* Anya's personalization goes first, with the game's English possessive ("Hammy's", "Bess'"); tiles keep the bare title */
+  function persTitle(it, title) {
+    const p = clean(it.personalized);
+    return p ? `${p}${/[sS]$/.test(p) ? "'" : "'s"} ${title}` : title;
+  }
   function tileLabel(it, w) {
     const [title] = names(it);
     if (w > 1) return title;
@@ -347,17 +352,18 @@ const CV = (() => {
     const box = h("div", { class: "tt" });
     const big = pic(it, "tt-pic");
     if (big) box.append(h("div", { class: "tt-art" }, big));
-    box.append(h("div", { class: `tt-name q-${q}`, text: title }));
+    box.append(h("div", { class: `tt-name q-${q}`, text: persTitle(it, title) }));
     if (sub) box.append(h("div", { class: "tt-base", text: sub }));
     const tags = [QLABEL[q], it.ethereal ? "Ethereal" : "", it.unidentified ? "Unidentified" : "", it.ilvl ? `ilvl ${it.ilvl}` : ""].filter(Boolean);
     box.append(h("div", { class: "tt-tags", text: tags.join(" · ") }));
     const core = [];
-    if (it.defense !== undefined && it.defense !== null) core.push(["Defense", fmt(it.defense)]);
+    const rrSpan = (r) => (r && r.range ? h("span", { class: `rr${r.mark ? ` rr-${r.mark}` : ""}`, text: ` [${r.range}]` }) : null);
+    if (it.defense !== undefined && it.defense !== null) core.push(["Defense", fmt(it.defense), rrSpan(it.defense_roll)]);
     if (it.damage && it.damage.one) core.push(["One-hand damage", `${it.damage.one[0]}–${it.damage.one[1]}`]);
     if (it.damage && it.damage.two) core.push(["Two-hand damage", `${it.damage.two[0]}–${it.damage.two[1]}`]);
     if (it.durability) core.push(["Durability", String(it.durability)]);
     if (it.quantity !== undefined && it.quantity !== null) core.push(["Quantity", fmt(it.quantity)]);
-    if (core.length) box.append(h("dl", { class: "tt-core" }, core.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])));
+    if (core.length) box.append(h("dl", { class: "tt-core" }, core.map(([k, v, x]) => [h("dt", { text: k }), h("dd", { text: v }, x)])));
     /* The lines are the game's: what the item gives with its sockets counted in (a weapon with 60% attack speed
        and five Shael runes reads 160%, as in the game). What each socket adds is listed under the socket count. */
     const apart = Array.isArray(it.socket_lines);
@@ -366,6 +372,12 @@ const CV = (() => {
     const gc = (n) => ([1, 4, 8, 10, 11].includes(n) ? `gc-${n}` : null);
     if (lines.length) box.append(h("ul", { class: "tt-lines" }, lines.map((l, i) => h("li", { class: gc(lm[i] && lm[i].color) }, l,
       lr[i] && lr[i].range ? h("span", { class: `rr${lr[i].mark ? ` rr-${lr[i].mark}` : ""}`, text: ` [${lr[i].range}]` }) : null))));
+    /* the set item's own partial-set bonuses, in the game's green, each list with what turns it on ("(2 Items)") */
+    if (Array.isArray(it.set_lines) && it.set_lines.length) {
+      const sr = it.set_line_rolls || [], req = it.set_requires || [];
+      box.append(h("ul", { class: "tt-lines" }, it.set_lines.flatMap((lst, k) => (lst || []).map((l, j) => h("li", { class: "gc-10" }, l,
+        rrSpan(sr[k] && sr[k][j]), req[k] ? ` ${req[k]}` : null)))));
+    }
     if (it.gem_lines) for (const [k, label] of [["weapon", "Weapons"], ["helm", "Armor and helms"], ["shield", "Shields"]]) {
       const g = it.gem_lines[k];
       if (g && g.length) box.append(h("div", { class: "tt-gem" }, h("span", { text: label }), h("ul", { class: "tt-lines" }, g.map((l) => h("li", { text: l })))));
@@ -1014,6 +1026,22 @@ const CV = (() => {
     if (fill) body.push(fill.el);
     if (!sock && so.why) body.push(h("div", { class: "hint", text: `Sockets: ${so.why}.` }));
     if (!eth && eo.why) body.push(h("div", { class: "hint", text: `Ethereal: ${eo.why}.` }));
+    /* Anya's personalization: a name of 2 to 15 letters, or none. An item the game no longer lets be personalized
+       keeps its name read-only, and Clear still takes it off. */
+    const pWas = o.personalized || "";
+    let persInp = null;
+    if (o.personalize || o.personalized) {
+      persInp = draft(h("input", { type: "text", maxlength: "15", placeholder: "Not personalized", value: pWas,
+        "aria-label": "Personalized name", readonly: !o.personalize && !!o.personalized }), `${dp}:pers`, pWas);
+      const useBtn = o.personalize && v.name ? h("button", { type: "button", onclick: () => { persInp.value = v.name; syncPers(); } }, `Use ${v.name}`) : null;
+      const clrBtn = h("button", { type: "button", onclick: () => { persInp.value = ""; syncPers(); } }, "Clear");
+      const syncPers = () => { clrBtn.hidden = !(pWas || persInp.value.trim()); };
+      persInp.addEventListener("input", syncPers);
+      syncPers();
+      body.push(h("label", { class: "f" }, h("span", { text: "Personalize (Anya's quest)" }), persInp),
+        h("div", { class: "act-row" }, useBtn, clrBtn));
+      if (!o.personalize) body.push(h("div", { class: "hint", text: "This item cannot be personalized again; Clear takes its name off." }));
+    }
     const ups = o.upgrades || [];
     let usel = null;
     const defRoll = rolls.find(({ r }) => r.key === "def");
@@ -1160,6 +1188,10 @@ const CV = (() => {
       if (repBox && repBox.checked && !(eth && eth.checked)) ch.repair = true;
       if (rechBox && rechBox.checked) ch.recharge = true;
       if (clearRwBox && clearRwBox.checked) ch.clear_runeword = true;
+      if (persInp) {
+        const pNow = persInp.value.trim();
+        if (pNow !== pWas) ch.personalize = pNow === "" ? null : pNow;
+      }
       if (fill) {
         const f = fill.value();
         if (f.error) { S.note = { text: f.error, cls: "warn" }; render(); return; }
