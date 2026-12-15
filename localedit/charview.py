@@ -77,6 +77,7 @@ ALLOWED: dict[str, dict[str, tuple]] = {
         "where": (str, True),
         "count": (int, False),
         "fill": (bool, False),
+        "quantity": (int, False),
     },
     "set_mercenary": {"name": (str, True), "type": (int, False), "level": (int, False), "revive": (bool, False)},
     # one act (acts) or chosen quests ([{"act", "quest"}]) instead of the whole difficulty
@@ -201,6 +202,8 @@ def check(raw) -> list[tuple[str, dict]] | str:
                 return f"{op}: where?"
             if "fill" in args and (args["fill"] is not True or "count" in args):
                 return "item_add: fill is true without count"
+            if "quantity" in args and not 1 <= args["quantity"] <= 511:  # pd2save checks the base's own limit
+                return "item_add: a quantity of 1 or more"
         if op == "items_move_all" and not all(
             _PLACES.fullmatch(args[k]) for k in ("from_where", "where") if k in args
         ):
@@ -417,6 +420,9 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
                     return f"Fill {_of(a['owner'])}'s belt with {boxes - have} x {item_name}"
             return f"Fill {_of(a['owner'])}'s {_to(a['where'], None, None)} with {item_name}"
         n = a.get("count", 1)
+        q = a.get("quantity")
+        if isinstance(q, int) and not isinstance(q, bool) and q > 1:
+            item_name += f" (stack{'s' if n > 1 else ''} of {q})"
         return (
             f"Add {n} x {item_name} to "
             f"{_of(a['owner'])}'s {_to(a['where'], None, None)}"

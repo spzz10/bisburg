@@ -900,7 +900,9 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
                 bits, add, _ = _widths(t, STAT_DURABILITY, cols)
                 w.write(maxd + add, bits)
         if d.stackable:
-            w.write(d.maxstack if quantity is None else quantity, 9)
+            if quantity is None:  # a rune, gem or shard is made as 1; a quiver or tome full
+                quantity = 1 if d.spawnstack == 1 else d.maxstack
+            w.write(quantity, 9)
         if sockets:
             w.write(sockets, _widths(t, STAT_NUMSOCKETS, cols)[0])
         w.write((1 << stat_id_bits(ITEM_VERSION)) - 1, stat_id_bits(ITEM_VERSION))

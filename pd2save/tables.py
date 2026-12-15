@@ -268,6 +268,9 @@ class ItemDef:
     # Armor/Weapons/Misc "auto prefix": the AutoMagic.txt group the base's automagic affix is rolled
     # from (D2MOO ItemsTbls.cpp reads it as wAutoPrefix; 0 = none).
     auto_prefix: int = 0
+    # Armor/Weapons/Misc "spawnstack": how many a freshly made stack holds (1 for runes, gems,
+    # shards and Uber keys; a full quiver or tome otherwise). 0 = unknown (a full stack).
+    spawnstack: int = 0
 
 
 @dataclass
@@ -909,6 +912,7 @@ def load_tables(directory: str | os.PathLike) -> Tables:
                 qlvl=_int(r.get("level", "")), magiclvl=_int(r.get("magic lvl", "")),
                 nameable=_int(r.get("nameable", "")) != 0,
                 auto_prefix=_int(r.get("auto prefix", "")),
+                spawnstack=_int(r.get("spawnstack", "")),
             )
 
     _, rows = read_txt(d / "ItemTypes.txt")

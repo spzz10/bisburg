@@ -1218,7 +1218,8 @@ class Resolver:
             while k >= 0 and rs[k] in ("in", "into", "to", "on", "points", "point", "pts", "of", "my", "the", "for",
                                        "hard"):
                 k -= 1
-            ok = lambda i: 0 <= i < len(rs) and rs[i].isdigit() and int(rs[i]) <= 99
+            def ok(i):
+                return 0 <= i < len(rs) and rs[i].isdigit() and int(rs[i]) <= 99
             return (k if ok(k) else None), (j if ok(j) else None)
 
         # "20 blizzard, 20 glacial spike, 1 cold mastery": numbers stand before their skills when the first one
@@ -1235,11 +1236,17 @@ class Resolver:
             if h[0] > 0 and rs[h[0] - 1] in maxw:
                 h[3] = 20
             elif b is not None and (before or a is None):
-                h[3] = int(rs[b]); taken.add(b); sure.add(n)
+                h[3] = int(rs[b])
+                taken.add(b)
+                sure.add(n)
             elif a is not None:
-                h[3] = int(rs[a]); taken.add(a); sure.add(n)
+                h[3] = int(rs[a])
+                taken.add(a)
+                sure.add(n)
             elif b is not None:
-                h[3] = int(rs[b]); taken.add(b); sure.add(n)
+                h[3] = int(rs[b])
+                taken.add(b)
+                sure.add(n)
             elif any(w in maxw for w in rs[:h[0]]):
                 h[3] = 20
         if digits:
@@ -1788,11 +1795,19 @@ class Resolver:
             lo, hi = sorted((r["min"], r["max"]))
             if mode == "random":
                 rolls[r["key"]] = random.randint(lo, hi)
-            elif mode == "low":
+            elif mode == "low" and not self._choice(r):   # a skill or class picked stays as it is
                 rolls[r["key"]] = lo if r.get("value") == hi else hi
         if rolls:
             spec["rolls"] = rolls
         return spec, named + said
+
+    def _choice(self, r: dict) -> bool:
+        """A roll that picks a skill or a class (funcs 12, 36: Spiritkeeper, Hellfire Torch): no end of it is
+        the lowest. The edit preview marks it; a forge preview's roll is known by its property."""
+        if r.get("choice"):
+            return True
+        row = self.t.properties.get(str(r.get("property", "")).strip().lower()) or {}
+        return any(str(row.get(f"func{i}", "")).strip() in ("12", "36") for i in range(1, 8))
 
     def _class_keys(self, spec: dict) -> set:
         """The roll keys of `spec`'s random-class-skills properties (func 36): the roll that picks the class."""
@@ -2264,8 +2279,14 @@ class Resolver:
             changes["reroll"] = True
             said.append("every roll rolled again")
         elif mode == "low":
-            changes["rolls"] = {r["key"]: (r["min"] if r.get("perfect_value") == r["max"] else r["max"]) for r in rolls}
-            said.append("every roll at its lowest")
+            low = [r for r in rolls if not self._choice(r)]   # the skill or class a roll picks stays
+            if not low and not cmd.keys() & {"set", "sockets", "fill", "ethereal"}:
+                return Ask(f"{it['name']} only has rolls that pick a skill or a class: none of them has a "
+                           "lowest value.")
+            if low:
+                changes["rolls"] = {r["key"]: (r["min"] if r.get("perfect_value") == r["max"] else r["max"])
+                                    for r in low}
+                said.append("every roll at its lowest")
         wide: list = []   # rolls asked outside their range: one question for all of them
         for s in cmd.get("set", []):
             pin = _ROLL_PIN.search(s["stat"])

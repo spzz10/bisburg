@@ -135,7 +135,23 @@ const CV = (() => {
   }
   /* Which item stays selected after a trial: the same one (owner, key) in the new view `v`, the edited one
      found again by where it sits, or none when it was removed or left this character. */
-  function reselect(v, sel, was, added) {
+  /* The one item a step just made (a new item, or one taken off a shared-stash counter) in `v` and not in `prev`, so
+     the inspector shows it at once; null when the step makes none or more than one. item_copy keeps the source. */
+  function madeItem(v, prev, st) {
+    const a = st.args || {};
+    const one = st.op === "forge_item" || st.op === "stash_take" ||
+      (st.op === "item_add" && !a.fill && (a.count ?? 1) === 1 && a.where !== "belt");
+    if (!one || prev.name !== v.name) return null;
+    const sOwner = (v.stash || {}).owner || "shared";
+    const list = (w) => a.owner === v.name ? w.items || [] : a.owner === sOwner ? (w.stash || {}).items || [] : null;
+    const now = list(v), before = list(prev);
+    if (!now || !before) return null;
+    const had = new Set(before.map((i) => i.key)), fresh = now.filter((i) => !had.has(i.key));
+    return fresh.length === 1 ? { owner: a.owner, key: fresh[0].key } : null;
+  }
+  function reselect(v, prevView, sel, was, added) {
+    const made = prevView && added.length === 1 ? madeItem(v, prevView, added[0]) : null;
+    if (made) return made;
     if (!sel) return null;
     const lists = (owner) => owner === "merc" ? (v.mercenary || {}).items || [] : owner === v.name ? v.items || [] : (v.stash || {}).items || [];
     const sOwner = (v.stash || {}).owner || "shared";
@@ -200,7 +216,8 @@ const CV = (() => {
     S.pending = steps; S.plan = r; S.folded = false;
     // the steps name their characters: tried again for the one picked now, or on the files as they are now, and drawn then
     if (moved) return redo(S.note !== note0 ? S.note : null);
-    S.view = r.view; S.sel = reselect(r.view, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
+    const prevView = S.view;
+    S.view = r.view; S.sel = reselect(r.view, prevView, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
     S.edit = null; S.note = null;
     if (wantSheet()) return replan(steps, steps.length);
     render();
