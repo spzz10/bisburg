@@ -23,30 +23,81 @@ from pd2save.ops import HC_SHARED, SHARED_TABS, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import affixes, armory, catalog, charview, itemwords
-from .commands import CLASSES, GIVE_MAX, HAND_MAX, MAX_GOLD, MAX_SOCKETS, REST_POINTS, check
+from .commands import (
+    CLASSES,
+    GIVE_MAX,
+    HAND_MAX,
+    MAX_GOLD,
+    MAX_SOCKETS,
+    REST_POINTS,
+    check,
+)
 from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
 # level (the stock game's are the level x 10,000 and 2,500,000; brain inventory-gold-limit-5-million and
 # stash-gold-limit-25-million). Used for "max gold" only: an amount the player names is written as named.
 GOLD_LIMIT = {"gold": 5_000_000, "stash_gold": 25_000_000}
-SKILL_MOST = 99   # hard points one skill takes (the skills command's own limit)
+SKILL_MOST = 99  # hard points one skill takes (the skills command's own limit)
 # "the runes for enigma", "runes to make infinity": the runeword's own runes, from the tables
-_RUNES_FOR = re.compile(r"\brunes?\s+(?:for|of|to\s+make|to\s+build|needed\s+for|i\s+need\s+for)\s+(?:an?\s+|the\s+|my\s+)?"
-                        r"([a-z' ]+)")
-_NOT_BEFORE = ("a", "an", "the", "my", "me", "of", "and", "or", "eth", "ethereal", "with", "in", "on", "for", "to",
-               "new", "another", "some", "his", "her", "him", "give", "gimme", "make", "want", "need", "get", "x")
+_RUNES_FOR = re.compile(
+    r"\brunes?\s+(?:for|of|to\s+make|to\s+build|needed\s+for|i\s+need\s+for)\s+(?:an?\s+|the\s+|my\s+)?"
+    r"([a-z' ]+)"
+)
+_NOT_BEFORE = (
+    "a",
+    "an",
+    "the",
+    "my",
+    "me",
+    "of",
+    "and",
+    "or",
+    "eth",
+    "ethereal",
+    "with",
+    "in",
+    "on",
+    "for",
+    "to",
+    "new",
+    "another",
+    "some",
+    "his",
+    "her",
+    "him",
+    "give",
+    "gimme",
+    "make",
+    "want",
+    "need",
+    "get",
+    "x",
+)
 
 # "shared stash": its tabs in order, the item going to the first with room (the trial pins the tab, rehearse._pin_tab)
-_PLACE = {"inventory": "inventory", "stash": "stash", "cube": "cube",
-          "shared stash": ",".join(f"shared:{i}" for i in range(1, SHARED_TABS + 1))}
+_PLACE = {
+    "inventory": "inventory",
+    "stash": "stash",
+    "cube": "cube",
+    "shared stash": ",".join(f"shared:{i}" for i in range(1, SHARED_TABS + 1)),
+}
 # A line whose number grows with the character's level, as a character shows it and as the shared stash does.
 _PER_LEVEL = re.compile(r"based on character level|per (?:character )?level", re.I)
 # an item the player has, named by where it is: "the shako in my stash", "the insight from the shared stash"
-_OWNED_PLACE = re.compile(r"\b(?:in|from|out of|inside)\s+(?:my|the|his|her)\s+(?P<p>shared stash|stash|inventory|inv"
-                          r"|bags?|backpack|cube)\b")
-_PLACE_WORD = {"stash": "stash", "inventory": "inventory", "inv": "inventory", "bag": "inventory",
-               "bags": "inventory", "backpack": "inventory", "cube": "cube"}
+_OWNED_PLACE = re.compile(
+    r"\b(?:in|from|out of|inside)\s+(?:my|the|his|her)\s+(?P<p>shared stash|stash|inventory|inv"
+    r"|bags?|backpack|cube)\b"
+)
+_PLACE_WORD = {
+    "stash": "stash",
+    "inventory": "inventory",
+    "inv": "inventory",
+    "bag": "inventory",
+    "bags": "inventory",
+    "backpack": "inventory",
+    "cube": "cube",
+}
 _PLACE_WORD["shared stash"] = "shared"
 # words between "my" and an item's name that keep it the player's: "my spare soj", "my other shako"
 _SPARE_WORDS = ("spare", "extra", "other", "own", "old", "second", "2nd", "backup")
@@ -59,16 +110,57 @@ _LEVELS_UP = re.compile(
     rf"\s+{_LVL}\b|\banother\s+(?P<b>\d{{1,2}}\s+)?{_LVL}\b"
     rf"|\b{_LVL}\s+up\s+(?:(?P<c>once|twice)|(?P<d>\d{{1,2}})(?:\s+times?)?|by\s+(?P<e>\d{{1,2}}))\b"
     rf"|\b(?:gain|add|up|raise)\s+(?P<f>\d{{1,2}})\s+{_LVL}\b|\b(?P<g>\d{{1,2}})\s+{_LVL}\s+(?:higher|up|more)\b"
-    rf"|\b(?:give|get|grant)\s+(?:me|him|her|them|us|it|my\s+\w+)?\s*(?P<h>\d{{1,2}})\s+{_LVL}\b")
+    rf"|\b(?:give|get|grant)\s+(?:me|him|her|them|us|it|my\s+\w+)?\s*(?P<h>\d{{1,2}})\s+{_LVL}\b"
+)
 # "+5 levels", "+3 lvls": read from the request as typed
 _PLUS_LEVELS = re.compile(r"(?<![\w+])\+\s*(?P<i>\d{1,2})\s*(?:levels?|lvls?)\b")
-_FEW = {"a": 1, "an": 1, "one": 1, "another": 1, "once": 1, "two": 2, "twice": 2, "couple": 2, "three": 3, "four": 4,
-        "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_FEW = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "another": 1,
+    "once": 1,
+    "two": 2,
+    "twice": 2,
+    "couple": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
 # words that may stand between a runeword's name and its base ("insight in an eth 4os thresher")
-_BESIDE_SKIP = ("in", "into", "inside", "a", "an", "the", "my", "eth", "ethereal", "made", "socket", "sockets",
-                "socketed", "os", "sox", "soc", "superior", "sup")
-_STAT_KEYS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
-              "stat_points": "statpts", "skill_points": "newskills"}
+_BESIDE_SKIP = (
+    "in",
+    "into",
+    "inside",
+    "a",
+    "an",
+    "the",
+    "my",
+    "eth",
+    "ethereal",
+    "made",
+    "socket",
+    "sockets",
+    "socketed",
+    "os",
+    "sox",
+    "soc",
+    "superior",
+    "sup",
+)
+_STAT_KEYS = {
+    "strength": "strength",
+    "dexterity": "dexterity",
+    "vitality": "vitality",
+    "energy": "energy",
+    "stat_points": "statpts",
+    "skill_points": "newskills",
+}
 _ATTRS = ("strength", "dexterity", "vitality", "energy")
 _UNLOCK = {"nightmare": "nightmare", "hell": "hell", "all": "done"}
 
@@ -78,32 +170,62 @@ class Step:
     op: str
     args: dict
     line: str
-    seed: str | None = None   # the Character tab: what the random ids of a new item come from, so the item
+    seed: str | None = (
+        None  # the Character tab: what the random ids of a new item come from, so the item
+    )
     #                           has the same key in every trial and when it is written (later steps name it)
-    page: int | None = None   # the index of the Character-tab step it came from; chat plans leave it None
+    page: int | None = (
+        None  # the index of the Character-tab step it came from; chat plans leave it None
+    )
 
     def key(self) -> tuple:
         """What two steps must share to be the same change (the eval's comparison)."""
         import json
+
         return self.op, json.dumps(self.args, sort_keys=True)
 
 
 # a player's word for the word a variant's tooltip line has ("light die facet", "lvl up facet")
-_VARIANT_WORDS = {"light": "lightning", "lite": "lightning", "ltng": "lightning", "lightn": "lightning",
-                  "psn": "poison", "pois": "poison", "death": "die", "dies": "die", "dying": "die", "dead": "die",
-                  "lvl": "up", "level": "up", "levelup": "up", "lvlup": "up", "leveling": "up", "levelling": "up",
-                  "warrior": "warriors", "archer": "archers", "melee": "warriors", "strike": "striking",
-                  "hit": "striking", "attack": "striking", "cast": "casting"}
+_VARIANT_WORDS = {
+    "light": "lightning",
+    "lite": "lightning",
+    "ltng": "lightning",
+    "lightn": "lightning",
+    "psn": "poison",
+    "pois": "poison",
+    "death": "die",
+    "dies": "die",
+    "dying": "die",
+    "dead": "die",
+    "lvl": "up",
+    "level": "up",
+    "levelup": "up",
+    "lvlup": "up",
+    "leveling": "up",
+    "levelling": "up",
+    "warrior": "warriors",
+    "archer": "archers",
+    "melee": "warriors",
+    "strike": "striking",
+    "hit": "striking",
+    "attack": "striking",
+    "cast": "casting",
+}
 
 
 _ACT_N = r"acts?\s*(?:[1-5]|iv|v|i{1,3})\b"
-_ACT_WPS = re.compile(rf"\b{_ACT_N}[^,.;]*?\b(?:waypoints?|wps?)\b"
-                      rf"|\b(?:waypoints?|wps?)\b[^,.;]*?\b(?:in|of|for|from)\s+{_ACT_N}")
+_ACT_WPS = re.compile(
+    rf"\b{_ACT_N}[^,.;]*?\b(?:waypoints?|wps?)\b"
+    rf"|\b(?:waypoints?|wps?)\b[^,.;]*?\b(?:in|of|for|from)\s+{_ACT_N}"
+)
 
 
 def _one_name(es: list) -> bool:
     """Rows of one kind under one name with one base: the game's variants of an item."""
-    return len({(e.kind, catalog.fold(e.name), e.code) for e in es}) == 1 and es[0].kind != "item"
+    return (
+        len({(e.kind, catalog.fold(e.name), e.code) for e in es}) == 1
+        and es[0].kind != "item"
+    )
 
 
 @dataclass
@@ -119,33 +241,73 @@ class Ask:
 class Result:
     steps: list[Step] = field(default_factory=list)
     asks: list[Ask] = field(default_factory=list)
-    info: list[dict] = field(default_factory=list)   # an import's report: {"head", "lines", ["bad"]} sections
+    info: list[dict] = field(
+        default_factory=list
+    )  # an import's report: {"head", "lines", ["bad"]} sections
 
 
 def _worn_in(h: dict, slot: str) -> bool:
     """Is item `h` (an items listing row) worn in `slot`; "weapon swap" is either hand of weapon set II."""
     where = str(h.get("where") or "")
-    return where in ("equipped swap right", "equipped swap left") if slot == "weapon swap" else where == f"equipped {slot}"
+    return (
+        where in ("equipped swap right", "equipped swap left")
+        if slot == "weapon swap"
+        else where == f"equipped {slot}"
+    )
 
 
 # a choice's pin on an item the player has: the start of its key, so the click takes that copy and no other
 _PIN = re.compile(r" @([0-9a-f]{10}(?:-\d+)?)$")
-_ROLL_PIN = re.compile(r" @(\d+)$")   # a stat's pin: which of the item's changeable rolls
+_ROLL_PIN = re.compile(
+    r" @(\d+)$"
+)  # a stat's pin: which of the item's changeable rolls
 
 
 # Rolls the player chooses for a new unique, set item or runeword: the "with ..." clause after the item's name
 # ("a torch with 20 all res, 50 vitality", "cta with +6 bo"). It ends where another item starts ("and a shako"),
 # at a sentence's end, or where the request says who or where the item is for ("for my sorc", "on my merc").
 _WITH = re.compile(r"\bwith\b")
-_ITEM_CUT = re.compile(r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one|my)\b")
-_CLAUSE_END = re.compile(r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one)\b"
-                         r"|\b(?:for|on|onto|in|into|to|from)\s+(?:my|me|the|his|her|their|[a-z]+'s)\b"
-                         r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b")
+_ITEM_CUT = re.compile(
+    r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one|my)\b"
+)
+_CLAUSE_END = re.compile(
+    r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one)\b"
+    r"|\b(?:for|on|onto|in|into|to|from)\s+(?:my|me|the|his|her|their|[a-z]+'s)\b"
+    r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b"
+)
 # the words that end a game stat line after "on" or "for" ("chance to cast ... on striking", "on attack", "when
 # struck"): a character with one of these names does not end the clause, the stat does
-_STAT_TAILS = frozenset(("striking", "attack", "attacking", "kill", "kills", "hit", "block", "blocking", "struck",
-                         "death", "level", "levelup", "each", "every", "melee", "casting", "cast"))
-_NOT_A_ROLL = ("socket", "ethereal", "eth", "perfect", "maximum", "random", "low", "lowest")
+_STAT_TAILS = frozenset(
+    (
+        "striking",
+        "attack",
+        "attacking",
+        "kill",
+        "kills",
+        "hit",
+        "block",
+        "blocking",
+        "struck",
+        "death",
+        "level",
+        "levelup",
+        "each",
+        "every",
+        "melee",
+        "casting",
+        "cast",
+    )
+)
+_NOT_A_ROLL = (
+    "socket",
+    "ethereal",
+    "eth",
+    "perfect",
+    "maximum",
+    "random",
+    "low",
+    "lowest",
+)
 _ATTR_WORDS = {"all", "attribute"}
 _ATTR_LINE = re.compile(r"\b(?:strength|dexterity|vitality|energy)\b", re.I)
 
@@ -162,7 +324,11 @@ def _ranged(r: dict) -> str:
     lo, hi = sorted((r["min"], r["max"]))
     line = r.get("line") or ""
     m = re.search(rf"(?<!\d){r.get('value')}(?!\d)", line)
-    return f"{line[:m.start()]}{lo}-{hi}{line[m.end():]}" if m else f"{line} ({lo} to {hi})"
+    return (
+        f"{line[: m.start()]}{lo}-{hi}{line[m.end() :]}"
+        if m
+        else f"{line} ({lo} to {hi})"
+    )
 
 
 def _pin_of(key: str | None) -> str | None:
@@ -176,13 +342,17 @@ def _pin_of(key: str | None) -> str | None:
 def _pinned(name: str, key: str | None) -> str | None:
     """An item name with the pin of one copy, or None when it does not fit the command's name field."""
     pin = _pin_of(key)
-    name = re.sub(r" [(][^)]*[)]$", "", catalog.clean(name or ""))   # "Shako (ethereal)": the name the search knows
+    name = re.sub(
+        r" [(][^)]*[)]$", "", catalog.clean(name or "")
+    )  # "Shako (ethereal)": the name the search knows
     return f"{name} @{pin}" if pin and len(name) + len(pin) + 2 <= 60 else None
 
 
 def on_swap(c: dict) -> bool:
     """A command that puts an item on the character's weapon set II."""
-    return c.get("do") == "equip" and c.get("slot") == "weapon swap" and not c.get("merc")
+    return (
+        c.get("do") == "equip" and c.get("slot") == "weapon swap" and not c.get("merc")
+    )
 
 
 class Resolver:
@@ -190,14 +360,16 @@ class Resolver:
         self.mgr = mgr
         self.t = mgr.tables
         self.cat = cat or catalog.Catalog(self.t)
-        self.fetch = armory.both   # (armory answer, pd2.tools' copy) for a name or link: the import's only fetch
+        self.fetch = armory.both  # (armory answer, pd2.tools' copy) for a name or link: the import's only fetch
         self._info: list[dict] = []
         self._pin: str | None = None
         self._raw = ""
         # the hand of weapon set II that this request's earlier set II item left free (rehearse sets it): "a cta
         # and a spirit shield on my swap" is one weapon and one shield, side by side
         self._swap_hand: str | None = None
-        self._forge_class: str | None = None   # the class of the character a forge request is for
+        self._forge_class: str | None = (
+            None  # the class of the character a forge request is for
+        )
         # every command of the request (rehearse sets it while it resolves them one at a time)
         self._cmds: list[dict] = []
 
@@ -207,12 +379,20 @@ class Resolver:
         (or a choice with none) leaves every choice a bare label. Past 8 choices the question says how many were
         left out, and `more` how to reach one of those."""
         if len(opts) > 8:
-            question += f" The first 8 are below, and {len(opts) - 8} more are not" + (f": {more}." if more else ".")
+            question += f" The first 8 are below, and {len(opts) - 8} more are not" + (
+                f": {more}." if more else "."
+            )
         opts = opts[:8]
-        picks = [{"label": lab, "commands": [c]} for lab, c in opts if c and not check(c)]
-        return Ask(question, [lab for lab, _ in opts], picks if len(picks) == len(opts) else [])
+        picks = [
+            {"label": lab, "commands": [c]} for lab, c in opts if c and not check(c)
+        ]
+        return Ask(
+            question, [lab for lab, _ in opts], picks if len(picks) == len(opts) else []
+        )
 
-    def _to_range(self, what: str, out: list, cmd: dict, item: str | None = None) -> Ask:
+    def _to_range(
+        self, what: str, out: list, cmd: dict, item: str | None = None
+    ) -> Ask:
         """Rolls asked outside their range ("torch with 30 all res"), `out` = [(roll line, lo, hi, the "set"
         entry)]: each range, and one choice that sends the same command with each such roll at the top of its
         range (the bottom, for a number under it), the other rolls as they were asked. `item`: the pinned name
@@ -224,14 +404,27 @@ class Resolver:
             to[id(s)] = v = hi if n > hi else lo
             said.append(f"{name} on {what} can be {lo} to {hi}, not {n}")
             lab.append(f"{name} {v}")
-        c = dict(cmd, set=[dict(x, value=to[id(x)]) if id(x) in to else x for x in cmd["set"]])
+        c = dict(
+            cmd,
+            set=[dict(x, value=to[id(x)]) if id(x) in to else x for x in cmd["set"]],
+        )
         if item:
             c["item"] = item
-        word = ("the most it can roll" if all(s["value"] > hi for _, _, hi, s in out) else
-                "the least it can roll" if all(s["value"] < lo for _, lo, _, s in out) else "the nearest it can roll")
-        return self._ask(". ".join(said) + f". Make it with {word}?", [("Yes, with " + ", ".join(lab), c)])
+        word = (
+            "the most it can roll"
+            if all(s["value"] > hi for _, _, hi, s in out)
+            else "the least it can roll"
+            if all(s["value"] < lo for _, lo, _, s in out)
+            else "the nearest it can roll"
+        )
+        return self._ask(
+            ". ".join(said) + f". Make it with {word}?",
+            [("Yes, with " + ", ".join(lab), c)],
+        )
 
-    def _to_sockets(self, what: str, mx: int, cmd: dict, item: str | None = None) -> Ask:
+    def _to_sockets(
+        self, what: str, mx: int, cmd: dict, item: str | None = None
+    ) -> Ask:
         """More sockets asked than an item can have: the most, and one choice that sends the same command with
         that many."""
         if not mx:
@@ -239,8 +432,10 @@ class Resolver:
         c = dict(cmd, sockets=mx)
         if item:
             c["item"] = item
-        return self._ask(f"{what} can have at most {mx} sockets, not {cmd['sockets']}. Make it with {mx}?",
-                         [(f"Yes, with {_socks(mx)}", c)])
+        return self._ask(
+            f"{what} can have at most {mx} sockets, not {cmd['sockets']}. Make it with {mx}?",
+            [(f"Yes, with {_socks(mx)}", c)],
+        )
 
     def _keep_rolls(self, pick: dict, cmd: dict, entry) -> dict:
         """A choice's command for a new item, with the rolls the request chose for it (in "set"): the click sends
@@ -253,13 +448,21 @@ class Resolver:
 
     def _only_pinned(self, hs: list[dict]) -> list[dict]:
         """The copy a clicked choice pinned, when there is a pin."""
-        return [h for h in hs if _pin_of(h.get("key")) == self._pin] if self._pin else hs
+        return (
+            [h for h in hs if _pin_of(h.get("key")) == self._pin] if self._pin else hs
+        )
 
     # ------------------------------------------------------------ helpers
     def characters(self) -> list[dict]:
         return self.mgr.run("list")["characters"]
 
-    def _who(self, cmd: dict, selected: str | None, field: str = "character", whole: dict | None = None) -> str | Ask:
+    def _who(
+        self,
+        cmd: dict,
+        selected: str | None,
+        field: str = "character",
+        whole: dict | None = None,
+    ) -> str | Ask:
         """The character `cmd[field]` names, else the selected one. A question's choices carry `whole` (the
         command, `cmd` itself by default) with the chosen name in `field`."""
         listed = self.characters()
@@ -269,18 +472,35 @@ class Resolver:
         def ask(q: str, names: list[str]) -> Ask:
             full = self.cat.find(whole["item"]) if whole.get("item") else None
             entry = full.entry if full and full.ok else None
-            return self._ask(q, [(n, self._keep_rolls(dict(whole, **{field: n}), whole, entry) if whole.get("do")
-                                  else None) for n in names])
+            return self._ask(
+                q,
+                [
+                    (
+                        n,
+                        self._keep_rolls(dict(whole, **{field: n}), whole, entry)
+                        if whole.get("do")
+                        else None,
+                    )
+                    for n in names
+                ],
+            )
+
         said = cmd.get(field)
         if said:
             hit = catalog.character(said, listed)
             if isinstance(hit, str):
                 return hit
             if isinstance(hit, list):
-                return ask(f"Which character did you mean by \"{said}\"?", hit)
-            if selected and catalog.fold(said) in ("me", "my character", "this character", "him", "her"):
+                return ask(f'Which character did you mean by "{said}"?', hit)
+            if selected and catalog.fold(said) in (
+                "me",
+                "my character",
+                "this character",
+                "him",
+                "her",
+            ):
                 return selected
-            return ask(f"There is no character called \"{said}\".", chars)
+            return ask(f'There is no character called "{said}".', chars)
         if selected and selected in chars:
             return selected
         if len(chars) == 1:
@@ -301,19 +521,36 @@ class Resolver:
     def _spelled(self, choices: list) -> list:
         """The choices whose whole name is in the player's words."""
         said = f" {getattr(self, '_said', '')} "
-        return [c for c in choices if f" {catalog.fold(c.name)} " in said or
-                (catalog.fold(c.name).startswith("the ") and f" {catalog.fold(c.name)[4:]} " in said)]
+        return [
+            c
+            for c in choices
+            if f" {catalog.fold(c.name)} " in said
+            or (
+                catalog.fold(c.name).startswith("the ")
+                and f" {catalog.fold(c.name)[4:]} " in said
+            )
+        ]
 
     def _in_request(self, text: str, kinds: tuple) -> list:
         """Entries whose name starts with the words of `text` and is written out in full in the request."""
         q = catalog.fold(text)
         if not q:
             return []
-        es = [e for e in self.cat.entries if e.kind in kinds and catalog.fold(e.name).startswith(q)]
+        es = [
+            e
+            for e in self.cat.entries
+            if e.kind in kinds and catalog.fold(e.name).startswith(q)
+        ]
         return self._spelled(es)
 
-    def _offer(self, question: str, entries: list, cmd: dict | None = None, key: str = "item",
-               make=None) -> Ask:
+    def _offer(
+        self,
+        question: str,
+        entries: list,
+        cmd: dict | None = None,
+        key: str = "item",
+        make=None,
+    ) -> Ask:
         """A question with the names to choose from. With `cmd`, each choice is that command with the name in
         it: the page sends it back as it is, so the choice is not read by the model a second time. `make`
         (name -> command) builds each choice's command instead, for a name that sits elsewhere in it (a
@@ -321,8 +558,17 @@ class Resolver:
         es = entries[:8]
         if make:
             return self._ask(question, [(e.label(), make(e.name)) for e in es])
-        picks = [{"label": e.label(), "commands": [self._keep_rolls(dict(cmd, **{key: e.name}), cmd, e)]}
-                 for e in es] if cmd else []
+        picks = (
+            [
+                {
+                    "label": e.label(),
+                    "commands": [self._keep_rolls(dict(cmd, **{key: e.name}), cmd, e)],
+                }
+                for e in es
+            ]
+            if cmd
+            else []
+        )
         return Ask(question, [e.label() for e in es], picks)
 
     def _variant_lines(self, es: list) -> dict[int, list[str]]:
@@ -332,14 +578,20 @@ class Resolver:
         for e in es:
             try:
                 # its own generator: a label never draws from the one the plans and copies seed
-                it, _ = forge.build(self.t, {"quality": e.kind, "id": e.id}, random.Random(e.id))
-                lines[e.id] = [str(x) for x in it.describe(self.t, rolls=False).get("lines") or []]
+                it, _ = forge.build(
+                    self.t, {"quality": e.kind, "id": e.id}, random.Random(e.id)
+                )
+                lines[e.id] = [
+                    str(x) for x in it.describe(self.t, rolls=False).get("lines") or []
+                ]
             except Exception:  # noqa: BLE001 - a row that cannot be built has nothing to tell it by
                 lines[e.id] = []
         shared = set.intersection(*(set(v) for v in lines.values())) if lines else set()
         return {i: [x for x in v if x not in shared] for i, v in lines.items()}
 
-    def _variant(self, text: str, es: list, cmd: dict | None, make=None) -> catalog.Entry | Ask:
+    def _variant(
+        self, text: str, es: list, cmd: dict | None, make=None
+    ) -> catalog.Entry | Ask:
         """One of the rows of one name: the one the request's words beside the name tell ("cold die facet",
         "leoric with archers"), else a question whose choices say what each row has."""
         own = self._variant_lines(es)
@@ -350,56 +602,97 @@ class Resolver:
         said = self._said.split()
         near = set(catalog.fold(text).split())
         for k, w in enumerate(said):
-            if w in name:   # up to three words before the name and two after it, not past an "and"
-                near |= set(said[max(0, k - 3):k])
-                for x in said[k + 1:k + 3]:
+            if (
+                w in name
+            ):  # up to three words before the name and two after it, not past an "and"
+                near |= set(said[max(0, k - 3) : k])
+                for x in said[k + 1 : k + 3]:
                     if x in ("and", "plus", "then", "also"):
                         break
                     near.add(x)
         left = list(es)
         for w in sorted(near - name):
-            if w.isdigit():   # a count ("put 2 rainbow facets"), not a row's number ("over 2 seconds")
+            if w.isdigit():  # a count ("put 2 rainbow facets"), not a row's number ("over 2 seconds")
                 continue
             w = _VARIANT_WORDS.get(w, w)
-            fits = [e for e in left if any(x == w or (len(w) >= 4 and x.startswith(w)) for x in words[e.id])]
+            fits = [
+                e
+                for e in left
+                if any(x == w or (len(w) >= 4 and x.startswith(w)) for x in words[e.id])
+            ]
             if fits and len(fits) < len(left):
                 left = fits
         if len(left) == 1:
             return left[0]
         labels = [f"{e.name}: {(own[e.id] or [e.note])[0]}" for e in left]
         q = f"Which {es[0].name}? The game has {len(es)} of that name" + (
-            "." if len(left) == len(es) else f"; these {len(left)} fit what you said.")
+            "." if len(left) == len(es) else f"; these {len(left)} fit what you said."
+        )
         if make:
-            return self._ask(q, [(lab, make(f"{e.name} #{e.id}")) for e, lab in zip(left, labels)])
-        picks = [{"label": lab, "commands": [self._keep_rolls(dict(cmd, item=f"{e.name} #{e.id}"), cmd, e)]}
-                 for e, lab in zip(left, labels)] if cmd else []
+            return self._ask(
+                q, [(lab, make(f"{e.name} #{e.id}")) for e, lab in zip(left, labels)]
+            )
+        picks = (
+            [
+                {
+                    "label": lab,
+                    "commands": [
+                        self._keep_rolls(dict(cmd, item=f"{e.name} #{e.id}"), cmd, e)
+                    ],
+                }
+                for e, lab in zip(left, labels)
+            ]
+            if cmd
+            else []
+        )
         return Ask(q, labels, picks)
 
-    def _item(self, text: str, cmd: dict | None = None, make=None) -> catalog.Entry | Ask:
+    def _item(
+        self, text: str, cmd: dict | None = None, make=None
+    ) -> catalog.Entry | Ask:
         """The entry `text` names, or a question whose choices carry `cmd` (or `make`'s command, see _offer)."""
         m = self.cat.find(text)
         if m.ok:
             return m.entry
-        if not m.choices:   # "cold facet": a name with several rows, and a word that tells them apart
+        if (
+            not m.choices
+        ):  # "cold facet": a name with several rows, and a word that tells them apart
             ws = catalog.fold(text).split()
             for n in range(len(ws) - 1, 0, -1):
                 for i in range(len(ws) - n + 1):
-                    m2 = self.cat.find(" ".join(ws[i:i + n]))
-                    if m2.choices and m2.how in ("exact", "alias") and _one_name(m2.choices):
+                    m2 = self.cat.find(" ".join(ws[i : i + n]))
+                    if (
+                        m2.choices
+                        and m2.how in ("exact", "alias")
+                        and _one_name(m2.choices)
+                    ):
                         return self._variant(text, m2.choices, cmd, make)
         if len(m.choices) > 1 and _one_name(m.choices):
             return self._variant(text, m.choices, cmd, make)
-        hit = self._spelled(m.choices) or self._in_request(text, ("unique", "set", "runeword", "item"))
+        hit = self._spelled(m.choices) or self._in_request(
+            text, ("unique", "set", "runeword", "item")
+        )
         if len({e.name for e in hit}) == 1:
             m2 = self.cat.find(hit[0].name)
             if m2.ok:
                 return m2.entry
         if m.choices:
-            return self._offer(f"\"{text}\" could be several items. Which one?", m.choices, cmd, make=make)
+            return self._offer(
+                f'"{text}" could be several items. Which one?',
+                m.choices,
+                cmd,
+                make=make,
+            )
         if m.near:
-            return self._offer(f"I don't know an item called \"{text}\". Did you mean one of these?", m.near, cmd,
-                               make=make)
-        return Ask(f"I don't know an item called \"{text}\". Try its full name, or a part of it.")
+            return self._offer(
+                f'I don\'t know an item called "{text}". Did you mean one of these?',
+                m.near,
+                cmd,
+                make=make,
+            )
+        return Ask(
+            f'I don\'t know an item called "{text}". Try its full name, or a part of it.'
+        )
 
     def swap_order(self, cmds: list[dict]) -> list[dict]:
         """The request's weapon set II items in the order they are put on: a runeword that can be a weapon or a
@@ -415,21 +708,37 @@ class Resolver:
             if not (m.ok and m.entry.kind == "runeword"):
                 return False
             own = set(catalog.fold(m.entry.name).split())
-            if self.cat.kinds_in(" ".join(w for w in catalog.fold(c["item"]).split() if w not in own)):
-                return False   # "spirit shield", "spirit sword": the player chose
+            if self.cat.kinds_in(
+                " ".join(w for w in catalog.fold(c["item"]).split() if w not in own)
+            ):
+                return False  # "spirit shield", "spirit sword": the player chose
             r = baserank.rank_bases(self.t, m.entry.name, None, "auto", None, None, 10)
-            codes = [b["code"] for g in r.get("groups", []) for b in g.get("ranked", [])]
-            return any(self.t.is_type(x, "shld") for x in codes) and any(self.t.is_type(x, "weap") for x in codes)
+            codes = [
+                b["code"] for g in r.get("groups", []) for b in g.get("ranked", [])
+            ]
+            return any(self.t.is_type(x, "shld") for x in codes) and any(
+                self.t.is_type(x, "weap") for x in codes
+            )
+
         swap = sorted((cmds[i] for i in at), key=flex)
         out = list(cmds)
         for i, c in zip(at, swap):
             out[i] = c
         return out
 
-    def _runeword_spec(self, e: catalog.Entry, base_text: str | None, char_class: str | None,
-                       slot: str | None, ethereal: bool | None, max_str: int | None,
-                       merc_act: int | None = None, reach: int | None = None,
-                       cmd: dict | None = None, base_code: str | None = None) -> tuple[dict, str] | Ask:
+    def _runeword_spec(
+        self,
+        e: catalog.Entry,
+        base_text: str | None,
+        char_class: str | None,
+        slot: str | None,
+        ethereal: bool | None,
+        max_str: int | None,
+        merc_act: int | None = None,
+        reach: int | None = None,
+        cmd: dict | None = None,
+        base_code: str | None = None,
+    ) -> tuple[dict, str] | Ask:
         """The forge spec of a runeword: the base the player named, else the best base for the class (the
         base ranking the Upgrades page uses, D872.1) that the wearer can use, on the runeword row made for
         that kind of base."""
@@ -438,26 +747,42 @@ class Resolver:
         elif base_text:
             bm = self.cat.base(base_text)
             if not bm.ok:
-                hit = self._spelled(bm.choices) or self._in_request(base_text, ("item",))
+                hit = self._spelled(bm.choices) or self._in_request(
+                    base_text, ("item",)
+                )
                 if len({e.name for e in hit}) == 1:
                     bm = self.cat.base(hit[0].name)
             if not bm.ok:
-                return self._offer(f"I don't know a base called \"{base_text}\" for {e.name}."
-                                   + (" Did you mean one of these?" if bm.choices or bm.near else ""),
-                                   bm.choices or bm.near, cmd, "base")
+                return self._offer(
+                    f'I don\'t know a base called "{base_text}" for {e.name}.'
+                    + (" Did you mean one of these?" if bm.choices or bm.near else ""),
+                    bm.choices or bm.near,
+                    cmd,
+                    "base",
+                )
             code = bm.entry.code
         else:
             # only bases the character can hold (its strength); a shield for the left hand
-            r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, max_str, 10)
+            r = baserank.rank_bases(
+                self.t, e.name, None, "auto", char_class, max_str, 10
+            )
             groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if not groups and reach and max_str is not None and reach > max_str:
                 # none it can hold now: the best one its points to spend reach (_c_equip spends them, shown)
-                r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, reach, 10)
+                r = baserank.rank_bases(
+                    self.t, e.name, None, "auto", char_class, reach, 10
+                )
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
-            if not groups and max_str is not None:   # none it can hold: the best one (equip then says why not)
-                r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, None, 10)
+            if (
+                not groups and max_str is not None
+            ):  # none it can hold: the best one (equip then says why not)
+                r = baserank.rank_bases(
+                    self.t, e.name, None, "auto", char_class, None, 10
+                )
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
-            if not groups and char_class:   # class-only bases (Chaos, Pattern...): the best one for any class
+            if (
+                not groups and char_class
+            ):  # class-only bases (Chaos, Pattern...): the best one for any class
                 r = baserank.rank_bases(self.t, e.name, None, "auto", None, None, 10)
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if slot == "left hand":
@@ -466,67 +791,145 @@ class Resolver:
                 # a runeword made in weapons and in armour ("fortitude", "phoenix"): the bare name is the armour,
                 # the one players mean; "fortitude weapon" or a weapon's name still chooses the weapon below
                 groups = sorted(groups, key=lambda g: g["kind"] == "weapons")
-            codes = [b["code"] for g in groups for b in g["ranked"]
-                     if merc_act is None or merc_can_use(self.t, merc_act, b["code"])]
+            codes = [
+                b["code"]
+                for g in groups
+                for b in g["ranked"]
+                if merc_act is None or merc_can_use(self.t, merc_act, b["code"])
+            ]
             # "spirit shield", "infinity polearm": the kind of base the player said beside the runeword's name
             own = set(catalog.fold(e.name).split())
-            said = self.cat.kinds_in(" ".join(w for w in catalog.fold((cmd or {}).get("item", "")).split()
-                                              if w not in own))
+            said = self.cat.kinds_in(
+                " ".join(
+                    w
+                    for w in catalog.fold((cmd or {}).get("item", "")).split()
+                    if w not in own
+                )
+            )
             if said:
                 codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
             elif slot == "weapon swap":
                 # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it;
                 # a shield when this request already put a weapon there ("a cta and a spirit on my swap")
-                weap = {b["code"] for g in groups if g["kind"] == "weapons" for b in g["ranked"]}
-                one = [c for c in codes if c in weap and not getattr(self.t.item(c), "twohanded", True)]
-                shields = [c for c in codes if self.t.is_type(c, "shld")] if self._swap_hand == "left hand" else []
+                weap = {
+                    b["code"]
+                    for g in groups
+                    if g["kind"] == "weapons"
+                    for b in g["ranked"]
+                }
+                one = [
+                    c
+                    for c in codes
+                    if c in weap and not getattr(self.t.item(c), "twohanded", True)
+                ]
+                shields = (
+                    [c for c in codes if self.t.is_type(c, "shld")]
+                    if self._swap_hand == "left hand"
+                    else []
+                )
                 codes = shields or one or codes
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]
-        rows = [x["id"] for x in forge.options(self.t, "runeword", "", base=code, limit=500)["results"]]
+        rows = [
+            x["id"]
+            for x in forge.options(self.t, "runeword", "", base=code, limit=500)[
+                "results"
+            ]
+        ]
         rid = next((i for i in e.ids if i in rows), None)
         if rid is None:
             # the bases its rows take, best first (the ranking above), each choice the request with that base
             r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, None, 10)
-            groups = sorted((g for g in r.get("groups", []) if g.get("ranked")), key=lambda g: g["kind"] == "weapons")
+            groups = sorted(
+                (g for g in r.get("groups", []) if g.get("ranked")),
+                key=lambda g: g["kind"] == "weapons",
+            )
             alts: list[str] = []
             for b in (b for g in groups for b in g["ranked"]):
                 n = catalog.clean(self.t.item_name(b["code"]))
-                if b["code"] != code and n not in alts and (merc_act is None or merc_can_use(self.t, merc_act, b["code"])):
+                if (
+                    b["code"] != code
+                    and n not in alts
+                    and (merc_act is None or merc_can_use(self.t, merc_act, b["code"]))
+                ):
                     alts.append(n)
             q = f"{e.name} cannot be made in a {catalog.clean(self.t.item_name(code))}. Which base?"
-            return self._ask(q, [(n, dict(cmd, base=n) if cmd and cmd.get("do") else None) for n in alts])
+            return self._ask(
+                q,
+                [
+                    (n, dict(cmd, base=n) if cmd and cmd.get("do") else None)
+                    for n in alts
+                ],
+            )
         spec = {"quality": "runeword", "id": rid, "base": code}
         if ethereal:
             spec["ethereal"] = True
-        return spec, f"{e.name} ({catalog.clean(self.t.item_name(code))}{', ethereal' if ethereal else ''})"
+        return (
+            spec,
+            f"{e.name} ({catalog.clean(self.t.item_name(code))}{', ethereal' if ethereal else ''})",
+        )
 
-    def _spec(self, e: catalog.Entry, cmd: dict, char_class: str | None,
-              max_str: int | None = None, merc_act: int | None = None,
-              reach: int | None = None, base_code: str | None = None) -> tuple[str, object, str] | Ask:
+    def _spec(
+        self,
+        e: catalog.Entry,
+        cmd: dict,
+        char_class: str | None,
+        max_str: int | None = None,
+        merc_act: int | None = None,
+        reach: int | None = None,
+        base_code: str | None = None,
+    ) -> tuple[str, object, str] | Ask:
         """("forge", spec, label) for a unique, set item or runeword; ("code", code, label) for a plain item."""
         eth = cmd.get("ethereal")
         if e.kind == "runeword":
-            r = self._runeword_spec(e, cmd.get("base"), char_class, cmd.get("slot"), eth, max_str, merc_act, reach,
-                                    cmd, base_code=base_code)
+            r = self._runeword_spec(
+                e,
+                cmd.get("base"),
+                char_class,
+                cmd.get("slot"),
+                eth,
+                max_str,
+                merc_act,
+                reach,
+                cmd,
+                base_code=base_code,
+            )
             return r if isinstance(r, Ask) else ("forge", r[0], r[1])
         if e.kind in ("unique", "set"):
             spec = {"quality": e.kind, "id": e.id}
             if eth:
                 spec["ethereal"] = True
-            rows = [x for x in self.cat.by_name.get(catalog.fold(e.name), []) if (x.kind, x.code) == (e.kind, e.code)]
-            tell = (self._variant_lines(rows).get(e.id) or [""])[0] if len(rows) > 1 else ""   # which of its rows
-            return "forge", spec, f"{e.name}{' [' + tell + ']' if tell else ''}{' (ethereal)' if eth else ''}"
+            rows = [
+                x
+                for x in self.cat.by_name.get(catalog.fold(e.name), [])
+                if (x.kind, x.code) == (e.kind, e.code)
+            ]
+            tell = (
+                (self._variant_lines(rows).get(e.id) or [""])[0]
+                if len(rows) > 1
+                else ""
+            )  # which of its rows
+            return (
+                "forge",
+                spec,
+                f"{e.name}{' [' + tell + ']' if tell else ''}{' (ethereal)' if eth else ''}",
+            )
         return "code", e.code, e.name
 
     # ------------------------------------------------------------ commands
-    def resolve(self, commands: list[dict], selected: str | None = None, request: str = "") -> Result:
+    def resolve(
+        self, commands: list[dict], selected: str | None = None, request: str = ""
+    ) -> Result:
         """`request`: the player's words, to choose among several names the one the request spells out in
         full ("colossus" written for "a botd in a colossus voulge")."""
         self._said = catalog.fold(request)
         self._raw = (request or "").lower()
-        self._slams = sum(1 for c in commands if isinstance(c, dict) and (c.get("do") == "corrupt" or "corrupt" in c))
+        self._slams = sum(
+            1
+            for c in commands
+            if isinstance(c, dict) and (c.get("do") == "corrupt" or "corrupt" in c)
+        )
         out = Result()
         self._info = out.info
         for cmd in commands:
@@ -536,14 +939,14 @@ class Resolver:
                 continue
             self._pin = None
             m = _PIN.search(str(cmd.get("item") or ""))
-            if m:   # a choice the player clicked: that copy of the item and no other
+            if m:  # a choice the player clicked: that copy of the item and no other
                 self._pin = m.group(1)
-                cmd = dict(cmd, item=cmd["item"][:m.start()])
+                cmd = dict(cmd, item=cmd["item"][: m.start()])
             try:
                 r = getattr(self, "_c_" + cmd["do"])(cmd, selected)
             except Refused as e:
                 r = Ask(str(e))
-            for x in (r if isinstance(r, list) else [r]):
+            for x in r if isinstance(r, list) else [r]:
                 (out.asks if isinstance(x, Ask) else out.steps).append(x)
         return out
 
@@ -556,45 +959,84 @@ class Resolver:
         out: list[dict] = []
         cmds = [c for c in commands if isinstance(c, dict)]
         if any(_PIN.search(str(c.get("item") or "")) for c in cmds):
-            return cmds   # a choice the player clicked: that item, as it is
+            return cmds  # a choice the player clicked: that item, as it is
         # "skullders ire" written by the model as "skulldirs": the item the request names in full, not the
         # nearest guess at the model's spelling (a Skull)
         makes = [c for c in cmds if c.get("do") in ("give", "equip") and c.get("item")]
         found = {id(c): self.cat.find(str(c["item"])) for c in makes}
         weak = [c for c in makes if found[id(c)].how not in ("exact", "alias")]
         if request and len(weak) == 1:
-            claimed = {f.entry.name for f in found.values() if f.ok and f.how in ("exact", "alias")}
-            names = [n for n in self.named_items(request) if self.cat.find(n).entry.name not in claimed]
-            starts = {w[:3] for w in catalog.fold(str(weak[0]["item"])).split() if len(w) >= 3}
-            said_n, wrote_n = len(names[0].split()) if names else 0, len(catalog.fold(str(weak[0]["item"])).split())
+            claimed = {
+                f.entry.name
+                for f in found.values()
+                if f.ok and f.how in ("exact", "alias")
+            }
+            names = [
+                n
+                for n in self.named_items(request)
+                if self.cat.find(n).entry.name not in claimed
+            ]
+            starts = {
+                w[:3] for w in catalog.fold(str(weak[0]["item"])).split() if len(w) >= 3
+            }
+            said_n, wrote_n = (
+                len(names[0].split()) if names else 0,
+                len(catalog.fold(str(weak[0]["item"])).split()),
+            )
             # never a shorter name than the model wrote ("stone of jordon" is not the runeword Stone)
-            if len(names) == 1 and starts & {w[:3] for w in names[0].split()} and said_n >= wrote_n \
-                    and (said_n >= 2 or not found[id(weak[0])].ok):
+            if (
+                len(names) == 1
+                and starts & {w[:3] for w in names[0].split()}
+                and said_n >= wrote_n
+                and (said_n >= 2 or not found[id(weak[0])].ok)
+            ):
                 cmds = [dict(c, item=names[0]) if c is weak[0] else c for c in cmds]
         # "act 1 and act 5 waypoints in hell": a waypoints command has no act of its own, so one command for each
         # waypoint of the acts the request names
         low = request.lower()
         if _ACT_WPS.search(low) and not any(c.get("do") == "quests" for c in cmds):
             from .ground import acts_said
+
             acts = acts_said(low)
             names = [raw for _, act, raw in self.t.waypoints if act + 1 in acts]
             wide: list[dict] = []
             for c in cmds:
-                own = acts_said(str(c.get("waypoint", ""))) if c.get("do") == "waypoints" else set()
-                if own:   # the model's "waypoint: act 1" is that act's
+                own = (
+                    acts_said(str(c.get("waypoint", "")))
+                    if c.get("do") == "waypoints"
+                    else set()
+                )
+                if own:  # the model's "waypoint: act 1" is that act's
                     c = {k: v for k, v in c.items() if k != "waypoint"}
-                mine = [raw for _, act, raw in self.t.waypoints if act + 1 in own] if own else names
-                for x in ([dict(c, waypoint=n) for n in mine]
-                          if c.get("do") == "waypoints" and "waypoint" not in c and mine else [c]):
+                mine = (
+                    [raw for _, act, raw in self.t.waypoints if act + 1 in own]
+                    if own
+                    else names
+                )
+                for x in (
+                    [dict(c, waypoint=n) for n in mine]
+                    if c.get("do") == "waypoints" and "waypoint" not in c and mine
+                    else [c]
+                ):
                     if x.get("do") != "waypoints" or x not in wide:
                         wide.append(x)
             cmds = wide
         # "20 pgems: 10 rubies and 10 skulls": the gems of a request about perfect gems are perfect
         if re.search(r"\bp\s?gems?\b|\bperfect\s+gems?\b", low):
             for i, c in enumerate(cmds):
-                f = self.cat.find(str(c["item"])) if c.get("do") == "give" and c.get("item") else None
-                if f and f.ok and f.entry.kind == "item" and f.entry.code in self.t.gems \
-                        and len(f.entry.name.split()) == 1 and self.cat.find("Perfect " + f.entry.name).ok:
+                f = (
+                    self.cat.find(str(c["item"]))
+                    if c.get("do") == "give" and c.get("item")
+                    else None
+                )
+                if (
+                    f
+                    and f.ok
+                    and f.entry.kind == "item"
+                    and f.entry.code in self.t.gems
+                    and len(f.entry.name.split()) == 1
+                    and self.cat.find("Perfect " + f.entry.name).ok
+                ):
                     cmds[i] = dict(c, item="Perfect " + f.entry.name)
         m = _RUNES_FOR.search(request.lower())
         rw = None
@@ -611,8 +1053,14 @@ class Resolver:
             runes: dict[str, int] = {}
             for r in self.cat.runes_of(rw):
                 runes[r] = runes.get(r, 0) + 1
-            gives = [{"do": "give", "item": r, **({"count": n} if n > 1 else {}), **keep} for r, n in runes.items()]
-            at = next((i for i, c in enumerate(cmds) if c.get("do") in ("give", "ask")), len(cmds))
+            gives = [
+                {"do": "give", "item": r, **({"count": n} if n > 1 else {}), **keep}
+                for r, n in runes.items()
+            ]
+            at = next(
+                (i for i, c in enumerate(cmds) if c.get("do") in ("give", "ask")),
+                len(cmds),
+            )
             cmds = [c for c in cmds if c.get("do") not in ("give", "ask")]
             cmds[at:at] = gives
         # "300 vit, 2 sojs" written as 2 points in a skill called soj: a name no class has as a skill and the
@@ -627,74 +1075,161 @@ class Resolver:
                         continue
                     m2 = self.cat.find(name)
                     if m2.ok and m2.how in ("exact", "alias"):
-                        gives.append((s, {"do": "give", "item": name,
-                                          **({"count": n} if isinstance(n, int) and 2 <= n <= GIVE_MAX else {}),
-                                          **({"character": c["character"]} if "character" in c else {})}))
+                        gives.append(
+                            (
+                                s,
+                                {
+                                    "do": "give",
+                                    "item": name,
+                                    **(
+                                        {"count": n}
+                                        if isinstance(n, int) and 2 <= n <= GIVE_MAX
+                                        else {}
+                                    ),
+                                    **(
+                                        {"character": c["character"]}
+                                        if "character" in c
+                                        else {}
+                                    ),
+                                },
+                            )
+                        )
             if gives:
                 rest = [s for s in c["skills"] if not any(s is g[0] for g in gives)]
                 if rest or "all_to" in c:
-                    fixed.append({k: v for k, v in dict(c, skills=rest).items() if k != "skills" or rest})
+                    fixed.append(
+                        {
+                            k: v
+                            for k, v in dict(c, skills=rest).items()
+                            if k != "skills" or rest
+                        }
+                    )
                 fixed += [g[1] for g in gives]
             else:
                 fixed.append(c)
         cmds = fixed
         # "a monarch with 4 sockets and a spirit in it": the runeword made in that base, not the bare base
         inside = re.search(r"\b(?:in|inside|into)\s+(?:it|that|there)\b", self._said)
-        bases = [c for c in cmds if c.get("do") in ("give", "equip") and "item" in c and not c.get("base")
-                 and self.cat.base(c["item"]).ok and getattr(self.cat.find(c["item"]).entry, "kind", "") == "item"]
+        bases = [
+            c
+            for c in cmds
+            if c.get("do") in ("give", "equip")
+            and "item" in c
+            and not c.get("base")
+            and self.cat.base(c["item"]).ok
+            and getattr(self.cat.find(c["item"]).entry, "kind", "") == "item"
+        ]
         if inside and len(bases) == 1:
-            before = self._said[:inside.start()].split()[-4:]
+            before = self._said[: inside.start()].split()[-4:]
             for n in range(len(before), 0, -1):
                 hit = self.cat.find(" ".join(before[-n:]), ("runeword",))
                 if hit.ok and hit.how in ("exact", "alias"):
                     i = next(k for k, c in enumerate(cmds) if c is bases[0])
-                    cmds[i] = {k: v for k, v in dict(bases[0], item=" ".join(before[-n:]), base=bases[0]["item"]).items()
-                               if k not in ("sockets", "count")}
+                    cmds[i] = {
+                        k: v
+                        for k, v in dict(
+                            bases[0], item=" ".join(before[-n:]), base=bases[0]["item"]
+                        ).items()
+                        if k not in ("sockets", "count")
+                    }
                     break
         # "call to arms in a crystal sword" written as the bare sword, "infinity eth thresher" as Infinity with
         # no base: the runeword and the base the request writes side by side are one item
         for i, c in enumerate(cmds):
             if c.get("do") not in ("give", "equip") or "item" not in c or c.get("base"):
                 continue
-            others = {catalog.fold(o.get(k, "")) for o in cmds if o is not c for k in ("item", "base")}
+            others = {
+                catalog.fold(o.get(k, ""))
+                for o in cmds
+                if o is not c
+                for k in ("item", "base")
+            }
             m = self.cat.find(c["item"])
             if not m.ok or (m.how == "close" and m.entry.kind != "runeword"):
                 continue
             e = m.entry
             if e.kind == "item" and self.t.items[e.code].kind in ("weapon", "armor"):
-                rw = self._beside(c["item"], lambda t, e=e: self._is_runeword(t, e.code))
+                rw = self._beside(
+                    c["item"], lambda t, e=e: self._is_runeword(t, e.code)
+                )
                 if rw and "count" not in c:
-                    cmds[i] = {k: v for k, v in dict(c, item=rw, base=c["item"]).items() if k != "sockets"}
+                    cmds[i] = {
+                        k: v
+                        for k, v in dict(c, item=rw, base=c["item"]).items()
+                        if k != "sockets"
+                    }
             elif e.kind == "runeword":
-                base = self._beside(c["item"], lambda t, e=e: self._is_base_for(t, e) and catalog.fold(t) not in others)
+                base = self._beside(
+                    c["item"],
+                    lambda t, e=e: (
+                        self._is_base_for(t, e) and catalog.fold(t) not in others
+                    ),
+                )
                 if base:
                     cmds[i] = dict(c, base=base)
         for c in cmds:
-            if c.get("do") in ("give", "equip") and c.get("base") and not self.cat.base(c["base"]).ok \
-                    and self._whole(c["base"]) and self.cat.pieces(c["base"]):
-                c = {k: v for k, v in dict(c, item=c["base"]).items() if k != "base"}   # item "griswold", base "griswold set"
-            if c.get("do") in ("give", "equip") and "item" in c and not c.get("base") and not self._single(c["item"], c.get("count", 1)) \
-                    and (self._whole(c["item"]) or self._group_only(c["item"])):
+            if (
+                c.get("do") in ("give", "equip")
+                and c.get("base")
+                and not self.cat.base(c["base"]).ok
+                and self._whole(c["base"])
+                and self.cat.pieces(c["base"])
+            ):
+                c = {
+                    k: v for k, v in dict(c, item=c["base"]).items() if k != "base"
+                }  # item "griswold", base "griswold set"
+            if (
+                c.get("do") in ("give", "equip")
+                and "item" in c
+                and not c.get("base")
+                and not self._single(c["item"], c.get("count", 1))
+                and (self._whole(c["item"]) or self._group_only(c["item"]))
+            ):
                 es = self.cat.pieces(c["item"])
                 if es:
-                    one = {k: v for k, v in c.items() if k not in ("slot",) and (k != "count" or es[0].kind == "item")}
+                    one = {
+                        k: v
+                        for k, v in c.items()
+                        if k not in ("slot",) and (k != "count" or es[0].kind == "item")
+                    }
                     out += [dict(one, item=e.name) for e in es]
                     continue
-            two = self._two_items(c) if c.get("do") in ("give", "equip") and "item" in c else None
+            two = (
+                self._two_items(c)
+                if c.get("do") in ("give", "equip") and "item" in c
+                else None
+            )
             out += two or [c]
+
         # "a cta in a crystal sword and a spirit shield" written as two Call to Arms: an item the request names
         # once is made once (the one with a base)
         def once(c):
             name = catalog.fold(c.get("item", ""))
-            return (c.get("do") in ("give", "equip") and name and "base" not in c and "count" not in c
-                    and f" {self._said} ".count(f" {name} ") == 1
-                    and any(o is not c and o.get("do") == c["do"] and catalog.fold(o.get("item", "")) == name
-                            and "base" in o for o in out))
+            return (
+                c.get("do") in ("give", "equip")
+                and name
+                and "base" not in c
+                and "count" not in c
+                and f" {self._said} ".count(f" {name} ") == 1
+                and any(
+                    o is not c
+                    and o.get("do") == c["do"]
+                    and catalog.fold(o.get("item", "")) == name
+                    and "base" in o
+                    for o in out
+                )
+            )
+
         return [c for c in out if not once(c)]
 
     def _makes(self, rw: catalog.Entry, code: str) -> bool:
         """The runeword has a row for that base."""
-        rows = {x["id"] for x in forge.options(self.t, "runeword", "", base=code, limit=500)["results"]}
+        rows = {
+            x["id"]
+            for x in forge.options(self.t, "runeword", "", base=code, limit=500)[
+                "results"
+            ]
+        }
         return any(i in rows for i in rw.ids)
 
     def _is_runeword(self, text: str, base_code: str) -> bool:
@@ -704,8 +1239,13 @@ class Resolver:
     def _is_base_for(self, text: str, rw: catalog.Entry) -> bool:
         """`text` is a base by its own or a short name (not a unique's short name: "shako"), and `rw` is made in it."""
         m = self.cat.find(text)
-        return (m.ok and m.how in ("exact", "alias") and m.entry.kind == "item"
-                and self.t.items[m.entry.code].kind in ("weapon", "armor") and self._makes(rw, m.entry.code))
+        return (
+            m.ok
+            and m.how in ("exact", "alias")
+            and m.entry.kind == "item"
+            and self.t.items[m.entry.code].kind in ("weapon", "armor")
+            and self._makes(rw, m.entry.code)
+        )
 
     def _beside(self, text: str, test) -> str | None:
         """The words written directly before or after `text` in the request (small words between them skipped)
@@ -713,26 +1253,33 @@ class Resolver:
         ws, rs = catalog.fold(text).split(), self._said.split()
 
         def same(a, b):
-            return a == b or catalog._singular(a) == b or (min(len(a), len(b)) >= 5 and catalog._alike(a, b))
+            return (
+                a == b
+                or catalog._singular(a) == b
+                or (min(len(a), len(b)) >= 5 and catalog._alike(a, b))
+            )
 
         def skip(w):
-            return w in _BESIDE_SKIP or re.fullmatch(r"[0-6](?:os|soc|sox)?", w) is not None
+            return (
+                w in _BESIDE_SKIP
+                or re.fullmatch(r"[0-6](?:os|soc|sox)?", w) is not None
+            )
 
         for i in range(len(rs) - len(ws) + 1):
-            if not all(same(a, b) for a, b in zip(rs[i:i + len(ws)], ws)):
+            if not all(same(a, b) for a, b in zip(rs[i : i + len(ws)], ws)):
                 continue
             j = i
             while j > 0 and skip(rs[j - 1]):
                 j -= 1
             for n in range(min(4, j), 0, -1):
-                if test(" ".join(rs[j - n:j])):
-                    return " ".join(rs[j - n:j])
+                if test(" ".join(rs[j - n : j])):
+                    return " ".join(rs[j - n : j])
             k = i + len(ws)
             while k < len(rs) and skip(rs[k]):
                 k += 1
             for n in range(min(4, len(rs) - k), 0, -1):
-                if test(" ".join(rs[k:k + n])):
-                    return " ".join(rs[k:k + n])
+                if test(" ".join(rs[k : k + n])):
+                    return " ".join(rs[k : k + n])
         return None
 
     def unclaimed(self, request: str, commands: list[dict]) -> list[dict]:
@@ -740,11 +1287,26 @@ class Resolver:
         500 str, grief pb" read without the Grief): a give for each. A part counts only when it is nothing but an
         item's own or short name (with a count, "eth", a runeword's base)."""
         from . import ground
+
         self._said = catalog.fold(request)
-        parts = [p.strip() for p in re.split(r"[,;]|\band\b|\bplus\b|\bthen\b|\balso\b|&|\+", request.lower()) if p.strip()]
-        if any(c.get("do") == "new_character" for c in commands):   # "a new amazon called Javvy with a titans"
-            parts = [q.strip() for p in parts for q in re.split(r"\bwith\b", p) if q.strip()]
-        if len(parts) < 2 or ground.fill_request(request) or _RUNES_FOR.search(request.lower()):
+        parts = [
+            p.strip()
+            for p in re.split(
+                r"[,;]|\band\b|\bplus\b|\bthen\b|\balso\b|&|\+", request.lower()
+            )
+            if p.strip()
+        ]
+        if any(
+            c.get("do") == "new_character" for c in commands
+        ):  # "a new amazon called Javvy with a titans"
+            parts = [
+                q.strip() for p in parts for q in re.split(r"\bwith\b", p) if q.strip()
+            ]
+        if (
+            len(parts) < 2
+            or ground.fill_request(request)
+            or _RUNES_FOR.search(request.lower())
+        ):
             return []
 
         def entry(cmd):
@@ -753,32 +1315,61 @@ class Resolver:
             if not m.ok:
                 return None
             # its own or a short name; a rune or gem also by its first word ("2 ber")
-            first = m.how == "words" and m.entry.kind == "item" and m.entry.code in self.t.gems \
-                and catalog.fold(m.entry.name).split()[0] == catalog._singular(catalog.fold(c["item"]))
+            first = (
+                m.how == "words"
+                and m.entry.kind == "item"
+                and m.entry.code in self.t.gems
+                and catalog.fold(m.entry.name).split()[0]
+                == catalog._singular(catalog.fold(c["item"]))
+            )
             return m.entry.name if m.how in ("exact", "alias") or first else None
 
-        def any_way(cmd):   # what a command's item is, however it was found (a misspelt name too)
+        def any_way(
+            cmd,
+        ):  # what a command's item is, however it was found (a misspelt name too)
             m = self.cat.find(self._mend(dict(cmd))["item"])
             return m.entry.name if m.ok else None
 
-        have = {f(c) for c in commands if c.get("do") in ("give", "equip", "edit", "remove", "corrupt", "move")
-                and "item" in c for f in (entry, any_way)} | {catalog.fold(c.get("base", "")) for c in commands}
+        have = {
+            f(c)
+            for c in commands
+            if c.get("do") in ("give", "equip", "edit", "remove", "corrupt", "move")
+            and "item" in c
+            for f in (entry, any_way)
+        } | {catalog.fold(c.get("base", "")) for c in commands}
         out = []
         for p in parts:
             p = re.sub(r"^.*:\s*", "", p)
             alts = ground.plain_requests(p)
-            if not alts or alts[0][0].get("do") != "give" or re.search(r"\d{3,}|\b(?:my|his|her|level|lvl)\b", p):
+            if (
+                not alts
+                or alts[0][0].get("do") != "give"
+                or re.search(r"\d{3,}|\b(?:my|his|her|level|lvl)\b", p)
+            ):
                 continue
             cmd = alts[0][0]
             ws = catalog._singular(catalog.fold(cmd["item"])).split()
-            if len(ws) > 4 or any(w in fw for w in ws for fw in ground._FIELD_WORDS.values()) \
-                    or all(w in catalog.KIND_WORDS or w in ("gold", "rune", "gem", "charm", "jewel") for w in ws):
-                continue   # "500 str" is an attribute; "amulet and belt" names kinds of one owner's items
-            if any(c.get("do") == "skills" for c in commands) and any(self.cat.skill(cmd["item"], k) for k in range(7)):
-                continue   # "bone spear" beside other skills is the skill, not Bone made in a Spear
+            if (
+                len(ws) > 4
+                or any(w in fw for w in ws for fw in ground._FIELD_WORDS.values())
+                or all(
+                    w in catalog.KIND_WORDS
+                    or w in ("gold", "rune", "gem", "charm", "jewel")
+                    for w in ws
+                )
+            ):
+                continue  # "500 str" is an attribute; "amulet and belt" names kinds of one owner's items
+            if any(c.get("do") == "skills" for c in commands) and any(
+                self.cat.skill(cmd["item"], k) for k in range(7)
+            ):
+                continue  # "bone spear" beside other skills is the skill, not Bone made in a Spear
             name = entry(cmd)
-            if name and "Perfect " + name in have and re.search(r"\bp\s?gems?\b|\bperfect\s+gems?\b", request.lower()):
-                continue   # "20 pgems: 10 rubies": the rubies are the perfect ones already made
+            if (
+                name
+                and "Perfect " + name in have
+                and re.search(r"\bp\s?gems?\b|\bperfect\s+gems?\b", request.lower())
+            ):
+                continue  # "20 pgems: 10 rubies": the rubies are the perfect ones already made
             if name and name not in have and catalog.fold(cmd["item"]) not in have:
                 have.add(name)
                 out.append(cmd)
@@ -788,13 +1379,21 @@ class Resolver:
         """`text` names something the tables have, by more than a spelling that looks alike: an item, a runeword
         with its base ("grief pb"), a set or group asked for whole."""
         from . import ground
+
         self._said = catalog.fold(request)
-        if all(any(w in ws for ws in ground.CLASS_WORDS.values()) for w in catalog.fold(text).split()):
-            return False   # "another sorc" is about a character, not the item with that word in its name
+        if all(
+            any(w in ws for ws in ground.CLASS_WORDS.values())
+            for w in catalog.fold(text).split()
+        ):
+            return False  # "another sorc" is about a character, not the item with that word in its name
         cmd = self._mend({"do": "give", "item": text})
         m = self.cat.find(cmd["item"])
-        return (m.ok and m.how != "close") or bool(m.choices) or (self._whole(text) and bool(self.cat.pieces(text))) \
+        return (
+            (m.ok and m.how != "close")
+            or bool(m.choices)
+            or (self._whole(text) and bool(self.cat.pieces(text)))
             or self._group_only(text)
+        )
 
     def named_items(self, request: str) -> list[str]:
         """The uniques, set items and runewords a longer sentence names by their own or a short name ("my buddy
@@ -803,10 +1402,16 @@ class Resolver:
         out, i = [], 0
         while i < len(rs):
             for n in range(min(4, len(rs) - i), 0, -1):
-                text = " ".join(rs[i:i + n])
+                text = " ".join(rs[i : i + n])
                 m = self.cat.find(text)
-                if m.ok and m.how in ("exact", "alias") and m.entry.kind in ("unique", "set", "runeword") \
-                        and (i == 0 or rs[i - 1] not in ("my", "his", "her", "your", "their")):
+                if (
+                    m.ok
+                    and m.how in ("exact", "alias")
+                    and m.entry.kind in ("unique", "set", "runeword")
+                    and (
+                        i == 0 or rs[i - 1] not in ("my", "his", "her", "your", "their")
+                    )
+                ):
                     out.append(text)
                     i += n - 1
                     break
@@ -827,42 +1432,69 @@ class Resolver:
     def listed(self, text: str) -> list[str]:
         """ "shako arach soj", "enigma, hoto and a spirit": the names in a request that is nothing but names,
         each one the tables know by its own or a short name. Empty unless every word belongs to one."""
-        ws = [w for w in re.split(r"[\s,;/+&]+", text.lower()) if w and w not in ("and", "a", "an", "the", "plus")]
+        ws = [
+            w
+            for w in re.split(r"[\s,;/+&]+", text.lower())
+            if w and w not in ("and", "a", "an", "the", "plus")
+        ]
         if any(w in ("eth", "ethereal") for w in ws):
-            return []   # a word about an item, not the Eth Rune in a list
+            return []  # a word about an item, not the Eth Rune in a list
         whole = self.cat.find(" ".join(ws))
         if whole.ok and whole.how != "close":
-            return []   # "arachnid mesh belt", "harlequin crest shako": one item said with more words
+            return []  # "arachnid mesh belt", "harlequin crest shako": one item said with more words
         out, kinds, i = [], [], 0
         while i < len(ws):
             for n in range(min(4, len(ws) - i), 0, -1):
-                m = self.cat.find(" ".join(ws[i:i + n]))
-                if m.ok and (m.how in ("exact", "alias", "kind") or (m.how == "words" and m.entry.kind == "item")):
-                    out.append(" ".join(ws[i:i + n]))
-                    kinds.append("runeword" if m.entry.kind == "runeword" else "base" if m.entry.kind == "item"
-                                 and self.t.items[m.entry.code].kind in ("weapon", "armor") else "")
+                m = self.cat.find(" ".join(ws[i : i + n]))
+                if m.ok and (
+                    m.how in ("exact", "alias", "kind")
+                    or (m.how == "words" and m.entry.kind == "item")
+                ):
+                    out.append(" ".join(ws[i : i + n]))
+                    kinds.append(
+                        "runeword"
+                        if m.entry.kind == "runeword"
+                        else "base"
+                        if m.entry.kind == "item"
+                        and self.t.items[m.entry.code].kind in ("weapon", "armor")
+                        else ""
+                    )
                     i += n
                     break
             else:
                 return []
         if any({a, b} == {"runeword", "base"} for a, b in zip(kinds, kinds[1:])):
-            return []   # "grief pb", "spirit monarch": a runeword in its base is one item, the model's to read
+            return []  # "grief pb", "spirit monarch": a runeword in its base is one item, the model's to read
         return out if len(out) > 1 else []
 
     def _group_only(self, text: str) -> bool:
         """`text` is a group's name in the plural and no item's ("uber keys", "organs", "essences"): all of it."""
         q = catalog.fold(text)
-        return catalog._singular(q) != q and bool(self.cat.group(q)) and not self.cat.find(q).ok
+        return (
+            catalog._singular(q) != q
+            and bool(self.cat.group(q))
+            and not self.cat.find(q).ok
+        )
 
     def _single(self, text: str, count: int = 1) -> bool:
         """`text` is one plain item by its name ("ber", "jah rune") and no group's: "3 each of ber jah and lo"
         asks for runes, not for the set whose name starts with ber."""
         m = self.cat.find(text)
-        if not (m.ok and m.how in ("exact", "alias", "words") and m.entry.kind == "item") or self.cat.group(text) is not None:
+        if (
+            not (
+                m.ok and m.how in ("exact", "alias", "words") and m.entry.kind == "item"
+            )
+            or self.cat.group(text) is not None
+        ):
             return False
-        ws = set(catalog.fold(text).split())   # "each tal piece": a word of a set's own name is the set
-        return count > 1 or not any(e.kind == "set" and ws <= set(catalog.fold(f"{e.group or ''} {e.name}").split())
-                                    for e in self.cat.entries)
+        ws = set(
+            catalog.fold(text).split()
+        )  # "each tal piece": a word of a set's own name is the set
+        return count > 1 or not any(
+            e.kind == "set"
+            and ws <= set(catalog.fold(f"{e.group or ''} {e.name}").split())
+            for e in self.cat.entries
+        )
 
     def _whole(self, text: str) -> bool:
         """The player asks for all of what `text` names: the words stand in the request beside "full", "whole",
@@ -871,8 +1503,11 @@ class Resolver:
         if any(w in catalog.WHOLE_WORDS for w in ws):
             return True
         for i in range(len(rs) - len(ws) + 1):
-            if rs[i:i + len(ws)] == ws or [catalog._singular(w) for w in rs[i:i + len(ws)]] == ws:
-                near = rs[max(0, i - 2):i] + rs[i + len(ws):i + len(ws) + 2]
+            if (
+                rs[i : i + len(ws)] == ws
+                or [catalog._singular(w) for w in rs[i : i + len(ws)]] == ws
+            ):
+                near = rs[max(0, i - 2) : i] + rs[i + len(ws) : i + len(ws) + 2]
                 if any(w in catalog.WHOLE_WORDS for w in near):
                     return True
         return False
@@ -885,8 +1520,10 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         level = cmd["level"]
-        up = _LEVELS_UP.search(self._said) or _PLUS_LEVELS.search(getattr(self, "_raw", "") or "")
-        if up:   # "5 more levels": on top of the level the character has, once
+        up = _LEVELS_UP.search(self._said) or _PLUS_LEVELS.search(
+            getattr(self, "_raw", "") or ""
+        )
+        if up:  # "5 more levels": on top of the level the character has, once
             if who in getattr(self, "_raised", set()):
                 return []
             getattr(self, "_raised", set()).add(who)
@@ -897,15 +1534,24 @@ class Resolver:
             n = int(word) if word.isdigit() else _FEW.get(word, 1)
             level = min(cur + n, 99)
             cut = f" (not {cur + n}: 99 is the highest level)" if cur + n > 99 else ""
-            return Step("set_level", {"name": who, "level": level, "grant_points": True},
-                        f"{who}: level {cur} + {n} = {level}{cut}, with the stat and skill points of the new levels")
+            return Step(
+                "set_level",
+                {"name": who, "level": level, "grant_points": True},
+                f"{who}: level {cur} + {n} = {level}{cut}, with the stat and skill points of the new levels",
+            )
         cur = int(self._summary(who)["summary"]["level"])
         if level < cur:
-            return Step("set_level", {"name": who, "level": level, "grant_points": True},
-                        f"{who}: level {cur} -> {level} (the stat and skill points, life and mana the higher "
-                        "levels gave stay: 'respec my stats' and 'reset my skills' give spent points back)")
-        return Step("set_level", {"name": who, "level": level, "grant_points": True},
-                    f"{who}: level {level} (with the stat and skill points of the new levels)")
+            return Step(
+                "set_level",
+                {"name": who, "level": level, "grant_points": True},
+                f"{who}: level {cur} -> {level} (the stat and skill points, life and mana the higher "
+                "levels gave stay: 'respec my stats' and 'reset my skills' give spent points back)",
+            )
+        return Step(
+            "set_level",
+            {"name": who, "level": level, "grant_points": True},
+            f"{who}: level {level} (with the stat and skill points of the new levels)",
+        )
 
     def _c_stats(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -913,32 +1559,60 @@ class Resolver:
             return who
         want = {_STAT_KEYS[k]: v for k, v in cmd.items() if k in _STAT_KEYS}
         into = [k for k, v in want.items() if v == REST_POINTS]
-        if into:   # "put everything into vitality": the stat points the character has to spend now, all of them
+        if into:  # "put everything into vitality": the stat points the character has to spend now, all of them
             now = self._summary(who)["stats"]
             pts = int(now.get("statpts") or 0)
             if pts <= 0:
                 return Ask(f"{who} has no stat points left to spend.")
             new = int(now.get(into[0], 0)) + pts
-            return [Step("set_stats", {"name": who, into[0]: new, "statpts": 0},
-                         f"{who}: {into[0]} {new} (all {pts} stat points still to spend)"
-                         + "".join(", " + w for w in charview.stat_gain_words(self.mgr, who, {into[0]: new})))]
+            return [
+                Step(
+                    "set_stats",
+                    {"name": who, into[0]: new, "statpts": 0},
+                    f"{who}: {into[0]} {new} (all {pts} stat points still to spend)"
+                    + "".join(
+                        ", " + w
+                        for w in charview.stat_gain_words(self.mgr, who, {into[0]: new})
+                    ),
+                )
+            ]
         if not want:
-            read = self._skills_said(who)   # "20 in whirlwind" read as an attribute: a skill's name is a skill
+            read = self._skills_said(
+                who
+            )  # "20 in whirlwind" read as an attribute: a skill's name is a skill
             if read:
-                return self._c_skills({"do": "skills", "skills": read, "character": who}, selected)
+                return self._c_skills(
+                    {"do": "skills", "skills": read, "character": who}, selected
+                )
             return Ask("Which stats, and to what?")
         have = self._summary(who)["stats"]
         if cmd.get("add"):
             want = {k: have.get(k, 0) + v for k, v in want.items()}
         elif cmd.get("lower"):
-            want = {k: (have.get(k, 0) - v) if k in _ATTRS else max(have.get(k, 0) - v, 0) for k, v in want.items()}
+            want = {
+                k: (have.get(k, 0) - v) if k in _ATTRS else max(have.get(k, 0) - v, 0)
+                for k, v in want.items()
+            }
         # an attribute brought down is a respec of that attribute: the points come back (never below the base)
-        down = {k: have.get(k, 0) - v for k, v in want.items() if k in _ATTRS and v < have.get(k, 0)}
-        want = {k: v for k, v in want.items() if k not in down and not (k in _ATTRS and v == have.get(k, 0))}
+        down = {
+            k: have.get(k, 0) - v
+            for k, v in want.items()
+            if k in _ATTRS and v < have.get(k, 0)
+        }
+        want = {
+            k: v
+            for k, v in want.items()
+            if k not in down and not (k in _ATTRS and v == have.get(k, 0))
+        }
         from .ground import rest_into
+
         if rest_into(self._said) and "statpts" not in want:
             # "156 str and the rest into vitality": beside "the rest", a raise is paid from the points to spend
-            up = sum(v - have.get(k, 0) for k, v in want.items() if k in _ATTRS and v > have.get(k, 0))
+            up = sum(
+                v - have.get(k, 0)
+                for k, v in want.items()
+                if k in _ATTRS and v > have.get(k, 0)
+            )
             if up:
                 want["statpts"] = max(int(have.get("statpts") or 0) - up, 0)
         out = []
@@ -946,9 +1620,17 @@ class Resolver:
             out.append(self._respec_step(who, {"lower": down}))
         words = {v: k.replace("_", " ") for k, v in _STAT_KEYS.items()}
         if want:
-            out.append(Step("set_stats", {"name": who, **want},
-                            f"{who}: " + ", ".join([f"{words[k]} {v}" for k, v in want.items()]
-                                                   + charview.stat_gain_words(self.mgr, who, want))))
+            out.append(
+                Step(
+                    "set_stats",
+                    {"name": who, **want},
+                    f"{who}: "
+                    + ", ".join(
+                        [f"{words[k]} {v}" for k, v in want.items()]
+                        + charview.stat_gain_words(self.mgr, who, want)
+                    ),
+                )
+            )
         return out or Ask(f"{who}'s stats are already that.")
 
     def _c_respec(self, cmd, selected):
@@ -956,19 +1638,54 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         what = cmd["what"]
-        return self._respec_step(who, {"skills": what in ("skills", "both"), "stats": what in ("stats", "both")})
+        return self._respec_step(
+            who,
+            {"skills": what in ("skills", "both"), "stats": what in ("stats", "both")},
+        )
 
     def _respec_step(self, who: str, how: dict):
         """A respec step whose line says what comes back, worked out on the character as it is now."""
         said, got = charview.respec_words(self.mgr, who, how)
         if not got["skill_points"] and not got["stat_points"]:
-            return Ask(f"{who} has no points spent there to give back."
-                       + ("" if not how.get("lower") else " " + "; ".join(said).capitalize() + "."))
+            return Ask(
+                f"{who} has no points spent there to give back."
+                + (
+                    ""
+                    if not how.get("lower")
+                    else " " + "; ".join(said).capitalize() + "."
+                )
+            )
         return Step("respec", {"name": who, **how}, f"{who}: " + "; ".join(said))
 
-    _TREE_FILLER = {"skill", "skills", "spell", "spells", "tree", "trees", "tab", "tabs", "page", "all", "every", "each",
-                    "my", "the", "of", "and", "her", "his", "their", "whole", "entire", "full", "everything", "in",
-                    "on", "to", "max"}
+    _TREE_FILLER = {
+        "skill",
+        "skills",
+        "spell",
+        "spells",
+        "tree",
+        "trees",
+        "tab",
+        "tabs",
+        "page",
+        "all",
+        "every",
+        "each",
+        "my",
+        "the",
+        "of",
+        "and",
+        "her",
+        "his",
+        "their",
+        "whole",
+        "entire",
+        "full",
+        "everything",
+        "in",
+        "on",
+        "to",
+        "max",
+    }
 
     @staticmethod
     def _tree_word(a: str, b: str) -> bool:
@@ -982,17 +1699,30 @@ class Resolver:
             n += 1
         return n >= 5
 
-    def _trees_named(self, words: str, cid: int) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    def _trees_named(
+        self, words: str, cid: int
+    ) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
         """The skill trees (tabs, Tables.skill_tree) whose name a word of `words` says: the class's own as
         (page, tab name), and other classes' as (class id, tab name)."""
         ws = [w for w in catalog.fold(words).split() if w not in self._TREE_FILLER]
         own, other = [], []
         for c in range(len(TABLE_CLASSES)):
             for tab in self.t.skill_tree(c)["tabs"]:
-                tws = [w for w in catalog.fold(tab["name"]).split() if w not in self._TREE_FILLER]
+                tws = [
+                    w
+                    for w in catalog.fold(tab["name"]).split()
+                    if w not in self._TREE_FILLER
+                ]
                 n = sum(any(self._tree_word(w, t) for w in ws) for t in tws)
                 if n:
-                    (own if c == cid else other).append((n, (tab["page"], tab["name"]) if c == cid else (c, tab["name"])))
+                    (own if c == cid else other).append(
+                        (
+                            n,
+                            (tab["page"], tab["name"])
+                            if c == cid
+                            else (c, tab["name"]),
+                        )
+                    )
         # "offensive auras" is the one of the two aura trees whose every word it says; "auras" alone is either
         best = max((n for n, _ in own), default=0)
         return [x for n, x in own if n == best], [x for _, x in other]
@@ -1012,15 +1742,19 @@ class Resolver:
         tree", "combat skills"), of any class: read when the model wrote every skill of the class instead."""
         rs = self._said.split()
         for i, w in enumerate(rs):
-            if w in self._TREE_FILLER or not any(x in ("skill", "skills", "spell", "spells", "tree", "trees", "tab")
-                                                  for x in rs[i + 1:i + 4]):
+            if w in self._TREE_FILLER or not any(
+                x in ("skill", "skills", "spell", "spells", "tree", "trees", "tab")
+                for x in rs[i + 1 : i + 4]
+            ):
                 continue
             own, other = self._trees_named(w, cid)
             if own or other:
                 return w
         return None
 
-    def _tree(self, words: str, points: int, who: str, cid: int, cmd: dict) -> tuple[int, str] | Ask:
+    def _tree(
+        self, words: str, points: int, who: str, cid: int, cmd: dict
+    ) -> tuple[int, str] | Ask:
         """The one tree of `who`'s class that `words` names, as (page, tab name); else a question that names
         the class's trees, each a choice that sets that tree to `points`."""
         own, other = self._trees_named(words, cid)
@@ -1032,22 +1766,35 @@ class Resolver:
         cls = TABLE_CLASSES[cid]
         cls = ("an " if cls[0] in "AEIOU" else "a ") + cls
         if own:
-            return self._ask(f"\"{words}\" could be several of {who}'s skill trees. Which one?",
-                             [c for c in choices if c[0] in [n for _, n in own]])
+            return self._ask(
+                f'"{words}" could be several of {who}\'s skill trees. Which one?',
+                [c for c in choices if c[0] in [n for _, n in own]],
+            )
         if other:
             names = sorted({TABLE_CLASSES[c] for c, _ in other})
-            return self._ask(f"\"{words}\" is a {' or '.join(names)} skill tree. {who} is {cls}; {who}'s trees are "
-                             f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?", choices)
-        return self._ask(f"{who} is {cls} and has no skill tree called \"{words}\". {who}'s trees are "
-                         f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?", choices)
+            return self._ask(
+                f'"{words}" is a {" or ".join(names)} skill tree. {who} is {cls}; {who}\'s trees are '
+                f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?",
+                choices,
+            )
+        return self._ask(
+            f'{who} is {cls} and has no skill tree called "{words}". {who}\'s trees are '
+            f"{', '.join(tabs[:-1])} and {tabs[-1]}. Which one?",
+            choices,
+        )
 
     def _skills_elsewhere(self, cmd: dict, who: str, cid: int, selected) -> set:
         """The ids of the skills another skills command of the request names for the same character: "max
         blizzard, 1 point in teleport" is a total and an add, and neither takes the other's skill again."""
         out: set = set()
         for c in self._cmds:
-            if c is cmd or not isinstance(c, dict) or c.get("do") != "skills" or not c.get("skills") \
-                    or self._who(c, selected) != who:
+            if (
+                c is cmd
+                or not isinstance(c, dict)
+                or c.get("do") != "skills"
+                or not c.get("skills")
+                or self._who(c, selected) != who
+            ):
                 continue
             for s in c["skills"]:
                 hit = self.cat.skill(str(s.get("skill", "")), cid)
@@ -1060,7 +1807,9 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         cid = self._class_id(who)
-        elsewhere = self._skills_elsewhere(cmd, who, cid, selected)   # before `cmd` is a copy of itself below
+        elsewhere = self._skills_elsewhere(
+            cmd, who, cid, selected
+        )  # before `cmd` is a copy of itself below
         skills, said = {}, []
         tree = cmd.get("tree")
         if not isinstance(tree, dict) and not cmd.get("skills"):
@@ -1076,19 +1825,30 @@ class Resolver:
             # "max cold" (a tree's bare name, which ground writes as a skill when no tree word is beside it): the
             # class's one tree of that name, when it is no skill of any class
             for s in cmd.get("skills", []):
-                if self.cat.skill(s["skill"], cid) is None and (any(
-                        x in s["skill"].lower().split() for x in ("tree", "trees", "skills", "spells", "tab"))
-                        and any(self._trees_named(s["skill"], cid)) or not self.cat.skill_elsewhere(s["skill"], cid)
-                        and self._tree_only(s["skill"], cid)):
+                if self.cat.skill(s["skill"], cid) is None and (
+                    any(
+                        x in s["skill"].lower().split()
+                        for x in ("tree", "trees", "skills", "spells", "tab")
+                    )
+                    and any(self._trees_named(s["skill"], cid))
+                    or not self.cat.skill_elsewhere(s["skill"], cid)
+                    and self._tree_only(s["skill"], cid)
+                ):
                     tree = {"tree": s["skill"], "points": s["points"]}
-                    cmd = dict(cmd, skills=[x for x in cmd["skills"] if x is not s], tree=tree)
+                    cmd = dict(
+                        cmd, skills=[x for x in cmd["skills"] if x is not s], tree=tree
+                    )
                     break
         if isinstance(tree, dict):
             got = self._tree(str(tree["tree"]), tree["points"], who, cid, cmd)
             if isinstance(got, Ask):
                 return got
             page, tab = got
-            on = [sid for sid, p in self.t.skill_tree(cid)["skills"].items() if p["page"] == page]
+            on = [
+                sid
+                for sid, p in self.t.skill_tree(cid)["skills"].items()
+                if p["page"] == page
+            ]
             for sid in on:
                 skills[str(sid)] = tree["points"]
             said.append(f"{tab} (all {len(on)} skills) {tree['points']}")
@@ -1100,33 +1860,62 @@ class Resolver:
                 other = self.cat.skill_elsewhere(s["skill"], cid)
                 if other:
                     o = TABLE_CLASSES[other[0]]
-                    return Ask(f"\"{s['skill']}\" is {other[1]}, {'an' if o[0] in 'AEIOU' else 'a'} {o} skill. "
-                               f"{who} is {cls} and has no such skill.")
-                return Ask(f"{who} is {cls} and has no skill called \"{s['skill']}\".")
+                    return Ask(
+                        f'"{s["skill"]}" is {other[1]}, {"an" if o[0] in "AEIOU" else "a"} {o} skill. '
+                        f"{who} is {cls} and has no such skill."
+                    )
+                return Ask(f'{who} is {cls} and has no skill called "{s["skill"]}".')
             if isinstance(hit, list):
+
                 def with_skill(i: int, n: str) -> dict | None:
                     if not isinstance(self.cat.skill(n, cid), tuple):
-                        return None   # the name alone would be asked again
-                    return dict(cmd, skills=[dict(x, skill=n) if x is s else x for x in cmd["skills"]])
-                return self._ask(f"\"{s['skill']}\" could be several skills. Which one?",
-                                 [(n, with_skill(i, n)) for i, n in hit])
+                        return None  # the name alone would be asked again
+                    return dict(
+                        cmd,
+                        skills=[
+                            dict(x, skill=n) if x is s else x for x in cmd["skills"]
+                        ],
+                    )
+
+                return self._ask(
+                    f'"{s["skill"]}" could be several skills. Which one?',
+                    [(n, with_skill(i, n)) for i, n in hit],
+                )
             skills[str(hit[0])] = s["points"]
             said.append(f"{hit[1]} {s['points']}")
-        if skills and not any(w in self._said.split() for w in ("not", "except", "without", "but", "dont")) \
-                and not (isinstance(tree, dict) and not cmd.get("skills")):
+        if (
+            skills
+            and not any(
+                w in self._said.split()
+                for w in ("not", "except", "without", "but", "dont")
+            )
+            and not (isinstance(tree, dict) and not cmd.get("skills"))
+        ):
             # "max ww bo and shout" written without the bo: a skill the request names with its points (not one
             # another skills command of the request names)
             for s in self._skills_said(who):
                 hit = self.cat.skill(s["skill"], cid)
-                if isinstance(hit, tuple) and str(hit[0]) not in skills and str(hit[0]) not in elsewhere:
+                if (
+                    isinstance(hit, tuple)
+                    and str(hit[0]) not in skills
+                    and str(hit[0]) not in elsewhere
+                ):
                     skills[str(hit[0])] = s["points"]
                     said.append(f"{hit[1]} {s['points']}")
             # "20 blizzard, 1 cold mastery" written as 20 for both: the number written beside a skill is its own
             for s in self._skills_said(who, digits=True):
                 hit = self.cat.skill(s["skill"], cid)
-                if isinstance(hit, tuple) and str(hit[0]) not in elsewhere \
-                        and skills.get(str(hit[0])) not in (None, s["points"]):
-                    said = [f"{hit[1]} {s['points']}" if x == f"{hit[1]} {skills[str(hit[0])]}" else x for x in said]
+                if (
+                    isinstance(hit, tuple)
+                    and str(hit[0]) not in elsewhere
+                    and skills.get(str(hit[0])) not in (None, s["points"])
+                ):
+                    said = [
+                        f"{hit[1]} {s['points']}"
+                        if x == f"{hit[1]} {skills[str(hit[0])]}"
+                        else x
+                        for x in said
+                    ]
                     skills[str(hit[0])] = s["points"]
         if cmd.get("lower") and (skills or "all_to" in cmd):
             # "take 3 out of blizzard": the points come off what the character has, down to 0
@@ -1142,14 +1931,26 @@ class Resolver:
                 name = names.get(sid, sid)
                 if to == old:
                     if "all_to" not in cmd or sid in skills:
-                        said.append(f"{name} {old} (nothing to take off)" if n else f"{name} {old}")
+                        said.append(
+                            f"{name} {old} (nothing to take off)"
+                            if n
+                            else f"{name} {old}"
+                        )
                     continue
                 new[sid] = to
-                said.append(f"{name} {old} - {n} = {to}" + (
-                    f" (not {old - int(n)}: 0 is the fewest a skill has)" if to > old - int(n) else ""))
+                said.append(
+                    f"{name} {old} - {n} = {to}"
+                    + (
+                        f" (not {old - int(n)}: 0 is the fewest a skill has)"
+                        if to > old - int(n)
+                        else ""
+                    )
+                )
             if not new:
                 return Ask(f"{who}'s skills are already that: " + ", ".join(said) + ".")
-            return Step("set_skills", {"name": who, "skills": new}, f"{who}: " + ", ".join(said))
+            return Step(
+                "set_skills", {"name": who, "skills": new}, f"{who}: " + ", ".join(said)
+            )
         if cmd.get("add") and (skills or "all_to" in cmd):
             # "+5 to blizzard": the points go on top of what the character has, up to 99 a skill
             view = self.mgr.run("show", {"name": who, "section": "skills"})["skills"]
@@ -1163,14 +1964,26 @@ class Resolver:
                 to = min(old + int(n), SKILL_MOST)
                 name = names.get(sid, sid)
                 if to == old:
-                    said.append(f"{name} {old} (already the most a skill takes)" if n else f"{name} {old}")
+                    said.append(
+                        f"{name} {old} (already the most a skill takes)"
+                        if n
+                        else f"{name} {old}"
+                    )
                     continue
                 new[sid] = to
-                said.append(f"{name} {old} + {n} = {to}" + (
-                    f" (not {old + int(n)}: {SKILL_MOST} is the most a skill takes)" if to < old + int(n) else ""))
+                said.append(
+                    f"{name} {old} + {n} = {to}"
+                    + (
+                        f" (not {old + int(n)}: {SKILL_MOST} is the most a skill takes)"
+                        if to < old + int(n)
+                        else ""
+                    )
+                )
             if not new:
                 return Ask(f"{who}'s skills are already that: " + ", ".join(said) + ".")
-            return Step("set_skills", {"name": who, "skills": new}, f"{who}: " + ", ".join(said))
+            return Step(
+                "set_skills", {"name": who, "skills": new}, f"{who}: " + ", ".join(said)
+            )
         args = {"name": who}
         if "all_to" in cmd:
             args["all_to"] = cmd["all_to"]
@@ -1194,7 +2007,9 @@ class Resolver:
         names: dict[tuple, str] = {}
         for _, n in self.t.class_skills(cid):
             names[tuple(catalog.fold(n).split())] = catalog.clean(n)
-        for ws, n in list(names.items()):   # "fireball", "frozenorb": a name's words written as one
+        for ws, n in list(
+            names.items()
+        ):  # "fireball", "frozenorb": a name's words written as one
             if len(ws) > 1:
                 names.setdefault(("".join(ws),), n)
         for k, v in catalog.SKILL_ALIASES.get(catalog.CLASS_CODES[cid], {}).items():
@@ -1203,7 +2018,7 @@ class Resolver:
         for ws in sorted(names, key=len, reverse=True):
             for i in range(len(rs) - len(ws) + 1):
                 span = set(range(i, i + len(ws)))
-                if tuple(rs[i:i + len(ws)]) == ws and not used & span:
+                if tuple(rs[i : i + len(ws)]) == ws and not used & span:
                     hits.append([i, i + len(ws), names[ws], None])
                     used |= span
         hits.sort()
@@ -1215,24 +2030,45 @@ class Resolver:
             while j < len(rs) and rs[j] in ("to", "at", "up", "be", "is"):
                 j += 1
             k = h[0] - 1
-            while k >= 0 and rs[k] in ("in", "into", "to", "on", "points", "point", "pts", "of", "my", "the", "for",
-                                       "hard"):
+            while k >= 0 and rs[k] in (
+                "in",
+                "into",
+                "to",
+                "on",
+                "points",
+                "point",
+                "pts",
+                "of",
+                "my",
+                "the",
+                "for",
+                "hard",
+            ):
                 k -= 1
+
             def ok(i):
                 return 0 <= i < len(rs) and rs[i].isdigit() and int(rs[i]) <= 99
+
             return (k if ok(k) else None), (j if ok(j) else None)
 
         # "20 blizzard, 20 glacial spike, 1 cold mastery": numbers stand before their skills when the first one
         # does; "bo 20 shout 20 bc 1": after them. A number is one skill's only.
         first = beside(hits[0]) if hits else (None, None)
-        before = bool(hits) and (first[0] is not None or (hits[0][0] > 0 and rs[hits[0][0] - 1] in maxw))
+        before = bool(hits) and (
+            first[0] is not None or (hits[0][0] > 0 and rs[hits[0][0] - 1] in maxw)
+        )
         taken: set = set()
         sure: set = set()
         for n, h in enumerate(hits):
             b, a = beside(h)
             b, a = (None if b in taken else b), (None if a in taken else a)
-            if before and a is not None and n + 1 < len(hits) and beside(hits[n + 1])[0] == a:
-                a = None   # "max bo and shout, 1 bc": the 1 is the next skill's
+            if (
+                before
+                and a is not None
+                and n + 1 < len(hits)
+                and beside(hits[n + 1])[0] == a
+            ):
+                a = None  # "max bo and shout, 1 bc": the 1 is the next skill's
             if h[0] > 0 and rs[h[0] - 1] in maxw:
                 h[3] = 20
             elif b is not None and (before or a is None):
@@ -1247,16 +2083,26 @@ class Resolver:
                 h[3] = int(rs[b])
                 taken.add(b)
                 sure.add(n)
-            elif any(w in maxw for w in rs[:h[0]]):
+            elif any(w in maxw for w in rs[: h[0]]):
                 h[3] = 20
         if digits:
-            return [{"skill": h[2], "points": h[3]} for n, h in enumerate(hits) if n in sure]
+            return [
+                {"skill": h[2], "points": h[3]} for n, h in enumerate(hits) if n in sure
+            ]
+
         def joined(a, b, words):
-            return all(w in words for w in rs[a[1]:b[0]])
-        for a, b in zip(hits, hits[1:]):            # "max bo and ww": the points of the skill named before it
-            if b[3] is None and joined(a, b, ("and", "plus", "then", "also", "my", "the", "max", "maxed")):
+            return all(w in words for w in rs[a[1] : b[0]])
+
+        for a, b in zip(
+            hits, hits[1:]
+        ):  # "max bo and ww": the points of the skill named before it
+            if b[3] is None and joined(
+                a, b, ("and", "plus", "then", "also", "my", "the", "max", "maxed")
+            ):
                 b[3] = a[3]
-        for a, b in zip(hits[-2::-1], hits[:0:-1]):  # "blizzard and cold mastery to 20": or of the one after it
+        for a, b in zip(
+            hits[-2::-1], hits[:0:-1]
+        ):  # "blizzard and cold mastery to 20": or of the one after it
             if a[3] is None and joined(a, b, ("and", "plus")):
                 a[3] = b[3]
         return [{"skill": h[2], "points": h[3]} for h in hits if h[3] is not None]
@@ -1266,7 +2112,10 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         most = {k: cmd.get(k) == MAX_GOLD for k in ("gold", "stash_gold")}
-        cmd = {k: GOLD_LIMIT[k] if v == MAX_GOLD and k in GOLD_LIMIT else v for k, v in cmd.items()}
+        cmd = {
+            k: GOLD_LIMIT[k] if v == MAX_GOLD and k in GOLD_LIMIT else v
+            for k, v in cmd.items()
+        }
         args = {"name": who, **{k: cmd[k] for k in ("gold", "stash_gold") if k in cmd}}
         if len(args) == 1:
             return Ask("How much gold?")
@@ -1299,19 +2148,35 @@ class Resolver:
                 n = GOLD_LIMIT[k] if most[k] else int(args[k])
                 to = max(min(old + n, GOLD_LIMIT[k]), old)
                 args[k] = to
-                line = f"{label} {old:,} -> {to:,}" if most[k] else f"{label} {old:,} + {n:,} = {to:,}"
+                line = (
+                    f"{label} {old:,} -> {to:,}"
+                    if most[k]
+                    else f"{label} {old:,} + {n:,} = {to:,}"
+                )
                 if to < old + n:
-                    line += f" (not {old + n:,}: {GOLD_LIMIT[k]:,} is the most the game allows)" if not most[k] \
+                    line += (
+                        f" (not {old + n:,}: {GOLD_LIMIT[k]:,} is the most the game allows)"
+                        if not most[k]
                         else " (the most the game allows)"
+                    )
                 if k == "stash_gold":
                     line += " (shared by every character)"
                 said.append(line)
             return Step("set_gold", args, f"{who}: " + ", ".join(said))
-        said = [f"gold {cmd['gold']:,}" + (" (the most the game allows)" if most["gold"] else "")] \
-            if "gold" in cmd else []
+        said = (
+            [
+                f"gold {cmd['gold']:,}"
+                + (" (the most the game allows)" if most["gold"] else "")
+            ]
+            if "gold" in cmd
+            else []
+        )
         if "stash_gold" in cmd:
-            said.append(f"stash gold {cmd['stash_gold']:,} ("
-                        + ("the most the game allows; " if most["stash_gold"] else "") + "shared by every character)")
+            said.append(
+                f"stash gold {cmd['stash_gold']:,} ("
+                + ("the most the game allows; " if most["stash_gold"] else "")
+                + "shared by every character)"
+            )
         return Step("set_gold", args, f"{who}: " + ", ".join(said))
 
     def _c_unlock(self, cmd, selected):
@@ -1334,7 +2199,9 @@ class Resolver:
             some["quests"] = [{"act": hit[0], "quest": hit[1]}]
         elif cmd.get("act"):
             some["acts"] = [cmd["act"]]
-        return self._steps(who, cmd, "set_quests", {"done": cmd["done"], **some}, bool(some))
+        return self._steps(
+            who, cmd, "set_quests", {"done": cmd["done"], **some}, bool(some)
+        )
 
     def _c_waypoints(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -1346,7 +2213,9 @@ class Resolver:
             if isinstance(hit, Ask):
                 return hit
             some["waypoints"] = [hit]
-        return self._steps(who, cmd, "set_waypoints", {"on": cmd["on"], **some}, bool(some))
+        return self._steps(
+            who, cmd, "set_waypoints", {"on": cmd["on"], **some}, bool(some)
+        )
 
     def _steps(self, who: str, cmd: dict, op: str, args: dict, one: bool) -> list:
         """One step per difficulty, each line worded as the Character tab words it (with the quest rewards).
@@ -1356,53 +2225,105 @@ class Resolver:
             p = self._summary(who)["summary"].get("difficulty_unlocked") or "normal"
             diffs = [p if p in ("normal", "nightmare", "hell") else "hell"]
         else:
-            diffs = ["normal", "nightmare", "hell"] if cmd["difficulty"] == "all" else [cmd["difficulty"]]
+            diffs = (
+                ["normal", "nightmare", "hell"]
+                if cmd["difficulty"] == "all"
+                else [cmd["difficulty"]]
+            )
         out = []
         for d in diffs:
             a = {"name": who, "difficulty": d, **args}
             out.append(Step(op, a, charview.describe(self.mgr, op, a)))
         return out
 
-    def _quest(self, text: str, act: int | None, cmd: dict | None = None) -> tuple[int, int] | Ask:
+    def _quest(
+        self, text: str, act: int | None, cmd: dict | None = None
+    ) -> tuple[int, int] | Ask:
         """(act, quest) 1-based for a quest in the player's words: its name, a nickname ("radament", "anya"), or
         the start of its name's words ("search cain"); `act` narrows it."""
         hits = quests_named(text, as_quest=True)
         if not hits:
-            ws = [w for w in catalog.fold(text).split() if w not in ("the", "of", "quest", "quests", "q", "act")]
-            hits = [k for k, names in QUEST_WORDS.items() if ws and all(
-                any(n.startswith(w) for n in names[0].split()) for w in ws)]
+            ws = [
+                w
+                for w in catalog.fold(text).split()
+                if w not in ("the", "of", "quest", "quests", "q", "act")
+            ]
+            hits = [
+                k
+                for k, names in QUEST_WORDS.items()
+                if ws
+                and all(any(n.startswith(w) for n in names[0].split()) for w in ws)
+            ]
         if act:
             hits = [k for k in hits if k[0] == act]
         names = [QUEST_NAMES[a - 1][q - 1] for a, q in hits]
         if len(hits) == 1:
             return hits[0]
-        if hits:   # each choice: the command with the quest's full name, which finds that quest alone
-            return self._ask(f"\"{text}\" could be several quests. Which one?",
-                             [(n, dict(cmd, quest=n) if cmd and self._quest(n, act) == k else None)
-                              for k, n in zip(hits, names)])
-        return Ask(f"I don't know a quest called \"{text}\"." + (f" Act {act} has: " + ", ".join(QUEST_NAMES[act - 1]) + "."
-                                                                 if act else ""))
+        if hits:  # each choice: the command with the quest's full name, which finds that quest alone
+            return self._ask(
+                f'"{text}" could be several quests. Which one?',
+                [
+                    (
+                        n,
+                        dict(cmd, quest=n)
+                        if cmd and self._quest(n, act) == k
+                        else None,
+                    )
+                    for k, n in zip(hits, names)
+                ],
+            )
+        return Ask(
+            f'I don\'t know a quest called "{text}".'
+            + (
+                f" Act {act} has: " + ", ".join(QUEST_NAMES[act - 1]) + "."
+                if act
+                else ""
+            )
+        )
 
     def _waypoint(self, text: str, cmd: dict | None = None) -> int | Ask:
         """A waypoint number for an area in the player's words, by the name the game shows (string.tbl) or the
         one in Levels.txt: the whole name, or the start of its words ("durance", "worldstone", "arcane")."""
-        ws = [w for w in catalog.fold(text).split() if w not in ("the", "of", "a", *WAYPOINT_WORDS)]
+        ws = [
+            w
+            for w in catalog.fold(text).split()
+            if w not in ("the", "of", "a", *WAYPOINT_WORDS)
+        ]
         if not ws:
             return Ask("Which waypoint?")
         hits = []
         for no, _, raw in self.t.waypoints:
             names = {catalog.fold(raw), catalog.fold(self.t.strings.get(raw) or raw)}
-            if any(all(any(n.startswith(w) for n in nm.split()) for w in ws) for nm in names):
+            if any(
+                all(any(n.startswith(w) for n in nm.split()) for w in ws)
+                for nm in names
+            ):
                 hits.append((no, self.t.strings.get(raw) or raw))
-        if len(hits) > 1:   # "lower kurast" is not Kurast Bazaar too: a name the words spell out whole wins
-            whole = [h for h in hits if catalog.fold(h[1]).removeprefix("the ") == " ".join(ws)]
+        if (
+            len(hits) > 1
+        ):  # "lower kurast" is not Kurast Bazaar too: a name the words spell out whole wins
+            whole = [
+                h
+                for h in hits
+                if catalog.fold(h[1]).removeprefix("the ") == " ".join(ws)
+            ]
             hits = whole or hits
         if len(hits) == 1:
             return hits[0][0]
         if hits:
-            return self._ask(f"\"{text}\" could be several waypoints. Which one?",
-                             [(n, dict(cmd, waypoint=n) if cmd and self._waypoint(n) == no else None) for no, n in hits])
-        return Ask(f"I don't know a waypoint called \"{text}\".")
+            return self._ask(
+                f'"{text}" could be several waypoints. Which one?',
+                [
+                    (
+                        n,
+                        dict(cmd, waypoint=n)
+                        if cmd and self._waypoint(n) == no
+                        else None,
+                    )
+                    for no, n in hits
+                ],
+            )
+        return Ask(f'I don\'t know a waypoint called "{text}".')
 
     def _kind_after(self, text: str) -> str | None:
         """The word for a kind of item that follows `text` in the request ("armor" after "trang" in "give me a
@@ -1410,7 +2331,10 @@ class Resolver:
         ws, said = catalog.fold(text).split(), self._said.split()
         for i in range(len(said) - len(ws)):
             nxt = said[i + len(ws)]
-            if said[i:i + len(ws)] == ws and (nxt in catalog.KIND_WORDS or catalog._singular(nxt) in catalog.KIND_WORDS):
+            if said[i : i + len(ws)] == ws and (
+                nxt in catalog.KIND_WORDS
+                or catalog._singular(nxt) in catalog.KIND_WORDS
+            ):
                 return nxt
         return None
 
@@ -1418,9 +2342,13 @@ class Resolver:
         """The word written before `text` in the request, when it may be part of a name."""
         ws, said = catalog.fold(text).split(), self._said.split()
         for i in range(1, len(said) - len(ws) + 1):
-            if said[i:i + len(ws)] == ws:
+            if said[i : i + len(ws)] == ws:
                 w = said[i - 1]
-                return None if w in _NOT_BEFORE or w.isdigit() or re.fullmatch(r"\d+\w{0,3}", w) else w
+                return (
+                    None
+                    if w in _NOT_BEFORE or w.isdigit() or re.fullmatch(r"\d+\w{0,3}", w)
+                    else w
+                )
         return None
 
     def _mend(self, cmd: dict) -> dict:
@@ -1430,18 +2358,31 @@ class Resolver:
         kind = None if cmd.get("base") else self._kind_after(cmd["item"])
         if kind:
             m = self.cat.find(f"{cmd['item']} {kind}")
-            if (m.ok and m.how != "close") or m.choices:   # the one it names, or fewer to choose among
+            if (
+                m.ok and m.how != "close"
+            ) or m.choices:  # the one it names, or fewer to choose among
                 cmd = dict(cmd, item=f"{cmd['item']} {kind}")
         before = self._word_before(cmd["item"])
-        if before:   # "perfect skulls" written as "skulls", "giant thresher" as "thresher": the name's first word
+        if before:  # "perfect skulls" written as "skulls", "giant thresher" as "thresher": the name's first word
             m = self.cat.find(f"{before} {cmd['item']}")
             if m.ok and m.how in ("exact", "alias", "words", "kind"):
                 cmd = dict(cmd, item=f"{before} {cmd['item']}")
         item = cmd["item"]
         if self.cat.find(item).how not in ("none", "close"):
             return cmd
-        first, _, rest = item.partition(" ")   # "perfect shako", "bis griffons": a word about it, not of its name
-        if rest and catalog.fold(first) in ("perfect", "max", "maxed", "best", "bis", "godly", "gg", "new"):
+        first, _, rest = item.partition(
+            " "
+        )  # "perfect shako", "bis griffons": a word about it, not of its name
+        if rest and catalog.fold(first) in (
+            "perfect",
+            "max",
+            "maxed",
+            "best",
+            "bis",
+            "godly",
+            "gg",
+            "new",
+        ):
             m = self.cat.find(rest)
             if m.ok and m.how != "close":
                 return dict(cmd, item=rest)
@@ -1454,15 +2395,25 @@ class Resolver:
         for i in range(len(words) - 1, 0, -1):
             head, tail = " ".join(words[:i]), " ".join(words[i:])
             m = self.cat.find(head, ("runeword",))
-            if m.ok and m.how in ("exact", "alias") and self.cat.base(tail).ok and not cmd.get("base"):
+            if (
+                m.ok
+                and m.how in ("exact", "alias")
+                and self.cat.base(tail).ok
+                and not cmd.get("base")
+            ):
                 return dict(cmd, item=head, base=tail)
-            m = self.cat.find(tail, ("runeword",))   # "cv insight": the base first
-            if m.ok and m.how in ("exact", "alias") and self.cat.base(head).ok and not cmd.get("base"):
+            m = self.cat.find(tail, ("runeword",))  # "cv insight": the base first
+            if (
+                m.ok
+                and m.how in ("exact", "alias")
+                and self.cat.base(head).ok
+                and not cmd.get("base")
+            ):
                 return dict(cmd, item=tail, base=head)
         return cmd
 
     def _two_items(self, cmd: dict):
-        """"wear a griffons and a tal ammy" written as item "griffons", base "tal ammy": when the base is no
+        """ "wear a griffons and a tal ammy" written as item "griffons", base "tal ammy": when the base is no
         base but an item of its own, they are two items."""
         b = cmd.get("base")
         if not b or self.cat.base(b).ok:
@@ -1470,7 +2421,11 @@ class Resolver:
         m = self.cat.find(b)
         if not (m.ok and m.entry.kind in ("unique", "set", "runeword")):
             return None
-        if m.entry.kind == "runeword" and m.how in ("exact", "alias") and self.cat.base(cmd["item"]).ok:
+        if (
+            m.entry.kind == "runeword"
+            and m.how in ("exact", "alias")
+            and self.cat.base(cmd["item"]).ok
+        ):
             # "insight in a cryptic axe" written as item "cryptic axe", base "insight": one runeword in its base
             return [dict(cmd, item=b, base=cmd["item"])]
         first = {k: v for k, v in cmd.items() if k != "base"}
@@ -1504,22 +2459,34 @@ class Resolver:
             if most:
                 if not mx:
                     return what, "no sockets: it cannot have any", none
-                return what, f"{_socks(mx)} (the most it can have)", dict(cmd, sockets=mx)
+                return (
+                    what,
+                    f"{_socks(mx)} (the most it can have)",
+                    dict(cmd, sockets=mx),
+                )
             if n > mx:
                 return self._to_sockets(label, mx, cmd)
             return what, _socks(n), cmd
         if what.get("quality") == "runeword":
             got = self.mgr.run("forge_preview", {"spec": what})["spec"].get("sockets")
             if most or got == n:
-                return what, _socks(got) + (" (those of its runes)" if most else ""), cmd
+                return (
+                    what,
+                    _socks(got) + (" (those of its runes)" if most else ""),
+                    cmd,
+                )
             return what, f"its runes give it {got} sockets, not {n}", cmd
-        named = cmd.get("corrupt") is not None and catalog.fold(str(cmd["corrupt"])) not in ("random", "any", "")
-        if named and not most:   # the count after the slam: the forge checks it with the corruption
+        named = cmd.get("corrupt") is not None and catalog.fold(
+            str(cmd["corrupt"])
+        ) not in ("random", "any", "")
+        if (
+            named and not most
+        ):  # the count after the slam: the forge checks it with the corruption
             return dict(what, sockets=n), _socks(n), cmd
         pv = self.mgr.run("forge_preview", {"spec": what})
         plain = self._plain_sockets(what, pv.get("max_sockets") or 0)
-        slam: dict[int, int] = {}   # sockets -> the corruption outcome that gives them
-        for c in ([] if named else pv.get("corruptions") or []):
+        slam: dict[int, int] = {}  # sockets -> the corruption outcome that gives them
+        for c in [] if named else pv.get("corruptions") or []:
             for line in c.get("lines") or []:
                 m = re.fullmatch(r"Sockets \((\d+)\)", line)
                 if m and c.get("forgeable"):
@@ -1530,15 +2497,35 @@ class Resolver:
                 return what, "no sockets: it cannot have any", none
         best = ", the most it can have" if most else ""
         if n in plain:
-            return dict(what, sockets=n), _socks(n) + best + (" beside that corruption" if most and named else ""), cmd
+            return (
+                dict(what, sockets=n),
+                _socks(n)
+                + best
+                + (" beside that corruption" if most and named else ""),
+                cmd,
+            )
         if n in slam:
             # the socket corruption is the item's one corruption ("a slammed shako with max sockets")
-            without = f"{max(plain)} without a corruption" if plain else "none without a corruption"
-            return (dict(what, corruption=slam[n]), f"{_socks(n)} from a socket corruption{best}; {without}",
-                    {k: v for k, v in cmd.items() if k != "corrupt"})
+            without = (
+                f"{max(plain)} without a corruption"
+                if plain
+                else "none without a corruption"
+            )
+            return (
+                dict(what, corruption=slam[n]),
+                f"{_socks(n)} from a socket corruption{best}; {without}",
+                {k: v for k, v in cmd.items() if k != "corrupt"},
+            )
         can = [str(c) for c in sorted({*plain, *slam})]
-        return what, (f"{_socks(n)} not added: it can have {', '.join(can[:-1]) + ' or ' if can[1:] else ''}{can[-1]}"
-                      if can else f"{_socks(n)} not added: it cannot have sockets"), none
+        return (
+            what,
+            (
+                f"{_socks(n)} not added: it can have {', '.join(can[:-1]) + ' or ' if can[1:] else ''}{can[-1]}"
+                if can
+                else f"{_socks(n)} not added: it cannot have sockets"
+            ),
+            none,
+        )
 
     def _c_give(self, cmd, selected):
         two = self._two_items(cmd)
@@ -1551,17 +2538,37 @@ class Resolver:
         e = self._item(cmd["item"], cmd)
         if isinstance(e, Ask):
             pts = cmd.get("count") or (20 if "max" in self._said.split() else None)
-            if pts and pts <= 99 and isinstance(self.cat.skill(cmd["item"], self._class_id(who)), tuple):
+            if (
+                pts
+                and pts <= 99
+                and isinstance(self.cat.skill(cmd["item"], self._class_id(who)), tuple)
+            ):
                 # "20 frozen orb" read as an item: a skill's name with a number is points in that skill
-                return self._c_skills({"do": "skills", "skills": [{"skill": cmd["item"], "points": pts}],
-                                       "character": who}, selected)
+                return self._c_skills(
+                    {
+                        "do": "skills",
+                        "skills": [{"skill": cmd["item"], "points": pts}],
+                        "character": who,
+                    },
+                    selected,
+                )
             return e
-        if e.kind == "item" and e.code and (self.t.is_type(e.code, "char") or any(
-                self.t.type_row.get(ty, {}).get("Magic", "").strip() == "1"
-                for ty in (self.t.items[e.code].type, self.t.items[e.code].type2))):
-            return Ask(f"A plain {e.name} does not exist in the game: it is always a magic item with stats of its "
-                       f"own. Name them and I make it: \"magic {e.name.lower()} with ...\" or \"rare "
-                       f"{e.name.lower()} with ...\", then the affixes (\"+2 skills, 20 strength\").")
+        if (
+            e.kind == "item"
+            and e.code
+            and (
+                self.t.is_type(e.code, "char")
+                or any(
+                    self.t.type_row.get(ty, {}).get("Magic", "").strip() == "1"
+                    for ty in (self.t.items[e.code].type, self.t.items[e.code].type2)
+                )
+            )
+        ):
+            return Ask(
+                f"A plain {e.name} does not exist in the game: it is always a magic item with stats of its "
+                f'own. Name them and I make it: "magic {e.name.lower()} with ..." or "rare '
+                f'{e.name.lower()} with ...", then the affixes ("+2 skills, 20 strength").'
+            )
         where = cmd.get("where", "inventory")
         owner = self._shared(who) if where == "shared stash" else who
         cls = self._summary(who)["summary"]["class"]
@@ -1577,34 +2584,52 @@ class Resolver:
             return sk
         what, sock, cmd = sk
         n = cmd.get("count", 1)
-        if kind == "code" and (n > HAND_MAX or where == "shared stash") and not cmd.get("sockets") \
-                and not cmd.get("ethereal") and not cmd.get("corrupt") and cmd.get("rolls") in (None, "perfect"):
+        if (
+            kind == "code"
+            and (n > HAND_MAX or where == "shared stash")
+            and not cmd.get("sockets")
+            and not cmd.get("ethereal")
+            and not cmd.get("corrupt")
+            and cmd.get("rolls") in (None, "perfect")
+        ):
             counted = self._counter(who, what, label, n)
             if counted is not None:
                 return counted
         if n > HAND_MAX:
-            return Ask(f"I can make at most {HAND_MAX} {label} at a time. Runes, gems, skulls, keys and essences "
-                       f"go to the shared stash's counter, up to {GIVE_MAX:,}; {label} has no counter there.")
+            return Ask(
+                f"I can make at most {HAND_MAX} {label} at a time. Runes, gems, skulls, keys and essences "
+                f"go to the shared stash's counter, up to {GIVE_MAX:,}; {label} has no counter there."
+            )
         place = charview._of(owner) if owner != who else f"{who}'s {where}"
         if kind == "forge":
             out = []
-            for i in range(n):   # each its own rolls when they are random
+            for i in range(n):  # each its own rolls when they are random
                 d = self._dress(what, cmd, label, cls)
                 if isinstance(d, Ask):
                     return d
                 words = d[1] + (f"; {sock}" if sock else "")
-                out.append(Step("forge_item", {"owner": owner, "spec": d[0], "where": _PLACE[where]},
-                                f"Make {label} ({words}) in {place}" + (f" ({i + 1} of {n})" if n > 1 else "")))
+                out.append(
+                    Step(
+                        "forge_item",
+                        {"owner": owner, "spec": d[0], "where": _PLACE[where]},
+                        f"Make {label} ({words}) in {place}"
+                        + (f" ({i + 1} of {n})" if n > 1 else ""),
+                    )
+                )
             return out if n > 1 else out[0]
         if cmd.get("corrupt") or cmd.get("rolls") in ("random", "low"):
-            return Ask(f"{label} is a plain item: it has no rolls, and I can only corrupt uniques, set items and "
-                       "runewords here.")
+            return Ask(
+                f"{label} is a plain item: it has no rolls, and I can only corrupt uniques, set items and "
+                "runewords here."
+            )
         args = {"owner": owner, "code": what, "where": _PLACE[where], "count": n}
         if cmd.get("sockets"):
             args["sockets"] = cmd["sockets"]
         if cmd.get("ethereal"):
             args["ethereal"] = True
-        extra = (f", {sock}" if sock else "") + (", ethereal" if cmd.get("ethereal") else "")
+        extra = (f", {sock}" if sock else "") + (
+            ", ethereal" if cmd.get("ethereal") else ""
+        )
         return Step("item_add", args, f"Add {n} x {label}{extra} to {place}")
 
     def _counter(self, who: str, code: str, label: str, n: int):
@@ -1616,17 +2641,27 @@ class Resolver:
         try:
             _, st = self.mgr.load_stash(hc)
         except Refused as e:
-            return None if n <= HAND_MAX else Ask(f"{n} {label} go to {stash}'s counter, but {e}.")
+            return (
+                None
+                if n <= HAND_MAX
+                else Ask(f"{n} {label} go to {stash}'s counter, but {e}.")
+            )
         if not st.has_counter(code):
             return None
         old, top = st.currency().get(code, 0), st.counter_max()
         new = min(old + n, top)
         if new == old:
-            return Ask(f"{stash[0].upper() + stash[1:]} already holds {old:,} {label}, the most one counter keeps.")
+            return Ask(
+                f"{stash[0].upper() + stash[1:]} already holds {old:,} {label}, the most one counter keeps."
+            )
         line = f"Add {n:,} x {label} to {stash}'s counter: {old:,} -> {new:,}"
         if old + n > new:
             line += f" (a counter stops at {top:,}, so {old + n - new:,} are left out)"
-        return Step("stash_currency", {"code": code, "count": n, "add": True, "hardcore": hc}, line)
+        return Step(
+            "stash_currency",
+            {"code": code, "count": n, "add": True, "hardcore": hc},
+            line,
+        )
 
     def _c_equip(self, cmd, selected):
         two = self._two_items(cmd)
@@ -1648,7 +2683,9 @@ class Resolver:
         cls = None if merc else sm["summary"]["class"]
         act = None
         if merc:
-            mi = self.mgr.run("show", {"name": who, "section": "mercenary"})["mercenary"]
+            mi = self.mgr.run("show", {"name": who, "section": "mercenary"})[
+                "mercenary"
+            ]
             if not mi.get("present"):
                 return Ask(f"{who} has no mercenary.")
             act = mi.get("act")
@@ -1656,8 +2693,14 @@ class Resolver:
         pts = int(st.get("statpts") or 0)
         # the mercenary's own strength bounds its base ("treachery on my merc" is not a Sacred Armor it cannot wear)
         merc_str = ((mi.get("stats") or {}).get("strength") if merc else None) or None
-        s = self._spec(e, cmd, cls, merc_str if merc else st.get("strength"), act,
-                       None if merc else (st.get("strength") or 0) + pts)
+        s = self._spec(
+            e,
+            cmd,
+            cls,
+            merc_str if merc else st.get("strength"),
+            act,
+            None if merc else (st.get("strength") or 0) + pts,
+        )
         if isinstance(s, Ask):
             return s
         kind, what, label = s
@@ -1682,20 +2725,34 @@ class Resolver:
         where = ""
         if cmd.get("slot") == "weapon swap" and not merc:
             args["weapon_set"] = 2
-            if self._swap_hand:   # the hand an earlier set II item of this request left free
-                args["slot"] = self._swap_hand   # weapon set II: the item's own hand (a weapon the right, a shield the left)
+            if (
+                self._swap_hand
+            ):  # the hand an earlier set II item of this request left free
+                args["slot"] = (
+                    self._swap_hand
+                )  # weapon set II: the item's own hand (a weapon the right, a shield the left)
             where = " (weapon set II)"
         elif cmd.get("slot") and not merc:
             args["slot"] = cmd["slot"]
             where = f" ({cmd['slot']})"
         whom = f"{who}'s mercenary" if merc else who
-        return Step("merc_equip" if merc else "equip_item", args,
-                    f"Put {label}{made} on {whom}{where}"
-                    + "; what was there goes to the inventory")
+        return Step(
+            "merc_equip" if merc else "equip_item",
+            args,
+            f"Put {label}{made} on {whom}{where}"
+            + "; what was there goes to the inventory",
+        )
 
     # ------------------------------------------------------------ rolls and corruptions
-    def _outcome(self, text: str | None, item_text: str, outs: list[dict], name: str, every: list | None = None,
-                 own: bool = True):
+    def _outcome(
+        self,
+        text: str | None,
+        item_text: str,
+        outs: list[dict],
+        name: str,
+        every: list | None = None,
+        own: bool = True,
+    ):
         """(outcome, its roll values) for a corruption: the one the player named (`text`, or the request's own
         words when it has one corruption). None named: asked back, never rolled. The game's slam can also replace
         the item with a random rare, which is not made here, so a roll from the outcomes that keep the item would
@@ -1719,11 +2776,18 @@ class Resolver:
                 line = "; ".join(c.get("lines") or [])
                 if line and line not in can:
                     can.append(line)
-            return Ask(f"{name} cannot get a corruption like \"{t}\". It can get: {', '.join(can[:14])}"
-                       + (f" and {len(can) - 14} more." if len(can) > 14 else "."))
+            return Ask(
+                f'{name} cannot get a corruption like "{t}". It can get: {", ".join(can[:14])}'
+                + (f" and {len(can) - 14} more." if len(can) > 14 else ".")
+            )
         if len(ids) > 1:
-            return Ask(f"Which corruption for {name}?",
-                       [f"corrupt my {short} with {'; '.join(by[i].get('lines') or [])}" for i in ids[:8]])
+            return Ask(
+                f"Which corruption for {name}?",
+                [
+                    f"corrupt my {short} with {'; '.join(by[i].get('lines') or [])}"
+                    for i in ids[:8]
+                ],
+            )
         if not ids:
             can = []
             for c in sorted(outs, key=lambda c: -float(c.get("chance") or 0)):
@@ -1733,11 +2797,19 @@ class Resolver:
             gone, what = left_out(every)
             why = "I do not roll a slam" + (
                 f": in the game {gone:g}% of them {what}, which I cannot make, so my roll would not be the game's. "
-                if gone else ". ")
+                if gone
+                else ". "
+            )
             if own:
-                return Ask(why + f"Pick the corruption for {name}:", [f"corrupt my {short} with {line}" for line in can[:8]])
-            return Ask(why + f"Name the corruption you want. {name} can get: {', '.join(can[:14])}"
-                       + (f" and {len(can) - 14} more." if len(can) > 14 else "."))
+                return Ask(
+                    why + f"Pick the corruption for {name}:",
+                    [f"corrupt my {short} with {line}" for line in can[:8]],
+                )
+            return Ask(
+                why
+                + f"Name the corruption you want. {name} can get: {', '.join(can[:14])}"
+                + (f" and {len(can) - 14} more." if len(can) > 14 else ".")
+            )
         c = by[ids[0]]
         want = itemwords.numbers(src)
         rolls = {}
@@ -1757,8 +2829,12 @@ class Resolver:
         cls = cmd.get("class") or cls
         named = ""
         if cls in CLASSES:
-            pv = self.mgr.run("forge_preview", {"spec": dict(spec, **{"class": CLASSES.index(cls)})})
-            if (pv.get("spec") or {}).get("class") is not None:   # the item has such a roll
+            pv = self.mgr.run(
+                "forge_preview", {"spec": dict(spec, **{"class": CLASSES.index(cls)})}
+            )
+            if (pv.get("spec") or {}).get(
+                "class"
+            ) is not None:  # the item has such a roll
                 spec = dict(spec, **{"class": CLASSES.index(cls)})
                 named = f"{cls} skills, "
         if want is None and mode in (None, "perfect") and not chosen:
@@ -1766,7 +2842,9 @@ class Resolver:
         spec = dict(spec)
         keep = self._class_keys(spec) if named else set()
         pv = self.mgr.run("forge_preview", {"spec": spec})
-        said = {"random": "random rolls", "low": "lowest rolls"}.get(mode, "perfect rolls")
+        said = {"random": "random rolls", "low": "lowest rolls"}.get(
+            mode, "perfect rolls"
+        )
         fixed: dict = {}
         if chosen:
             c = self._chosen_rolls(chosen, pv.get("rolls") or [], label, cmd)
@@ -1776,12 +2854,16 @@ class Resolver:
             pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
             lines = [r["line"] for r in pv.get("rolls") or [] if r["key"] in fixed]
             rest = len(pv.get("rolls") or []) > len(fixed)
-            said = ", ".join(lines) + (f"; other rolls {said.split()[0]}" if rest else "")
+            said = ", ".join(lines) + (
+                f"; other rolls {said.split()[0]}" if rest else ""
+            )
         if want is not None:
             outs = [c for c in pv.get("corruptions") or [] if c.get("forgeable")]
             if not outs:
                 return Ask(f"{label} cannot be corrupted.")
-            o = self._outcome(want, cmd["item"], outs, label, pv.get("corruptions"), own=False)
+            o = self._outcome(
+                want, cmd["item"], outs, label, pv.get("corruptions"), own=False
+            )
             if isinstance(o, Ask):
                 return o
             c, fixed = o
@@ -1790,12 +2872,16 @@ class Resolver:
             said += ", corrupted: " + _outcome_lines(c, fixed)
         rolls = dict(fixed)
         for r in pv.get("rolls") or []:
-            if r["key"] in rolls or r["key"] in keep:   # the class asked for, not a random or low one
+            if (
+                r["key"] in rolls or r["key"] in keep
+            ):  # the class asked for, not a random or low one
                 continue
             lo, hi = sorted((r["min"], r["max"]))
             if mode == "random":
                 rolls[r["key"]] = random.randint(lo, hi)
-            elif mode == "low" and not self._choice(r):   # a skill or class picked stays as it is
+            elif mode == "low" and not self._choice(
+                r
+            ):  # a skill or class picked stays as it is
                 rolls[r["key"]] = lo if r.get("value") == hi else hi
         if rolls:
             spec["rolls"] = rolls
@@ -1807,14 +2893,18 @@ class Resolver:
         if r.get("choice"):
             return True
         row = self.t.properties.get(str(r.get("property", "")).strip().lower()) or {}
-        return any(str(row.get(f"func{i}", "")).strip() in ("12", "36") for i in range(1, 8))
+        return any(
+            str(row.get(f"func{i}", "")).strip() in ("12", "36") for i in range(1, 8)
+        )
 
     def _class_keys(self, spec: dict) -> set:
         """The roll keys of `spec`'s random-class-skills properties (func 36): the roll that picks the class."""
         pv = self.mgr.run("forge_preview", {"spec": spec})
         out = set()
         for r in pv.get("rolls") or []:
-            row = self.t.properties.get(str(r.get("property", "")).strip().lower()) or {}
+            row = (
+                self.t.properties.get(str(r.get("property", "")).strip().lower()) or {}
+            )
             if any(str(row.get(f"func{i}", "")).strip() == "36" for i in range(1, 8)):
                 out.add(r["key"])
         return out
@@ -1826,9 +2916,11 @@ class Resolver:
         if not chosen:
             return cmd
         if kind != "forge":
-            return Ask(f"{label} is a plain item with no stats to choose, and I can't make items with stats you "
-                       "choose. I can make uniques, set items and runewords with the rolls you want (\"a torch "
-                       "with 20 all res\"), and plain items.")
+            return Ask(
+                f"{label} is a plain item with no stats to choose, and I can't make items with stats you "
+                'choose. I can make uniques, set items and runewords with the rolls you want ("a torch '
+                'with 20 all res"), and plain items.'
+            )
         return dict(cmd, set=chosen)
 
     def _asked_stats(self, cmd: dict, entry) -> list[dict]:
@@ -1843,22 +2935,30 @@ class Resolver:
             return []
         raw, out = self._raw, []
         for m in _WITH.finditer(raw):
-            before = raw[:m.start()]
+            before = raw[: m.start()]
             cuts = list(_ITEM_CUT.finditer(before))
-            ws = catalog.fold(before[cuts[-1].end():] if cuts else before).split()
-            if not any(self._says_item(ws[i:], cmd["item"], entry) for i in range(len(ws))):
+            ws = catalog.fold(before[cuts[-1].end() :] if cuts else before).split()
+            if not any(
+                self._says_item(ws[i:], cmd["item"], entry) for i in range(len(ws))
+            ):
                 continue
-            after = raw[m.end():]
+            after = raw[m.end() :]
             end = _CLAUSE_END.search(after)
             named = self._names_end(after)
             if named is not None and (end is None or named < end.start()):
                 end = None
                 after = after[:named]
-            clause = after[:end.start()] if end else after
+            clause = after[: end.start()] if end else after
             for piece in re.split(r",|/|&|\band\b|\bplus\b", clause):
                 group: list[str] = []
-                for t in re.findall(r"\d+|[a-z]+", catalog.fold(piece)):   # "20 res 50 vit": one stat a number
-                    if t.isdigit() and any(x.isdigit() for x in group) and any(not x.isdigit() for x in group):
+                for t in re.findall(
+                    r"\d+|[a-z]+", catalog.fold(piece)
+                ):  # "20 res 50 vit": one stat a number
+                    if (
+                        t.isdigit()
+                        and any(x.isdigit() for x in group)
+                        and any(not x.isdigit() for x in group)
+                    ):
                         out += self._stat_piece(group)
                         group = []
                     group.append(t)
@@ -1876,13 +2976,19 @@ class Resolver:
             return None
         names = [catalog.fold(str(c.get("name") or "")) for c in chars]
         classes = {c.get("class") for c in chars}
-        words = {w for cls, ws in catalog.CLASS_WORDS.items() if cls in classes for w in ws}
-        for m in re.finditer(r"\b(?:for|on|onto)\s+((?:[a-z][\w-]*)(?:\s+[a-z]+)?)", after):
+        words = {
+            w for cls, ws in catalog.CLASS_WORDS.items() if cls in classes for w in ws
+        }
+        for m in re.finditer(
+            r"\b(?:for|on|onto)\s+((?:[a-z][\w-]*)(?:\s+[a-z]+)?)", after
+        ):
             two = m.group(1)
             for q in (two, two.split()[0]):
                 if q in _STAT_TAILS:
                     continue
-                if q in words or any(n == q or (len(q) >= 3 and n.startswith(q)) for n in names if n):
+                if q in words or any(
+                    n == q or (len(q) >= 3 and n.startswith(q)) for n in names if n
+                ):
                     return m.start()
         return None
 
@@ -1891,37 +2997,58 @@ class Resolver:
         nums = [int(t) for t in group if t.isdigit()]
         words = [t for t in group if not t.isdigit()]
         stat = " ".join(words)
-        if len(nums) != 1 or not itemwords.words(stat) or any(w in _NOT_A_ROLL for w in itemwords.words(stat)):
+        if (
+            len(nums) != 1
+            or not itemwords.words(stat)
+            or any(w in _NOT_A_ROLL for w in itemwords.words(stat))
+        ):
             return []
         return [{"stat": stat, "value": nums[0]}]
 
-    def _chosen_rolls(self, chosen: list[dict], rolls: list[dict], label: str, cmd: dict):
+    def _chosen_rolls(
+        self, chosen: list[dict], rolls: list[dict], label: str, cmd: dict
+    ):
         """{roll key: value} for the stats the player chose on a new item, each matched to the item's own rolls
         as the edit command matches them (itemwords.pick). A stat the item does not roll, a tie, or a number
         out of the roll's range is an Ask naming what it can be, with one choice: the same request at the range's
         end (_to_range); nothing is clamped without that click. A class-skill roll (the
         Hellfire Torch's class) is not a number a player chooses."""
-        rolls = [r for r in rolls if not str(r.get("property", "")).startswith("randclassskill")]
+        rolls = [
+            r
+            for r in rolls
+            if not str(r.get("property", "")).startswith("randclassskill")
+        ]
         fixed: dict = {}
         out: list = []
         for s in chosen:
             stat, n = str(s["stat"]), s["value"]
-            ids = itemwords.pick(stat, [(r["key"], [r.get("line") or ""]) for r in rolls])
+            ids = itemwords.pick(
+                stat, [(r["key"], [r.get("line") or ""]) for r in rolls]
+            )
             if not ids:
                 if not rolls:
-                    return Ask(f"{label} has no rolls to choose: its stats are always the same. I can make it as it "
-                               "is, with perfect rolls.")
+                    return Ask(
+                        f"{label} has no rolls to choose: its stats are always the same. I can make it as it "
+                        "is, with perfect rolls."
+                    )
                 attrs = [r for r in rolls if _ATTR_LINE.search(r.get("line") or "")]
                 if set(itemwords.words(stat)) <= _ATTR_WORDS and attrs:
-                    return Ask(f"{label} has no roll for all attributes: it rolls "
-                               + " and ".join(_ranged(r) for r in attrs)
-                               + f". Say which, like \"{label} with {max(attrs[0]['min'], attrs[0]['max'])} "
-                               + f"{_stat_name(attrs[0]['line']).lower()}\".")
-                return Ask(f"{label} has no roll like \"{n} {stat}\", and I can't add stats an item does not have. "
-                           "It rolls: " + "; ".join(_ranged(r) for r in rolls) + ".")
+                    return Ask(
+                        f"{label} has no roll for all attributes: it rolls "
+                        + " and ".join(_ranged(r) for r in attrs)
+                        + f'. Say which, like "{label} with {max(attrs[0]["min"], attrs[0]["max"])} '
+                        + f'{_stat_name(attrs[0]["line"]).lower()}".'
+                    )
+                return Ask(
+                    f'{label} has no roll like "{n} {stat}", and I can\'t add stats an item does not have. '
+                    "It rolls: " + "; ".join(_ranged(r) for r in rolls) + "."
+                )
             if len(ids) > 1:
-                return Ask(f"Which roll of {label} is \"{stat}\": "
-                           + " or ".join(_ranged(r) for r in rolls if r["key"] in ids) + "? Say it with that roll's name.")
+                return Ask(
+                    f'Which roll of {label} is "{stat}": '
+                    + " or ".join(_ranged(r) for r in rolls if r["key"] in ids)
+                    + "? Say it with that roll's name."
+                )
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
             if not lo <= n <= hi:
@@ -1933,50 +3060,84 @@ class Resolver:
         """The items of `who` (the mercenary's too) whose name matches `q`; with `stash` the items of the shared
         stash the character opens in the game too (the hardcore one for a hardcore character): only the ones
         there when the request says "in/from the shared stash", else only when the character has none."""
-        hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50,
-                                     "owners": [who, self._shared(who)] if stash else [who]})["results"]
-        own = self._only_pinned([h for h in hits if h.get("owner") == who and not h.get("socketed_in")])
+        hits = self.mgr.run(
+            "find",
+            {
+                "query": catalog.fold(q)[:60],
+                "limit": 50,
+                "owners": [who, self._shared(who)] if stash else [who],
+            },
+        )["results"]
+        own = self._only_pinned(
+            [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
+        )
         if not stash:
             return own
-        shared = self._only_pinned([h for h in hits if h.get("owner") == self._shared(who) and not h.get("socketed_in")
-                                    and h.get("key")])
+        shared = self._only_pinned(
+            [
+                h
+                for h in hits
+                if h.get("owner") == self._shared(who)
+                and not h.get("socketed_in")
+                and h.get("key")
+            ]
+        )
         if self._pin:
             return own + shared
-        if any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)):
+        if any(
+            m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)
+        ):
             return shared
         return own or shared
 
     def _from(self, who: str, h: dict) -> str:
         """Where an item `_mine` found is, in words: "Bob's stash", "the hardcore shared stash (tab 2)"."""
         if h.get("owner") and h["owner"] != who:
-            return charview._of(h["owner"]) + (f" (tab {h['tab']})" if h.get("tab") else "")
+            return charview._of(h["owner"]) + (
+                f" (tab {h['tab']})" if h.get("tab") else ""
+            )
         return f"{who}'s {h.get('container')}"
 
     def _own_item(self, cmd: dict, who: str, stash: bool = False):
         """The item of `who` the command names (worn first, then carried, stashed, the mercenary's; with `stash`
         the shared stash's too, see _mine): its key, its owner (the character or a shared stash), whether the
         mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
+
         def mine(q: str) -> list[dict]:
             return self._mine(who, q, stash)
+
         sides = [w for w in ("left", "right") if w in self._said.split()]
-        ws = [w for w in cmd["item"].split() if w.lower() not in ("left", "right")] or cmd["item"].split()
+        ws = [
+            w for w in cmd["item"].split() if w.lower() not in ("left", "right")
+        ] or cmd["item"].split()
         cmd = dict(cmd, item=" ".join(ws))
         got = []
-        merc_said = any(w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling"))
-        slot1 = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
+        merc_said = any(
+            w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling")
+        )
+        slot1 = [
+            sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words
+        ]
         if len(slot1) == 1 and not merc_said:
             # "my helm", "my boots": what the character wears there, whatever else has that word in its name
-            got = self._only_pinned([h for h in self.mgr.run("items", {"owner": who})["items"]
-                                     if _worn_in(h, slot1[0]) and h.get("key")])
+            got = self._only_pinned(
+                [
+                    h
+                    for h in self.mgr.run("items", {"owner": who})["items"]
+                    if _worn_in(h, slot1[0]) and h.get("key")
+                ]
+            )
             for h in got:
                 h.update(container="equipped", slot=slot1[0])
             if got:
                 ws = []
         full = self.cat.find(cmd["item"])
         named = full.ok and full.how in ("exact", "alias") and full.entry.kind != "item"
-        for n in range(len(ws), 0, -1):   # "gore riders crushing blow": the longest start of it the character has
+        for n in range(
+            len(ws), 0, -1
+        ):  # "gore riders crushing blow": the longest start of it the character has
             if named and n < len(ws):
-                break   # "deaths fathom" is Death's Fathom: not having one is not having a Death Suit
+                break  # "deaths fathom" is Death's Fathom: not having one is not having a Death Suit
             text = " ".join(ws[:n])
             got = mine(text)
             if not got:
@@ -1987,69 +3148,137 @@ class Resolver:
                 break
         side = [h for h in got if (h.get("container") == "mercenary") == merc_said]
         if side and len(side) < len(got):
-            got = side   # "my boots" are the character's, "my merc's helm" the mercenary's
-        if not got and stash and any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)):
-            return Ask(f"{charview._of(self._shared(who)).capitalize()} has no item matching \"{cmd['item']}\".")
-        if not got:   # "my helm", "my armor": the item worn in that slot
-            slots = [sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words]
+            got = (
+                side  # "my boots" are the character's, "my merc's helm" the mercenary's
+            )
+        if (
+            not got
+            and stash
+            and any(
+                m.group("p") == "shared stash"
+                for m in _OWNED_PLACE.finditer(self._said)
+            )
+        ):
+            return Ask(
+                f'{charview._of(self._shared(who)).capitalize()} has no item matching "{cmd["item"]}".'
+            )
+        if not got:  # "my helm", "my armor": the item worn in that slot
+            slots = [
+                sl
+                for sl, words in SLOT_WORDS.items()
+                if catalog.fold(cmd["item"]) in words
+            ]
             if catalog.fold(cmd["item"]) in SLOT_WORDS:
                 slots = [catalog.fold(cmd["item"])]
             if len(slots) == 1:
-                got = self._only_pinned([h for h in self.mgr.run("items", {"owner": who})["items"]
-                                         if _worn_in(h, slots[0]) and h.get("key")])
+                got = self._only_pinned(
+                    [
+                        h
+                        for h in self.mgr.run("items", {"owner": who})["items"]
+                        if _worn_in(h, slots[0]) and h.get("key")
+                    ]
+                )
                 for h in got:
                     h.update(container="equipped", slot=slots[0])
         if not got:
-            return Ask(f"{who} has no item matching \"{cmd['item']}\".")
+            return Ask(f'{who} has no item matching "{cmd["item"]}".')
         if len({h["name"] for h in got}) > 1:
             worn = [h for h in got if h.get("container") in ("equipped", "mercenary")]
             if len({h["name"] for h in worn}) == 1:
                 got = worn
             else:
-                return self._which_copy(f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?",
-                                        got, cmd, who, sorted({h["name"] for h in got})[:8])
+                return self._which_copy(
+                    f'{who} has {len(got)} items matching "{cmd["item"]}". Which one?',
+                    got,
+                    cmd,
+                    who,
+                    sorted({h["name"] for h in got})[:8],
+                )
         got.sort(key=lambda h: h.get("container") not in ("equipped", "mercenary"))
-        if len(sides) == 1:   # "my left soj": the one on that side
+        if len(sides) == 1:  # "my left soj": the one on that side
             got.sort(key=lambda h: sides[0] not in str(h.get("slot") or ""))
         h = got[0]
         merc = h.get("container") == "mercenary"
         key = h.get("key")
         if merc:
-            mi = self.mgr.run("show", {"name": who, "section": "mercenary"})["mercenary"]
-            key = next((i["key"] for i in mi.get("items", []) if i.get("where") == f"equipped {h.get('slot')}"), None)
+            mi = self.mgr.run("show", {"name": who, "section": "mercenary"})[
+                "mercenary"
+            ]
+            key = next(
+                (
+                    i["key"]
+                    for i in mi.get("items", [])
+                    if i.get("where") == f"equipped {h.get('slot')}"
+                ),
+                None,
+            )
         if not key:
             return Ask(f"I could not find {h['name']} on {who} again.")
         place = "the mercenary" if merc else h.get("container") or "?"
         if h.get("slot") and not merc and len(got) > 1:
             place += f", {h['slot']}"
-        return {"key": key, "merc": merc, "name": h["name"], "place": place, "owner": h.get("owner") or who,
-                "from": f"{who}'s mercenary" if merc else self._from(who, dict(h, container=place))}
+        return {
+            "key": key,
+            "merc": merc,
+            "name": h["name"],
+            "place": place,
+            "owner": h.get("owner") or who,
+            "from": f"{who}'s mercenary"
+            if merc
+            else self._from(who, dict(h, container=place)),
+        }
 
     def _pin_cmd(self, cmd: dict, h: dict) -> dict | None:
         """`cmd` for exactly the item `h` (an items listing row): its name with the pin of its key."""
         item = _pinned(h.get("name") or "", h.get("key"))
         return dict(cmd, item=item) if item and cmd.get("do") else None
 
-    def _which_copy(self, question: str, got: list[dict], cmd: dict, who: str, labels: list | None = None) -> Ask:
+    def _which_copy(
+        self,
+        question: str,
+        got: list[dict],
+        cmd: dict,
+        who: str,
+        labels: list | None = None,
+    ) -> Ask:
         """Which of the player's items: one choice per copy, saying where it lies ("Harlequin Crest (stash 3,1)",
         "(the shared stash, tab 2 at 0,4)", "(equipped, head)") and, among copies of one name, how it differs from
         the others: defense, the first two lines not on every copy, sockets, ethereal ("141 def, eth"). Each
         choice is the command for that copy. Past 8 copies the question says how many were left out and that a
         click in the Character tab reaches them (a roll typed in the chat would make a new item). A copy without
         a key (the mercenary's, from the search) leaves every choice a bare label (`labels`, else the same words)."""
+
         def where(h: dict) -> str:
-            at = f" {h['x']},{h['y']}" if h.get("x") is not None and h.get("y") is not None \
-                and h.get("container") not in ("equipped", "belt", "mercenary") else ""
+            at = (
+                f" {h['x']},{h['y']}"
+                if h.get("x") is not None
+                and h.get("y") is not None
+                and h.get("container") not in ("equipped", "belt", "mercenary")
+                else ""
+            )
             if h.get("owner") and h["owner"] != who:
                 if h.get("container") == "shared":
-                    return charview._of(h["owner"]) + (f", tab {h['tab']}" if h.get("tab") else "") + (" at" + at if at else "")
+                    return (
+                        charview._of(h["owner"])
+                        + (f", tab {h['tab']}" if h.get("tab") else "")
+                        + (" at" + at if at else "")
+                    )
                 return self._from(who, h) + at
             c = h.get("container") or h.get("where") or "?"
             return f"{c}, {h['slot']}" if h.get("slot") else f"{c}{at}"
+
         diff = self._differences(got)
-        opts = [(f"{catalog.clean(h.get('name') or '')} ({where(h)})" + (f": {d}" if d else ""), self._pin_cmd(cmd, h))
-                for h, d in zip(got, diff)]
-        ask = self._ask(question, opts, "to pick one of those, click it in the Character tab")
+        opts = [
+            (
+                f"{catalog.clean(h.get('name') or '')} ({where(h)})"
+                + (f": {d}" if d else ""),
+                self._pin_cmd(cmd, h),
+            )
+            for h, d in zip(got, diff)
+        ]
+        ask = self._ask(
+            question, opts, "to pick one of those, click it in the Character tab"
+        )
         if not ask.picks and labels is not None:
             return Ask(ask.question, labels)
         return ask
@@ -2064,34 +3293,54 @@ class Resolver:
                 for r in self.mgr.run("items", {"owner": owner})["items"]:
                     if r.get("key"):
                         rows[f"{owner}\0{r['key']}"] = r
-            except Exception:   # an owner the listing cannot read: its copies are told apart by place only
+            except Exception:  # an owner the listing cannot read: its copies are told apart by place only
                 continue
         row = [rows.get(f"{h.get('owner')}\0{h.get('key')}") for h in got]
 
-        def norm(ln: str) -> str:   # a per-level line reads differently on a character and in the shared stash
+        def norm(
+            ln: str,
+        ) -> (
+            str
+        ):  # a per-level line reads differently on a character and in the shared stash
             return "per level" if _PER_LEVEL.search(ln) else ln
 
         def short(ln: str) -> str:
             ln = catalog.clean(ln)
             return ln if len(ln) <= 40 else ln[:39].rstrip() + "\u2026"
+
         out = []
         for i, h in enumerate(got):
             r = row[i]
-            peers = [row[j] for j, g in enumerate(got) if g.get("name") == h.get("name") and row[j] is not None]
+            peers = [
+                row[j]
+                for j, g in enumerate(got)
+                if g.get("name") == h.get("name") and row[j] is not None
+            ]
             if r is None or len(peers) < 2:
                 out.append("")
                 continue
             parts = []
-            if len({p.get("defense") for p in peers}) > 1 and r.get("defense") is not None:
+            if (
+                len({p.get("defense") for p in peers}) > 1
+                and r.get("defense") is not None
+            ):
                 parts.append(f"{r['defense']} def")
-            common = set.intersection(*(set(map(norm, p.get("lines") or [])) for p in peers))
-            parts += [short(ln) for ln in r.get("lines") or [] if norm(ln) not in common][:1 if parts else 2]
+            common = set.intersection(
+                *(set(map(norm, p.get("lines") or [])) for p in peers)
+            )
+            parts += [
+                short(ln) for ln in r.get("lines") or [] if norm(ln) not in common
+            ][: 1 if parts else 2]
             if len({p.get("sockets") or 0 for p in peers}) > 1:
                 n = r.get("sockets") or 0
-                if n:   # a copy without sockets says nothing of them, as one not ethereal says nothing of that
+                if n:  # a copy without sockets says nothing of them, as one not ethereal says nothing of that
                     parts.append(f"{n} socket{'' if n == 1 else 's'}")
-            elif len({tuple(p.get("socketed") or []) for p in peers}) > 1 and r.get("socketed"):
-                parts.append("with " + ", ".join(catalog.clean(x) for x in r["socketed"][:2]))
+            elif len({tuple(p.get("socketed") or []) for p in peers}) > 1 and r.get(
+                "socketed"
+            ):
+                parts.append(
+                    "with " + ", ".join(catalog.clean(x) for x in r["socketed"][:2])
+                )
             if len({bool(p.get("ethereal")) for p in peers}) > 1 and r.get("ethereal"):
                 parts.append("eth")
             out.append(", ".join(parts))
@@ -2106,7 +3355,12 @@ class Resolver:
         for n in (3, 2, 1):
             if len(ws) >= n:
                 m = self.cat.find(" ".join(ws[:n]))
-                if m.ok and m.how in ("exact", "alias") and entry is not None and m.entry.name == entry.name:
+                if (
+                    m.ok
+                    and m.how in ("exact", "alias")
+                    and entry is not None
+                    and m.entry.name == entry.name
+                ):
                     return True
         return False
 
@@ -2123,35 +3377,67 @@ class Resolver:
         place = None
         owned = False
         for i, w in enumerate(said):
-            if w in ("my", "spare"):   # "my shako", "my spare soj", "the spare shako"; not "my merc an insight"
+            if (
+                w in ("my", "spare")
+            ):  # "my shako", "my spare soj", "the spare shako"; not "my merc an insight"
                 j = i + 1
                 while j < len(said) and said[j] in _SPARE_WORDS:
                     j += 1
-                if self._says_item(said[j:j + 3], cmd["item"], entry):
+                if self._says_item(said[j : j + 3], cmd["item"], entry):
                     owned = True
-        for m in _OWNED_PLACE.finditer(self._said):   # "the shako in my stash": the item's name just before it
-            before = self._said[:m.start()].split()[-4:]
-            if any(self._says_item(before[k:], cmd["item"], entry) for k in range(len(before))):
+        for m in _OWNED_PLACE.finditer(
+            self._said
+        ):  # "the shako in my stash": the item's name just before it
+            before = self._said[: m.start()].split()[-4:]
+            if any(
+                self._says_item(before[k:], cmd["item"], entry)
+                for k in range(len(before))
+            ):
                 owned = True
                 place = _PLACE_WORD.get(m.group("p"), "stash")
-        if self._pin:   # a copy the player clicked: theirs, wherever it is
+        if self._pin:  # a copy the player clicked: theirs, wherever it is
             owned, place = True, None
         if not owned:
             return None
-        owners = (who, self._shared(who))   # the shared stash the character opens: the hardcore one for hardcore
+        owners = (
+            who,
+            self._shared(who),
+        )  # the shared stash the character opens: the hardcore one for hardcore
 
         def mine(q: str) -> list[dict]:
-            hits = self.mgr.run("find", {"query": catalog.fold(q)[:60], "limit": 50, "owners": list(owners)})["results"]
-            if not hits and q.strip().lower() != catalog.fold(q):   # the search reads "Trang-Oul's" as its own words
-                hits = self.mgr.run("find", {"query": " ".join(q.lower().split())[:60], "limit": 50,
-                                             "owners": list(owners)})["results"]
-            return self._only_pinned([h for h in hits if h.get("owner") in owners and not h.get("socketed_in")
-                                      and h.get("key") and h.get("container") in ("inventory", "stash", "cube", "shared")
-                                      and (place is None or h.get("container") == place)])
+            hits = self.mgr.run(
+                "find",
+                {"query": catalog.fold(q)[:60], "limit": 50, "owners": list(owners)},
+            )["results"]
+            if not hits and q.strip().lower() != catalog.fold(
+                q
+            ):  # the search reads "Trang-Oul's" as its own words
+                hits = self.mgr.run(
+                    "find",
+                    {
+                        "query": " ".join(q.lower().split())[:60],
+                        "limit": 50,
+                        "owners": list(owners),
+                    },
+                )["results"]
+            return self._only_pinned(
+                [
+                    h
+                    for h in hits
+                    if h.get("owner") in owners
+                    and not h.get("socketed_in")
+                    and h.get("key")
+                    and h.get("container") in ("inventory", "stash", "cube", "shared")
+                    and (place is None or h.get("container") == place)
+                ]
+            )
+
         ws = catalog.fold(cmd["item"]).split()
         named = entry is not None and entry.kind != "item"
         got: list[dict] = []
-        for n in range(len(ws), 0, -1):   # the longest start of the name the character has
+        for n in range(
+            len(ws), 0, -1
+        ):  # the longest start of the name the character has
             if named and n < len(ws):
                 break
             text = " ".join(ws[:n])
@@ -2167,46 +3453,79 @@ class Resolver:
         whom = f"{who}'s mercenary" if merc else who
 
         def at(h: dict) -> str:
-            stash = charview._of(h["owner"])   # "the shared stash", "the hardcore shared stash"
-            return f"{stash} (tab {h['tab']})" if h.get("container") == "shared" and h.get("tab") else \
-                (stash if h.get("container") == "shared" else f"the {h.get('container')}")
+            stash = charview._of(
+                h["owner"]
+            )  # "the shared stash", "the hardcore shared stash"
+            return (
+                f"{stash} (tab {h['tab']})"
+                if h.get("container") == "shared" and h.get("tab")
+                else (
+                    stash
+                    if h.get("container") == "shared"
+                    else f"the {h.get('container')}"
+                )
+            )
+
         if len(got) > 1 and len({h["name"] for h in got}) == 1 and self._alike(got):
-            got = got[:1]   # copies the same in everything but where they lie (two SoJs): any one goes on
+            got = got[
+                :1
+            ]  # copies the same in everything but where they lie (two SoJs): any one goes on
         if len(got) > 1:
-            q = (f"{who} has {len(got)} of {got[0]['name']}, and they differ (rolls, sockets or ethereal). Which one?"
-                 if len({h["name"] for h in got}) == 1 else f"{who} has {len(got)} items matching \"{cmd['item']}\". Which one?")
+            q = (
+                f"{who} has {len(got)} of {got[0]['name']}, and they differ (rolls, sockets or ethereal). Which one?"
+                if len({h["name"] for h in got}) == 1
+                else f'{who} has {len(got)} items matching "{cmd["item"]}". Which one?'
+            )
             ask = self._which_copy(q, got, cmd, who)
-            if ask.picks:   # each choice takes that copy, wherever it lies
+            if ask.picks:  # each choice takes that copy, wherever it lies
                 return ask
             verb = "give my merc" if merc else "wear"
             places = {}
             for h in got:
                 places.setdefault((h["name"], h.get("container")), []).append(h)
-            choices = [f"{verb} the {re.sub(r' [(][^)]*[)]$', '', n)} from " + ("the shared stash" if c == "shared" else f"my {c}")
-                       for (n, c), hs in places.items() if len(hs) == 1]
-            return Ask(f"{who} has {len(got)} items matching \"{cmd['item']}\": "
-                       + "; ".join(f"{h['name']} in {at(h)}" for h in got[:8])
-                       + (f", and {len(got) - 8} more" if len(got) > 8 else "") + ". Which one?"
-                       + (" Where two are in the same place, click the one you want in the Character tab and use "
-                          + ("Give to mercenary." if merc else f"Put on {who}.") if len(choices) < len(places) or len(places) < len(got) else ""),
-                       choices[:8])
+            choices = [
+                f"{verb} the {re.sub(r' [(][^)]*[)]$', '', n)} from "
+                + ("the shared stash" if c == "shared" else f"my {c}")
+                for (n, c), hs in places.items()
+                if len(hs) == 1
+            ]
+            return Ask(
+                f'{who} has {len(got)} items matching "{cmd["item"]}": '
+                + "; ".join(f"{h['name']} in {at(h)}" for h in got[:8])
+                + (f", and {len(got) - 8} more" if len(got) > 8 else "")
+                + ". Which one?"
+                + (
+                    " Where two are in the same place, click the one you want in the Character tab and use "
+                    + ("Give to mercenary." if merc else f"Put on {who}.")
+                    if len(choices) < len(places) or len(places) < len(got)
+                    else ""
+                ),
+                choices[:8],
+            )
         h = got[0]
         args = {"name": who, "owner": h["owner"], "key": h["key"]}
         where = ""
         if cmd.get("slot") == "weapon swap" and not merc:
             args["weapon_set"] = 2
-            if self._swap_hand:   # the hand an earlier set II item of this request left free
+            if (
+                self._swap_hand
+            ):  # the hand an earlier set II item of this request left free
                 args["slot"] = self._swap_hand
             where = " (weapon set II)"
         elif cmd.get("slot") and not merc:
             args["slot"] = cmd["slot"]
             where = f" ({cmd['slot']})"
-        return Step("merc_equip" if merc else "equip_item", args,
-                    f"Put {h['name']} from {at(h)} on {whom}{where}; what was there goes to {at(h)}")
+        return Step(
+            "merc_equip" if merc else "equip_item",
+            args,
+            f"Put {h['name']} from {at(h)} on {whom}{where}; what was there goes to {at(h)}",
+        )
 
     def _says_shared(self) -> bool:
         """Does the request name the shared stash as where the item is ("the shako in the shared stash")."""
-        return any(m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said))
+        return any(
+            m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)
+        )
 
     def _edit_item(self, cmd: dict, who: str):
         """The item an edit or a corruption is about: the character's, or the shared stash's (the hardcore one
@@ -2231,40 +3550,85 @@ class Resolver:
         it = self._edit_item(cmd, who)
         if isinstance(it, Ask):
             return it
-        pv = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "merc": it["merc"]})
+        pv = self.mgr.run(
+            "item_edit_preview",
+            {"owner": it["owner"], "key": it["key"], "merc": it["merc"]},
+        )
         outs = [c for c in pv["options"].get("corruptions") or [] if c.get("forgeable")]
         if not outs:
-            why = pv["options"].get("corruption_why") or "nothing in the game's tables corrupts it"
+            why = (
+                pv["options"].get("corruption_why")
+                or "nothing in the game's tables corrupts it"
+            )
             if "already corrupted" in why:
-                return Ask(f"{it['name']} is already corrupted, and an item is corrupted only once. I can change the "
-                           f"value its corruption rolled (\"set the ... on my {cmd['item']} to N\"), or make a new "
-                           f"one: \"give me a {cmd['item']} corrupted with ...\".")
+                return Ask(
+                    f"{it['name']} is already corrupted, and an item is corrupted only once. I can change the "
+                    f'value its corruption rolled ("set the ... on my {cmd["item"]} to N"), or make a new '
+                    f'one: "give me a {cmd["item"]} corrupted with ...".'
+                )
             return Ask(f"{it['name']} cannot be corrupted: {why}.")
-        o = self._outcome(cmd.get("outcome"), cmd["item"], outs, it["name"], pv["options"].get("corruptions"))
+        o = self._outcome(
+            cmd.get("outcome"),
+            cmd["item"],
+            outs,
+            it["name"],
+            pv["options"].get("corruptions"),
+        )
         if isinstance(o, Ask):
             return o
         c, rolls = o
         changes = {"corrupt": c["id"], **({"rolls": rolls} if rolls else {})}
-        p2 = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "changes": changes,
-                                                "merc": it["merc"]})
-        return self._edit_step(who, it, p2["changes"], f"Corrupt {it['name']} ({self._at(who, it)}): "
-                               + _outcome_lines(c, rolls))
+        p2 = self.mgr.run(
+            "item_edit_preview",
+            {
+                "owner": it["owner"],
+                "key": it["key"],
+                "changes": changes,
+                "merc": it["merc"],
+            },
+        )
+        return self._edit_step(
+            who,
+            it,
+            p2["changes"],
+            f"Corrupt {it['name']} ({self._at(who, it)}): " + _outcome_lines(c, rolls),
+        )
 
     def _c_edit(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
         # "set fist of the heavens to 20" read as an item: a skill's name is a skill, unless an item has that name
-        if isinstance(self.cat.skill(cmd["item"], self._class_id(who)), tuple) and not self._mine(who, cmd["item"]):
-            pts = ([s["value"] for s in cmd.get("set", [])] or [n for n in itemwords.numbers(self._said) if n <= 99]
-                   or ([20] if cmd.get("rolls") == "perfect" else []))
+        if isinstance(
+            self.cat.skill(cmd["item"], self._class_id(who)), tuple
+        ) and not self._mine(who, cmd["item"]):
+            pts = (
+                [s["value"] for s in cmd.get("set", [])]
+                or [n for n in itemwords.numbers(self._said) if n <= 99]
+                or ([20] if cmd.get("rolls") == "perfect" else [])
+            )
             if len(pts) == 1 and 0 <= pts[0] <= 99:
-                return self._c_skills({"do": "skills", "skills": [{"skill": cmd["item"], "points": pts[0]}],
-                                       **({"character": cmd["character"]} if "character" in cmd else {})}, selected)
+                return self._c_skills(
+                    {
+                        "do": "skills",
+                        "skills": [{"skill": cmd["item"], "points": pts[0]}],
+                        **(
+                            {"character": cmd["character"]}
+                            if "character" in cmd
+                            else {}
+                        ),
+                    },
+                    selected,
+                )
         it = self._edit_item(cmd, who)
-        if isinstance(it, Ask):   # "the shako in the shared stash" is that one: never a new one instead
+        if isinstance(
+            it, Ask
+        ):  # "the shako in the shared stash" is that one: never a new one instead
             return it if self._says_shared() else (self._as_new(cmd, selected) or it)
-        pv = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "merc": it["merc"]})
+        pv = self.mgr.run(
+            "item_edit_preview",
+            {"owner": it["owner"], "key": it["key"], "merc": it["merc"]},
+        )
         rolls = [r for r in pv.get("rolls") or [] if r.get("editable")]
         opt = pv.get("options") or {}
         changes: dict = {}
@@ -2279,23 +3643,41 @@ class Resolver:
             changes["reroll"] = True
             said.append("every roll rolled again")
         elif mode == "low":
-            low = [r for r in rolls if not self._choice(r)]   # the skill or class a roll picks stays
+            low = [
+                r for r in rolls if not self._choice(r)
+            ]  # the skill or class a roll picks stays
             if not low and not cmd.keys() & {"set", "sockets", "fill", "ethereal"}:
-                return Ask(f"{it['name']} only has rolls that pick a skill or a class: none of them has a "
-                           "lowest value.")
+                return Ask(
+                    f"{it['name']} only has rolls that pick a skill or a class: none of them has a "
+                    "lowest value."
+                )
             if low:
-                changes["rolls"] = {r["key"]: (r["min"] if r.get("perfect_value") == r["max"] else r["max"])
-                                    for r in low}
+                changes["rolls"] = {
+                    r["key"]: (
+                        r["min"] if r.get("perfect_value") == r["max"] else r["max"]
+                    )
+                    for r in low
+                }
                 said.append("every roll at its lowest")
-        wide: list = []   # rolls asked outside their range: one question for all of them
+        wide: list = []  # rolls asked outside their range: one question for all of them
         for s in cmd.get("set", []):
             pin = _ROLL_PIN.search(s["stat"])
-            ids = [rolls[int(pin.group(1))]["key"]] if pin and int(pin.group(1)) < len(rolls) else \
-                itemwords.pick(s["stat"], [(r["key"], [r.get("line") or ""]) for r in rolls])
+            ids = (
+                [rolls[int(pin.group(1))]["key"]]
+                if pin and int(pin.group(1)) < len(rolls)
+                else itemwords.pick(
+                    s["stat"], [(r["key"], [r.get("line") or ""]) for r in rolls]
+                )
+            )
             if not ids:
-                has = ", ".join(f"{r['line']} ({min(r['min'], r['max'])} to {max(r['min'], r['max'])})" for r in rolls)
-                return Ask(f"{it['name']} has no roll like \"{s['stat']}\"." + (f" It rolled: {has}." if has else
-                                                                                  " Nothing on it can change."))
+                has = ", ".join(
+                    f"{r['line']} ({min(r['min'], r['max'])} to {max(r['min'], r['max'])})"
+                    for r in rolls
+                )
+                return Ask(
+                    f'{it["name"]} has no roll like "{s["stat"]}".'
+                    + (f" It rolled: {has}." if has else " Nothing on it can change.")
+                )
             if len(ids) > 1:
                 # each choice: the command with that roll pinned by its place among the item's rolls, and the
                 # item pinned too when its key is known, so the click changes that roll of that item
@@ -2304,9 +3686,14 @@ class Resolver:
                 for k, r in enumerate(rolls):
                     if r["key"] in ids:
                         stat = f"{r['line'][:50]} @{k}"
-                        c = dict(cmd, set=[dict(x, stat=stat) if x is s else x for x in cmd["set"]])
+                        c = dict(
+                            cmd,
+                            set=[
+                                dict(x, stat=stat) if x is s else x for x in cmd["set"]
+                            ],
+                        )
                         opts.append((r["line"], dict(c, item=item) if item else c))
-                return self._ask(f"Which stat of {it['name']} is \"{s['stat']}\"?", opts)
+                return self._ask(f'Which stat of {it["name"]} is "{s["stat"]}"?', opts)
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
             if not lo <= s["value"] <= hi:
@@ -2314,23 +3701,47 @@ class Resolver:
             changes.setdefault("rolls", {})[r["key"]] = s["value"]
             said.append(f"{r['line']} -> {s['value']}")
         if wide:
-            return self._to_range(it["name"], wide, cmd, _pinned(it["name"], it["key"]) if not it["merc"] else None)
+            return self._to_range(
+                it["name"],
+                wide,
+                cmd,
+                _pinned(it["name"], it["key"]) if not it["merc"] else None,
+            )
         if "sockets" in cmd:
             so = opt.get("sockets") or {}
             if not so.get("changeable"):
-                return Ask(f"The sockets of {it['name']} cannot change: {so.get('why') or 'this item has none'}.")
+                return Ask(
+                    f"The sockets of {it['name']} cannot change: {so.get('why') or 'this item has none'}."
+                )
             most = cmd["sockets"] == MAX_SOCKETS
             want = so.get("max", 0) if most else cmd["sockets"]
             if want > so.get("max", 0):
-                return self._to_sockets(it["name"], so.get("max", 0), cmd,
-                                        _pinned(it["name"], it["key"]) if not it["merc"] else None)
+                return self._to_sockets(
+                    it["name"],
+                    so.get("max", 0),
+                    cmd,
+                    _pinned(it["name"], it["key"]) if not it["merc"] else None,
+                )
             if want != so.get("current"):
                 changes["sockets"] = want
-                said.append(f"sockets {so.get('current', 0)} -> {want}" + (", the most it can have" if most else ""))
+                said.append(
+                    f"sockets {so.get('current', 0)} -> {want}"
+                    + (", the most it can have" if most else "")
+                )
             elif most and len(cmd.keys() - {"do", "item", "character", "sockets"}) == 0:
-                return Ask(f"{it['name']} already has the most sockets it can have ({want}).")
+                return Ask(
+                    f"{it['name']} already has the most sockets it can have ({want})."
+                )
         if cmd.get("fill"):
-            f = self._fill(it["owner"], dict(it, said=cmd["item"]), cmd["fill"], opt, changes.get("sockets"), (pv.get("before") or {}).get("socketed"), cmd)
+            f = self._fill(
+                it["owner"],
+                dict(it, said=cmd["item"]),
+                cmd["fill"],
+                opt,
+                changes.get("sockets"),
+                (pv.get("before") or {}).get("socketed"),
+                cmd,
+            )
             if isinstance(f, Ask):
                 return f
             changes["fillers"], words = f
@@ -2339,16 +3750,27 @@ class Resolver:
             eo = opt.get("ethereal") or {}
             if cmd["ethereal"] != bool(eo.get("current")):
                 if not eo.get("can_set" if cmd["ethereal"] else "can_clear"):
-                    return Ask(f"{it['name']} cannot be made {'ethereal' if cmd['ethereal'] else 'not ethereal'}"
-                               + (f": {eo['why']}." if eo.get("why") else "."))
+                    return Ask(
+                        f"{it['name']} cannot be made {'ethereal' if cmd['ethereal'] else 'not ethereal'}"
+                        + (f": {eo['why']}." if eo.get("why") else ".")
+                    )
                 changes["ethereal"] = cmd["ethereal"]
                 said.append("ethereal" if cmd["ethereal"] else "not ethereal")
         if not changes:
-            return Ask(f"What should change on {it['name']}? I can set a stat it rolled (\"mf to 40\"), make its "
-                       "rolls perfect, random or low, change its sockets, fill them, or make it ethereal.")
+            return Ask(
+                f'What should change on {it["name"]}? I can set a stat it rolled ("mf to 40"), make its '
+                "rolls perfect, random or low, change its sockets, fill them, or make it ethereal."
+            )
         # the preview fixes a re-roll's values, so "Do it" writes what this plan shows
-        p2 = self.mgr.run("item_edit_preview", {"owner": it["owner"], "key": it["key"], "changes": changes,
-                                                "merc": it["merc"]})
+        p2 = self.mgr.run(
+            "item_edit_preview",
+            {
+                "owner": it["owner"],
+                "key": it["key"],
+                "changes": changes,
+                "merc": it["merc"],
+            },
+        )
         if not p2.get("changes"):
             return Ask(f"{it['name']} already is like that.")
         line = f"Change {it['name']} ({self._at(who, it)}): " + ", ".join(said)
@@ -2369,69 +3791,147 @@ class Resolver:
         if isinstance(wearer, str) and len(names) == 1:
             m = self.cat.find(names[0])
             if m.ok and m.how in ("exact", "alias"):
-                return self._c_equip({"do": "equip", "item": names[0], "character": wearer}, selected)
+                return self._c_equip(
+                    {"do": "equip", "item": names[0], "character": wearer}, selected
+                )
         if re.search(r"\b(?:my|his|her|their)\b", self._said):
             return None
-        more = {k: cmd[k] for k in ("ethereal", "sockets") if k in cmd and cmd[k] is not False}
+        more = {
+            k: cmd[k]
+            for k in ("ethereal", "sockets")
+            if k in cmd and cmd[k] is not False
+        }
         if re.search(r"\beth(?:ereal)?\b", self._said):
             more["ethereal"] = True
-        if cmd.get("set") and not cmd.get("fill"):   # "shako with 141 defense" read as an edit: a new one with it
+        if cmd.get("set") and not cmd.get(
+            "fill"
+        ):  # "shako with 141 defense" read as an edit: a new one with it
             m = self.cat.find(self._mend({"do": "give", "item": cmd["item"]})["item"])
-            if m.ok and m.how in ("exact", "alias") and m.entry.kind in ("unique", "set", "runeword"):
-                rolls = {"rolls": cmd["rolls"]} if cmd.get("rolls") in ("random", "low") else {}
-                return self._c_give({"do": "give", "item": cmd["item"], "set": cmd["set"], **who_cmd, **more,
-                                     **rolls}, selected)
+            if (
+                m.ok
+                and m.how in ("exact", "alias")
+                and m.entry.kind in ("unique", "set", "runeword")
+            ):
+                rolls = (
+                    {"rolls": cmd["rolls"]}
+                    if cmd.get("rolls") in ("random", "low")
+                    else {}
+                )
+                return self._c_give(
+                    {
+                        "do": "give",
+                        "item": cmd["item"],
+                        "set": cmd["set"],
+                        **who_cmd,
+                        **more,
+                        **rolls,
+                    },
+                    selected,
+                )
             return None
         if len(names) == 1:
             m = self.cat.find(names[0], ("runeword",))
             if m.ok and m.how in ("exact", "alias") and self.cat.base(cmd["item"]).ok:
                 more.pop("sockets", None)
-                return self._c_give({"do": "give", "item": names[0], "base": cmd["item"], **who_cmd, **more}, selected)
+                return self._c_give(
+                    {
+                        "do": "give",
+                        "item": names[0],
+                        "base": cmd["item"],
+                        **who_cmd,
+                        **more,
+                    },
+                    selected,
+                )
         if names:
             return None
         m = self.cat.find(self._mend({"do": "give", "item": cmd["item"]})["item"])
         if m.ok and m.how != "close":
-            rolls = {"rolls": cmd["rolls"]} if cmd.get("rolls") in ("random", "low") else {}
-            return self._c_give({"do": "give", "item": cmd["item"], **who_cmd, **more, **rolls}, selected)
+            rolls = (
+                {"rolls": cmd["rolls"]} if cmd.get("rolls") in ("random", "low") else {}
+            )
+            return self._c_give(
+                {"do": "give", "item": cmd["item"], **who_cmd, **more, **rolls},
+                selected,
+            )
         return None
 
-    def _fill(self, who: str, it: dict, names: list[str], opt: dict, sockets: int | None, in_now: list | None,
-              cmd: dict | None = None):
+    def _fill(
+        self,
+        who: str,
+        it: dict,
+        names: list[str],
+        opt: dict,
+        sockets: int | None,
+        in_now: list | None,
+        cmd: dict | None = None,
+    ):
         """The fillers for "put a ber in my shako": what is in the sockets now stays, and each name goes in the
         next empty socket: a gem, rune or jewel of the game's tables, the owner's own one where it holds one
         (taken from its inventory, stash or cube), else a new one. (fillers, words for the plan) or an Ask."""
         so = opt.get("sockets") or {}
         now = list(opt.get("fillers") or [])
         n = so.get("current", 0) if sockets is None else sockets
-        holder = charview._of(who)   # the fillers come from the item's owner: a character or a shared stash
+        holder = charview._of(
+            who
+        )  # the fillers come from the item's owner: a character or a shared stash
         holder = holder[:1].upper() + holder[1:]
         if not so.get("changeable") and so.get("why") and "runeword" in so["why"]:
-            return Ask(f"{it['name']} is a runeword: its sockets hold its runes and do not change.")
+            return Ask(
+                f"{it['name']} is a runeword: its sockets hold its runes and do not change."
+            )
         free = n - len(now)
         if free <= 0 or len(names) > free:
-            held = ", ".join(catalog.clean(x) for x in in_now or [self.t.item_name(c) for c in now])
+            held = ", ".join(
+                catalog.clean(x) for x in in_now or [self.t.item_name(c) for c in now]
+            )
             if not n:
-                why = "has no sockets" + (f" (it can have up to {so['max']}: \"add 1 socket to my {it.get('said') or it['name']}\" "
-                                          "gives it one)" if so.get("changeable") and so.get("max") else "")
+                why = "has no sockets" + (
+                    f' (it can have up to {so["max"]}: "add 1 socket to my {it.get("said") or it["name"]}" '
+                    "gives it one)"
+                    if so.get("changeable") and so.get("max")
+                    else ""
+                )
             elif free <= 0:
                 why = f"has no free socket: its {n} socket{'s' if n > 1 else ''} hold{'s' if n == 1 else ''} {held}"
             else:
-                why = (f"has {free} free socket{'s' if free > 1 else ''}, not {len(names)}"
-                       + (f" (the others hold {held})" if held else ""))
+                why = (
+                    f"has {free} free socket{'s' if free > 1 else ''}, not {len(names)}"
+                    + (f" (the others hold {held})" if held else "")
+                )
             return Ask(f"{it['name']} {why}.")
-        held = [i for i in self.mgr.run("items", {"owner": who})["items"]
-                if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != it["key"]]
-        stacks = {s["key"]: s for s in (charview._stack(self.t, i) for i in held) if s}   # one off a stack per rune or gem
-        mine = [i for i in held if i["key"] not in stacks
-                and (i["code"].strip() in self.t.gems or self.t.is_type(i["code"], "jewl"))]
+        held = [
+            i
+            for i in self.mgr.run("items", {"owner": who})["items"]
+            if i.get("mode") == 0
+            and not i.get("socketed")
+            and i.get("key")
+            and i["key"] != it["key"]
+        ]
+        stacks = {
+            s["key"]: s for s in (charview._stack(self.t, i) for i in held) if s
+        }  # one off a stack per rune or gem
+        mine = [
+            i
+            for i in held
+            if i["key"] not in stacks
+            and (i["code"].strip() in self.t.gems or self.t.is_type(i["code"], "jewl"))
+        ]
         fillers: list = [{"from": j} for j in range(len(now))]
         words: list[str] = []
+
         def fill_pick(ni: int, name: str, i: dict) -> dict | None:
             """`cmd` with the jewel `i` pinned in its fill (and the item pinned when its key is known)."""
             pin = _pin_of(i.get("key"))
             if not cmd or not pin or len(name) + len(pin) + 2 > 60:
                 return None
-            c = dict(cmd, fill=[f"{name} @{pin}" if k == ni else x for k, x in enumerate(cmd["fill"])])
+            c = dict(
+                cmd,
+                fill=[
+                    f"{name} @{pin}" if k == ni else x
+                    for k, x in enumerate(cmd["fill"])
+                ],
+            )
             item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
             return dict(c, item=item) if item else c
 
@@ -2440,139 +3940,320 @@ class Resolver:
             plans the same socketing of the same item."""
             if not cmd:
                 return None
-            c = dict(cmd, fill=[name if k == ni else x for k, x in enumerate(cmd["fill"])])
+            c = dict(
+                cmd, fill=[name if k == ni else x for k, x in enumerate(cmd["fill"])]
+            )
             item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
             c = dict(c, item=item) if item and len(item) <= 60 else c
             return None if check(c) else c
+
         for ni, name in enumerate(names):
-            jpin = _PIN.search(name)   # a jewel the player clicked: that one of theirs
+            jpin = _PIN.search(name)  # a jewel the player clicked: that one of theirs
             if jpin:
-                name = name[:jpin.start()]
+                name = name[: jpin.start()]
             e = self._item(name, make=lambda n, ni=ni: fill_name(ni, n))
             if isinstance(e, Ask):
                 return e
             code = e.code
             if e.kind == "runeword":
-                return Ask(f"{e.name} is a runeword, not something that goes in a socket. Ask for it on a new item: "
-                           f"\"give me {e.name} in a ...\".")
-            if e.kind == "item" and code in self.t.gems and self.t.item(code) is not None:
+                return Ask(
+                    f"{e.name} is a runeword, not something that goes in a socket. Ask for it on a new item: "
+                    f'"give me {e.name} in a ...".'
+                )
+            if (
+                e.kind == "item"
+                and code in self.t.gems
+                and self.t.item(code) is not None
+            ):
                 cands = [i for i in mine if i["code"].strip() == code]
                 new, label = code, catalog.clean(self.t.item_name(code))
             elif self.t.is_type(code, "jewl") and e.kind in ("item", "unique"):
                 if e.kind == "unique":
                     # a held one of the same UniqueItems row, not only the same name: the eight Rainbow Facets
                     # (and Arm of King Leoric, Cyclopean Roar, Akarat's Devotion) share a name across rows
-                    cands = [i for i in mine if self.t.is_type(i["code"], "jewl") and i.get("unique_id") == e.id]
+                    cands = [
+                        i
+                        for i in mine
+                        if self.t.is_type(i["code"], "jewl")
+                        and i.get("unique_id") == e.id
+                    ]
                     new, label = {"quality": "unique", "id": e.id}, e.name
-                    rows = [x for x in self.cat.by_name.get(catalog.fold(e.name), []) if x.kind == "unique"]
-                    tell = (self._variant_lines(rows).get(e.id) or [""])[0] if len(rows) > 1 else ""
-                    label += f" [{tell}]" if tell else ""   # which of its rows: the plan says what the click chose
+                    rows = [
+                        x
+                        for x in self.cat.by_name.get(catalog.fold(e.name), [])
+                        if x.kind == "unique"
+                    ]
+                    tell = (
+                        (self._variant_lines(rows).get(e.id) or [""])[0]
+                        if len(rows) > 1
+                        else ""
+                    )
+                    label += (
+                        f" [{tell}]" if tell else ""
+                    )  # which of its rows: the plan says what the click chose
                 else:
                     cands = [i for i in mine if self.t.is_type(i["code"], "jewl")]
                     if jpin:
-                        cands = [i for i in cands if _pin_of(i["key"]) == jpin.group(1)] or cands
-                    names_held = sorted({catalog.clean(i.get("name") or "") for i in cands})
+                        cands = [
+                            i for i in cands if _pin_of(i["key"]) == jpin.group(1)
+                        ] or cands
+                    names_held = sorted(
+                        {catalog.clean(i.get("name") or "") for i in cands}
+                    )
                     if len(names_held) > 1:
-                        return self._ask(f"{holder} holds {len(cands)} jewels. Which one goes in {it['name']}?",
-                                         [(f"{catalog.clean(i.get('name') or '')} ({i.get('where') or 'grids'})",
-                                           fill_pick(ni, name, i)) for i in cands])
+                        return self._ask(
+                            f"{holder} holds {len(cands)} jewels. Which one goes in {it['name']}?",
+                            [
+                                (
+                                    f"{catalog.clean(i.get('name') or '')} ({i.get('where') or 'grids'})",
+                                    fill_pick(ni, name, i),
+                                )
+                                for i in cands
+                            ],
+                        )
                     new, label = None, "jewel"
             else:
-                return Ask(f"{e.name} cannot go in a socket: only gems, runes and jewels do.")
-            st = next((x for x in stacks.values() if x["code"] == code and x["most"] > 0), None) \
-                if not cands and e.kind == "item" else None
+                return Ask(
+                    f"{e.name} cannot go in a socket: only gems, runes and jewels do."
+                )
+            st = (
+                next(
+                    (x for x in stacks.values() if x["code"] == code and x["most"] > 0),
+                    None,
+                )
+                if not cands and e.kind == "item"
+                else None
+            )
             if st:
                 st["most"] -= 1
                 fillers.append({"key": st["key"]})
-                words.append(f"{label} (one off your stack of {st['quantity']}, {st['where'] or 'grids'})")
+                words.append(
+                    f"{label} (one off your stack of {st['quantity']}, {st['where'] or 'grids'})"
+                )
             elif cands:
                 h = cands[0]
                 mine.remove(h)
                 fillers.append({"key": h["key"]})
-                mark = label if e.kind == "unique" else catalog.clean(h.get('name') or label)   # which row's
+                mark = (
+                    label
+                    if e.kind == "unique"
+                    else catalog.clean(h.get("name") or label)
+                )  # which row's
                 words.append(f"{mark} (yours, from the {h.get('where') or 'grids'})")
             elif new is None:
-                return Ask(f"{holder} holds no jewel to put in {it['name']}. Name a unique jewel to have a new "
-                           "one made, or put a jewel in its inventory, stash or cube first.")
+                return Ask(
+                    f"{holder} holds no jewel to put in {it['name']}. Name a unique jewel to have a new "
+                    "one made, or put a jewel in its inventory, stash or cube first."
+                )
             else:
                 fillers.append(new)
                 words.append(f"{label} (new)")
         start = len(now) + 1
-        socks = (f"socket {start}" if len(words) == 1 else f"sockets {start}-{start + len(words) - 1}")
+        socks = (
+            f"socket {start}"
+            if len(words) == 1
+            else f"sockets {start}-{start + len(words) - 1}"
+        )
         return fillers, f"{socks}: " + ", ".join(words)
 
     def _c_remove(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
-        mine = self._mine(who, cmd["item"], stash=True)   # the shared stash's items too (_mine)
+        mine = self._mine(
+            who, cmd["item"], stash=True
+        )  # the shared stash's items too (_mine)
         words = self._said.split()
         merc_said = any(w in words for w in ("merc", "mercs", "mercenary", "hireling"))
-        if not merc_said:   # "my helm" is the character's, not the mercenary's (whose items are not deleted here)
-            mine = [h for h in mine if h.get("container") != "mercenary" and h.get("key")]
-        places = {_PLACE_WORD.get(m.group("p"), "stash") for m in _OWNED_PLACE.finditer(self._said)} - {"shared"}
-        if places and [h for h in mine if h.get("container") in places]:   # "remove the shako in my cube": that one
+        if not merc_said:  # "my helm" is the character's, not the mercenary's (whose items are not deleted here)
+            mine = [
+                h for h in mine if h.get("container") != "mercenary" and h.get("key")
+            ]
+        places = {
+            _PLACE_WORD.get(m.group("p"), "stash")
+            for m in _OWNED_PLACE.finditer(self._said)
+        } - {"shared"}
+        if places and [
+            h for h in mine if h.get("container") in places
+        ]:  # "remove the shako in my cube": that one
             mine = [h for h in mine if h.get("container") in places]
-        if not mine:   # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
+        if not mine:  # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
             it = self._own_item(cmd, who, stash=True)
             if isinstance(it, Ask):
                 return it
             if it["merc"]:
-                return Ask(f"{it['name']} is on {who}'s mercenary. I can only delete items the character holds.")
+                return Ask(
+                    f"{it['name']} is on {who}'s mercenary. I can only delete items the character holds."
+                )
             if it["owner"] != who:
-                return Step("item_remove", {"owner": it["owner"], "key": it["key"]},
-                            f"Delete {it['name']} from {it['from']} (a backup is kept)")
-            worn = self._only_pinned([h for h in self.mgr.run("items", {"owner": who})["items"] if h.get("name") == it["name"]
-                                      and str(h.get("where", "")).startswith("equipped") and h.get("key")])
-            if len(worn) > 1 and any(w in words for w in ("both", "all", "every", "each")):
-                return [Step("item_remove", {"owner": who, "key": h["key"]},
-                             f"Delete {h['name']} from {who}'s {h['where'].replace('equipped ', 'equipped, ')} "
-                             "(a backup is kept)") for h in worn]   # "delete both sojs"
-            if len(worn) > 1 and not any(w in self._said.split() for w in ("left", "right")):
+                return Step(
+                    "item_remove",
+                    {"owner": it["owner"], "key": it["key"]},
+                    f"Delete {it['name']} from {it['from']} (a backup is kept)",
+                )
+            worn = self._only_pinned(
+                [
+                    h
+                    for h in self.mgr.run("items", {"owner": who})["items"]
+                    if h.get("name") == it["name"]
+                    and str(h.get("where", "")).startswith("equipped")
+                    and h.get("key")
+                ]
+            )
+            if len(worn) > 1 and any(
+                w in words for w in ("both", "all", "every", "each")
+            ):
+                return [
+                    Step(
+                        "item_remove",
+                        {"owner": who, "key": h["key"]},
+                        f"Delete {h['name']} from {who}'s {h['where'].replace('equipped ', 'equipped, ')} "
+                        "(a backup is kept)",
+                    )
+                    for h in worn
+                ]  # "delete both sojs"
+            if len(worn) > 1 and not any(
+                w in self._said.split() for w in ("left", "right")
+            ):
                 # two rings of one name and no side said: which?
-                return self._ask(f"{who} wears {len(worn)} of {it['name']}. Which one should go?",
-                                 [(h["where"].replace("equipped ", "the one on the "), self._pin_cmd(cmd, h)) for h in worn])
-            alike = self._worn_and_spare(who, self._mine(who, re.sub(r" [(][^)]*[)]$", "", it["name"]), stash=True), it["name"])
+                return self._ask(
+                    f"{who} wears {len(worn)} of {it['name']}. Which one should go?",
+                    [
+                        (
+                            h["where"].replace("equipped ", "the one on the "),
+                            self._pin_cmd(cmd, h),
+                        )
+                        for h in worn
+                    ],
+                )
+            alike = self._worn_and_spare(
+                who,
+                self._mine(who, re.sub(r" [(][^)]*[)]$", "", it["name"]), stash=True),
+                it["name"],
+            )
             if alike:
-                return self._which_copy(f"{who} has {len(alike)} of {it['name']}. Which one should go?", alike, cmd, who)
-            return Step("item_remove", {"owner": who, "key": it["key"]},
-                        f"Delete {it['name']} from {who}'s {it['place']} (a backup is kept)")
+                return self._which_copy(
+                    f"{who} has {len(alike)} of {it['name']}. Which one should go?",
+                    alike,
+                    cmd,
+                    who,
+                )
+            return Step(
+                "item_remove",
+                {"owner": who, "key": it["key"]},
+                f"Delete {it['name']} from {who}'s {it['place']} (a backup is kept)",
+            )
         if any(not h.get("key") for h in mine):
-            return Ask(f"{mine[0]['name']} is on {who}'s mercenary. I can only delete items the character holds.")
+            return Ask(
+                f"{mine[0]['name']} is on {who}'s mercenary. I can only delete items the character holds."
+            )
         if len(mine) > 1 and any(w in words for w in ("both", "all", "every", "each")):
             # "delete both my rings", "delete all my charms": every one of them, each on its own line
-            return [Step("item_remove", {"owner": h["owner"], "key": h["key"]},
-                         f"Delete {h['name']} from {self._from(who, h)}"
-                         + (f" ({h['slot']})" if h.get("slot") else "") + " (a backup is kept)") for h in mine[:40]]
-        alike = self._worn_and_spare(who, mine, mine[0]["name"]) if len({h["name"] for h in mine}) == 1 else []
+            return [
+                Step(
+                    "item_remove",
+                    {"owner": h["owner"], "key": h["key"]},
+                    f"Delete {h['name']} from {self._from(who, h)}"
+                    + (f" ({h['slot']})" if h.get("slot") else "")
+                    + " (a backup is kept)",
+                )
+                for h in mine[:40]
+            ]
+        alike = (
+            self._worn_and_spare(who, mine, mine[0]["name"])
+            if len({h["name"] for h in mine}) == 1
+            else []
+        )
         if alike:
-            return self._which_copy(f"{who} has {len(alike)} of {mine[0]['name']}. Which one should go?", alike, cmd, who)
-        if len({h["name"] for h in mine}) == 1 and self._alike(mine):   # "remove a ber rune" with three alike: any one
+            return self._which_copy(
+                f"{who} has {len(alike)} of {mine[0]['name']}. Which one should go?",
+                alike,
+                cmd,
+                who,
+            )
+        if len({h["name"] for h in mine}) == 1 and self._alike(
+            mine
+        ):  # "remove a ber rune" with three alike: any one
             mine = mine[:1]
-        if len(mine) > 1 and len({h["name"] for h in mine}) == 1:   # one name, copies that differ: which one goes
-            return self._which_copy(f"{who} has {len(mine)} of {mine[0]['name']}, and they differ (rolls, sockets or "
-                                    "ethereal). Which one should go?", mine, cmd, who)
+        if (
+            len(mine) > 1 and len({h["name"] for h in mine}) == 1
+        ):  # one name, copies that differ: which one goes
+            return self._which_copy(
+                f"{who} has {len(mine)} of {mine[0]['name']}, and they differ (rolls, sockets or "
+                "ethereal). Which one should go?",
+                mine,
+                cmd,
+                who,
+            )
         if len(mine) > 1:
-            return self._which_copy(f"{who} has {len(mine)} items matching \"{cmd['item']}\". Which one?", mine, cmd, who)
+            return self._which_copy(
+                f'{who} has {len(mine)} items matching "{cmd["item"]}". Which one?',
+                mine,
+                cmd,
+                who,
+            )
         h = mine[0]
-        return Step("item_remove", {"owner": h["owner"], "key": h["key"]},
-                    f"Delete {h['name']} from {self._from(who, h)} (a backup is kept)")
+        return Step(
+            "item_remove",
+            {"owner": h["owner"], "key": h["key"]},
+            f"Delete {h['name']} from {self._from(who, h)} (a backup is kept)",
+        )
 
     def _worn_and_spare(self, who: str, hits: list[dict], name: str) -> list[dict]:
         """For a delete: the copies of `name` when one is worn and another is not ("remove my shako" with one on
         the head and one in the stash), so the player says which goes; empty when the request already says
         where, when a choice was clicked, or when the copies are all alike in that (three Ber Runes: any one)."""
         words = self._said.split()
-        if self._pin or _OWNED_PLACE.search(self._said) or any(w in words for w in (
-                "worn", "wearing", "wears", "equipped", "spare", "left", "right", "both", "all", "every", "each")):
+        if (
+            self._pin
+            or _OWNED_PLACE.search(self._said)
+            or any(
+                w in words
+                for w in (
+                    "worn",
+                    "wearing",
+                    "wears",
+                    "equipped",
+                    "spare",
+                    "left",
+                    "right",
+                    "both",
+                    "all",
+                    "every",
+                    "each",
+                )
+            )
+        ):
             return []
-        got = [h for h in hits if h.get("key") and h.get("container") != "mercenary" and h.get("name") == name]
+        got = [
+            h
+            for h in hits
+            if h.get("key")
+            and h.get("container") != "mercenary"
+            and h.get("name") == name
+        ]
         worn = [h for h in got if h.get("container") == "equipped"]
         return got if worn and len(worn) < len(got) else []
 
     # Where an item lies and how worn it is: not what tells two copies apart.
-    _PLACE_FIELDS = frozenset(("where", "mode", "page", "x", "y", "location", "key", "index", "owner", "container",
-                               "tab", "slot", "durability", "ilvl"))
+    _PLACE_FIELDS = frozenset(
+        (
+            "where",
+            "mode",
+            "page",
+            "x",
+            "y",
+            "location",
+            "key",
+            "index",
+            "owner",
+            "container",
+            "tab",
+            "slot",
+            "durability",
+            "ilvl",
+        )
+    )
 
     def _alike(self, hits: list[dict]) -> bool:
         """Are these copies the same item in all a player sees on them (lines, defense, ethereal, sockets and
@@ -2586,7 +4267,9 @@ class Resolver:
                 for r in self.mgr.run("items", {"owner": owner})["items"]:
                     if r.get("key"):
                         rows[f"{owner}\0{r['key']}"] = r
-            except Exception:   # an owner the listing cannot read: do not call the copies alike
+            except (
+                Exception
+            ):  # an owner the listing cannot read: do not call the copies alike
                 return False
         seen = set()
         for h in hits:
@@ -2596,7 +4279,10 @@ class Resolver:
             r = {k: v for k, v in r.items() if k not in self._PLACE_FIELDS}
             # A per-level line reads "+75 to Life (Based on Character Level)" on a character and "+1 to Life per
             # character level" in the shared stash: the same roll, so compare it by its place in the list only.
-            r["lines"] = ["per level" if _PER_LEVEL.search(ln) else ln for ln in r.get("lines") or []]
+            r["lines"] = [
+                "per level" if _PER_LEVEL.search(ln) else ln
+                for ln in r.get("lines") or []
+            ]
             seen.add(json.dumps(r, sort_keys=True, default=str))
         return len(seen) == 1
 
@@ -2608,16 +4294,25 @@ class Resolver:
         words = self._said.split()
         name = catalog.fold(cmd["item"])
         one = catalog._singular(name)
-        if one == name and not any(w in words for w in ("both", "all", "every", "each")):
+        if one == name and not any(
+            w in words for w in ("both", "all", "every", "each")
+        ):
             return []
-        worn = [h for h in self.mgr.run("items", {"owner": who})["items"]
-                if h.get("key") and str(h.get("where") or "").startswith("equipped ")]
+        worn = [
+            h
+            for h in self.mgr.run("items", {"owner": who})["items"]
+            if h.get("key") and str(h.get("where") or "").startswith("equipped ")
+        ]
         slots = [sl for sl, ws in SLOT_WORDS.items() if one in ws or name in ws]
         if len(slots) > 1:
             got = [h for h in worn if any(_worn_in(h, sl) for sl in slots)]
         else:
             m = self.cat.find(one)
-            full = catalog.fold(m.entry.name) if m.ok and m.how in ("exact", "alias") else None
+            full = (
+                catalog.fold(m.entry.name)
+                if m.ok and m.how in ("exact", "alias")
+                else None
+            )
             got = [h for h in worn if full and catalog.fold(h["name"]).startswith(full)]
         return got if len(got) > 1 else []
 
@@ -2643,20 +4338,34 @@ class Resolver:
                 args = {"owner": who, "key": h["key"], "where": _PLACE[where]}
                 if where == "shared stash" or to != who:
                     args["to_owner"] = shared or to
-                out.append(Step("item_move", args, f"Move {h['name']} from {who}'s "
-                                f"{h['where'].replace('equipped ', 'equipped, ')} to {dest}"))
+                out.append(
+                    Step(
+                        "item_move",
+                        args,
+                        f"Move {h['name']} from {who}'s "
+                        f"{h['where'].replace('equipped ', 'equipped, ')} to {dest}",
+                    )
+                )
             return out
         it = self._own_item(cmd, who, stash=True)
         if isinstance(it, Ask):
-            if "no item matching" in it.question and where != "shared stash" and to == who:
+            if (
+                "no item matching" in it.question
+                and where != "shared stash"
+                and to == who
+            ):
                 return self._off_counter(who, cmd["item"], where) or it
             return it
         if it["merc"]:
-            return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab; from here I move "
-                       "only what the character holds.")
-        src = it["owner"]   # the character, or the shared stash the item is in
+            return Ask(
+                f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab; from here I move "
+                "only what the character holds."
+            )
+        src = it["owner"]  # the character, or the shared stash the item is in
         shared = self._shared(who) if where == "shared stash" else None
-        if (it["place"].split(",")[0] == where and to == who and src == who) or (shared and src == shared):
+        if (it["place"].split(",")[0] == where and to == who and src == who) or (
+            shared and src == shared
+        ):
             return Ask(f"{it['name']} is already in {it['from'].split(' (tab')[0]}.")
         args = {"owner": src, "key": it["key"], "where": _PLACE[where]}
         if shared:
@@ -2676,11 +4385,15 @@ class Resolver:
         if isinstance(it, Ask):
             return it
         if it["merc"]:
-            return Ask(f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab first; from here I "
-                       "copy only what the character holds.")
-        src = it["owner"]   # the character, or the shared stash the item is in
+            return Ask(
+                f"{it['name']} is on {who}'s mercenary. Drag it off in the Character tab first; from here I "
+                "copy only what the character holds."
+            )
+        src = it["owner"]  # the character, or the shared stash the item is in
         here = it["place"].split(",")[0]
-        where = cmd.get("where") or ("shared stash" if src != who else here if here in _PLACE else "inventory")
+        where = cmd.get("where") or (
+            "shared stash" if src != who else here if here in _PLACE else "inventory"
+        )
         shared = self._shared(who) if where == "shared stash" else None
         to = shared or who
         args = {"owner": src, "key": it["key"], "where": _PLACE[where]}
@@ -2688,15 +4401,27 @@ class Resolver:
             args["to_owner"] = to
         dest = charview._of(shared) if shared else f"{who}'s {where}"
         n = cmd.get("count", 1)
-        return [Step("item_copy", dict(args), f"Copy {it['name']} ({it['from']}) into {dest}"
-                     + (f" ({i + 1} of {n})" if n > 1 else "")) for i in range(n)]
+        return [
+            Step(
+                "item_copy",
+                dict(args),
+                f"Copy {it['name']} ({it['from']}) into {dest}"
+                + (f" ({i + 1} of {n})" if n > 1 else ""),
+            )
+            for i in range(n)
+        ]
 
     def _off_counter(self, who: str, name: str, where: str):
         """A move of an item no grid holds, when the shared stash `who` opens in the game (the hardcore one for a
         hardcore character) keeps it on a counter ("move the ber from the shared stash to my inventory"): one
         off that counter into `who`'s `where`. None when the name is no counted item or its counter is 0."""
         m = self.cat.find(name)
-        if not (m.ok and m.how in ("exact", "alias", "words") and m.entry.kind == "item" and m.entry.code):
+        if not (
+            m.ok
+            and m.how in ("exact", "alias", "words")
+            and m.entry.kind == "item"
+            and m.entry.code
+        ):
             return None
         hc = self._shared(who) == HC_SHARED
         try:
@@ -2709,8 +4434,11 @@ class Resolver:
             return None
         stash = charview._of(HC_SHARED if hc else "shared")
         label = charview._counter_name(self.t, code)
-        return Step("stash_take", {"owner": who, "code": code, "where": _PLACE[where], "hardcore": hc},
-                    f"Move 1 {label} from {stash}'s counter ({old:,} -> {old - 1:,}) to {who}'s {where}")
+        return Step(
+            "stash_take",
+            {"owner": who, "code": code, "where": _PLACE[where], "hardcore": hc},
+            f"Move 1 {label} from {stash}'s counter ({old:,} -> {old - 1:,}) to {who}'s {where}",
+        )
 
     def _c_merc(self, cmd, selected):
         who = self._who(cmd, selected)
@@ -2719,7 +4447,9 @@ class Resolver:
         args = {"name": who, **{k: cmd[k] for k in ("level", "revive") if k in cmd}}
         if len(args) == 1:
             return Ask("What should change on the mercenary (level, revive)?")
-        said = ([f"level {cmd['level']}"] if "level" in cmd else []) + (["revived"] if cmd.get("revive") else [])
+        said = ([f"level {cmd['level']}"] if "level" in cmd else []) + (
+            ["revived"] if cmd.get("revive") else []
+        )
         return Step("set_mercenary", args, f"{who}'s mercenary: " + ", ".join(said))
 
     def _c_minmax(self, cmd, selected):
@@ -2727,31 +4457,74 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         one = self._one_item(who)
-        if one:   # "make my shako perfect": that item, not everything worn
-            return self._c_edit({"do": "edit", "item": one, "rolls": "perfect",
-                                 **({"character": cmd["character"]} if "character" in cmd else {})}, selected)
-        plan = self.mgr.run("minmax_plan", {"name": who, "merc": cmd.get("merc", True), "goal": "mapping"})
+        if one:  # "make my shako perfect": that item, not everything worn
+            return self._c_edit(
+                {
+                    "do": "edit",
+                    "item": one,
+                    "rolls": "perfect",
+                    **({"character": cmd["character"]} if "character" in cmd else {}),
+                },
+                selected,
+            )
+        plan = self.mgr.run(
+            "minmax_plan",
+            {"name": who, "merc": cmd.get("merc", True), "goal": "mapping"},
+        )
         apply = plan.get("apply")
         if not apply or not apply.get("args", {}).get("steps"):
-            return Ask(f"{who}'s items are already as good as the min-max planner can make them.")
+            return Ask(
+                f"{who}'s items are already as good as the min-max planner can make them."
+            )
         n = len(apply["args"]["steps"])
-        return Step("minmax_apply", apply["args"],
-                    f"{who}: min-max {n} item{'s' if n != 1 else ''} (perfect rolls, best corruptions and "
-                    f"sockets{', mercenary included' if cmd.get('merc', True) else ''})")
+        return Step(
+            "minmax_apply",
+            apply["args"],
+            f"{who}: min-max {n} item{'s' if n != 1 else ''} (perfect rolls, best corruptions and "
+            f"sockets{', mercenary included' if cmd.get('merc', True) else ''})",
+        )
 
     def _one_item(self, who: str) -> str | None:
         """The one item of `who` a "perfect" request is about ("make my shako perfect"), when it names no gear as
         a whole and is not a min-max by name."""
         ws = self._said.split()
-        if any(w in ws for w in ("gear", "items", "everything", "all", "equipment", "stuff", "min", "minmax", "bis",
-                                 "character", "build", "equips", "everyone")) or "my" not in ws:
+        if (
+            any(
+                w in ws
+                for w in (
+                    "gear",
+                    "items",
+                    "everything",
+                    "all",
+                    "equipment",
+                    "stuff",
+                    "min",
+                    "minmax",
+                    "bis",
+                    "character",
+                    "build",
+                    "equips",
+                    "everyone",
+                )
+            )
+            or "my" not in ws
+        ):
             return None
-        rest = [w for w in ws[ws.index("my") + 1:] if w not in ("merc", "mercs", "mercenary", "mercenarys", "hireling")]
+        rest = [
+            w
+            for w in ws[ws.index("my") + 1 :]
+            if w not in ("merc", "mercs", "mercenary", "mercenarys", "hireling")
+        ]
         chars = {catalog.fold(c["name"]) for c in self.characters()}
         for n in (3, 2, 1):
             text = " ".join(rest[:n])
-            if len(rest) >= n and text and text not in chars and not any(text in v for v in catalog.CLASS_WORDS.values()) \
-                    and self._mine(who, text):
+            if (
+                len(rest) >= n
+                and text
+                and text not in chars
+                and not any(text in v for v in catalog.CLASS_WORDS.values())
+                and self._mine(who, text)
+            ):
                 return text
         return None
 
@@ -2769,45 +4542,76 @@ class Resolver:
         diff = cmd.get("difficulty") or "done"
         args = {"armory": data, "difficulty": diff, "pd2tools": pt}
         want = str(cmd.get("name") or "").strip()
-        pv = self.mgr.run("import_preview", {**args, **({"name": want} if want else {})})
+        pv = self.mgr.run(
+            "import_preview", {**args, **({"name": want} if want else {})}
+        )
         name = pv["name"]
         if want and pv.get("name_taken"):
             free = pv.get("suggested_name") or ""
-            more = {"nightmare": " with nightmare unlocked", "hell": " with hell unlocked",
-                    "normal": " with nothing unlocked"}.get(diff, "")
-            return Ask(f"There is already a character called {name}." + (f" A free name is {free}." if free else ""),
-                       [f"import {src} as {free}{more}"] if free else [])
+            more = {
+                "nightmare": " with nightmare unlocked",
+                "hell": " with hell unlocked",
+                "normal": " with nothing unlocked",
+            }.get(diff, "")
+            return Ask(
+                f"There is already a character called {name}."
+                + (f" A free name is {free}." if free else ""),
+                [f"import {src} as {free}{more}"] if free else [],
+            )
         ch = data["character"]
         cls = (ch.get("class") or {}).get("name") or "character"
         self._info += _import_info(pv)
-        return Step("import_character", {**args, "name": name},
-                    f"Import {ch['name']} from the PD2 armory as a new single-player character, {name}: "
-                    f"level {ch['level']} {cls}, {armory.PROGRESS_WORDS[diff]}")
+        return Step(
+            "import_character",
+            {**args, "name": name},
+            f"Import {ch['name']} from the PD2 armory as a new single-player character, {name}: "
+            f"level {ch['level']} {cls}, {armory.PROGRESS_WORDS[diff]}",
+        )
 
     # ------------------------------------------------------------ a magic or rare item with named affixes
     def _forge_base(self, said: str, quality: str, cmd: dict | None = None):
         """The base a forge request names ("amulet", "ammy", "grand charm"): an item code, or a question."""
         said = affixes.BASE_WORDS.get(catalog.fold(said), said)
         m = self.cat.find(said, ("item",))
-        if m.entry is not None and m.entry.code and forge.forgeable_base(self.t, m.entry.code):
+        if (
+            m.entry is not None
+            and m.entry.code
+            and forge.forgeable_base(self.t, m.entry.code)
+        ):
             return m.entry.code
-        m = self.cat.find(said)   # "rare shako": the base of the unique the word names
-        if m.entry is not None and m.entry.kind in ("unique", "set") and m.entry.code \
-                and forge.forgeable_base(self.t, m.entry.code):
+        m = self.cat.find(said)  # "rare shako": the base of the unique the word names
+        if (
+            m.entry is not None
+            and m.entry.kind in ("unique", "set")
+            and m.entry.code
+            and forge.forgeable_base(self.t, m.entry.code)
+        ):
             return m.entry.code
         bases = charview.build_bases(self.mgr, said, quality)
-        if len(bases) == 1 or (bases and catalog.fold(bases[0]["name"]) == catalog.fold(said)):
+        if len(bases) == 1 or (
+            bases and catalog.fold(bases[0]["name"]) == catalog.fold(said)
+        ):
             return bases[0]["code"]
         if bases:
             # each choice is the forge command with that base, so the click keeps the affixes and the character
-            return self._ask(f"Which base for the {quality} item?",
-                             [(b["name"], dict(cmd, base=b["name"]) if cmd else None) for b in bases])
+            return self._ask(
+                f"Which base for the {quality} item?",
+                [
+                    (b["name"], dict(cmd, base=b["name"]) if cmd else None)
+                    for b in bases
+                ],
+            )
         if quality != "magic" and cmd and charview.build_bases(self.mgr, said, "magic"):
             # "rare charm": the word names bases that are only ever magic; the button sends the same request as
             # magic, so it keeps the affixes and the character and goes on to "Which base?" like "magic charm"
-            return self._ask(f"A {said} can only be magic, not {quality}.", [("Make it magic", dict(cmd, quality="magic"))])
-        return Ask(f"I don't know a base called \"{said}\" that can be {quality}. Name its base the way the game "
-                   "does (Amulet, Ring, Jewel, Grand Charm, Shako...).")
+            return self._ask(
+                f"A {said} can only be magic, not {quality}.",
+                [("Make it magic", dict(cmd, quality="magic"))],
+            )
+        return Ask(
+            f'I don\'t know a base called "{said}" that can be {quality}. Name its base the way the game '
+            "does (Amulet, Ring, Jewel, Grand Charm, Shako...)."
+        )
 
     def _forge_spec(self, cmd: dict, cls: str | None):
         """(spec, the affixes picked) for a "forge" command, or an Ask that says why it can't be made as asked.
@@ -2823,61 +4627,119 @@ class Resolver:
         except Refused as e:
             alt = dict(cmd, quality="magic")
             ok = quality == "rare" and not isinstance(self._forge_spec(alt, cls), Ask)
-            return self._ask(f"I can't make that: {e}." + (" It can be magic." if ok else ""),
-                             [("Make it magic", alt)] if ok else [])
+            return self._ask(
+                f"I can't make that: {e}." + (" It can be magic." if ok else ""),
+                [("Make it magic", alt)] if ok else [],
+            )
         base = top["base_name"]
         a_or_an = "an" if quality[0] in "aeiou" else "a"
         what = f"{a_or_an} {quality} {base}"
         # every affix the builder offers at one of the levels where PD2's count changes (low tiers stop rolling
         # at some item level, so the top level alone misses them)
-        levels = sorted({top["ilvl_max"], *[v for v in top["level_for"].values() if v]}, reverse=True)
+        levels = sorted(
+            {top["ilvl_max"], *[v for v in top["level_for"].values() if v]},
+            reverse=True,
+        )
         pool: dict = {}
         for lv in levels:
-            o = top if lv == top["ilvl_max"] else charview.build_options(self.mgr, quality, code, None, lv)
+            o = (
+                top
+                if lv == top["ilvl_max"]
+                else charview.build_options(self.mgr, quality, code, None, lv)
+            )
             for side in ("prefixes", "suffixes"):
                 for a in o[side]:
-                    pool.setdefault((side == "suffixes", a["id"]), dict(a, suffix=side == "suffixes"))
+                    pool.setdefault(
+                        (side == "suffixes", a["id"]),
+                        dict(a, suffix=side == "suffixes"),
+                    )
         pool_l = list(pool.values())
         wants = [affixes.read(s, cls) for s in cmd["affixes"]]
         cands = []
         for w in wants:
             reach, hit = affixes.candidates(pool_l, w)
             if not hit:
-                near = sorted({ln for a in pool_l for ln in a["lines"] if (w.words - {"level"}) & affixes.line_words(ln)},
-                              key=affixes.value, reverse=True)
+                near = sorted(
+                    {
+                        ln
+                        for a in pool_l
+                        for ln in a["lines"]
+                        if (w.words - {"level"}) & affixes.line_words(ln)
+                    },
+                    key=affixes.value,
+                    reverse=True,
+                )
                 kinds: dict = {}
                 for ln in near:
                     kinds.setdefault(re.sub(r"\d+", "#", ln), ln)
-                more = (" Close ones it can have: " + "; ".join(list(kinds.values())[:4]) + ".") if kinds else ""
-                return Ask(f"No affix that rolls on {what} gives \"{w.said}\".{more}")
+                more = (
+                    (
+                        " Close ones it can have: "
+                        + "; ".join(list(kinds.values())[:4])
+                        + "."
+                    )
+                    if kinds
+                    else ""
+                )
+                return Ask(f'No affix that rolls on {what} gives "{w.said}".{more}')
             if not reach:
                 best = max(hit, key=lambda c: c.value)
                 fixed = [best.line if x is w else x.said for x in wants]
-                return self._ask(f"The most {what} can roll is {best.line} ({best.name}), not {w.number}. "
-                                 f"Make it with {best.line}?",
-                                 [(f"Yes, with {best.line}", dict(cmd, affixes=fixed))])
+                return self._ask(
+                    f"The most {what} can roll is {best.line} ({best.name}), not {w.number}. "
+                    f"Make it with {best.line}?",
+                    [(f"Yes, with {best.line}", dict(cmd, affixes=fixed))],
+                )
             cands.append(reach)
         each = top["each"]
         qid = forge.QUALITY_IDS[quality]
-        hi_any = max(charview.affix_count(t, quality, code, lv)[1] for lv in range(1, top["ilvl_max"] + 1))
-        lo_any = min(charview.affix_count(t, quality, code, lv)[0] for lv in range(1, top["ilvl_max"] + 1))
-        got = affixes.solve(cands, range(top["ilvl_max"], 0, -1),
-                            lambda lv: charview.affix_count(t, quality, code, lv), each,
-                            lambda lv, c: forge.affix_ok(t, c.suffix, c.id, code, lv, qid) is None)
+        hi_any = max(
+            charview.affix_count(t, quality, code, lv)[1]
+            for lv in range(1, top["ilvl_max"] + 1)
+        )
+        lo_any = min(
+            charview.affix_count(t, quality, code, lv)[0]
+            for lv in range(1, top["ilvl_max"] + 1)
+        )
+        got = affixes.solve(
+            cands,
+            range(top["ilvl_max"], 0, -1),
+            lambda lv: charview.affix_count(t, quality, code, lv),
+            each,
+            lambda lv, c: forge.affix_ok(t, c.suffix, c.id, code, lv, qid) is None,
+        )
         if got is None:
-            return self._forge_why(cmd, what, quality, code, wants, cands, each, lo_any, hi_any, top["ilvl_max"])
+            return self._forge_why(
+                cmd,
+                what,
+                quality,
+                code,
+                wants,
+                cands,
+                each,
+                lo_any,
+                hi_any,
+                top["ilvl_max"],
+            )
         lv, picked = got
         pre = [c for c in picked if not c.suffix]
         suf = [c for c in picked if c.suffix]
-        spec = {"quality": quality, "base": code, "ilvl": lv, "prefixes": [c.id for c in pre],
-                "suffixes": [c.id for c in suf]}
+        spec = {
+            "quality": quality,
+            "base": code,
+            "ilvl": lv,
+            "prefixes": [c.id for c in pre],
+            "suffixes": [c.id for c in suf],
+        }
         if quality == "rare":
             a, b = forge.rare_names(t, code)
             if a and b:
                 spec["rare_name"] = [random.choice(a), random.choice(b)]
         return spec, pre + suf
 
-    def _forge_why(self, cmd, what, quality, code, wants, cands, each, lo_any, hi_any, top):
+    def _forge_why(
+        self, cmd, what, quality, code, wants, cands, each, lo_any, hi_any, top
+    ):
         """Why no item level fits the named affixes, and what can be made instead (as the tab's card says it)."""
         t = self.t
         n = len(wants)
@@ -2889,32 +4751,59 @@ class Resolver:
                 offer = [(f"Make it {other}", alt)]
         tail = f" Or make it {other}." if offer else ""
         if n > hi_any:
-            return self._ask(f"{what[0].upper() + what[1:]} has at most {hi_any} affixes ({each} prefix"
-                             f"{'es' if each > 1 else ''} and {each} suffix{'es' if each > 1 else ''}); you named "
-                             f"{n}.{tail}", offer)
-        for i in range(n):   # two wishes of one kind (one group), or more prefixes or suffixes than fit
+            return self._ask(
+                f"{what[0].upper() + what[1:]} has at most {hi_any} affixes ({each} prefix"
+                f"{'es' if each > 1 else ''} and {each} suffix{'es' if each > 1 else ''}); you named "
+                f"{n}.{tail}",
+                offer,
+            )
+        for i in range(
+            n
+        ):  # two wishes of one kind (one group), or more prefixes or suffixes than fit
             for j in range(i + 1, n):
-                if all(a.group and a.group == b.group and (a.suffix, a.id) != (b.suffix, b.id)
-                       for a in cands[i] for b in cands[j]):
-                    return Ask(f"\"{wants[i].said}\" and \"{wants[j].said}\" can't roll together on one item: "
-                               f"the game rolls one affix of that kind ({cands[i][0].line}, {cands[j][0].line}).")
+                if all(
+                    a.group
+                    and a.group == b.group
+                    and (a.suffix, a.id) != (b.suffix, b.id)
+                    for a in cands[i]
+                    for b in cands[j]
+                ):
+                    return Ask(
+                        f'"{wants[i].said}" and "{wants[j].said}" can\'t roll together on one item: '
+                        f"the game rolls one affix of that kind ({cands[i][0].line}, {cands[j][0].line})."
+                    )
         for sfx, side in ((False, "prefix"), (True, "suffix")):
-            only = [w.said for w, cs in zip(wants, cands) if all(c.suffix == sfx for c in cs)]
+            only = [
+                w.said
+                for w, cs in zip(wants, cands)
+                if all(c.suffix == sfx for c in cs)
+            ]
             if len(only) > each:
-                return self._ask(f"{what[0].upper() + what[1:]} has at most {each} {side}"
-                                 f"{'es' if each > 1 else ''}, and " + ", ".join(f"\"{x}\"" for x in only)
-                                 + f" are all {side}es.{tail}", offer)
+                return self._ask(
+                    f"{what[0].upper() + what[1:]} has at most {each} {side}"
+                    f"{'es' if each > 1 else ''}, and "
+                    + ", ".join(f'"{x}"' for x in only)
+                    + f" are all {side}es.{tail}",
+                    offer,
+                )
         # the count PD2 rolls at the level the affixes need
         need = max(min(c.level for c in cs) for cs in cands)
         late = max(zip(wants, cands), key=lambda wc: min(c.level for c in wc[1]))
         lo, hi = charview.affix_count(t, quality, code, max(1, min(need, top)))
         rng = f"{lo}" if lo == hi else f"{lo} to {hi}"
         if n < lo == lo_any:
-            return self._ask(f"PD2 rolls {what} with at least {lo} affixes, more at higher item levels; you named "
-                             f"{n}. Name {lo - n} more.{tail}", offer)
-        return self._ask(f"\"{late[0].said}\" ({late[1][0].line}) rolls only from item level {need}, and PD2 rolls "
-                         f"{what} at that level with {rng} affixes; you named {n}."
-                         + (f" Name {lo - n} more." if n < lo else "") + tail, offer)
+            return self._ask(
+                f"PD2 rolls {what} with at least {lo} affixes, more at higher item levels; you named "
+                f"{n}. Name {lo - n} more.{tail}",
+                offer,
+            )
+        return self._ask(
+            f'"{late[0].said}" ({late[1][0].line}) rolls only from item level {need}, and PD2 rolls '
+            f"{what} at that level with {rng} affixes; you named {n}."
+            + (f" Name {lo - n} more." if n < lo else "")
+            + tail,
+            offer,
+        )
 
     def _c_forge(self, cmd, selected):
         """A magic or rare item with the affixes the player named, perfect rolls (affixes.py reads the request).
@@ -2936,19 +4825,35 @@ class Resolver:
         place = charview._of(owner) if owner != who else f"{who}'s {where}"
         lines = "; ".join(f"{c.name}: {', '.join(c.lines)}" for c in picked)
         name = charview._name(item)
-        return Step("forge_item", {"owner": owner, "spec": spec, "where": _PLACE[where]},
-                    f"Make {name} ({cmd['quality']}: {lines}; item level {spec['ilvl']}, perfect rolls) in {place}")
+        return Step(
+            "forge_item",
+            {"owner": owner, "spec": spec, "where": _PLACE[where]},
+            f"Make {name} ({cmd['quality']}: {lines}; item level {spec['ilvl']}, perfect rolls) in {place}",
+        )
 
     def _c_new_character(self, cmd, selected):
-        lvl, hc = cmd.get("level", 1), cmd.get("hardcore") is True   # only the page's tick sends it
+        lvl, hc = (
+            cmd.get("level", 1),
+            cmd.get("hardcore") is True,
+        )  # only the page's tick sends it
         line = f"New {'hardcore ' if hc else ''}{cmd['class']} called {cmd['name']}, level {lvl}"
         try:
-            if newchar.plan(self.t, lvl)[0] >= 2:   # Normal Act II done: new_character adds the cube
+            if (
+                newchar.plan(self.t, lvl)[0] >= 2
+            ):  # Normal Act II done: new_character adds the cube
                 line += " (with a Horadric Cube)"
         except Exception:
             pass
-        return Step("new_character", {"name": cmd["name"], "char_class": cmd["class"], "level": lvl,
-                                      **({"hardcore": True} if hc else {})}, line)
+        return Step(
+            "new_character",
+            {
+                "name": cmd["name"],
+                "char_class": cmd["class"],
+                "level": lvl,
+                **({"hardcore": True} if hc else {}),
+            },
+            line,
+        )
 
 
 def _flat(r):
@@ -2961,27 +4866,51 @@ def _socks(n: int) -> str:
 
 _NOTE_ID = re.compile(r"\s*\(D\d+\.\d+(?:, `[^`]*`)?\)")
 _SITE_WORDS = "(unlock difficulties with the progress editor or the difficulty option)"
-_APP_WORDS = "(say \"unlock hell\" or \"finish all quests\" afterwards)"
+_APP_WORDS = '(say "unlock hell" or "finish all quests" afterwards)'
 
 
 def _import_info(pv: dict) -> list[dict]:
     """The import's report in sections for the plan's card: what was converted, what was left out and why,
     what was converted with a caveat, and what an armory import cannot hold."""
     c = pv.get("counts") or {}
-    out = [{"head": "Converted", "lines": [
-        f"{c.get('equipped', 0)} worn, {c.get('inventory', 0)} in the inventory, {c.get('socketed', 0)} socketed, "
-        f"{c.get('mercenary', 0)} on the mercenary"]}]
+    out = [
+        {
+            "head": "Converted",
+            "lines": [
+                f"{c.get('equipped', 0)} worn, {c.get('inventory', 0)} in the inventory, {c.get('socketed', 0)} socketed, "
+                f"{c.get('mercenary', 0)} on the mercenary"
+            ],
+        }
+    ]
     gaps = pv.get("gaps") or []
     if gaps:
-        out.append({"head": f"Not converted, left out of the save ({len(gaps)})", "bad": True,
-                    "lines": [f"{g.get('item')} ({g.get('where')}): {g.get('reason')}" for g in gaps]})
+        out.append(
+            {
+                "head": f"Not converted, left out of the save ({len(gaps)})",
+                "bad": True,
+                "lines": [
+                    f"{g.get('item')} ({g.get('where')}): {g.get('reason')}"
+                    for g in gaps
+                ],
+            }
+        )
     else:
         out[0]["lines"].append("Every item was converted.")
     changed = pv.get("changed") or []
     if changed:
-        out.append({"head": f"Converted with a caveat ({len(changed)})",
-                    "lines": [f"{x.get('item')} ({x.get('where')}): {x.get('note')}" for x in changed]})
-    notes = [_NOTE_ID.sub("", str(n)).replace(_SITE_WORDS, _APP_WORDS) for n in pv.get("notes") or []]
+        out.append(
+            {
+                "head": f"Converted with a caveat ({len(changed)})",
+                "lines": [
+                    f"{x.get('item')} ({x.get('where')}): {x.get('note')}"
+                    for x in changed
+                ],
+            }
+        )
+    notes = [
+        _NOTE_ID.sub("", str(n)).replace(_SITE_WORDS, _APP_WORDS)
+        for n in pv.get("notes") or []
+    ]
     if notes:
         out.append({"head": "Notes", "lines": notes})
     return out
@@ -2990,8 +4919,11 @@ def _import_info(pv: dict) -> list[dict]:
 def left_out(every: list | None) -> tuple[float, str]:
     """(chance in %, what happens) of the corruption outcomes that replace the item, which are not made here."""
     gone = [o for o in every or [] if not o.get("forgeable")]
-    what = "turn it into a random rare" if any("random rare" in (o.get("result") or "") for o in gone) \
+    what = (
+        "turn it into a random rare"
+        if any("random rare" in (o.get("result") or "") for o in gone)
         else "turn it into another item"
+    )
     return round(sum(float(o.get("chance") or 0) for o in gone), 2), what
 
 
@@ -3003,8 +4935,11 @@ def _outcome_lines(c: dict, rolls: dict) -> str:
             if r.get("line") == line and r["key"] in rolls:
                 # the value the line shows: pd2save's perfect roll (a drawback's smaller magnitude, Vitality
                 # -20 of -30..-20); the larger magnitude only for an outcome listed without it
-                perfect = r["perfect_value"] if r.get("perfect_value") is not None else (
-                    r["max"] if abs(r["max"]) >= abs(r["min"]) else r["min"])
+                perfect = (
+                    r["perfect_value"]
+                    if r.get("perfect_value") is not None
+                    else (r["max"] if abs(r["max"]) >= abs(r["min"]) else r["min"])
+                )
                 line = line.replace(str(abs(perfect)), str(abs(rolls[r["key"]])), 1)
         out.append(line)
     return "; ".join(out) or "no change"
@@ -3014,6 +4949,7 @@ def merc_can_use(t, act: int, code: str) -> bool:
     """Can a mercenary of `act` wear a base of this code (pd2save.merc's gear rules: armour slots, its act's
     weapon types, two-handed or not, class items)."""
     from pd2save import merc as mercmod
+
     rule = mercmod.GEAR_RULES.get(act)
     d = t.item(code)
     if rule is None or d is None:
