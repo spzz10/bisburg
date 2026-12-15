@@ -761,24 +761,78 @@ def _affix_names(t: Tables, suffix: bool) -> dict[str, list[int]]:
     return cache[suffix]
 
 
-def _affix_score(t: Tables, suffix: bool, idx: int, stats: dict, code: str, bdef, is_weapon) -> int:
-    """How well an affix row fits the item: its mods' stats that the item has with a value in
-    range (+2 each), and whether the row can spawn on the item's type (+1)."""
-    row = t.magic_affix(suffix, idx) or {}
-    score = 0
-    for n in (1, 2, 3):
-        pc = row.get(f"mod{n}code", "").strip()
-        if not pc:
+def _magic_split(name: str, bases: list[str]) -> tuple[str, str] | None:
+    """(prefix, suffix) text of a magic item's name around the first of `bases` it holds as a whole
+    phrase, None when none does. The name's start and end are tried before its middle: a base's own
+    first word can also be a prefix on it ("Russet Armor of the Whale" is ("", "of the Whale"),
+    "Russet Russet Armor" is ("Russet", ""))."""
+    for b in bases:
+        if name == b:
+            return "", ""
+        if name.startswith(b + " "):
+            return "", name[len(b) + 1 :].strip()
+        if name.endswith(" " + b):
+            return name[: -len(b) - 1].strip(), ""
+        if f" {b} " in name:
+            pre, suf = name.split(f" {b} ", 1)
+            return pre.strip(), suf.strip()
+    return None
+
+
+def _magic_row(
+    t: Tables,
+    suffix: bool,
+    rows: list[int],
+    code: str,
+    ilvl: int,
+    stats: dict,
+    bdef,
+    is_weapon: bool,
+    corrupted: set,
+    hints: dict,
+) -> int:
+    """Of the MagicPrefix/MagicSuffix rows with the item's affix name, the one PD2 can roll on it and
+    whose stats the item has, best fitting: all in range, then how many are, then how many match the
+    armory's shown range, then how many it gives, then in its affix level window, then the first. 0
+    when none can (never a row that cannot roll on the base or gives none of the item's stats). The
+    affix level window is not required: an older season's item may have rolled under other levels."""
+    from . import affixmatch, forge  # forge (which affixmatch uses) imports this module
+
+    best, best_key = 0, None
+    for idx in rows:
+        why = forge.affix_ok(t, suffix, idx, code, ilvl, 4)
+        off = why is not None and why.startswith(affixmatch._LEVEL_REASONS)
+        if why is not None and not off:
             continue
-        lo, hi = _int0(row.get(f"mod{n}min")), _int0(row.get(f"mod{n}max"))
-        for e in tooltip.property_stats(t, pc, _int0(row.get(f"mod{n}param")), lo, hi, bdef, is_weapon):
-            v = stats.get((e["id"], e.get("param", 0)))
-            if v is not None and min(lo, hi) <= v <= max(lo, hi):
-                score += 2
-    types = [row.get(f"itype{n}", "").strip() for n in range(1, 8)]
-    if any(ty and t.is_type(code, ty) for ty in types):
-        score += 1
-    return score
+        try:
+            props = forge._affix_props(
+                t, t.magic_affix(suffix, idx) or {}, "m", "affix"
+            )
+        except forge.ForgeError:
+            continue
+        rng = affixmatch._ranges(t, props, bdef, is_weapon, ilvl)
+        if not rng or affixmatch._lacks(t, rng, stats):
+            continue
+        present = [(k, r) for k, r in rng.items() if k in stats]
+        if not present:
+            continue
+        in_range = sum(
+            1
+            for k, (lo, hi) in present
+            if ((lo <= stats[k] or lo <= 0) if k in corrupted else lo <= stats[k] <= hi)
+        )
+        hinted = sum(1 for k, r in present if hints.get(k) == r)
+        key = (
+            int(in_range == len(present)),
+            in_range,
+            hinted,
+            len(present),
+            int(not off),
+            -idx,
+        )
+        if best_key is None or key > best_key:
+            best, best_key = idx, key
+    return best
 
 
 def _int0(v) -> int:
@@ -788,25 +842,67 @@ def _int0(v) -> int:
         return 0
 
 
-def _magic_ids(t: Tables, a: dict, code: str, stats: dict, bdef, is_weapon, notes: list) -> tuple[int, int]:
-    """Magic prefix and suffix row ids from the item's name "<prefix> <base> <suffix>": the longest
-    prefix name the name starts with and suffix name it ends with (no need for the base's name, which
-    an install without the base string tables does not have). Of the rows with that name, the one
-    whose mods match the item's stats best (ties: the first)."""
-    name = tooltip.clean(str(a.get("name") or ""))
+def _magic_ids(
+    t: Tables, a: dict, code: str, ilvl: int, stats: dict, bdef, is_weapon, notes: list
+) -> tuple[int, int]:
+    """Magic prefix and suffix row ids from the item's name "<prefix> <base> <suffix>", split around
+    its base's name (the armory's, else the installed tables'), so a base whose first word is also a
+    prefix ("Large" Charm, "Russet" Armor) is not taken for one. Without a base name in it (an install
+    without the base string tables, an armory answer without one): the longest prefix name it starts
+    with and suffix name it ends with that has a row fitting the item (`_magic_row`)."""
+    from . import affixmatch  # forge (which affixmatch uses) imports this module
+
+    name = tooltip.clean(str(a.get("name") or "")).strip()
+    bases = []
+    if isinstance(a.get("base"), dict) and a["base"].get("name"):
+        bases.append(tooltip.clean(str(a["base"]["name"])).strip())
+    own = tooltip.clean(t.item_name(code)).strip()
+    if own not in bases:
+        bases.append(own)
+    bases = [b for b in bases if b]
+    split = _magic_split(name, bases)
+    corrupted, hints = affixmatch.stat_hints(
+        a.get("modifiers") or [],
+        lambda m: _mod_stats(t, m, bdef, is_weapon, 90, []).keys(),
+    )
     out = []
     for suffix in (False, True):
         names = _affix_names(t, suffix)
-        hits = [n for n in names if (name.endswith(" " + n) if suffix else name.startswith(n + " "))]
-        if not hits:
-            out.append(0)
-            continue
-        rows = names[max(hits, key=len)]
-        out.append(max(rows, key=lambda i: (_affix_score(t, suffix, i, stats, code, bdef, is_weapon), -i)))
-    base = tooltip.clean(t.item_name(code))
-    if not any(out) and base and name != base:
-        notes.append("its magic prefix and suffix are not in the installed tables; the item is shown "
-                     "without them (its stats are kept)")
+        if split is not None:
+            part = split[1] if suffix else split[0]
+            tried = [part] if part else []
+        else:
+            tried = sorted(
+                (
+                    n
+                    for n in names
+                    if (name.endswith(" " + n) if suffix else name.startswith(n + " "))
+                ),
+                key=len,
+                reverse=True,
+            )
+        idx = 0
+        for n in tried:
+            idx = _magic_row(
+                t,
+                suffix,
+                names.get(n, []),
+                code,
+                ilvl,
+                stats,
+                bdef,
+                is_weapon,
+                corrupted,
+                hints,
+            )
+            if idx:
+                break
+        out.append(idx)
+    if not any(out) and bases and name not in bases:
+        notes.append(
+            "its magic prefix and suffix are not in the installed tables; the item is shown "
+            "without them (its stats are kept)"
+        )
     return out[0], out[1]
 
 
@@ -858,7 +954,8 @@ def _rare_affixes(ctx: "Ctx", a: dict, code: str, ilvl: int, q: int, stats: dict
     req = a.get("requirements") if isinstance(a.get("requirements"), dict) else {}
     want = req.get("level") if isinstance(req.get("level"), int) and not isinstance(req.get("level"), bool) \
         else None
-    child_req = max([0] + [c.requirements(t).get("level", 0) for c in children])
+    cid = CLASS_CODES.index(ctx.player_class) if ctx.player_class in CLASS_CODES else None
+    child_req = max([0] + [c.requirements(t, cid).get("level", 0) for c in children])
     other = affixmatch.other_requirement(t, code, stats, child_req, ctx.player_class)
     auto = a.get("class_specifics")
     auto = auto if isinstance(auto, int) and not isinstance(auto, bool) and 0 < auto < 2048 else 0
@@ -1051,7 +1148,7 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         if t.is_type(code, "scro") or t.is_type(code, "book"):
             w.write(0, 5)
     elif q == 4:
-        pre, suf = _magic_ids(t, a, code, stats, bdef, is_weapon, notes)
+        pre, suf = _magic_ids(t, a, code, ilvl, stats, bdef, is_weapon, notes)
         w.write(pre, 11)
         w.write(suf, 11)
     elif q in (6, 8):
