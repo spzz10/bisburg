@@ -68,6 +68,21 @@ class TestCharacters(Sandbox):
             self.assertEqual(
                 gs["statpts"], st["statpts"] - gs["spend_str"] - gs["spend_dex"]
             )
+            # exactly the points it asks for is enough (the greedy pass may go over them
+            # before the trim brings it down); one fewer is not. set_stats below sets
+            # statpts outright, so nothing needs putting back
+            exact = gs["spend_str"] + gs["spend_dex"]
+            self.mgr.run("set_stats", {"name": name, "statpts": exact})
+            tight = charview.view(self.mgr, name).get("gear_stats")
+            self.assertIsNotNone(tight, name)
+            self.assertEqual(
+                (tight["spend_str"], tight["spend_dex"], tight["statpts"]),
+                (gs["spend_str"], gs["spend_dex"], 0),
+                name,
+            )
+            self.mgr.run("set_stats", {"name": name, "statpts": exact - 1})
+            self.assertNotIn("gear_stats", charview.view(self.mgr, name), name)
+            self.mgr.run("set_stats", {"name": name, "statpts": st["statpts"]})
             for k, less in (
                 ("spend_str", {"less_str": 1}),
                 ("spend_dex", {"less_dex": 1}),

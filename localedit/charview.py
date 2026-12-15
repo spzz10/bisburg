@@ -1128,9 +1128,6 @@ def _counter_marks(mgr: SaveManager, hc: bool, name: str, char_items: list[dict]
                     d["counter"], d["counter_qty"] = code, qty
 
 
-# body locations of the worn items, outside the weapon sets' hands (pd2save.sheet BODY / HANDS)
-_BODY_LOCS = (1, 2, 3, 6, 7, 8, 9, 10)
-_SET2_HANDS = (11, 12)
 _STAT_MAX = 1023  # the most the page's attribute boxes take
 _GEAR_PASSES = 16
 
@@ -1164,7 +1161,7 @@ def _mark_inactive(t, objs: list, evals: dict, char_items: list[dict]) -> None:
             continue
         obj = objs[i]
         worn = obj.mode == MODE_EQUIPPED
-        if worn and obj.location in _SET2_HANDS:
+        if worn and obj.location in sheetmod.HANDS[2]:
             if s2.get(i):
                 d["inactive"] = s2[i]
             continue
@@ -1173,7 +1170,7 @@ def _mark_inactive(t, objs: list, evals: dict, char_items: list[dict]) -> None:
         r1 = s1[i]
         if r1:
             d["inactive"] = r1
-        if not worn or obj.location in _BODY_LOCS:
+        if not worn or obj.location in sheetmod.BODY:
             r2 = s2.get(i, r1)
             if r2 != r1:
                 d["inactive_set2"] = r2 or ""
@@ -1245,19 +1242,19 @@ def _least(ok, hi: int) -> int:
 
 def _gear_stats(t, ch: Character, evals: dict) -> dict | None:
     """The fewest stat points in Strength and Dexterity that put on every worn item those
-    keep off, or None (no points, nothing to put on, or not enough points). The item that
-    needs least goes first, so its own +Strength or +Dexterity counts for the next: worked
-    out on a copy of the character, pass after pass, with the sheet's own requirement
-    check; then each of the two is brought down while every item still goes on (a later
-    item's +Strength can cover an earlier Strength step). `evals`: {weapon set: (ctx,
-    worn)} as the character is."""
+    keep off, or None (no points to spend, nothing to put on, an attribute past 1023,
+    still short after every pass, or more than the points there are). The item that needs
+    least goes first, so its own +Strength or +Dexterity counts for the next: worked out
+    on a copy of the character, pass after pass, with the sheet's own requirement check;
+    then each of the two is brought down while every item still goes on (a later item's
+    +Strength can cover an earlier Strength step), and only that total is held against
+    the points to spend. `evals`: {weapon set: (ctx, worn)} as the character is."""
     statpts = int(ch.get_stat("statpts"))
     if statpts <= 0:
         return None
     sets = [1]
-    if any(
-        o.mode == MODE_EQUIPPED and o.location in _SET2_HANDS for o in ch.items.items
-    ):
+    set2 = sheetmod.HANDS[2]
+    if any(o.mode == MODE_EQUIPPED and o.location in set2 for o in ch.items.items):
         sets.append(2)
     gap = _str_dex_gap(t, ch.level, [evals[ws] for ws in sets])
     if gap is None:
@@ -1276,11 +1273,7 @@ def _gear_stats(t, ch: Character, evals: dict) -> dict | None:
     for _ in range(_GEAR_PASSES):
         add_str += gap[1]
         add_dex += gap[2]
-        if (
-            add_str + add_dex > statpts
-            or base_str + add_str > _STAT_MAX
-            or base_dex + add_dex > _STAT_MAX
-        ):
+        if base_str + add_str > _STAT_MAX or base_dex + add_dex > _STAT_MAX:
             return None
         gap = short(add_str, add_dex)
         if gap is None:
@@ -1289,6 +1282,8 @@ def _gear_stats(t, ch: Character, evals: dict) -> dict | None:
         return None  # still short after every pass
     add_str = _least(lambda n: short(n, add_dex) is None, add_str)
     add_dex = _least(lambda n: short(add_str, n) is None, add_dex)
+    if add_str + add_dex > statpts:
+        return None
     return {
         "spend_str": add_str,
         "spend_dex": add_dex,

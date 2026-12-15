@@ -1547,7 +1547,8 @@ const CV = (() => {
     const args = { name: v.name, statpts: gs.statpts };
     if (gs.spend_str) args.strength = gs.strength;
     if (gs.spend_dex) args.dexterity = gs.dexterity;
-    return h("button", { type: "button",
+    // never queued against an old view: off while a change is tried or saved (busyMark), back on at the next render
+    return h("button", { type: "button", class: "cv-pts", disabled: !!S.busy || S.queue.length > 0,
       title: "Spend the stat points the worn items the game does not count need: Strength and Dexterity only, the fewest that put every one on. Shown as a change below: press Do it to save it (a backup is kept).",
       onclick: () => push({ op: "set_stats", args }) }, `Stats for gear (${parts.join(", ")})`);
   }
@@ -1556,7 +1557,8 @@ const CV = (() => {
     const st = v.stats || {}, pts = Number(st.statpts || 0), vit = Number(st.vitality || 0);
     const addVit = Math.min(pts, Math.max(0, 1023 - vit));
     if (!(addVit > 0)) return null;
-    return h("button", { type: "button", title: "Spend the stat points left on Vitality (up to 1,023): life rises with it",
+    return h("button", { type: "button", class: "cv-pts", disabled: !!S.busy || S.queue.length > 0,
+      title: "Spend the stat points left on Vitality (up to 1,023): life rises with it",
       onclick: () => push({ op: "set_stats", args: { name: v.name, vitality: vit + addVit, statpts: pts - addVit } }) },
       addVit === pts ? `All ${fmt(addVit)} → Vitality` : `+${fmt(addVit)} → Vitality`);
   }
@@ -1992,7 +1994,7 @@ const CV = (() => {
     const b = $("#cv-busy"), n = S.queue.length;
     if (b) { b.hidden = false; b.textContent = (BUSY[S.busy] || BUSY.try) + (n ? ` (${n} more change${n === 1 ? "" : "s"} waiting)` : ""); }
     for (const id of ["#cv-do", "#cv-back"]) { const x = $(id); if (x) x.disabled = true; }
-    for (const x of document.querySelectorAll("#cv-gear button")) x.disabled = true;
+    for (const x of document.querySelectorAll("#cv-gear button, .cv .cv-pts")) x.disabled = true;
   }
   function discard() {   // Discard all: the unsaved changes, the queued ones and untried skill clicks; then read again
     clearTimeout(S.skT); S.skillEdit = null; unqueue(); S.note = null; forget = true;
