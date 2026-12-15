@@ -9,8 +9,9 @@ import math
 import unittest
 
 from pd2save import forge, sheet
+from pd2save import d2s
 from pd2save.d2s import Character
-from pd2save.items import FLAG_ETHEREAL, MODE_EQUIPPED
+from pd2save.items import FLAG_ETHEREAL, MODE_EQUIPPED, build_item
 from pd2save.tables import CLASS_CODES
 
 # no test data: the tests are skipped, also when this file is run alone
@@ -176,6 +177,35 @@ class ItemRequirements(unittest.TestCase):
             base={("strength", 0): need, ("dexterity", 0): 500},
         )
         self.assertEqual(sheet._reqs_ok(TABLES, ctx, w, [w]), "")
+
+    def test_worn_edit_problem_uses_the_characters_class(self):
+        """An Amazon at level 10 without the Dexterity for a Short Bow edits it into Pluckeye: the bow was
+        already kept off by Dexterity, and Pluckeye's Amazon level (7, not 12) is no new problem."""
+        path = FIX / "saves_ok" / "eeeee.d2s"
+        if not path.is_file():
+            self.skipTest("no eeeee save")
+        ch = Character.parse(path.read_bytes(), TABLES)
+        ch.prefix[d2s.OFF_CLASS] = AMAZON
+        ch.set_level(10, grant_points=False)
+        ch.set_stat("dexterity", 10)
+        pluck = self.forged("unique", "Pluckeye")
+        if (
+            not _skill_reqs(pluck, "item_nonclassskill")
+            or pluck.requirements(TABLES, AMAZON)["level"] > 10
+        ):
+            self.skipTest("Pluckeye's tables do not give this case")
+        self.assertGreater(pluck.requirements(TABLES)["level"], 10)  # the non-player +6
+        bow = build_item(TABLES, pluck.code)
+        for it in (bow, pluck):
+            it.set_position(MODE_EQUIPPED, 4, 0, 0, 0)  # the right hand
+        rest = [
+            it
+            for it in ch.items.items
+            if it.mode != MODE_EQUIPPED and not TABLES.is_type(it.code, "char")
+        ]
+        self.assertIsNone(
+            sheet.worn_edit_problem(ch, TABLES, rest + [bow], rest + [pluck], len(rest))
+        )
 
 
 if __name__ == "__main__":

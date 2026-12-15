@@ -956,7 +956,7 @@ class SaveManager:
         if section in ("corpse", "all") and ch.corpses and ch.corpses.items:
             out["corpse"] = {
                 "corpses": len(ch.corpse_heads),
-                "items": self._items_view(ch.corpses.items, level=ch.level),
+                "items": self._items_view(ch.corpses.items, level=ch.level, class_id=ch.class_id),
             }
         if section in ("pd2", "all"):
             out["pd2"] = ch.pd2_view()
@@ -977,11 +977,13 @@ class SaveManager:
         return out
 
     def _items_view(self, items: list[Item], shared: bool = False,
-                    level: int | None = None, owner: Character | None = None) -> list[dict]:
+                    level: int | None = None, owner: Character | None = None,
+                    class_id: int | None = None) -> list[dict]:
         """Items as described for display; `level` = the owning character's level (per-level
         stats read as in game), None for the shared stash. `owner`: the character whose inventory
         they are in, whose missing life % the missing-life radius line shows (D1195.1); None (the
-        shared stash, a mercenary) shows the stored value."""
+        shared stash, a mercenary) shows the stored value. `class_id`: the class for the level requirement when
+        there is no `owner` (a corpse's items); None is the game's non-player case."""
         t = self.tables
         keys = item_keys(items)
         missing = None
@@ -990,7 +992,7 @@ class SaveManager:
                 missing = sheetmod.missing_life(owner, t, items)
             except Exception:  # noqa: BLE001 - a sheet that cannot be worked out must not stop the item list
                 missing = None
-        cls = owner.class_id if owner is not None else None
+        cls = owner.class_id if owner is not None else class_id
         out = [dict(it.describe(t, level, missing_life=missing, class_id=cls), index=i, key=keys[i])
                for i, it in enumerate(items)]
         if shared:  # in the shared stash the item's location is its tab (see parse_where)
@@ -3254,13 +3256,12 @@ class SaveManager:
         except (forger.ForgeError, TypeError) as e:
             raise Refused(str(e)) from e
 
-    def _forge(self, spec: dict, level: int | None = None,
-               class_id: int | None = None) -> tuple[Item, dict, dict]:
+    def _forge(self, spec: dict, level: int | None = None) -> tuple[Item, dict, dict]:
         try:
             it, p = forger.build(self.tables, spec)
         except forger.ForgeError as e:
             raise Refused(str(e)) from e
-        return it, p, it.describe(self.tables, level, class_id=class_id)
+        return it, p, it.describe(self.tables, level)
 
     def op_forge_preview(self, spec: dict, level: int | None = None) -> dict:
         """What forge_item would make, without writing anything."""

@@ -1061,8 +1061,8 @@ def worn_edit_problem(ch, t: Tables, before_items: list[Item], after_items: list
     sets = [1]
     if any(it.mode == MODE_EQUIPPED and it.location in HANDS[2] for it in after_items):
         sets.append(2)
-    req_before = before_items[edited_index].requirements(t) if 0 <= edited_index < len(before_items) else None
-    req_after = after_items[edited_index].requirements(t) if 0 <= edited_index < len(after_items) else None
+    req_before = before_items[edited_index].requirements(t, ch.class_id) if 0 <= edited_index < len(before_items) else None
+    req_after = after_items[edited_index].requirements(t, ch.class_id) if 0 <= edited_index < len(after_items) else None
     for ws in sets:
         _, wb_list = _eval_worn_reqs(ch, t, before_items, ws)
         ctx_a, wa_list = _eval_worn_reqs(ch, t, after_items, ws)
