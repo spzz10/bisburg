@@ -9,6 +9,7 @@
    st, poll(), say() and detailsBlock(). */
 const CV = (() => {
   const CELL = 36, GAP = 2, PITCH = CELL + GAP, PAD = 7;   // one grid cell in px (character.css --cell, --gap)
+  const CHARM_FIRST_ROW = 4;   // PD2 counts an inventory charm only from this row (0 = top) down (pd2save.sheet)
   const SLOT_LABEL = { head: "Helm", neck: "Amulet", torso: "Armor", "right hand": "Weapon", "left hand": "Shield",
     "right ring": "Ring", "left ring": "Ring", belt: "Belt", feet: "Boots", gloves: "Gloves" };
   const SWAP_OF = { "right hand": "swap right", "left hand": "swap left" };
@@ -328,8 +329,14 @@ const CV = (() => {
 
   /* ---- item tiles and the tooltip */
   const isSel = (owner, it) => !!S.sel && S.sel.owner === owner && S.sel.key === it.key;
+  /* why the game does not count a worn item or inventory charm ("" = it counts), for the weapon set shown (`set`, or the
+     doll's I / II tab): the server marks Set II's own answer on a body item or charm only where it differs */
+  function inactiveWhy(owner, it, set) {
+    if (owner !== "merc" && (set || S.swap) === 2 && it.inactive_set2 !== undefined) return it.inactive_set2 || "";
+    return it.inactive || "";
+  }
   function tile(owner, it, w, hh, locked) {
-    const t = h("div", { class: `it q-${qcls(it)}${w === 1 ? " tiny" : ""}${isSel(owner, it) ? " sel" : ""}`, draggable: locked ? "false" : "true",
+    const t = h("div", { class: `it q-${qcls(it)}${w === 1 ? " tiny" : ""}${isSel(owner, it) ? " sel" : ""}${inactiveWhy(owner, it) ? " inactive" : ""}`, draggable: locked ? "false" : "true",
       tabindex: "0", role: "button", "aria-label": `${names(it)[0]}, ${it.where || ""}` });
     const p = pic(it);
     if (p) t.append(p);
@@ -344,7 +351,7 @@ const CV = (() => {
     const pick = () => { S.sel = isSel(owner, it) ? null : { owner, key: it.key }; S.edit = null; hideTip(); render(); };
     t.addEventListener("click", pick);
     t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
-    t.addEventListener("mouseenter", (e) => showTip(it, e));
+    t.addEventListener("mouseenter", (e) => showTip(it, e, owner));
     t.addEventListener("mousemove", moveTip);
     t.addEventListener("mouseleave", hideTip);
     t.addEventListener("dragstart", (e) => {
@@ -364,7 +371,7 @@ const CV = (() => {
     document.querySelectorAll(".cv .drop-ghost").forEach((g) => g.remove());
     document.querySelectorAll(".cv .dragging, .cv .drop-on").forEach((x) => x.classList.remove("dragging", "drop-on"));
   }
-  function tipBox(it, foot) {
+  function tipBox(it, foot, owner) {
     const [title, sub] = names(it), q = qcls(it);
     const box = h("div", { class: "tt" });
     const big = pic(it, "tt-pic");
@@ -407,13 +414,15 @@ const CV = (() => {
         h("span", { class: `q-${sk.quality || "normal"}`, text: clean(sk.name) }),
         (sk.lines || []).length ? h("ul", { class: "tt-lines" }, sk.lines.map((l) => h("li", { text: l }))) : null));
     }
+    const why = inactiveWhy(owner, it);
+    if (why) box.append(h("div", { class: "tt-bad", text: `Not active in game: ${why}` }));
     const rq = it.req || {}, reqs = [["Level", rq.level], ["Strength", rq.str], ["Dexterity", rq.dex]].filter((r) => r[1]);
     if (reqs.length) box.append(h("div", { class: "tt-req", text: "Requires " + reqs.map(([k, v]) => `${k} ${v}`).join(", ") }));
     if (foot !== false) box.append(h("div", { class: "tt-foot", text: `${it.where || ""} · ${size(it).join("×")}` }));
     return box;
   }
   const tip = () => $("#cv-tip") || document.body.appendChild(h("div", { id: "cv-tip", hidden: true }));
-  function showTip(it, e) { if (S.drag) return; const t = tip(); t.replaceChildren(tipBox(it)); t.hidden = false; moveTip(e); }
+  function showTip(it, e, owner) { if (S.drag) return; const t = tip(); t.replaceChildren(tipBox(it, undefined, owner)); t.hidden = false; moveTip(e); }
   function moveTip(e) {
     const t = tip();
     if (t.hidden) return;
@@ -435,7 +444,10 @@ const CV = (() => {
   function grid(owner, where, dims, items) {
     const [cols, rows] = dims;
     const g = h("div", { class: "grid", style: { gridTemplateColumns: `repeat(${cols}, var(--cell))`, gridTemplateRows: `repeat(${rows}, var(--cell))` } });
-    for (let i = 0; i < cols * rows; i++) g.append(h("div", { class: "cell", style: { gridColumn: `${(i % cols) + 1}`, gridRow: `${Math.floor(i / cols) + 1}` } }));
+    // PD2 counts an inventory charm only in the bottom four of the 8 rows (pd2save.sheet CHARM_FIRST_ROW): a line marks where they start
+    const charmRow = where === "inventory" && rows === 8 ? CHARM_FIRST_ROW : -1;
+    for (let i = 0; i < cols * rows; i++) g.append(h("div", { class: `cell${Math.floor(i / cols) === charmRow ? " charm-top" : ""}`,
+      style: { gridColumn: `${(i % cols) + 1}`, gridRow: `${Math.floor(i / cols) + 1}` } }));
     for (const it of items) {
       const [w, hh] = size(it), t = tile(owner, it, w, hh);
       t.style.gridColumn = `${it.x + 1} / span ${w}`; t.style.gridRow = `${it.y + 1} / span ${hh}`;
@@ -750,12 +762,16 @@ const CV = (() => {
     }
     if (!merc) {
       const used = !!(by["swap right"] || by["swap left"]);
+      // a worn item of the set the game does not count: Set I's hands are 4/5, Set II's 11/12, the body is in both
+      const bad = (n) => items.some((i) => i.mode === 1 && !(n === 1 ? [11, 12] : [4, 5]).includes(i.location) && inactiveWhy(owner, i, n));
+      const bad1 = bad(1), bad2 = bad(2);
       for (const key of ["right hand", "left hand"]) {
         if (!lay.slots[key]) continue;
         const [x, y, w] = lay.slots[key];
         kids.push(h("div", { class: "swap", style: { left: px(x * k), top: px(y * k + TABS - 22), width: px(w * k) } }, [1, 2].map((n) =>
-          h("button", { type: "button", class: (S.swap === n ? "on" : "") + (n === 2 && used ? " used" : ""),
-            title: n === 1 ? "Weapon set I" : `Weapon set II${used ? "" : " (empty)"}`, onclick: () => { S.swap = n; render(); } }, n === 1 ? "I" : "II"))));
+          h("button", { type: "button", class: (S.swap === n ? "on" : "") + (n === 2 && used ? " used" : "") + ((n === 1 ? bad1 : bad2) ? " bad" : ""),
+            title: (n === 1 ? "Weapon set I" : `Weapon set II${used ? "" : " (empty)"}`) + ((n === 1 ? bad1 : bad2) ? " — inactive item" : ""),
+            onclick: () => { S.swap = n; render(); } }, n === 1 ? "I" : "II"))));
       }
     }
     const box = h("div", { class: "doll", style: { width: px(lay.width * k), height: px(lay.height * k + TABS) } }, kids);
@@ -770,8 +786,10 @@ const CV = (() => {
   }
   function dollCol(v) {
     const m = v.mercenary || {};
+    const mercBad = !!m.present && (m.items || []).some((i) => i.inactive);
     const seg = h("div", { class: "seg" }, [["char", "Equipped"], ["merc", `Mercenary${m.dead ? " †" : ""}`]].map(([k, label]) =>
-      h("button", { type: "button", class: S.doll === k ? "on" : "", onclick: () => { S.doll = k; render(); } }, label)));
+      h("button", { type: "button", class: (S.doll === k ? "on" : "") + (k === "merc" && mercBad ? " bad" : ""),
+        title: k === "merc" && mercBad ? "Mercenary — inactive item" : null, onclick: () => { S.doll = k; render(); } }, label)));
     const out = [h("div", { class: "cv-bar" }, seg)];
     if (S.doll === "merc") {
       if (!m.present) out.push(h("div", { class: "hint", text: m.note || "No mercenary hired." }));
@@ -838,7 +856,8 @@ const CV = (() => {
         h("button", { type: "button", disabled: off, onclick: () => runMinmax(v.name, "perfect"),
           title: "Every variable roll on the worn items (both weapon sets), the inventory charms and the mercenary's gear set to its best. Nothing else changes, and no skill points are needed. Shown as a change below: press Do it to save it (a backup is kept)." + why }, "Perfect rolls"),
         h("button", { type: "button", disabled: off, onclick: () => runMinmax(v.name, "minmax"),
-          title: `The best the worn items (weapon set ${S.swap === 2 ? "II" : "I"}), the inventory charms and the mercenary's gear can be for your main skill when mapping: upgraded bases, perfect rolls, the best corruptions and socket fillers (gems, runes, jewels). What comes out of a socket goes to the stash. Needs skill points in your main skill. Shown as a change below: press Do it to save it (a backup is kept).` + why }, "Min-max gear")));
+          title: `The best the worn items (weapon set ${S.swap === 2 ? "II" : "I"}), the inventory charms and the mercenary's gear can be for your main skill when mapping: upgraded bases, perfect rolls, the best corruptions and socket fillers (gems, runes, jewels). What comes out of a socket goes to the stash. Needs skill points in your main skill. Shown as a change below: press Do it to save it (a backup is kept).` + why }, "Min-max gear"),
+        gearStatsButton(v)));
     }
     return h("div", { class: "cv-col" }, out);
   }
@@ -938,7 +957,7 @@ const CV = (() => {
     row("", h("button", { type: "button", onclick: () => openEdit(v, it, merc) }, "Edit item"),
       merc ? null : btn("Delete item", { op: "item_remove", args: { owner, key: it.key } }, "Removes it for good (the backup keeps it until then)", "danger"));
     const ed = S.edit && S.edit.key === it.key && S.edit.merc === merc ? editor(v, it) : null;
-    return h("div", { class: "cv-col cv-insp" }, tipBox(it), ed || h("div", { class: "acts" }, rows));
+    return h("div", { class: "cv-col cv-insp" }, tipBox(it, true, S.sel.owner), ed || h("div", { class: "acts" }, rows));
   }
 
   /* ---- the item editor: rolls, sockets, ethereal, corruption (only what the game's tables allow for it) */
@@ -1513,10 +1532,33 @@ const CV = (() => {
         f("Stash gold", sgold, "The shared stash's gold: every character's of this mode")),
       h("div", { class: "card-foot" }, h("label", { class: "chk" }, grant, "A new level adds its stat and skill points"),
         h("span", { class: "hint", text: `Life ${fmt(st.maxhp)} · Mana ${fmt(st.maxmana)} (base, without items)` }),
+        gearStatsButton(v), vitButton(v),
         h("button", { type: "button", title: "Every attribute back to the class's base: the points come back to spend",
           onclick: () => push({ op: "respec", args: { name: v.name, stats: true } }) }, "Reset stats"),
         h("button", { type: "submit", class: "primary" }, "Try these numbers")));
     return form;
+  }
+  /* one press: the fewest Strength and Dexterity points that put on the worn items those keep off (worked out by the
+     server, v.gear_stats, the lower item first so its own +Strength counts for the next) */
+  function gearStatsButton(v) {
+    const gs = v.gear_stats;
+    if (!gs) return null;
+    const parts = [gs.spend_str ? `+${fmt(gs.spend_str)} Str` : "", gs.spend_dex ? `+${fmt(gs.spend_dex)} Dex` : ""].filter(Boolean);
+    const args = { name: v.name, statpts: gs.statpts };
+    if (gs.spend_str) args.strength = gs.strength;
+    if (gs.spend_dex) args.dexterity = gs.dexterity;
+    return h("button", { type: "button",
+      title: "Spend the stat points the worn items the game does not count need: Strength and Dexterity only, the fewest that put every one on. Shown as a change below: press Do it to save it (a backup is kept).",
+      onclick: () => push({ op: "set_stats", args }) }, `Stats for gear (${parts.join(", ")})`);
+  }
+  /* one press: the stat points left go to Vitality, up to its 1,023 */
+  function vitButton(v) {
+    const st = v.stats || {}, pts = Number(st.statpts || 0), vit = Number(st.vitality || 0);
+    const addVit = Math.min(pts, Math.max(0, 1023 - vit));
+    if (!(addVit > 0)) return null;
+    return h("button", { type: "button", title: "Spend the stat points left on Vitality (up to 1,023): life rises with it",
+      onclick: () => push({ op: "set_stats", args: { name: v.name, vitality: vit + addVit, statpts: pts - addVit } }) },
+      addVit === pts ? `All ${fmt(addVit)} → Vitality` : `+${fmt(addVit)} → Vitality`);
   }
 
   /* ---- the skill tree: click +1, right-click -1, Shift for 10 */

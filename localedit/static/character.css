@@ -38,6 +38,8 @@
 :is(.cv, #cv-tip) .grid { position:relative; display:grid; gap:var(--gap); padding:6px; width:max-content; background:var(--well);
         border:1px solid var(--line); border-radius:8px; box-shadow:inset 0 1px 3px rgba(0,0,0,.45); }
 :is(.cv, #cv-tip) .cell { border-radius:3px; background:#111418; box-shadow:inset 0 0 0 1px #181c22; }
+/* the first of the inventory's bottom four rows, where PD2 starts counting charms: a line, no change in size */
+:is(.cv, #cv-tip) .cell.charm-top { box-shadow:inset 0 1px 0 color-mix(in srgb, var(--gold) 38%, var(--line-3)), inset 0 0 0 1px #181c22; }
 :is(.cv, #cv-tip) .drop-ghost { pointer-events:none; border-radius:5px; border:1.5px dashed var(--ok); background:rgba(95,185,138,.12); z-index:3; }
 :is(.cv, #cv-tip) .drop-ghost.no { border-color:var(--bad); background:rgba(215,107,107,.12); }
 
@@ -51,6 +53,11 @@
 :is(.cv, #cv-tip) .it:focus-visible { outline:2px solid var(--accent); outline-offset:1px; z-index:4; }
 :is(.cv, #cv-tip) .it.sel { border-color:var(--c); box-shadow:0 0 0 2px color-mix(in srgb, var(--c) 50%, transparent); z-index:3; }
 :is(.cv, #cv-tip) .it.dragging { opacity:.35; }
+/* worn or carried where the game does not count it (requirements, charm row, a second unique charm) */
+:is(.cv, #cv-tip) .it.inactive { border-color:var(--bad); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--bad) 55%, transparent);
+      background:linear-gradient(180deg, color-mix(in srgb, var(--bad) 22%, #1b1e24), color-mix(in srgb, var(--bad) 12%, #15181d)); }
+:is(.cv, #cv-tip) .it.inactive.has-img { background:radial-gradient(120% 90% at 50% 40%, color-mix(in srgb, var(--bad) 24%, #1b1f26), #1a1214 80%); }
+:is(.cv, #cv-tip) .it.inactive.sel { box-shadow:0 0 0 2px color-mix(in srgb, var(--bad) 55%, transparent); }
 :is(.cv, #cv-tip) .it .pic { position:absolute; inset:3px; width:calc(100% - 6px); height:calc(100% - 6px); object-fit:contain; pointer-events:none;
            filter:drop-shadow(0 2px 3px rgba(0,0,0,.55)); }
 :is(.cv, #cv-tip) .it.has-img .lbl { display:none; }
@@ -71,6 +78,9 @@
 :is(.cv, #cv-tip) .swap button { flex:1; padding:0; border-radius:4px; font-size:10px; line-height:17px; font-weight:600; color:var(--dim); background:var(--surface-1); position:relative; }
 :is(.cv, #cv-tip) .swap button.on { color:var(--text); background:var(--surface-3); border-color:var(--accent-line); }
 :is(.cv, #cv-tip) .swap button.used:not(.on)::after { content:""; position:absolute; top:3px; right:4px; width:4px; height:4px; border-radius:50%; background:var(--gold); }
+/* a weapon set or the mercenary with an item the game does not count */
+:is(.cv, #cv-tip) .seg button.bad { position:relative; }
+:is(.cv, #cv-tip) :is(.swap, .seg) button.bad:not(.on)::after { content:""; position:absolute; top:3px; right:4px; width:5px; height:5px; border-radius:50%; background:var(--bad); }
 :is(.cv, #cv-tip) .belt-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:calc(var(--cell) + 14px); padding:4px 6px; border:1px solid transparent; border-radius:8px; }
 :is(.cv, #cv-tip) .belt-row.drop-on { border-color:var(--ok); box-shadow:0 0 0 2px rgba(95,185,138,.25); }
 :is(.cv, #cv-tip) .belt { display:flex; flex-wrap:wrap; gap:var(--gap); padding:6px; background:var(--well); border:1px solid var(--line); border-radius:8px;
@@ -88,6 +98,7 @@
 :is(.cv, #cv-tip) .rr { color:var(--dim); font-size:11.5px; } :is(.cv, #cv-tip) .rr-perfect { color:var(--ok); } :is(.cv, #cv-tip) .rr-worst { color:var(--bad); }
 :is(.cv, #cv-tip) .tt-gem span, :is(.cv, #cv-tip) .tt-sock > span { font-size:11.5px; text-transform:uppercase; letter-spacing:.5px; color:var(--dim); }
 :is(.cv, #cv-tip) .tt-sock > span { text-transform:none; font-size:13px; letter-spacing:0; }
+:is(.cv, #cv-tip) .tt-bad { color:var(--bad); font-weight:500; margin:4px 0; }
 :is(.cv, #cv-tip) .tt-socks, :is(.cv, #cv-tip) .tt-req { color:var(--dim); margin:4px 0; } :is(.cv, #cv-tip) .tt-foot { color:var(--text-4); font-size:11.5px; margin-top:6px; }
 #cv-tip { position:fixed; z-index:50; max-width:340px; pointer-events:none; background:var(--overlay); border:1px solid var(--line-3); border-radius:12px;
           padding:12px 14px; box-shadow:var(--e-2); }
@@ -105,6 +116,7 @@
            font-variant-numeric:tabular-nums; }
 :is(.cv, #cv-tip) .f input:focus { outline:none; border-color:var(--accent); } :is(.cv, #cv-tip) .f input:disabled { opacity:.5; }
 :is(.cv, #cv-tip) .card-foot { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-top:12px; } :is(.cv, #cv-tip) .card-foot button { margin-left:auto; }
+:is(.cv, #cv-tip) .card-foot button + button { margin-left:0; }
 :is(.cv, #cv-tip) .chk { display:flex; align-items:center; gap:7px; font-size:13.5px; }
 :is(.cv, #cv-tip) .tree { display:grid; gap:10px 8px; margin-top:12px; width:max-content; }
 :is(.cv, #cv-tip) .sk { position:relative; display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 4px; background:transparent; border-color:transparent; }

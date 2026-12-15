@@ -16,8 +16,8 @@ from __future__ import annotations
 import json
 import re
 
-from pd2save import forge, merc as mercmod, tooltip
-from pd2save.d2s import QUEST_NAMES
+from pd2save import forge, merc as mercmod, sheet as sheetmod, tooltip
+from pd2save.d2s import QUEST_NAMES, Character
 from pd2save.items import EQUIP_SLOTS, MODE_BELT, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY
 from pd2save.ops import (
     HC_SHARED,
@@ -1108,12 +1108,15 @@ def sheet(mgr: SaveManager, name: str) -> dict:
     return out
 
 
-def _counter_marks(mgr: SaveManager, hc: bool, name: str, char_items: list[dict], stash_items: list[dict]) -> None:
+def _counter_marks(mgr: SaveManager, hc: bool, name: str, char_items: list[dict], stash_items: list[dict],
+                   ch: Character | None = None) -> None:
     """Mark each item that goes onto a counter of the character's shared stash (counter: its code, counter_qty: how
-    many it adds), the way pd2save's stash_put takes it: the page offers Shared counter / To counters for these."""
+    many it adds), the way pd2save's stash_put takes it: the page offers Shared counter / To counters for these.
+    `ch`: the character already read, so its file is not parsed again."""
     try:
         st = mgr.load_stash(hc)[1]
-        ch = mgr.load_char(name)[1]
+        if ch is None:
+            ch = mgr.load_char(name)[1]
     except (Refused, OSError):
         return
     for dicts, objs in ((char_items, ch.items.items), (stash_items, st.items.items)):
@@ -1123,6 +1126,204 @@ def _counter_marks(mgr: SaveManager, hc: bool, name: str, char_items: list[dict]
                 code, qty = stash_counter_of(mgr.tables, st, objs[i])
                 if code is not None:
                     d["counter"], d["counter_qty"] = code, qty
+
+
+# body locations of the worn items, outside the weapon sets' hands (pd2save.sheet BODY / HANDS)
+_BODY_LOCS = (1, 2, 3, 6, 7, 8, 9, 10)
+_SET2_HANDS = (11, 12)
+_STAT_MAX = 1023  # the most the page's attribute boxes take
+_GEAR_PASSES = 16
+
+
+def _worn_states(t, objs: list, worn: list) -> dict[int, str]:
+    """{index in `objs`: why it gives nothing, "" when it counts} for one weapon set's worn
+    items and inventory charms. The other set's hands (a choice, not a fault) and a PVP
+    Charm (which counts only in the PVP areas, where a save never is) are left out."""
+    at = {id(o): i for i, o in enumerate(objs)}
+    out: dict[int, str] = {}
+    for w in worn:
+        if w.reason == sheetmod.OTHER_SET or t.is_type(w.item.code, "chap"):
+            continue
+        i = at.get(id(w.item))
+        if i is not None:
+            out[i] = "" if w.active else w.reason
+    return out
+
+
+def _mark_inactive(t, objs: list, evals: dict, char_items: list[dict]) -> None:
+    """Mark each worn item and inventory charm the game does not count (`inactive`: why),
+    as pd2save's sheet works it out. Set II's hands carry Set II's answer; a body item or
+    charm whose state differs with Set II in the hands also carries `inactive_set2`, so the
+    page's I / II tabs each show their own (body armour held up only by Set I's +Strength
+    weapon, say)."""
+    s1 = _worn_states(t, objs, evals[1][1])
+    s2 = _worn_states(t, objs, evals[2][1])
+    for d in char_items:
+        i = d.get("index")
+        if not isinstance(i, int) or not 0 <= i < len(objs):
+            continue
+        obj = objs[i]
+        worn = obj.mode == MODE_EQUIPPED
+        if worn and obj.location in _SET2_HANDS:
+            if s2.get(i):
+                d["inactive"] = s2[i]
+            continue
+        if i not in s1:
+            continue
+        r1 = s1[i]
+        if r1:
+            d["inactive"] = r1
+        if not worn or obj.location in _BODY_LOCS:
+            r2 = s2.get(i, r1)
+            if r2 != r1:
+                d["inactive_set2"] = r2 or ""
+
+
+def _merc_inactive(t, merc: dict, objs: list) -> dict[int, str]:
+    """{index in `objs`: why} for the mercenary's worn items it cannot use. Taken off one by
+    one until none more fails, so a failing item's +Strength or +Dexterity holds up no
+    other (mercmod.check_item counts the others' plain strength and dexterity)."""
+    worn = [(i, o) for i, o in enumerate(objs) if o.mode == MODE_EQUIPPED]
+    off: dict[int, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for i, it in worn:
+            if i in off:
+                continue
+            others = [o for j, o in worn if j != i and j not in off]
+            try:
+                loc = mercmod.check_item(
+                    t, merc["act"], merc["level"], merc["stats"], it, others
+                )
+            except mercmod.MercError as e:
+                off[i] = str(e) or "the mercenary cannot use it"
+            else:
+                if loc == it.location:
+                    continue
+                where = mercmod.SLOT_NAMES.get(loc, f"body location {loc}")
+                off[i] = f"belongs in the {where}"
+            changed = True
+    return off
+
+
+def _str_dex_gap(t, level: int, evals: list) -> tuple[int, int, int] | None:
+    """The smallest (Strength + Dexterity, Strength, Dexterity) short of one worn item that
+    only those keep off (not broken, level and class met, its bow beside a quiver), over
+    the weapon sets' `evals` [(ctx, worn)]; None when no item is kept off by them."""
+    best = None
+    for ctx, worn in evals:
+        for w in worn:
+            if w.active or w.slot == "charm" or w.reason == sheetmod.OTHER_SET:
+                continue
+            it = w.item
+            if sheetmod._broken(it):
+                continue
+            req = it.requirements(t)
+            if req.get("level", 0) > level:
+                continue
+            if sheetmod._class_ok(t, ctx, it) or sheetmod._quiver_ok(t, w, worn):
+                continue
+            ds = max(0, req.get("str", 0) - sheetmod.total(ctx, "strength"))
+            dd = max(0, req.get("dex", 0) - sheetmod.total(ctx, "dexterity"))
+            if ds + dd and (best is None or (ds + dd, ds, dd) < best):
+                best = (ds + dd, ds, dd)
+    return best
+
+
+def _least(ok, hi: int) -> int:
+    """The smallest n in 0..hi with ok(n), given ok(hi); only a tried n is given back."""
+    lo = 0
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if ok(mid):
+            hi = mid
+        else:
+            lo = mid + 1
+    return hi
+
+
+def _gear_stats(t, ch: Character, evals: dict) -> dict | None:
+    """The fewest stat points in Strength and Dexterity that put on every worn item those
+    keep off, or None (no points, nothing to put on, or not enough points). The item that
+    needs least goes first, so its own +Strength or +Dexterity counts for the next: worked
+    out on a copy of the character, pass after pass, with the sheet's own requirement
+    check; then each of the two is brought down while every item still goes on (a later
+    item's +Strength can cover an earlier Strength step). `evals`: {weapon set: (ctx,
+    worn)} as the character is."""
+    statpts = int(ch.get_stat("statpts"))
+    if statpts <= 0:
+        return None
+    sets = [1]
+    if any(
+        o.mode == MODE_EQUIPPED and o.location in _SET2_HANDS for o in ch.items.items
+    ):
+        sets.append(2)
+    gap = _str_dex_gap(t, ch.level, [evals[ws] for ws in sets])
+    if gap is None:
+        return None
+    base_str, base_dex = int(ch.get_stat("strength")), int(ch.get_stat("dexterity"))
+    probe = Character.parse(ch.to_bytes(), t)
+
+    def short(s: int, d: int) -> tuple[int, int, int] | None:
+        probe.set_stat("strength", base_str + s)
+        probe.set_stat("dexterity", base_dex + d)
+        objs = probe.items.items
+        ev = [sheetmod._eval_worn_reqs(probe, t, objs, ws) for ws in sets]
+        return _str_dex_gap(t, probe.level, ev)
+
+    add_str = add_dex = 0
+    for _ in range(_GEAR_PASSES):
+        add_str += gap[1]
+        add_dex += gap[2]
+        if (
+            add_str + add_dex > statpts
+            or base_str + add_str > _STAT_MAX
+            or base_dex + add_dex > _STAT_MAX
+        ):
+            return None
+        gap = short(add_str, add_dex)
+        if gap is None:
+            break
+    else:
+        return None  # still short after every pass
+    add_str = _least(lambda n: short(n, add_dex) is None, add_str)
+    add_dex = _least(lambda n: short(add_str, n) is None, add_dex)
+    return {
+        "spend_str": add_str,
+        "spend_dex": add_dex,
+        "strength": base_str + add_str,
+        "dexterity": base_dex + add_dex,
+        "statpts": statpts - add_str - add_dex,
+    }
+
+
+def _gear_marks(mgr: SaveManager, ch: Character, merc: dict, out: dict) -> None:
+    """The worn items, inventory charms and mercenary gear the game does not count, marked
+    on the page's items, and the stat points that would put the character's on
+    (`gear_stats`). Worked out from the save as it is; never takes the tab down."""
+    t = mgr.tables
+    objs = ch.items.items
+    try:
+        with sheetmod.items_kept():  # the copy's passes change no item, only Str/Dex
+            evals = {ws: sheetmod._eval_worn_reqs(ch, t, objs, ws) for ws in (1, 2)}
+            _mark_inactive(t, objs, evals, out["items"])
+            gs = _gear_stats(t, ch, evals)
+        if gs:
+            out["gear_stats"] = gs
+    except Exception:  # a help only: a sheet that cannot be worked out shows none
+        pass
+    m_objs = ch.merc_items.items if ch.merc_items else []
+    if not (merc.get("present") and m_objs and merc.get("stats")):
+        return
+    try:
+        off = _merc_inactive(t, merc, m_objs)
+    except Exception:  # as above
+        return
+    for d in out["mercenary"].get("items") or []:
+        i = d.get("index")
+        if isinstance(i, int) and i in off:
+            d["inactive"] = off[i]
 
 
 def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
@@ -1157,8 +1358,14 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     # the inventory's charms: with the worn items and the mercenary's, what Perfect rolls and Min-max gear change
     out["charms"] = sum(1 for i in out["items"] if i.get("mode") == MODE_STORED and i.get("page") == PAGE_INVENTORY
                         and mgr.tables.is_type(str(i.get("code") or ""), "char"))
+    try:
+        ch = mgr.load_char(sm["name"])[1]
+    except (Refused, OSError):
+        ch = None
+    if ch is not None:
+        _gear_marks(mgr, ch, merc, out)
     if stash.get("writable") and stash.get("counters"):
-        _counter_marks(mgr, hc, sm["name"], out["items"], stash["items"])
+        _counter_marks(mgr, hc, sm["name"], out["items"], stash["items"], ch)
     if s.get("corpse"):  # what it wore when it died, still lying on its corpse
         lying = s["corpse"]["items"]
         out["corpse"] = {"count": len(lying), "names": [_name(i) for i in lying[:12]]}
