@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: perfect rolls with a base upgrade also perfect the new base's defense
+
+- An item edit that upgrades the base and asks for perfect rolls (`perfect` true, or naming `def`) now gives the
+  upgraded base its top defense (maxac; on an ethereal item that x 1.25). Before, the defense kept the cube's place in the
+  new range (Shaftstop to Boneweave: 419 of 419-489), so after Min-max gear upgraded a belt or gloves its
+  next plan offered a second edit for the defense alone. `upgrade` without `perfect` still keeps the cube's place
+  (D524.1), an explicit `def` roll still wins, and an enhanced-defense armour the cube maps above the new range keeps
+  that value (not a roll, D595.1).
+
 ## Unreleased: item requirements match the game's requirement check
 
 - A requirement percent (Gore Rider's -25%, a Hel rune's -15%) is applied as the game does (D2Common 6FD76DB0,

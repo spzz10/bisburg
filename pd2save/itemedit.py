@@ -22,7 +22,8 @@ stays as it is.
 
 Changes (plain JSON, all optional):
   rolls      {roll key: value}, each within its min-max
-  perfect    true (every roll) or [roll keys]: the end of the range with the larger magnitude
+  perfect    true (every roll) or [roll keys]: the end of the range with the larger magnitude; with
+             `upgrade`, true or naming "def" sets the upgraded base's defense to its top (maxac)
   reroll     true or [roll keys]: a random value in range (the preview fixes it; the write uses it)
   sockets    number of sockets, 0 up to the base's maximum (ItemTypes MaxSock by item level)
   fillers    what sits in the sockets, in order: a gem/rune code (made new), a jewel spec (a forge spec
@@ -59,7 +60,8 @@ Changes (plain JSON, all optional):
   upgrade    a unique or set item: the base code to upgrade it to (options.upgrades), as the cube's
              upgrade recipes do (D308.1): one recipe per tier, the recipe's own mods added (a staff's
              +20% faster cast rate), every roll kept, the base defense at the same place of the new
-             base's range as it had in the old one (D524.1; roll key `def` sets it), max durability the new
+             base's range as it had in the old one (D524.1; `perfect`, true or naming `def`, sets it to the
+             new base's top; roll key `def` sets it), max durability the new
              base's and durability the cube's roll, maxdur // 2 plus a roll below it, its top unless roll key
              `dur` sets it (D762.1), a stack's quantity 1, a throwable's 50 (D762.2). Done before a
              `corrupt` in the same change, as the forge does it.
@@ -1181,6 +1183,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     if up_steps and dec.defense is not None:   # the defense keeps its place in the new base's range (D524.1)
         dp = _Def(new_bdef)
         up_def = fg.upgrade_defense(t, up_steps, dec.defense, bool(dec.flags >> FLAG_ETHEREAL & 1))   # D633.1
+        pf = changes.get("perfect")
+        if (pf is True or (isinstance(pf, list) and "def" in pf)) and dp.lo != dp.hi and up_def <= dp.hi:
+            up_def = dp.perfect   # perfect reaches the new base's defense roll; above its range is no roll (D595.1)
         if rr is True or (isinstance(rr, list) and "def" in rr):
             up_def = rnd.randint(dp.lo, dp.hi)
         if "def" in given:
