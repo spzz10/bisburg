@@ -1361,6 +1361,16 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             },
         )
         uo = upv.get("options") or {}
+        # the new base's defense roll: its range, the cube's place (D524.1) and its top; None when the new base's
+        # defense is fixed or an enhanced-defense armour's mapped value is above that range (D595.1)
+        dr = next(
+            (
+                r
+                for r in upv.get("rolls") or []
+                if r.get("key") == "def" and r.get("editable")
+            ),
+            None,
+        )
         entry = {
             "base": u["base"],
             "name": u["name"],
@@ -1383,6 +1393,20 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             ],
             "sockets": uo.get("sockets"),
             "quantity": uo.get("quantity"),
+            "defense_roll": {
+                k: dr.get(k)
+                for k in (
+                    "key",
+                    "source",
+                    "min",
+                    "max",
+                    "value",
+                    "perfect_value",
+                    "line",
+                )
+            }
+            if dr
+            else None,
         }
         if "corruptions" in o:
             entry["corruptions"] = _corruptions_view(uo.get("corruptions"))

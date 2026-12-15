@@ -994,6 +994,17 @@ const CV = (() => {
       return Math.max(lo, Math.min(hi, n));
     };
     const dp = `ed:${S.edit.owner}:${it.key}:${S.edit.merc ? "m" : ""}`;
+    const ups = o.upgrades || [];
+    let usel = null;
+    /* the defense roll is the base's picked under Upgrade: this one's, or the new base's (its range, the cube's
+       place of D524.1 and its top); none when that base's defense does not roll (fixed, or D595.1) */
+    const baseDef = o.rolls.find((r) => r.key === "def") || null;
+    const hasUpDef = ups.some((u) => u && u.defense_roll);
+    const activeDef = () => {
+      const u = usel ? ups.find((x) => x.base === usel.value) : null;
+      return u ? (u.defense_roll || null) : baseDef;
+    };
+    const live = (r) => (r.key === "def" && activeDef()) || r;   // a roll as it is on the base picked now
     const rolls = o.rolls.map((r) => {
       if (Array.isArray(r.choices) && r.choices.length) {
         const sel = h("select", { "aria-label": clean(r.line) || r.key, style: { gridColumn: "2 / -1", width: "100%" } },
@@ -1003,6 +1014,10 @@ const CV = (() => {
       }
       return { r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) };
     });
+    // a base with a fixed defense (a Belt) gets a defense row for the upgrades whose new base's defense rolls
+    if (!baseDef && hasUpDef) rolls.push({ r: { key: "def", line: "" }, inp: draft(num(""), `${dp}:roll:def`, "") });
+    const defR = rolls.find(({ r }) => r.key === "def") || null;
+    let defRow = null, defLine = null, defHint = null;
     // a corruption's or desecration's rolls: each starts at its perfect value (the better end: -30% of
     // requirements -30 to -20, not -20) and is labelled with the line it gives
     const bestOf = (r) => r.perfect_value ?? r.max;
@@ -1020,11 +1035,12 @@ const CV = (() => {
       return draft(s, `${dp}:rn:${i}`, s.value);
     }) : null;
     if (rnSel) body.push(h("label", { class: "f" }, h("span", { text: "Name" }), h("div", { class: "bld-name" }, rnSel)));
-    let perfBtn = null, randBtn = null;
-    if (rolls.length) {
+    let perfBtn = null, randBtn = null, noneHint = null;
+    if (rolls.length) {   // also when only an upgrade's new base has a defense roll
       perfBtn = h("button", { type: "button", onclick: () => {
         rolls.forEach(({ r, inp }) => {
-          if (!inp.disabled && r.perfect_value !== null && r.perfect_value !== undefined) inp.value = String(r.perfect_value);
+          const pv = live(r).perfect_value;
+          if (!inp.disabled && pv !== null && pv !== undefined) inp.value = String(pv);
         });
         for (const { r, inp } of [...cin, ...din]) if (!inp.disabled) inp.value = String(bestOf(r));   // the picked corruption's and desecration's too
       } }, "All perfect");
@@ -1033,15 +1049,45 @@ const CV = (() => {
           if (inp.disabled) return;
           if (Array.isArray(r.choices) && r.choices.length) {
             inp.value = String(r.choices[Math.floor(Math.random() * r.choices.length)].value);
-          } else inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
+          } else { const x = live(r); inp.value = x.min + Math.floor(Math.random() * (x.max - x.min + 1)); }
         });
         for (const { r, inp } of [...cin, ...din]) if (!inp.disabled) inp.value = String(r.min + Math.floor(Math.random() * (r.max - r.min + 1)));
       } }, "Random");
-      body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
-        h("span", { class: "ed-line", text: clean(r.line) }), inp,
-        Array.isArray(r.choices) && r.choices.length ? null : h("span", { class: "hint", text: `${r.min} to ${r.max}` })))),
-        h("div", { class: "act-row" }, perfBtn, randBtn));
+      noneHint = h("div", { class: "hint", text: "This item has no rolls that vary." });
+      body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => {
+        const line = h("span", { class: "ed-line", text: clean(r.line) });
+        const hint = Array.isArray(r.choices) && r.choices.length ? null : h("span", { class: "hint", text: `${r.min} to ${r.max}` });
+        const row = h("label", { class: "ed-roll" }, line, inp, hint);
+        if (defR && inp === defR.inp) { defRow = row; defLine = line; defHint = hint; }
+        return row;
+      })), noneHint, h("div", { class: "act-row" }, perfBtn, randBtn));
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
+    let defAt = "";   // the base the defense row is on: "" (this one) or an upgrade's
+    const syncDef = () => {   // the defense row follows the base picked under Upgrade; the buttons follow the rows
+      if (defR) {
+        const d = activeDef(), at = usel ? usel.value : "";
+        defRow.hidden = !d;
+        defR.inp.disabled = !d || !!(clearRwBox && clearRwBox.checked);
+        if (d) {
+          defR.inp.min = String(d.min);
+          defR.inp.max = String(d.max);
+          defLine.textContent = clean(d.line);
+          defHint.textContent = `${d.min} to ${d.max}`;
+          if (at !== defAt) {   // another base: its own draft, from its own value (the old one may be out of its range)
+            defR.inp.dataset.draft = at ? `${dp}:up:${at}:def` : `${dp}:roll:def`;
+            defR.inp.dataset.base = String(d.value);
+            defR.inp.value = String(d.value);
+          }
+        }
+        defAt = at;
+      }
+      if (perfBtn) {
+        const shown = rolls.some(({ r }) => r.key !== "def" || !!activeDef());
+        perfBtn.hidden = randBtn.hidden = !shown;
+        perfBtn.disabled = randBtn.disabled = !rolls.some(({ inp }) => !inp.disabled);
+        noneHint.hidden = shown;
+      }
+    };
     const so = o.sockets || {}, eo = o.ethereal || {};
     const sock = so.changeable ? draft(num(so.current, 0, so.max), `${dp}:sock`, so.current) : null;
     let manualSock = sock ? String(so.current) : "";
@@ -1071,10 +1117,8 @@ const CV = (() => {
     if (more.childNodes.length) body.push(more);
     if (clearRwBox) {
       const syncRw = () => {
-        const on = clearRwBox.checked;
-        for (const { inp } of rolls) inp.disabled = on;
-        if (perfBtn) perfBtn.disabled = on;
-        if (randBtn) randBtn.disabled = on;
+        for (const { inp } of rolls) inp.disabled = clearRwBox.checked;
+        syncDef();   // a defense roll the picked base does not have stays off; the buttons follow
       };
       clearRwBox.addEventListener("change", syncRw);
       syncRw();
@@ -1101,16 +1145,13 @@ const CV = (() => {
         h("div", { class: "act-row" }, useBtn, clrBtn));
       if (!o.personalize) body.push(h("div", { class: "hint", text: "This item cannot be personalized again; Clear takes its name off." }));
     }
-    const ups = o.upgrades || [];
-    let usel = null;
-    const defRoll = rolls.find(({ r }) => r.key === "def");
     if (ups.length) {
       const uhint = h("div", { class: "hint" });
       usel = draft(h("select", { "aria-label": "Upgrade" }, h("option", { value: "", text: `Keep ${names(it)[1] || clean(it.base || "") || "this base"}` }),
         ups.map((u) => h("option", { value: u.base, text: `${u.name} (base needs level ${u.levelreq}${u.reqstr ? `, ${u.reqstr} Strength` : ""}${u.reqdex ? `, ${u.reqdex} Dexterity` : ""})` }))), `${dp}:up`, "");
       usel.addEventListener("change", () => {
         const u = ups.find((x) => x.base === usel.value);
-        if (defRoll) defRoll.inp.disabled = !!u;
+        syncDef();
         if (qty) {
           const maxQ = u && u.quantity ? u.quantity.max : qo.max;
           qty.max = maxQ;
@@ -1156,6 +1197,7 @@ const CV = (() => {
       });
       body.push(h("label", { class: "f" }, h("span", { text: "Upgrade (the cube's upgrade recipe)" }), usel), uhint);
     } else if (o.upgrade_why) body.push(h("div", { class: "hint", text: `Upgrade: ${o.upgrade_why}.` }));
+    syncDef();
     const cor = o.corruptions || [];
     let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
     const chint = h("div", { class: "hint", text: o.corruption_left || "" });
@@ -1224,8 +1266,9 @@ const CV = (() => {
     } else if (o.desecration_why) body.push(h("div", { class: "hint", text: `Desecration: ${o.desecration_why}.` }));
     const go = () => {
       const ch = {}, rr = {};
-      for (const { r, inp } of rolls) { if (inp.disabled) continue; const n = whole(inp); if (n !== null && n !== r.value) rr[r.key] = n; }
-      if (usel && usel.value !== "") { ch.upgrade = usel.value; delete rr.def; }
+      // the defense against the picked base's: left as it is, an upgrade keeps the cube's place (D524.1)
+      for (const { r, inp } of rolls) { if (inp.disabled) continue; const n = whole(inp); if (n !== null && n !== live(r).value) rr[r.key] = n; }
+      if (usel && usel.value !== "") ch.upgrade = usel.value;
       if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (dsel && dsel.value !== "") { ch.desecrate = Number(dsel.value); for (const { r, inp } of din) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (Object.keys(rr).length) ch.rolls = rr;
