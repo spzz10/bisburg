@@ -18,7 +18,13 @@ import re
 
 from pd2save import forge, merc as mercmod, sheet as sheetmod, tooltip
 from pd2save.d2s import QUEST_NAMES, Character
-from pd2save.items import EQUIP_SLOTS, MODE_BELT, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY
+from pd2save.items import (
+    EQUIP_SLOTS,
+    MODE_BELT,
+    MODE_EQUIPPED,
+    MODE_STORED,
+    PAGE_INVENTORY,
+)
 from pd2save.ops import (
     HC_SHARED,
     HC_STASH_FILE,
@@ -35,8 +41,14 @@ from pd2save.tables import CLASSES
 MAX_STEPS = 40
 # operation -> {argument: (types, required)}; anything else in a step is refused before pd2save sees it
 ALLOWED: dict[str, dict[str, tuple]] = {
-    "item_move": {"owner": (str, True), "key": (str, True), "where": (str, True), "to_owner": (str, False),
-                  "x": (int, False), "y": (int, False)},
+    "item_move": {
+        "owner": (str, True),
+        "key": (str, True),
+        "where": (str, True),
+        "to_owner": (str, False),
+        "x": (int, False),
+        "y": (int, False),
+    },
     "item_remove": {"owner": (str, True), "key": (str, True)},
     # every item of one grid moved, or deleted, in one change (one write, one backup on Do it)
     "items_move_all": {
@@ -46,29 +58,70 @@ ALLOWED: dict[str, dict[str, tuple]] = {
         "to_owner": (str, False),
     },
     "items_remove_all": {"owner": (str, True), "where": (str, True)},
-    "equip_item": {"name": (str, True), "owner": (str, True), "key": (str, True), "slot": (str, False),
-                   "weapon_set": (int, False)},
+    "equip_item": {
+        "name": (str, True),
+        "owner": (str, True),
+        "key": (str, True),
+        "slot": (str, False),
+        "weapon_set": (int, False),
+    },
     "merc_equip": {"name": (str, True), "owner": (str, True), "key": (str, True)},
-    "merc_unequip": {"name": (str, True), "slot": (str, True), "where": (str, True), "x": (int, False),
-                     "y": (int, False)},
-    "set_level": {"name": (str, True), "level": (int, True), "grant_points": (bool, False)},
-    "set_stats": {"name": (str, True), "strength": (int, False), "dexterity": (int, False),
-                  "vitality": (int, False), "energy": (int, False), "statpts": (int, False),
-                  "newskills": (int, False)},
+    "merc_unequip": {
+        "name": (str, True),
+        "slot": (str, True),
+        "where": (str, True),
+        "x": (int, False),
+        "y": (int, False),
+    },
+    "set_level": {
+        "name": (str, True),
+        "level": (int, True),
+        "grant_points": (bool, False),
+    },
+    "set_stats": {
+        "name": (str, True),
+        "strength": (int, False),
+        "dexterity": (int, False),
+        "vitality": (int, False),
+        "energy": (int, False),
+        "statpts": (int, False),
+        "newskills": (int, False),
+    },
     "set_skills": {"name": (str, True), "skills": (dict, True)},
     # the game's respec: every skill or stat point back to spend, or some attributes lowered ({stat: by how much})
-    "respec": {"name": (str, True), "skills": (bool, False), "stats": (bool, False), "lower": (dict, False)},
+    "respec": {
+        "name": (str, True),
+        "skills": (bool, False),
+        "stats": (bool, False),
+        "lower": (dict, False),
+    },
     "revive_character": {"name": (str, True)},
-    "corpse_take": {"name": (str, True)},   # what a character wore when it died, taken back from its corpse
-    "set_hardcore": {"name": (str, True), "hardcore": (bool, True)},   # softcore <-> hardcore, nothing else
+    "corpse_take": {
+        "name": (str, True)
+    },  # what a character wore when it died, taken back from its corpse
+    "set_hardcore": {
+        "name": (str, True),
+        "hardcore": (bool, True),
+    },  # softcore <-> hardcore, nothing else
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
     # an item changed in place (pd2save's item editor checks every part against the game's tables)
-    "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
+    "item_edit": {
+        "owner": (str, True),
+        "key": (str, True),
+        "changes": (dict, True),
+        "merc": (bool, False),
+    },
     # Perfect rolls / Min-max gear (one press, no model): item_edit changes on the worn items, charms and the
     # mercenary's items in one write; each step is {key, changes} (merc: true for the mercenary's), checked below
     "minmax_apply": {"name": (str, True), "steps": (list, True)},
-    "item_copy": {"owner": (str, True), "key": (str, True), "where": (str, True), "to_owner": (str, False),
-                  "x": (int, False), "y": (int, False)},
+    "item_copy": {
+        "owner": (str, True),
+        "key": (str, True),
+        "where": (str, True),
+        "to_owner": (str, False),
+        "x": (int, False),
+        "y": (int, False),
+    },
     # a new item: the spec comes from the app (make), the forge checks it
     "forge_item": {"owner": (str, True), "spec": (dict, True), "where": (str, True)},
     "item_add": {
@@ -79,25 +132,69 @@ ALLOWED: dict[str, dict[str, tuple]] = {
         "fill": (bool, False),
         "quantity": (int, False),
     },
-    "set_mercenary": {"name": (str, True), "type": (int, False), "level": (int, False), "revive": (bool, False)},
+    "set_mercenary": {
+        "name": (str, True),
+        "type": (int, False),
+        "level": (int, False),
+        "revive": (bool, False),
+    },
     # one act (acts) or chosen quests ([{"act", "quest"}]) instead of the whole difficulty
-    "set_quests": {"name": (str, True), "difficulty": (str, True), "done": (bool, True), "acts": (list, False),
-                   "quests": (list, False)},
-    "set_waypoints": {"name": (str, True), "difficulty": (str, True), "on": (bool, True),
-                      "waypoints": (list, False)},
+    "set_quests": {
+        "name": (str, True),
+        "difficulty": (str, True),
+        "done": (bool, True),
+        "acts": (list, False),
+        "quests": (list, False),
+    },
+    "set_waypoints": {
+        "name": (str, True),
+        "difficulty": (str, True),
+        "on": (bool, True),
+        "waypoints": (list, False),
+    },
     "set_progress": {"name": (str, True), "difficulty": (str, True)},
     # a shared-stash counter (runes, gems, keys...) set to a number; pd2save refuses a code with no counter
-    "stash_currency": {"code": (str, True), "count": (int, True), "hardcore": (bool, False)},
+    "stash_currency": {
+        "code": (str, True),
+        "count": (int, True),
+        "hardcore": (bool, False),
+    },
     # several shared-stash counters set at once: one write, one backup
     "stash_counters": {"counts": (dict, True), "hardcore": (bool, False)},
     # one item off a shared-stash counter into the open grid (a character's, or a tab of that shared stash)
-    "stash_take": {"owner": (str, True), "code": (str, True), "where": (str, True), "hardcore": (bool, False)},
+    "stash_take": {
+        "owner": (str, True),
+        "code": (str, True),
+        "where": (str, True),
+        "hardcore": (bool, False),
+    },
     # plain counted items onto their shared-stash counters: one item (key) or every such item of a grid
-    "stash_put": {"owner": (str, True), "key": (str, False), "from_where": (str, False), "hardcore": (bool, False)},
+    "stash_put": {
+        "owner": (str, True),
+        "key": (str, False),
+        "from_where": (str, False),
+        "hardcore": (bool, False),
+    },
 }
 DIFFS = ("normal", "nightmare", "hell")
-_CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "clear_runeword", "unsocket_to",
-                "repair", "quantity", "upgrade", "desecrate", "rare_name", "recharge", "identify", "personalize"}
+_CHANGE_KEYS = {
+    "rolls",
+    "perfect",
+    "sockets",
+    "ethereal",
+    "corrupt",
+    "fillers",
+    "clear_runeword",
+    "unsocket_to",
+    "repair",
+    "quantity",
+    "upgrade",
+    "desecrate",
+    "rare_name",
+    "recharge",
+    "identify",
+    "personalize",
+}
 _SPEC_KEYS = {
     "quality",
     "id",
@@ -120,11 +217,36 @@ _SPEC_KEYS = {
 _PLACES = re.compile(r"(inventory|stash|cube|shared:[1-9])$")
 _CHAR_PLACES = frozenset(("inventory", "stash", "cube"))
 _SHARED_PLACES = frozenset(f"shared:{i}" for i in range(1, 10))
-_STAT_WORDS = {"strength": "strength", "dexterity": "dexterity", "vitality": "vitality", "energy": "energy",
-               "statpts": "stat points to spend", "newskills": "skill points to spend"}
-_ATTR_BASE = {"strength": "str", "dexterity": "dex", "vitality": "vit", "energy": "int"}   # CharStats columns
-_MERC_KEYS = ("present", "dead", "act", "hireling", "variant", "difficulty", "level", "name", "items", "panel",
-              "note", "types", "max_level", "type")
+_STAT_WORDS = {
+    "strength": "strength",
+    "dexterity": "dexterity",
+    "vitality": "vitality",
+    "energy": "energy",
+    "statpts": "stat points to spend",
+    "newskills": "skill points to spend",
+}
+_ATTR_BASE = {
+    "strength": "str",
+    "dexterity": "dex",
+    "vitality": "vit",
+    "energy": "int",
+}  # CharStats columns
+_MERC_KEYS = (
+    "present",
+    "dead",
+    "act",
+    "hireling",
+    "variant",
+    "difficulty",
+    "level",
+    "name",
+    "items",
+    "panel",
+    "note",
+    "types",
+    "max_level",
+    "type",
+)
 
 
 def check(raw) -> list[tuple[str, dict]] | str:
@@ -133,7 +255,11 @@ def check(raw) -> list[tuple[str, dict]] | str:
         return f"at most {MAX_STEPS} changes at a time: save these first"
     out = []
     for s in raw:
-        if not isinstance(s, dict) or s.get("op") not in ALLOWED or not isinstance(s.get("args"), dict):
+        if (
+            not isinstance(s, dict)
+            or s.get("op") not in ALLOWED
+            or not isinstance(s.get("args"), dict)
+        ):
             return "unknown change"
         op, args, spec = s["op"], s["args"], ALLOWED[s["op"]]
         for k, v in args.items():
@@ -148,52 +274,105 @@ def check(raw) -> list[tuple[str, dict]] | str:
             return f"{op}: a field is missing"
         if op == "set_skills":
             sk = args["skills"]
-            if not sk or len(sk) > 60 or not all(
-                    isinstance(k, str) and k.isdigit() and len(k) <= 4 and isinstance(v, int)
-                    and not isinstance(v, bool) and 0 <= v <= 99 for k, v in sk.items()):
+            if (
+                not sk
+                or len(sk) > 60
+                or not all(
+                    isinstance(k, str)
+                    and k.isdigit()
+                    and len(k) <= 4
+                    and isinstance(v, int)
+                    and not isinstance(v, bool)
+                    and 0 <= v <= 99
+                    for k, v in sk.items()
+                )
+            ):
                 return "set_skills: skill ids with 0-99 points"
         if op == "respec":
             lo = args.get("lower", {})
-            if not (args.get("skills") or args.get("stats") or lo) or len(lo) > 4 or not all(
-                    k in _ATTR_BASE and _int(v) and 0 < v <= 1023 for k, v in lo.items()):
+            if (
+                not (args.get("skills") or args.get("stats") or lo)
+                or len(lo) > 4
+                or not all(
+                    k in _ATTR_BASE and _int(v) and 0 < v <= 1023 for k, v in lo.items()
+                )
+            ):
                 return "respec: skills, stats, or attributes to lower by a whole number above 0"
         if op in ("set_stats", "set_gold", "set_mercenary") and len(args) < 2:
             return f"{op}: nothing to set"
         if op == "minmax_apply":
             sts = args["steps"]
             if not 1 <= len(sts) <= MINMAX_MAX_STEPS or not all(
-                    isinstance(st, dict) and {"key", "changes"} <= set(st) <= {"key", "changes", "merc"}
-                    and isinstance(st["key"], str) and 0 < len(st["key"]) <= 40
-                    and isinstance(st.get("merc", False), bool) and isinstance(st["changes"], dict)
-                    and _changes_bad(st["changes"]) is None for st in sts):
+                isinstance(st, dict)
+                and {"key", "changes"} <= set(st) <= {"key", "changes", "merc"}
+                and isinstance(st["key"], str)
+                and 0 < len(st["key"]) <= 40
+                and isinstance(st.get("merc", False), bool)
+                and isinstance(st["changes"], dict)
+                and _changes_bad(st["changes"]) is None
+                for st in sts
+            ):
                 return f"{op}: 1-{MINMAX_MAX_STEPS} items, each with its changes"
-        bad = (_changes_bad(args["changes"]) if op == "item_edit" else _spec_bad(args["spec"]) if op == "forge_item"
-               else None)
+        bad = (
+            _changes_bad(args["changes"])
+            if op == "item_edit"
+            else _spec_bad(args["spec"])
+            if op == "forge_item"
+            else None
+        )
         if bad:
             return f"{op}: {bad}"
         if op in ("set_quests", "set_waypoints") and args["difficulty"] not in DIFFS:
             return f"{op}: which difficulty?"
-        if "acts" in args and not (0 < len(args["acts"]) <= 5 and all(_int(x) and 1 <= x <= 5 for x in args["acts"])):
+        if "acts" in args and not (
+            0 < len(args["acts"]) <= 5
+            and all(_int(x) and 1 <= x <= 5 for x in args["acts"])
+        ):
             return f"{op}: acts are 1-5"
-        if "quests" in args and not (0 < len(args["quests"]) <= 27 and all(
-                isinstance(q, dict) and set(q) == {"act", "quest"} and _int(q["act"]) and _int(q["quest"])
-                and 1 <= q["act"] <= 5 and 1 <= q["quest"] <= len(QUEST_NAMES[q["act"] - 1]) for q in args["quests"])):
+        if "quests" in args and not (
+            0 < len(args["quests"]) <= 27
+            and all(
+                isinstance(q, dict)
+                and set(q) == {"act", "quest"}
+                and _int(q["act"])
+                and _int(q["quest"])
+                and 1 <= q["act"] <= 5
+                and 1 <= q["quest"] <= len(QUEST_NAMES[q["act"] - 1])
+                for q in args["quests"]
+            )
+        ):
             return f"{op}: quests are act 1-5, quest 1-6"
-        if "waypoints" in args and not (0 < len(args["waypoints"]) <= 64 and all(
-                _int(x) and 0 <= x < 64 for x in args["waypoints"])):
+        if "waypoints" in args and not (
+            0 < len(args["waypoints"]) <= 64
+            and all(_int(x) and 0 <= x < 64 for x in args["waypoints"])
+        ):
             return f"{op}: which waypoints?"
-        if op == "set_progress" and args["difficulty"] not in ("nightmare", "hell", "done"):
+        if op == "set_progress" and args["difficulty"] not in (
+            "nightmare",
+            "hell",
+            "done",
+        ):
             return f"{op}: which difficulty?"
-        if op == "stash_currency" and not (0 <= args["count"] <= 65535 and len(args["code"]) <= 4):
+        if op == "stash_currency" and not (
+            0 <= args["count"] <= 65535 and len(args["code"]) <= 4
+        ):
             return f"{op}: a count of 0 or more"
-        if op == "stash_counters" and not (0 < len(args["counts"]) <= 200 and all(
+        if op == "stash_counters" and not (
+            0 < len(args["counts"]) <= 200
+            and all(
                 isinstance(k, str) and 1 <= len(k) <= 4 and _int(v) and 0 <= v <= 65535
-                for k, v in args["counts"].items())):
+                for k, v in args["counts"].items()
+            )
+        ):
             return f"{op}: counts are counter codes with a number of 0 or more"
-        if op == "stash_take" and not (len(args["code"]) <= 4 and _PLACES.fullmatch(args["where"])):
+        if op == "stash_take" and not (
+            len(args["code"]) <= 4 and _PLACES.fullmatch(args["where"])
+        ):
             return f"{op}: which counter, and where?"
-        if op == "stash_put" and (("key" in args) == ("from_where" in args) or (
-                "from_where" in args and not _PLACES.fullmatch(args["from_where"]))):
+        if op == "stash_put" and (
+            ("key" in args) == ("from_where" in args)
+            or ("from_where" in args and not _PLACES.fullmatch(args["from_where"]))
+        ):
             return f"{op}: one item or one grid"
         if op == "forge_item" and not _PLACES.fullmatch(args["where"]):
             return f"{op}: where?"
@@ -202,7 +381,9 @@ def check(raw) -> list[tuple[str, dict]] | str:
                 return f"{op}: where?"
             if "fill" in args and (args["fill"] is not True or "count" in args):
                 return "item_add: fill is true without count"
-            if "quantity" in args and not 1 <= args["quantity"] <= 511:  # pd2save checks the base's own limit
+            if (
+                "quantity" in args and not 1 <= args["quantity"] <= 511
+            ):  # pd2save checks the base's own limit
                 return "item_add: a quantity of 1 or more"
         if op == "items_move_all" and not all(
             _PLACES.fullmatch(args[k]) for k in ("from_where", "where") if k in args
@@ -228,14 +409,25 @@ def _changes_bad(ch: dict) -> str | None:
     if not ch or set(ch) - _CHANGE_KEYS:
         return "unknown change"
     r = ch.get("rolls", {})
-    if not isinstance(r, dict) or len(r) > 40 or not all(isinstance(k, str) and len(k) <= 8 and _int(v)
-                                                         for k, v in r.items()):
+    if (
+        not isinstance(r, dict)
+        or len(r) > 40
+        or not all(isinstance(k, str) and len(k) <= 8 and _int(v) for k, v in r.items())
+    ):
         return "rolls are numbers by roll"
-    if any(k in ch and ch[k] is not True for k in ("perfect", "repair", "recharge", "identify", "clear_runeword")):
-        return "perfect, repair, recharge, identify and clear_runeword are yes or left out"
-    if "rare_name" in ch and not (isinstance(ch["rare_name"], list) and len(ch["rare_name"]) == 2
-                                  and all(_int(x) and 0 <= x <= 255 for x in ch["rare_name"])):
-        return "a rare name is two name words"   # which words this base can have is pd2save's to check
+    if any(
+        k in ch and ch[k] is not True
+        for k in ("perfect", "repair", "recharge", "identify", "clear_runeword")
+    ):
+        return (
+            "perfect, repair, recharge, identify and clear_runeword are yes or left out"
+        )
+    if "rare_name" in ch and not (
+        isinstance(ch["rare_name"], list)
+        and len(ch["rare_name"]) == 2
+        and all(_int(x) and 0 <= x <= 255 for x in ch["rare_name"])
+    ):
+        return "a rare name is two name words"  # which words this base can have is pd2save's to check
     if "sockets" in ch and not (_int(ch["sockets"]) and 0 <= ch["sockets"] <= 6):
         return "0 to 6 sockets"
     if "ethereal" in ch and not isinstance(ch["ethereal"], bool):
@@ -244,32 +436,54 @@ def _changes_bad(ch: dict) -> str | None:
         return "which corruption?"
     if "desecrate" in ch and not _int(ch["desecrate"]):
         return "which desecration?"
-    if "personalize" in ch and not (ch["personalize"] is None or (isinstance(ch["personalize"], str)
-                                                                  and 2 <= len(ch["personalize"]) <= 15)):
-        return "personalize is a name of 2 to 15 letters, or null to remove it"   # the exact rules are pd2save's
+    if "personalize" in ch and not (
+        ch["personalize"] is None
+        or (isinstance(ch["personalize"], str) and 2 <= len(ch["personalize"]) <= 15)
+    ):
+        return "personalize is a name of 2 to 15 letters, or null to remove it"  # the exact rules are pd2save's
     f = ch.get("fillers", [])
-    if not isinstance(f, list) or len(f) > 6 or not all(
-            (isinstance(x, str) and 0 < len(x) <= 4) or (isinstance(x, dict) and len(x) == 1 and (
-                _int(x.get("from")) or (isinstance(x.get("key"), str) and len(x["key"]) <= 40)))
-            or (isinstance(x, dict) and "quality" in x and _spec_bad(x) is None) for x in f):   # a jewel made new
+    if (
+        not isinstance(f, list)
+        or len(f) > 6
+        or not all(
+            (isinstance(x, str) and 0 < len(x) <= 4)
+            or (
+                isinstance(x, dict)
+                and len(x) == 1
+                and (
+                    _int(x.get("from"))
+                    or (isinstance(x.get("key"), str) and len(x["key"]) <= 40)
+                )
+            )
+            or (isinstance(x, dict) and "quality" in x and _spec_bad(x) is None)
+            for x in f
+        )
+    ):  # a jewel made new
         return "what goes in the sockets?"
     if "quantity" in ch and not (_int(ch["quantity"]) and 1 <= ch["quantity"] <= 511):
         return "a quantity of 1 or more"
-    if "upgrade" in ch and not (isinstance(ch["upgrade"], str) and 1 <= len(ch["upgrade"].strip()) <= 4):
+    if "upgrade" in ch and not (
+        isinstance(ch["upgrade"], str) and 1 <= len(ch["upgrade"].strip()) <= 4
+    ):
         return "which base to upgrade to?"
     if "unsocket_to" in ch:
         u = ch["unsocket_to"]
         parts = [p.strip() for p in u.split(",")] if isinstance(u, str) else []
         if not (1 <= len(parts) <= 9) or not (
-            all(p in _CHAR_PLACES for p in parts) or all(p in _SHARED_PLACES for p in parts)
+            all(p in _CHAR_PLACES for p in parts)
+            or all(p in _SHARED_PLACES for p in parts)
         ):
             return "where do the gems go?"
     return None
 
 
 def _spec_bad(spec: dict) -> str | None:
-    if not spec or set(spec) - _SPEC_KEYS or not isinstance(spec.get("quality"), str) \
-            or len(json.dumps(spec)) > 3000:
+    if (
+        not spec
+        or set(spec) - _SPEC_KEYS
+        or not isinstance(spec.get("quality"), str)
+        or len(json.dumps(spec)) > 3000
+    ):
         return "not an item the forge makes"
     return None
 
@@ -287,11 +501,17 @@ def _item(mgr: SaveManager, owner: str, key: str) -> dict:
 
 def _of(owner: str) -> str:
     o = " ".join(owner.split()).lower()
-    return "the shared stash" if o == "shared" else "the hardcore shared stash" if o == HC_SHARED else owner
+    return (
+        "the shared stash"
+        if o == "shared"
+        else "the hardcore shared stash"
+        if o == HC_SHARED
+        else owner
+    )
 
 
 def _of_char(owner: str) -> str:
-    """" of <character>" for a character's item; nothing for a shared stash (its where already says shared)."""
+    """ " of <character>" for a character's item; nothing for a shared stash (its where already says shared)."""
     o = " ".join(owner.split()).lower()
     return "" if o in ("shared", HC_SHARED) else f" of {owner}"
 
@@ -302,7 +522,11 @@ def _items_n(n: int) -> str:
 
 def _to(where: str, x, y) -> str:
     w = where.strip().lower()
-    place = f"shared stash tab {w.split(':', 1)[1].strip()}" if w.startswith("shared:") else w
+    place = (
+        f"shared stash tab {w.split(':', 1)[1].strip()}"
+        if w.startswith("shared:")
+        else w
+    )
     return place + (f" ({x},{y})" if x is not None and y is not None else "")
 
 
@@ -313,7 +537,10 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         it = _item(mgr, a["owner"], a["key"])
         to = a.get("to_owner") or a["owner"]
         dest = _to(a["where"], a.get("x"), a.get("y"))
-        if a["where"].strip().lower().startswith("shared") or to.lower() == a["owner"].lower():
+        if (
+            a["where"].strip().lower().startswith("shared")
+            or to.lower() == a["owner"].lower()
+        ):
             return f"Move {_name(it)}: {it.get('where', '?')}{_of_char(a['owner'])} -> {dest}"
         return f"Move {_name(it)}: {it.get('where', '?')} of {_of(a['owner'])} -> {_of(to)}'s {dest}"
     if op == "items_move_all":
@@ -368,28 +595,55 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         return f"Delete {_name(it)} ({it.get('where', '?')}) from {_of(a['owner'])}"
     if op == "equip_item":
         it = _item(mgr, a["owner"], a["key"])
-        hand = f" (weapon set {'II' if a.get('weapon_set') == 2 else 'I'})" if a.get("weapon_set") else ""
-        return f"{a['name']}: put on {_name(it)}" + (f" in the {a['slot']}{hand}" if a.get("slot") else hand)
+        hand = (
+            f" (weapon set {'II' if a.get('weapon_set') == 2 else 'I'})"
+            if a.get("weapon_set")
+            else ""
+        )
+        return f"{a['name']}: put on {_name(it)}" + (
+            f" in the {a['slot']}{hand}" if a.get("slot") else hand
+        )
     if op == "merc_equip":
-        return f"{a['name']}'s mercenary: put on {_name(_item(mgr, a['owner'], a['key']))}"
+        return (
+            f"{a['name']}'s mercenary: put on {_name(_item(mgr, a['owner'], a['key']))}"
+        )
     if op == "merc_unequip":
-        merc = mgr.run("show", {"name": a["name"], "section": "mercenary"}).get("mercenary") or {}
-        it = next((i for i in merc.get("items", []) if i.get("where") == f"equipped {a['slot']}"), None)
+        merc = (
+            mgr.run("show", {"name": a["name"], "section": "mercenary"}).get(
+                "mercenary"
+            )
+            or {}
+        )
+        it = next(
+            (
+                i
+                for i in merc.get("items", [])
+                if i.get("where") == f"equipped {a['slot']}"
+            ),
+            None,
+        )
         if it is None:
             raise Refused(f"the mercenary wears nothing in the {a['slot']}")
-        to = _to(a['where'], a.get('x'), a.get('y'))
-        if to.startswith("shared ") and mgr.load_char(a["name"])[1].hardcore:   # it goes where the game opens it
+        to = _to(a["where"], a.get("x"), a.get("y"))
+        if (
+            to.startswith("shared ") and mgr.load_char(a["name"])[1].hardcore
+        ):  # it goes where the game opens it
             to = "hardcore " + to
         return f"{a['name']}'s mercenary: take off {_name(it)} into {to}"
     if op == "item_copy":
         it = _item(mgr, a["owner"], a["key"])
         to = a.get("to_owner") or a["owner"]
-        return (f"Copy {_name(it)} ({it.get('where', '?')}{_of_char(a['owner'])}) into "
-                + ("" if to.lower() == a["owner"].lower() else f"{_of(to)}'s ") + _to(a["where"], a.get("x"), a.get("y")))
+        return (
+            f"Copy {_name(it)} ({it.get('where', '?')}{_of_char(a['owner'])}) into "
+            + ("" if to.lower() == a["owner"].lower() else f"{_of(to)}'s ")
+            + _to(a["where"], a.get("x"), a.get("y"))
+        )
     if op == "item_edit":
         return _edit_words(mgr, a)
     if op == "minmax_apply":
-        mgr._minmax_apply(a["name"], a["steps"], write=False)   # every key and change, on the files as they are now
+        mgr._minmax_apply(
+            a["name"], a["steps"], write=False
+        )  # every key and change, on the files as they are now
         n, merc = len(a["steps"]), any(st.get("merc") for st in a["steps"])
         also = ", mercenary included" if merc else ""
         if all(set(st["changes"]) <= {"rolls", "perfect"} for st in a["steps"]):
@@ -430,14 +684,19 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     if op == "stash_currency":
         hc = bool(a.get("hardcore"))
         old = mgr.load_stash(hc)[1].currency().get(a["code"], 0)
-        return (f"{'Hardcore shared' if hc else 'Shared'} stash: {_counter_name(mgr.tables, a['code'])} "
-                f"{old:,} -> {a['count']:,}")
+        return (
+            f"{'Hardcore shared' if hc else 'Shared'} stash: {_counter_name(mgr.tables, a['code'])} "
+            f"{old:,} -> {a['count']:,}"
+        )
     if op == "stash_counters":
         hc = bool(a.get("hardcore"))
         cur = mgr.load_stash(hc)[1].currency()
         new = a["counts"]
-        said = [f"{_counter_name(mgr.tables, c)} {n:,} -> {new[c]:,}" for c, n in cur.items()
-                if c in new and new[c] != n]
+        said = [
+            f"{_counter_name(mgr.tables, c)} {n:,} -> {new[c]:,}"
+            for c, n in cur.items()
+            if c in new and new[c] != n
+        ]
         if not said:
             raise Refused("nothing to change: the counters already hold those numbers")
         return f"{'Hardcore shared' if hc else 'Shared'} stash: " + ", ".join(said)
@@ -446,40 +705,73 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         st = mgr.load_stash(hc)[1]
         name = _counter_name(mgr.tables, a["code"])
         if not st.has_counter(a["code"]):
-            raise Refused(f"{name} has no counter in {_of(HC_SHARED if hc else 'shared')}")
+            raise Refused(
+                f"{name} has no counter in {_of(HC_SHARED if hc else 'shared')}"
+            )
         old = st.currency().get(a["code"], 0)
         if old < 1:
             raise Refused(f"the {name} counter is 0: nothing to take")
         dest = _to(a["where"], None, None)
-        return (f"Take 1 {name} from {_of(HC_SHARED if hc else 'shared')}'s counter ({old:,} -> {old - 1:,}) into "
-                + (dest if stash_owner(a["owner"]) is not None else f"{a['owner']}'s {dest}"))
+        return (
+            f"Take 1 {name} from {_of(HC_SHARED if hc else 'shared')}'s counter ({old:,} -> {old - 1:,}) into "
+            + (
+                dest
+                if stash_owner(a["owner"]) is not None
+                else f"{a['owner']}'s {dest}"
+            )
+        )
     if op == "stash_put":
         hc = bool(a.get("hardcore"))
         _, _, items, _, st = mgr.stash_put_files(a["owner"], hc)
-        matched, there, totals = mgr.stash_put_plan(st, items, a["owner"], a.get("key"), a.get("from_where"))
+        matched, there, totals = mgr.stash_put_plan(
+            st, items, a["owner"], a.get("key"), a.get("from_where")
+        )
         stash, cur = _of(HC_SHARED if hc else "shared"), st.currency()
         if "key" in a:
             _, code, qty = matched[0]
             d, old = _item(mgr, a["owner"], a["key"]), cur.get(code, 0)
-            return (f"Put {_name(d)}" + (f" (x{qty:,})" if qty > 1 else "")
-                    + f" ({d.get('where', '?')}{_of_char(a['owner'])}) onto {stash}'s "
-                    f"{_counter_name(mgr.tables, code)} counter ({old:,} -> {old + qty:,})")
+            return (
+                f"Put {_name(d)}"
+                + (f" (x{qty:,})" if qty > 1 else "")
+                + f" ({d.get('where', '?')}{_of_char(a['owner'])}) onto {stash}'s "
+                f"{_counter_name(mgr.tables, code)} counter ({old:,} -> {old + qty:,})"
+            )
         src = _to(a["from_where"], None, None)
         kept = len(there) - len(matched)
-        said = [f"{_counter_name(mgr.tables, c)} {cur.get(c, 0):,} -> {cur.get(c, 0) + n:,}" for c, n in totals.items()]
-        return (f"Put {_items_n(len(matched))} from "
-                + (src if stash_owner(a["owner"]) is not None else f"{a['owner']}'s {src}")
-                + f" onto {stash}'s counters ("
-                + ", ".join(said[:6]) + (f", {len(said) - 6} more" if len(said) > 6 else "") + ")"
-                + (f" ({kept} other item{'s' if kept != 1 else ''} left in place)" if kept else ""))
+        said = [
+            f"{_counter_name(mgr.tables, c)} {cur.get(c, 0):,} -> {cur.get(c, 0) + n:,}"
+            for c, n in totals.items()
+        ]
+        return (
+            f"Put {_items_n(len(matched))} from "
+            + (src if stash_owner(a["owner"]) is not None else f"{a['owner']}'s {src}")
+            + f" onto {stash}'s counters ("
+            + ", ".join(said[:6])
+            + (f", {len(said) - 6} more" if len(said) > 6 else "")
+            + ")"
+            + (
+                f" ({kept} other item{'s' if kept != 1 else ''} left in place)"
+                if kept
+                else ""
+            )
+        )
     if op == "set_mercenary":
-        merc = mgr.run("show", {"name": a["name"], "section": "mercenary"}).get("mercenary") or {}
+        merc = (
+            mgr.run("show", {"name": a["name"], "section": "mercenary"}).get(
+                "mercenary"
+            )
+            or {}
+        )
         said = []
         if "type" in a:
-            ty = next((t for t in merc.get("types") or [] if t.get("id") == a["type"]), None)
+            ty = next(
+                (t for t in merc.get("types") or [] if t.get("id") == a["type"]), None
+            )
             if ty is None:
                 raise Refused("that mercenary is not in the game's tables")
-            said.append(f"hire a {ty['hireling']}, {ty['variant']} ({ty['difficulty']})")
+            said.append(
+                f"hire a {ty['hireling']}, {ty['variant']} ({ty['difficulty']})"
+            )
         if "level" in a:
             said.append(f"level {merc.get('level', '-')} -> {a['level']}")
         if a.get("revive"):
@@ -519,37 +811,62 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
     if op == "set_quests":
         state = "done" if a["done"] else "not done"
         if a.get("quests"):
-            names = ", ".join(QUEST_NAMES[q["act"] - 1][q["quest"] - 1] for q in a["quests"])
-            return f"{a['name']}: {names} ({a['difficulty']}) {state}" + _reward_words(mgr, op, a, short=True)
+            names = ", ".join(
+                QUEST_NAMES[q["act"] - 1][q["quest"] - 1] for q in a["quests"]
+            )
+            return f"{a['name']}: {names} ({a['difficulty']}) {state}" + _reward_words(
+                mgr, op, a, short=True
+            )
         if a.get("acts"):
             acts = ", ".join(f"Act {_ROMAN[x - 1]}" for x in sorted(a["acts"]))
-            return f"{a['name']}: every {a['difficulty']} {acts} quest {state}" + _reward_words(mgr, op, a)
-        return f"{a['name']}: every {a['difficulty']} quest {state}" + _reward_words(mgr, op, a)
+            return (
+                f"{a['name']}: every {a['difficulty']} {acts} quest {state}"
+                + _reward_words(mgr, op, a)
+            )
+        return f"{a['name']}: every {a['difficulty']} quest {state}" + _reward_words(
+            mgr, op, a
+        )
     if op == "set_waypoints":
         if a.get("waypoints"):
-            wps = (mgr.run("show", {"name": a["name"], "section": "waypoints"})["waypoints"] or {}).get(a["difficulty"]) or []
+            wps = (
+                mgr.run("show", {"name": a["name"], "section": "waypoints"})[
+                    "waypoints"
+                ]
+                or {}
+            ).get(a["difficulty"]) or []
             names = {w["no"]: w["name"] for w in wps}
             if any(n not in names for n in a["waypoints"]):
                 raise Refused("that waypoint is not in the game's tables")
             said = ", ".join(names[n] for n in a["waypoints"])
-            return (f"{a['name']}: {said} waypoint{'s' if len(a['waypoints']) > 1 else ''} ({a['difficulty']}) "
-                    + ("on" if a["on"] else "off"))
+            return (
+                f"{a['name']}: {said} waypoint{'s' if len(a['waypoints']) > 1 else ''} ({a['difficulty']}) "
+                + ("on" if a["on"] else "off")
+            )
         return f"{a['name']}: every {a['difficulty']} waypoint {'on' if a['on'] else 'off'}"
     if op == "set_progress":
-        return (f"{a['name']}: every difficulty finished" if a["difficulty"] == "done"
-                else f"{a['name']}: {a['difficulty']} unlocked") + _reward_words(mgr, op, a)
+        return (
+            f"{a['name']}: every difficulty finished"
+            if a["difficulty"] == "done"
+            else f"{a['name']}: {a['difficulty']} unlocked"
+        ) + _reward_words(mgr, op, a)
     if op == "revive_character":
         sm = mgr.run("show", {"name": a["name"], "section": "summary"})["summary"]
         if not sm.get("hardcore"):
-            raise Refused(f"{a['name']} is softcore: only a hardcore character stays dead")
+            raise Refused(
+                f"{a['name']} is softcore: only a hardcore character stays dead"
+            )
         if not sm.get("died"):
             raise Refused(f"{a['name']} is not dead")
         return f"{a['name']}: revived (a dead hardcore character, playable again)"
     if op == "set_hardcore":
-        mgr.hardcore_plan(a["name"], a["hardcore"])   # the operation's own refusals, on the file as it is now
+        mgr.hardcore_plan(
+            a["name"], a["hardcore"]
+        )  # the operation's own refusals, on the file as it is now
         if a["hardcore"]:
             return f"{a['name']}: made hardcore (uses the hardcore shared stash from now on)"
-        return f"{a['name']}: made softcore (uses the softcore shared stash from now on)"
+        return (
+            f"{a['name']}: made softcore (uses the softcore shared stash from now on)"
+        )
     if op == "corpse_take":
         # the operation's own numbers: what fits now, and where each goes
         _, ch, worn, stored, left = mgr.corpse_plan(a["name"])
@@ -572,28 +889,49 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         if not got["skill_points"] and not got["stat_points"]:
             raise Refused(f"{a['name']} has no points spent there to give back")
         return f"{a['name']}: " + "; ".join(said)
-    s = mgr.run("show", {"name": a["name"], "section": "skills" if op == "set_skills" else "stats"})
+    s = mgr.run(
+        "show",
+        {"name": a["name"], "section": "skills" if op == "set_skills" else "stats"},
+    )
     if op == "set_level":
         cur = s["summary"].get("level")
-        stay = (" (the stat and skill points, life and mana the higher levels gave stay: Reset stats and "
-                "Reset skills give spent points back)")
-        return (f"{a['name']}: level {cur} -> {a['level']}"
-                + (stay if isinstance(cur, int) and a["level"] < cur
-                   else "" if a.get("grant_points", True) else " (no stat or skill points added)"))
+        stay = (
+            " (the stat and skill points, life and mana the higher levels gave stay: Reset stats and "
+            "Reset skills give spent points back)"
+        )
+        return f"{a['name']}: level {cur} -> {a['level']}" + (
+            stay
+            if isinstance(cur, int) and a["level"] < cur
+            else ""
+            if a.get("grant_points", True)
+            else " (no stat or skill points added)"
+        )
     if op == "set_stats":
         st = s["stats"]
-        return f"{a['name']}: " + ", ".join([f"{_STAT_WORDS[k]} {st.get(k, 0)} -> {v}"
-                                             for k, v in a.items() if k in _STAT_WORDS]
-                                            + stat_gain_words(mgr, a["name"], a))
+        return f"{a['name']}: " + ", ".join(
+            [
+                f"{_STAT_WORDS[k]} {st.get(k, 0)} -> {v}"
+                for k, v in a.items()
+                if k in _STAT_WORDS
+            ]
+            + stat_gain_words(mgr, a["name"], a)
+        )
     if op == "set_skills":
         have = {str(k["id"]): k for k in s["skills"]}
-        said = [f"{have[k]['name']} {have[k]['points']} -> {v}" for k, v in a["skills"].items() if k in have]
+        said = [
+            f"{have[k]['name']} {have[k]['points']} -> {v}"
+            for k, v in a["skills"].items()
+            if k in have
+        ]
         if len(said) != len(a["skills"]):
             raise Refused("a skill of another class")
         return f"{a['name']}: " + ", ".join(said)
     sm = s["summary"]
     said = ([f"gold {sm.get('gold', 0):,} -> {a['gold']:,}"] if "gold" in a else []) + (
-        [f"stash gold {sm.get('stash_gold') or 0:,} -> {a['stash_gold']:,}"] if "stash_gold" in a else [])
+        [f"stash gold {sm.get('stash_gold') or 0:,} -> {a['stash_gold']:,}"]
+        if "stash_gold" in a
+        else []
+    )
     return f"{a['name']}: " + ", ".join(said)
 
 
@@ -605,34 +943,47 @@ def respec_words(mgr: SaveManager, who: str, how: dict) -> tuple[list[str], dict
     said = []
     if how.get("skills"):
         if "skill_points_cap" in got:
-            said.append(f"every skill to 0, {got['skill_points_added']} skill points back "
-                        f"(a save holds at most {got['skill_points_cap']} skill points to spend; "
-                        f"{got['skill_points']} came off skills)")
+            said.append(
+                f"every skill to 0, {got['skill_points_added']} skill points back "
+                f"(a save holds at most {got['skill_points_cap']} skill points to spend; "
+                f"{got['skill_points']} came off skills)"
+            )
         else:
             said.append(f"every skill to 0, {got['skill_points']} skill points back")
     if how.get("stats"):
         cls = mgr.run("show", {"name": who, "section": "stats"})["summary"]["class"]
         base = ", ".join(f"{k} {new}" for k, (_, new) in got["stats"].items())
         if "stat_points_cap" in got:
-            said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
-                        + f", {got['stat_points_added']} stat points back "
-                        + f"(stat points to spend stops at {got['stat_points_cap']:,}, the most a save holds; "
-                        + f"{got['stat_points']} came off stats)")
+            said.append(
+                f"stats back to the {cls} base"
+                + (f" ({base})" if base else "")
+                + f", {got['stat_points_added']} stat points back "
+                + f"(stat points to spend stops at {got['stat_points_cap']:,}, the most a save holds; "
+                + f"{got['stat_points']} came off stats)"
+            )
         else:
-            said.append(f"stats back to the {cls} base" + (f" ({base})" if base else "")
-                        + f", {got['stat_points']} stat points back")
+            said.append(
+                f"stats back to the {cls} base"
+                + (f" ({base})" if base else "")
+                + f", {got['stat_points']} stat points back"
+            )
     last_lower = None
     for k, n in (how.get("lower") or {}).items():
         if k in got["stats"]:
             old, new = got["stats"][k]
-            said.append(f"{k} {old} -> {new}" + (" (the class's base)" if old - new < n else "")
-                        + f", {old - new} stat points back")
+            said.append(
+                f"{k} {old} -> {new}"
+                + (" (the class's base)" if old - new < n else "")
+                + f", {old - new} stat points back"
+            )
             last_lower = len(said) - 1
         else:
             said.append(f"{k} is already at the class's base, nothing to lower")
     if last_lower is not None and "stat_points_cap" in got and not how.get("stats"):
-        said[last_lower] += (f" ({got['stat_points_added']} added; stat points to spend stops at "
-                             f"{got['stat_points_cap']:,}, the most a save holds)")
+        said[last_lower] += (
+            f" ({got['stat_points_added']} added; stat points to spend stops at "
+            f"{got['stat_points_cap']:,}, the most a save holds)"
+        )
     for k in ("life", "mana"):
         old, new = got.get(k) or (0, 0)
         if new != old:
@@ -652,9 +1003,11 @@ def stat_gain_words(mgr: SaveManager, who: str, changes: dict) -> list[str]:
             if k in changes:
                 attr_pools(ch, k, ch.get_stat(k), int(changes[k]), set(changes))
     except Refused:
-        return []   # the op itself refuses it with the plain sentence
+        return []  # the op itself refuses it with the plain sentence
     now = {"life": ch.get_stat("maxhp"), "mana": ch.get_stat("maxmana")}
-    return [f"max {k} {was[k]} -> {now[k]}" for k in ("life", "mana") if now[k] != was[k]]
+    return [
+        f"max {k} {was[k]} -> {now[k]}" for k in ("life", "mana") if now[k] != was[k]
+    ]
 
 
 def class_base(mgr: SaveManager, name: str) -> dict:
@@ -667,70 +1020,144 @@ def class_base(mgr: SaveManager, name: str) -> dict:
         return {}
 
 
-_REWARD_WORDS = (("skill_points", "skill point"), ("stat_points", "stat point"),
-                 ("resistance", "% all resistances"), ("life", "life"))
+_REWARD_WORDS = (
+    ("skill_points", "skill point"),
+    ("stat_points", "stat point"),
+    ("resistance", "% all resistances"),
+    ("life", "life"),
+)
 _ROMAN = ("I", "II", "III", "IV", "V")
 
 
 def _reward_words(mgr: SaveManager, op: str, a: dict, short: bool = False) -> str:
     """The quest rewards the step adds (or takes back), as the game would have given them. `short`: for a few
     named quests, " (+1 skill point)" without the "quest rewards:" in front."""
-    got = mgr.run("quest_reward_preview", {"name": a["name"], "op": op, "difficulty": a["difficulty"],
-                                           "done": a.get("done", True),
-                                           **{k: a[k] for k in ("acts", "quests") if a.get(k)}})["rewards"]
+    got = mgr.run(
+        "quest_reward_preview",
+        {
+            "name": a["name"],
+            "op": op,
+            "difficulty": a["difficulty"],
+            "done": a.get("done", True),
+            **{k: a[k] for k in ("acts", "quests") if a.get(k)},
+        },
+    )["rewards"]
     said = []
     for k, w in _REWARD_WORDS:
         n = got.get(k)
         if n:
-            said.append(f"{n:+d}% all resistances" if k == "resistance"
-                        else f"{n:+d} {w}{'s' if abs(n) != 1 and k != 'life' else ''}")
+            said.append(
+                f"{n:+d}% all resistances"
+                if k == "resistance"
+                else f"{n:+d} {w}{'s' if abs(n) != 1 and k != 'life' else ''}"
+            )
     if not said:
         return ""
     if short:
         return f" ({', '.join(said)})"
     gain = all(got[k] > 0 for k, _ in _REWARD_WORDS if got.get(k))
-    return (" (quest rewards: " if gain else " (quest rewards taken back: ") + ", ".join(said) + ")"
+    return (
+        (" (quest rewards: " if gain else " (quest rewards taken back: ")
+        + ", ".join(said)
+        + ")"
+    )
 
 
 def _edit_words(mgr: SaveManager, a: dict) -> str:
     """An item edit in words: the item as pd2save's editor would make it, against how it is."""
     merc = bool(a.get("merc"))
-    pv = mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"], "changes": a["changes"], "merc": merc})
+    pv = mgr.run(
+        "item_edit_preview",
+        {"owner": a["owner"], "key": a["key"], "changes": a["changes"], "merc": merc},
+    )
     ch = pv.get("changes") or {}
     if not ch:
         raise Refused("nothing to change: the item already is like that")
     before, after = pv.get("before") or {}, pv.get("after") or {}
     said = []
     was = None
-    if ch.get("upgrade") or ch.get("corrupt") is not None or ch.get("desecrate") is not None:   # the unchanged item's own choices, fetched once
-        was = mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"], "merc": merc})
-    if ch.get("upgrade"):   # first: pd2save upgrades the base before it corrupts
-        code = ch["upgrade"].strip()
-        u = next((u for u in (was.get("options") or {}).get("upgrades") or [] if u.get("base") == code), {})
-        nm = tooltip.clean(u.get("name") or mgr.tables.item_name(code) or code)
-        add = [tooltip.clean(x) for s in u.get("steps") or [] for x in s.get("lines") or []]
-        said.append(f"upgraded to {nm}" + (f" (the cube recipe adds: {'; '.join(add)})" if add else ""))
-    if ch.get("corrupt") is not None:   # the outcome's own lines, as the item's choices list them
-        cor_src = (
-            mgr.run("item_edit_preview", {"owner": a["owner"], "key": a["key"],
-                                          "changes": {"upgrade": ch["upgrade"]}, "merc": merc})
-            if ch.get("upgrade") else was
+    if (
+        ch.get("upgrade")
+        or ch.get("corrupt") is not None
+        or ch.get("desecrate") is not None
+    ):  # the unchanged item's own choices, fetched once
+        was = mgr.run(
+            "item_edit_preview", {"owner": a["owner"], "key": a["key"], "merc": merc}
         )
-        c = next((c for c in (cor_src.get("options") or {}).get("corruptions") or [] if c.get("id") == ch["corrupt"]), {})
+    if ch.get("upgrade"):  # first: pd2save upgrades the base before it corrupts
+        code = ch["upgrade"].strip()
+        u = next(
+            (
+                u
+                for u in (was.get("options") or {}).get("upgrades") or []
+                if u.get("base") == code
+            ),
+            {},
+        )
+        nm = tooltip.clean(u.get("name") or mgr.tables.item_name(code) or code)
+        add = [
+            tooltip.clean(x) for s in u.get("steps") or [] for x in s.get("lines") or []
+        ]
+        said.append(
+            f"upgraded to {nm}"
+            + (f" (the cube recipe adds: {'; '.join(add)})" if add else "")
+        )
+    if (
+        ch.get("corrupt") is not None
+    ):  # the outcome's own lines, as the item's choices list them
+        cor_src = (
+            mgr.run(
+                "item_edit_preview",
+                {
+                    "owner": a["owner"],
+                    "key": a["key"],
+                    "changes": {"upgrade": ch["upgrade"]},
+                    "merc": merc,
+                },
+            )
+            if ch.get("upgrade")
+            else was
+        )
+        c = next(
+            (
+                c
+                for c in (cor_src.get("options") or {}).get("corruptions") or []
+                if c.get("id") == ch["corrupt"]
+            ),
+            {},
+        )
         own = [tooltip.clean(x) for x in c.get("lines") or []]
         said.append("corrupted" + (": " + "; ".join(own[:3]) if own else ""))
     if ch.get("desecrate") is not None:
-        d = next((d for d in (was.get("options") or {}).get("desecrations") or [] if d.get("id") == ch["desecrate"]), {})
+        d = next(
+            (
+                d
+                for d in (was.get("options") or {}).get("desecrations") or []
+                if d.get("id") == ch["desecrate"]
+            ),
+            {},
+        )
         own = [tooltip.clean(x) for x in d.get("lines") or []]
         said.append("desecrated" + (": " + "; ".join(own[:3]) if own else ""))
     rolls = {r["key"]: r for r in pv.get("rolls") or []}
-    named = [rolls[k]["line"] for k in ch.get("rolls") or {}
-             if k in rolls and not (ch.get("corrupt") is not None and rolls[k].get("source") == "corruption")
-             and not (ch.get("desecrate") is not None and rolls[k].get("source") == "desecration")]
+    named = [
+        rolls[k]["line"]
+        for k in ch.get("rolls") or {}
+        if k in rolls
+        and not (
+            ch.get("corrupt") is not None and rolls[k].get("source") == "corruption"
+        )
+        and not (
+            ch.get("desecrate") is not None and rolls[k].get("source") == "desecration"
+        )
+    ]
     if ch.get("perfect") is True and not named:
         said.append("every roll perfect")
     elif named:
-        said.append(", ".join(named[:4]) + (f" and {len(named) - 4} more rolls" if len(named) > 4 else ""))
+        said.append(
+            ", ".join(named[:4])
+            + (f" and {len(named) - 4} more rolls" if len(named) > 4 else "")
+        )
     if ch.get("clear_runeword"):
         said.append("runeword removed (sockets emptied, runes destroyed)")
     if "sockets" in ch:
@@ -740,13 +1167,22 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
     if "fillers" in ch:
         put = [tooltip.clean(x) for x in after.get("socketed") or []]
         said.append("sockets: " + ", ".join(put) if put else "sockets emptied")
-        for k, n in (pv.get("unstacked") or {}).items():   # runes or gems taken one by one off a stack
+        for k, n in (
+            pv.get("unstacked") or {}
+        ).items():  # runes or gems taken one by one off a stack
             st = _item(mgr, a["owner"], k)
             q = st.get("quantity") or 0
-            said.append(f"{n} taken off the stack of {q} {_stack_name(mgr.tables, st)} ({st.get('where') or '?'}), "
-                        f"{q - n} left" + (" (an empty stack is gone)" if q - n <= 0 else ""))
+            said.append(
+                f"{n} taken off the stack of {q} {_stack_name(mgr.tables, st)} ({st.get('where') or '?'}), "
+                f"{q - n} left" + (" (an empty stack is gone)" if q - n <= 0 else "")
+            )
         if pv.get("removed") and ch.get("unsocket_to"):
-            dests = list(dict.fromkeys(_unsocket_place(lbl, a["owner"]) for lbl in pv.get("unsocketed_to") or ()))
+            dests = list(
+                dict.fromkeys(
+                    _unsocket_place(lbl, a["owner"])
+                    for lbl in pv.get("unsocketed_to") or ()
+                )
+            )
             to = ", ".join(dests) if dests else f"the {ch['unsocket_to']}"
             said.append(f"{', '.join(tooltip.clean(x) for x in pv['removed'])} to {to}")
     if not before.get("runeword") and after.get("runeword"):
@@ -755,7 +1191,9 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
         said.append(f"quantity {before.get('quantity', '?')} -> {ch['quantity']}")
     if "rare_name" in ch:
         title, tail = _name(after), f" ({after.get('base')})"
-        said.append(f'named "{title[:-len(tail)] if after.get("base") and title.endswith(tail) else title}"')
+        said.append(
+            f'named "{title[: -len(tail)] if after.get("base") and title.endswith(tail) else title}"'
+        )
     if ch.get("identify"):
         said.append("identified")
     if ch.get("repair"):
@@ -763,16 +1201,29 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
     if ch.get("recharge"):
         said.append("recharged")
     if "personalize" in ch:
-        said.append(f"personalized as {ch['personalize']}" if ch["personalize"] else "personalization removed")
-    where = f"{a['owner']}'s mercenary" if merc and _of_char(a["owner"]) else "the mercenary" if merc else (
-        (before.get("where") or "?") + _of_char(a["owner"]))
+        said.append(
+            f"personalized as {ch['personalize']}"
+            if ch["personalize"]
+            else "personalization removed"
+        )
+    where = (
+        f"{a['owner']}'s mercenary"
+        if merc and _of_char(a["owner"])
+        else "the mercenary"
+        if merc
+        else ((before.get("where") or "?") + _of_char(a["owner"]))
+    )
     return f"Change {_name(before)} ({where}): " + (", ".join(said) or "changed")
 
 
 def _unsocket_place(lbl: str, owner: str) -> str:
     if lbl.startswith("shared tab "):
-        prefix = "hardcore shared stash tab " if " ".join(owner.split()).lower() == HC_SHARED else "shared stash tab "
-        return prefix + lbl[len("shared tab "):]
+        prefix = (
+            "hardcore shared stash tab "
+            if " ".join(owner.split()).lower() == HC_SHARED
+            else "shared stash tab "
+        )
+        return prefix + lbl[len("shared tab ") :]
     return f"the {lbl}"
 
 
@@ -786,8 +1237,13 @@ def _counter_name(t, code: str) -> str:
 def _counters(mgr: SaveManager, hc: bool) -> dict:
     """Every counter of the shared stash, zeros too, in the file's order (the tab lists and sets them)."""
     st = mgr.load_stash(hc)[1]
-    return {"max": st.counter_max(),
-            "list": [{"code": c, "name": _counter_name(mgr.tables, c), "count": n} for c, n in st.currency().items()]}
+    return {
+        "max": st.counter_max(),
+        "list": [
+            {"code": c, "name": _counter_name(mgr.tables, c), "count": n}
+            for c, n in st.currency().items()
+        ],
+    }
 
 
 def _runewords(t, code: str, max_sockets: int = 6) -> list[dict]:
@@ -865,17 +1321,36 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
     outs = _corruptions_view(o.get("corruptions"))
     upgrades = []
     for u in o.get("upgrades") or []:
-        upv = mgr.run("item_edit_preview", {"owner": owner, "key": key,
-                                            "changes": {"upgrade": u["base"]}, "merc": bool(merc)})
+        upv = mgr.run(
+            "item_edit_preview",
+            {
+                "owner": owner,
+                "key": key,
+                "changes": {"upgrade": u["base"]},
+                "merc": bool(merc),
+            },
+        )
         uo = upv.get("options") or {}
         entry = {
-            "base": u["base"], "name": u["name"], "levelreq": u.get("levelreq"),
-            "reqstr": u.get("reqstr"), "reqdex": u.get("reqdex"),
-            "steps": [{"label": s.get("label") or "",
-                       "ingredients": [{"name": i.get("name") or i.get("code"), "qty": i.get("qty") or 1}
-                                       for i in s.get("ingredients") or []],
-                       "lines": [tooltip.clean(x) for x in s.get("lines") or []]}
-                      for s in u.get("steps") or []],
+            "base": u["base"],
+            "name": u["name"],
+            "levelreq": u.get("levelreq"),
+            "reqstr": u.get("reqstr"),
+            "reqdex": u.get("reqdex"),
+            "steps": [
+                {
+                    "label": s.get("label") or "",
+                    "ingredients": [
+                        {
+                            "name": i.get("name") or i.get("code"),
+                            "qty": i.get("qty") or 1,
+                        }
+                        for i in s.get("ingredients") or []
+                    ],
+                    "lines": [tooltip.clean(x) for x in s.get("lines") or []],
+                }
+                for s in u.get("steps") or []
+            ],
             "sockets": uo.get("sockets"),
             "quantity": uo.get("quantity"),
         }
@@ -884,15 +1359,29 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             entry["corruption_left"] = _left_out(uo.get("corruptions"))
         upgrades.append(entry)
     des = {}
-    if o.get("desecration"):   # amulets only: pd2save offers it for a corrupted amulet, or one corrupted in the same change
+    if o.get(
+        "desecration"
+    ):  # amulets only: pd2save offers it for a corrupted amulet, or one corrupted in the same change
         can = bool(o["desecration"].get("can"))
-        des = {"desecrations": [{"id": d["id"], "chance": d.get("chance"),
-                                 "lines": [tooltip.clean(x) for x in d.get("lines") or []],
-                                 "rolls": [{k: r.get(k) for k in ("key", "min", "max")} for r in d.get("rolls") or []]}
-                                for d in o.get("desecrations") or [] if d.get("forgeable")],
-               "desecration_can": can, "desecration_why": o["desecration"].get("why"),
-               "desecration_after_corrupt": not can and "corruptions" in o,
-               "desecration_odds": o.get("desecration_odds")}
+        des = {
+            "desecrations": [
+                {
+                    "id": d["id"],
+                    "chance": d.get("chance"),
+                    "lines": [tooltip.clean(x) for x in d.get("lines") or []],
+                    "rolls": [
+                        {k: r.get(k) for k in ("key", "min", "max")}
+                        for r in d.get("rolls") or []
+                    ],
+                }
+                for d in o.get("desecrations") or []
+                if d.get("forgeable")
+            ],
+            "desecration_can": can,
+            "desecration_why": o["desecration"].get("why"),
+            "desecration_after_corrupt": not can and "corruptions" in o,
+            "desecration_odds": o.get("desecration_odds"),
+        }
     rn = o.get("rare_name") or {}
     rolls = []
     for r in pv.get("rolls") or []:
@@ -907,33 +1396,50 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             entry["choice"] = True
             entry["choices"] = opts
         rolls.append(entry)
-    return {"key": key, "owner": owner, "merc": bool(merc),
-            "location": (pv.get("before") or {}).get("location"), **des,
-            "rolls": rolls,
-            "sockets": o.get("sockets"), "clear_runeword": bool(o.get("clear_runeword")),
-            "ethereal": o.get("ethereal"), "fillers": len(o.get("fillers") or []),
-            "upgrades": upgrades,
-            "upgrade_why": o.get("upgrade_why"),
-            "repair": bool(o.get("needs_repair")), "quantity": o.get("quantity"), "corruptions": outs, "corruption_why": o.get("corruption_why"),
-            **({"durability": o.get("durability")} if o.get("needs_repair") else {}),
-            "recharge": bool(o.get("needs_recharge")), "identify": bool(o.get("identify")),
-            "personalize": bool(o.get("personalize")),
-            **({"personalized": o["personalized"]} if o.get("personalized") else {}),
-            **({"identify_why": o["identify_why"]} if o.get("identify_why") else {}),
-            **({"rare_name": o["rare_name"]} if rn.get("prefixes") and rn.get("suffixes") else {}),
-            "corruption_left": _left_out(o.get("corruptions")),
-            **_socket_choices(mgr, owner, pv)}
+    return {
+        "key": key,
+        "owner": owner,
+        "merc": bool(merc),
+        "location": (pv.get("before") or {}).get("location"),
+        **des,
+        "rolls": rolls,
+        "sockets": o.get("sockets"),
+        "clear_runeword": bool(o.get("clear_runeword")),
+        "ethereal": o.get("ethereal"),
+        "fillers": len(o.get("fillers") or []),
+        "upgrades": upgrades,
+        "upgrade_why": o.get("upgrade_why"),
+        "repair": bool(o.get("needs_repair")),
+        "quantity": o.get("quantity"),
+        "corruptions": outs,
+        "corruption_why": o.get("corruption_why"),
+        **({"durability": o.get("durability")} if o.get("needs_repair") else {}),
+        "recharge": bool(o.get("needs_recharge")),
+        "identify": bool(o.get("identify")),
+        "personalize": bool(o.get("personalize")),
+        **({"personalized": o["personalized"]} if o.get("personalized") else {}),
+        **({"identify_why": o["identify_why"]} if o.get("identify_why") else {}),
+        **(
+            {"rare_name": o["rare_name"]}
+            if rn.get("prefixes") and rn.get("suffixes")
+            else {}
+        ),
+        "corruption_left": _left_out(o.get("corruptions")),
+        **_socket_choices(mgr, owner, pv),
+    }
 
 
 def _left_out(every) -> str:
     """What the game's slam also does to this item and the editor does not make, in words; "" when nothing."""
     from .resolve import left_out
+
     gone, what = left_out(every)
     if not gone:
         return ""
     plain = all(c.get("mods") == ["sock"] for c in every or [] if c.get("forgeable"))
-    return (("The game has no corruption stat for this item as it is. " if plain else "")
-            + f"In the game {gone:g}% of slams {what} instead; that outcome is not made here.")
+    return (
+        "The game has no corruption stat for this item as it is. " if plain else ""
+    ) + f"In the game {gone:g}% of slams {what} instead; that outcome is not made here."
 
 
 def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
@@ -943,17 +1449,44 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
     if not so.get("changeable"):
         return {}
     t, before = mgr.tables, pv.get("before") or {}
-    gems = [{"code": c, "name": tooltip.clean(t.item_name(c))} for c in t.gems if t.item(c) is not None]
-    held = [i for i in mgr.run("items", {"owner": owner})["items"]
-            if i.get("mode") == 0 and not i.get("socketed") and i.get("key") and i["key"] != pv.get("key")]
+    gems = [
+        {"code": c, "name": tooltip.clean(t.item_name(c))}
+        for c in t.gems
+        if t.item(c) is not None
+    ]
+    held = [
+        i
+        for i in mgr.run("items", {"owner": owner})["items"]
+        if i.get("mode") == 0
+        and not i.get("socketed")
+        and i.get("key")
+        and i["key"] != pv.get("key")
+    ]
     stacks = [s for s in (_stack(t, i) for i in held) if s]
     stacked = {s["key"] for s in stacks}
-    own = [{"key": i["key"], "name": tooltip.clean(i.get("name") or i["code"]), "where": i.get("where") or ""}
-           for i in held if i["key"] not in stacked and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))]
-    plain = before.get("quality") in ("inferior", "normal", "superior") and not before.get("runeword")
+    own = [
+        {
+            "key": i["key"],
+            "name": tooltip.clean(i.get("name") or i["code"]),
+            "where": i.get("where") or "",
+        }
+        for i in held
+        if i["key"] not in stacked
+        and (i["code"].strip() in t.gems or t.is_type(i["code"], "jewl"))
+    ]
+    plain = before.get("quality") in (
+        "inferior",
+        "normal",
+        "superior",
+    ) and not before.get("runeword")
     max_s = so.get("max") or 0
-    return {"socketed": [tooltip.clean(x) for x in before.get("socketed") or []], "gems": gems, "owned": own,
-            "stacks": stacks, "runewords": _runewords(t, before.get("code") or "", max_s) if plain else []}
+    return {
+        "socketed": [tooltip.clean(x) for x in before.get("socketed") or []],
+        "gems": gems,
+        "owned": own,
+        "stacks": stacks,
+        "runewords": _runewords(t, before.get("code") or "", max_s) if plain else [],
+    }
 
 
 def _stack_name(t, i: dict) -> str:
@@ -975,12 +1508,23 @@ def _stack(t, i: dict) -> dict | None:
         return None
     if c in t.gems:
         one, most = c, q
-    elif (t.is_type(c, "runs") or t.is_type(c, "gsm")) and c.endswith("s") and c[:3] in t.gems:
+    elif (
+        (t.is_type(c, "runs") or t.is_type(c, "gsm"))
+        and c.endswith("s")
+        and c[:3] in t.gems
+    ):
         one, most = c[:3], q - 1
     else:
         return None
-    return {"key": i["key"], "code": one, "name": tooltip.clean(t.item_name(one)), "quantity": q, "most": most,
-            "where": i.get("where") or "", "kind": "rune" if t.is_type(one, "rune") else "gem"}
+    return {
+        "key": i["key"],
+        "code": one,
+        "name": tooltip.clean(t.item_name(one)),
+        "quantity": q,
+        "most": most,
+        "where": i.get("where") or "",
+        "kind": "rune" if t.is_type(one, "rune") else "gem",
+    }
 
 
 # ------------------------------------------------ a magic, rare or crafted item with chosen affixes (issue #10)
@@ -998,16 +1542,31 @@ def build_bases(mgr: SaveManager, query: str, quality: str) -> list[dict]:
     crafted, only bases some crafting recipe takes."""
     if quality not in BUILD_QUALITIES:
         raise Refused("magic, rare or crafted?")
-    res = mgr.run("forge_options", {"kind": "base", "query": query, "quality": quality, "limit": 80})["results"]
+    res = mgr.run(
+        "forge_options",
+        {"kind": "base", "query": query, "quality": quality, "limit": 80},
+    )["results"]
     if quality == "crafted":
         res = [b for b in res if forge.craft_recipes(mgr.tables, b["code"])]
     return [{"code": b["code"], "name": b["name"]} for b in res[:14]]
 
 
 def _lines(t, props, code: str, ilvl: int) -> list[str]:
-    st = forge._apply(t, props, {}, t.item(code), t.is_type(code, "weap"), ilvl, {}, forge.Plan())
-    return tooltip.stat_lines(t, [{"id": k[0], "stat": t.stat(k[0]).name, "value": v,
-                                   "param": k[1] if t.stat(k[0]).param_bits else None} for k, v in st.items()])
+    st = forge._apply(
+        t, props, {}, t.item(code), t.is_type(code, "weap"), ilvl, {}, forge.Plan()
+    )
+    return tooltip.stat_lines(
+        t,
+        [
+            {
+                "id": k[0],
+                "stat": t.stat(k[0]).name,
+                "value": v,
+                "param": k[1] if t.stat(k[0]).param_bits else None,
+            }
+            for k, v in st.items()
+        ],
+    )
 
 
 def affix_count(t, quality: str, base: str, ilvl: int) -> tuple[int, int]:
@@ -1015,10 +1574,16 @@ def affix_count(t, quality: str, base: str, ilvl: int) -> tuple[int, int]:
     if quality == "magic":
         forced = forge.magic_forced_level(t, base)
         return (2 if forced is not None and ilvl >= forced else 1), 2
-    return forge.rare_affix_range(t, base, ilvl) if quality == "rare" else forge.crafted_affix_range(ilvl)
+    return (
+        forge.rare_affix_range(t, base, ilvl)
+        if quality == "rare"
+        else forge.crafted_affix_range(ilvl)
+    )
 
 
-def build_options(mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=None) -> dict:
+def build_options(
+    mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=None
+) -> dict:
     """What a magic, rare or crafted item of this base can have, as the game's tables and PD2's roll allow it:
     every prefix and suffix that can roll at the item level (with its perfect lines and group), how many
     affixes the item level allows and the highest item level that allows each count, the rare names, the
@@ -1027,11 +1592,19 @@ def build_options(mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=N
     t = mgr.tables
     if quality not in BUILD_QUALITIES:
         raise Refused("magic, rare or crafted?")
-    if not isinstance(base, str) or t.item(base) is None or not forge.forgeable_base(t, base):
+    if (
+        not isinstance(base, str)
+        or t.item(base) is None
+        or not forge.forgeable_base(t, base)
+    ):
         raise Refused("which base?")
     if quality != "magic" and not forge.can_be_rare(t, base):
         raise Refused(f"{tooltip.clean(t.item_name(base))} cannot be {quality}")
-    out: dict = {"quality": quality, "base": base, "base_name": tooltip.clean(t.item_name(base))}
+    out: dict = {
+        "quality": quality,
+        "base": base,
+        "base_name": tooltip.clean(t.item_name(base)),
+    }
     top = forge.MAX_LEVEL
     if quality == "crafted":
         recs = forge.craft_recipes(t, base)
@@ -1040,36 +1613,82 @@ def build_options(mgr: SaveManager, quality: str, base: str, recipe=None, ilvl=N
         rec = next((r for r in recs if r["id"] == recipe), recs[0])
         row = forge._cube(t)[rec["id"]]
         top = forge.craft_max_ilvl(row)
-        props = [p for p in forge._cube_props(t, row, "c", rec["label"]) if not any(f == 23 for f, _, _ in p.funcs)]
+        props = [
+            p
+            for p in forge._cube_props(t, row, "c", rec["label"])
+            if not any(f == 23 for f, _, _ in p.funcs)
+        ]
         try:
             fixed = _lines(t, props, base, top)
         except forge.ForgeError:
             fixed = []
-        out.update(recipe=rec["id"], recipes=[{"id": r["id"], "name": _recipe_label(r)} for r in recs], fixed=fixed)
-    lv = top if isinstance(ilvl, bool) or not isinstance(ilvl, int) else max(1, min(top, ilvl))
+        out.update(
+            recipe=rec["id"],
+            recipes=[{"id": r["id"], "name": _recipe_label(r)} for r in recs],
+            fixed=fixed,
+        )
+    lv = (
+        top
+        if isinstance(ilvl, bool) or not isinstance(ilvl, int)
+        else max(1, min(top, ilvl))
+    )
     out.update(ilvl=lv, ilvl_max=top)
 
     def count(at: int) -> tuple[int, int]:
         return affix_count(t, quality, base, at)
+
     out["count"] = list(count(lv))
     # the highest item level at which n affixes can roll (the page offers it when the choice needs another level)
-    out["level_for"] = {n: next((L for L in range(top, 0, -1) if count(L)[0] <= n <= count(L)[1]), None)
-                        for n in range(1, 7 if quality != "magic" else 3)}
+    out["level_for"] = {
+        n: next((L for L in range(top, 0, -1) if count(L)[0] <= n <= count(L)[1]), None)
+        for n in range(1, 7 if quality != "magic" else 3)
+    }
     out["each"] = 1 if quality == "magic" else 3
-    aff = mgr.run("forge_options", {"kind": "affix", "base": base, "quality": quality, "ilvl": lv, "limit": 500})
+    aff = mgr.run(
+        "forge_options",
+        {"kind": "affix", "base": base, "quality": quality, "ilvl": lv, "limit": 500},
+    )
     out["prefixes"], out["suffixes"] = [], []
     for a in aff["results"]:
         out["suffixes" if a["suffix"] else "prefixes"].append(
-            {"id": a["id"], "name": a["name"], "group": a["group"], "lines": a["perfect_lines"], "level": a["level"]})
+            {
+                "id": a["id"],
+                "name": a["name"],
+                "group": a["group"],
+                "lines": a["perfect_lines"],
+                "level": a["level"],
+            }
+        )
     if quality != "magic":
         pre, suf = forge.rare_names(t, base)
-        out["names"] = [[{"id": i, "name": tooltip.clean(t.rare_name(i))} for i in ids] for ids in (pre, suf)]
+        out["names"] = [
+            [{"id": i, "name": tooltip.clean(t.rare_name(i))} for i in ids]
+            for ids in (pre, suf)
+        ]
     if t.item(base).auto_prefix:
-        am = mgr.run("forge_options", {"kind": "automagic", "base": base, "quality": quality, "ilvl": lv, "limit": 100})
-        out["automagic"] = [{"id": a["id"], "name": a["name"], "group": a["group"], "lines": a["perfect_lines"]}
-                            for a in am["results"]]
+        am = mgr.run(
+            "forge_options",
+            {
+                "kind": "automagic",
+                "base": base,
+                "quality": quality,
+                "ilvl": lv,
+                "limit": 100,
+            },
+        )
+        out["automagic"] = [
+            {
+                "id": a["id"],
+                "name": a["name"],
+                "group": a["group"],
+                "lines": a["perfect_lines"],
+            }
+            for a in am["results"]
+        ]
         if out["automagic"]:
-            out["automagic_best"] = forge.best_automagic(t, [a["id"] for a in out["automagic"]])
+            out["automagic_best"] = forge.best_automagic(
+                t, [a["id"] for a in out["automagic"]]
+            )
     return out
 
 
@@ -1081,18 +1700,45 @@ def _progress(s: dict) -> dict:
         acts = (s.get("quests") or {}).get(d) or []
         q = [x for act in acts for x in act.get("quests") or []]
         w = (s.get("waypoints") or {}).get(d) or []
-        out[d] = {"quests": sum(1 for x in q if x.get("done")), "quests_of": len(q),
-                  "waypoints": sum(1 for x in w if x.get("on")), "waypoints_of": len(w),
-                  "acts": [{"act": a["act"],
-                            "quests": [{"quest": x["quest"], "name": x["name"], "done": bool(x.get("done")),
-                                        "state": x.get("state"), "waiting": x.get("pending_reward")}
-                                       for x in a.get("quests") or []],
-                            "waypoints": [{"no": x["no"], "name": x["name"], "on": bool(x.get("on"))}
-                                          for x in w if x.get("act") == a["act"]]} for a in acts]}
+        out[d] = {
+            "quests": sum(1 for x in q if x.get("done")),
+            "quests_of": len(q),
+            "waypoints": sum(1 for x in w if x.get("on")),
+            "waypoints_of": len(w),
+            "acts": [
+                {
+                    "act": a["act"],
+                    "quests": [
+                        {
+                            "quest": x["quest"],
+                            "name": x["name"],
+                            "done": bool(x.get("done")),
+                            "state": x.get("state"),
+                            "waiting": x.get("pending_reward"),
+                        }
+                        for x in a.get("quests") or []
+                    ],
+                    "waypoints": [
+                        {"no": x["no"], "name": x["name"], "on": bool(x.get("on"))}
+                        for x in w
+                        if x.get("act") == a["act"]
+                    ],
+                }
+                for a in acts
+            ],
+        }
     return out
 
 
-_SHEET_KEYS = ("name", "level", "class", "resistances", "advanced", "attack_rating", "defense")
+_SHEET_KEYS = (
+    "name",
+    "level",
+    "class",
+    "resistances",
+    "advanced",
+    "attack_rating",
+    "defense",
+)
 
 
 def sheet(mgr: SaveManager, name: str) -> dict:
@@ -1103,13 +1749,19 @@ def sheet(mgr: SaveManager, name: str) -> dict:
         try:
             s = mgr.run(op, {"name": name})
             out[who] = {k: s[k] for k in _SHEET_KEYS if k in s}
-        except Exception as e:   # the stat page must never take the tab down with it
+        except Exception as e:  # the stat page must never take the tab down with it
             out[who] = {"note": str(e) or type(e).__name__}
     return out
 
 
-def _counter_marks(mgr: SaveManager, hc: bool, name: str, char_items: list[dict], stash_items: list[dict],
-                   ch: Character | None = None) -> None:
+def _counter_marks(
+    mgr: SaveManager,
+    hc: bool,
+    name: str,
+    char_items: list[dict],
+    stash_items: list[dict],
+    ch: Character | None = None,
+) -> None:
     """Mark each item that goes onto a counter of the character's shared stash (counter: its code, counter_qty: how
     many it adds), the way pd2save's stash_put takes it: the page offers Shared counter / To counters for these.
     `ch`: the character already read, so its file is not parsed again."""
@@ -1208,7 +1860,11 @@ def _merc_inactive(t, merc: dict, objs: list) -> dict[int, str]:
                     where = mercmod.SLOT_NAMES.get(loc, f"body location {loc}")
                     off[i] = f"belongs in the {where}"
                 else:
-                    why = sheetmod._quiver_ok(t, in_hand[i], hands) if i in in_hand else ""
+                    why = (
+                        sheetmod._quiver_ok(t, in_hand[i], hands)
+                        if i in in_hand
+                        else ""
+                    )
                     if not why:
                         continue
                     off[i] = why
@@ -1341,30 +1997,59 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     hc = bool(sm.get("hardcore"))
     try:
         st = mgr.run("stash", {"hardcore": hc})
-        stash = {"owner": HC_SHARED if hc else "shared", "items": st["items"], "tabs": st.get("tabs"),
-                 "grid": (st.get("grids") or {}).get("shared"), "gold": (st.get("summary") or {}).get("gold"),
-                 "writable": (st.get("summary") or {}).get("writable", True)}
-        stash["counters"] = _counters(mgr, hc)   # empty when the stash's format is not mapped
+        stash = {
+            "owner": HC_SHARED if hc else "shared",
+            "items": st["items"],
+            "tabs": st.get("tabs"),
+            "grid": (st.get("grids") or {}).get("shared"),
+            "gold": (st.get("summary") or {}).get("gold"),
+            "writable": (st.get("summary") or {}).get("writable", True),
+        }
+        stash["counters"] = _counters(
+            mgr, hc
+        )  # empty when the stash's format is not mapped
     except (Refused, OSError, ValueError) as e:
         sf = HC_STASH_FILE if hc else STASH_FILE
-        stash = {"owner": HC_SHARED if hc else "shared", "items": [], "note": str(e),
-                 "present": (mgr.save_dir / sf).is_file()}
-        if not stash["present"]:   # gone from the Save folder: its Backups can put a copy back
+        stash = {
+            "owner": HC_SHARED if hc else "shared",
+            "items": [],
+            "note": str(e),
+            "present": (mgr.save_dir / sf).is_file(),
+        }
+        if not stash[
+            "present"
+        ]:  # gone from the Save folder: its Backups can put a copy back
             stash["backed_up"] = mgr.has_backups(sf)
             if stash["backed_up"]:
                 kind = "hardcore shared stash" if hc else "shared stash"
-                stash["note"] = (f"No {kind} file in the Save folder. BISburg kept copies of it: Backups, then "
-                                 f"{kind.capitalize()}, puts one back.")
+                stash["note"] = (
+                    f"No {kind} file in the Save folder. BISburg kept copies of it: Backups, then "
+                    f"{kind.capitalize()}, puts one back."
+                )
     merc = s.get("mercenary") or {}
-    out = {"name": sm["name"], "summary": sm, "stats": s.get("stats") or {}, "skills": s.get("skills") or [],
-           "tabs": (s.get("skill_tree") or {}).get("tabs") or [], "items": s.get("items") or [],
-           "grids": s.get("grids") or {}, "equip_layout": s.get("equip_layout"),
-           "belt_boxes": s.get("belt_boxes"),
-           "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s),
-           "base": class_base(mgr, sm["name"])}
+    out = {
+        "name": sm["name"],
+        "summary": sm,
+        "stats": s.get("stats") or {},
+        "skills": s.get("skills") or [],
+        "tabs": (s.get("skill_tree") or {}).get("tabs") or [],
+        "items": s.get("items") or [],
+        "grids": s.get("grids") or {},
+        "equip_layout": s.get("equip_layout"),
+        "belt_boxes": s.get("belt_boxes"),
+        "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc},
+        "stash": stash,
+        "progress": _progress(s),
+        "base": class_base(mgr, sm["name"]),
+    }
     # the inventory's charms: with the worn items and the mercenary's, what Perfect rolls and Min-max gear change
-    out["charms"] = sum(1 for i in out["items"] if i.get("mode") == MODE_STORED and i.get("page") == PAGE_INVENTORY
-                        and mgr.tables.is_type(str(i.get("code") or ""), "char"))
+    out["charms"] = sum(
+        1
+        for i in out["items"]
+        if i.get("mode") == MODE_STORED
+        and i.get("page") == PAGE_INVENTORY
+        and mgr.tables.is_type(str(i.get("code") or ""), "char")
+    )
     try:
         ch = mgr.load_char(sm["name"])[1]
     except (Refused, OSError):

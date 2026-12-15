@@ -37,16 +37,36 @@ import struct
 from .items import FLAG_IDENTIFIED, MODE_EQUIPPED, Item
 from .tables import Tables, _int
 
-OFF_MERC_FLAGS, OFF_MERC_SEED, OFF_MERC_NAME, OFF_MERC_ID, OFF_MERC_EXP = 175, 179, 183, 185, 187
-MERC_DEAD = 0x10000          # D2Common Units.h UNITFLAG_ISDEAD
-FLAG_BROKEN = 8              # D2Items.h IFLAG_BROKEN = 0x100
-EXPANSION = "100"            # Hireling.txt Version of the rows an expansion game uses
+OFF_MERC_FLAGS, OFF_MERC_SEED, OFF_MERC_NAME, OFF_MERC_ID, OFF_MERC_EXP = (
+    175,
+    179,
+    183,
+    185,
+    187,
+)
+MERC_DEAD = 0x10000  # D2Common Units.h UNITFLAG_ISDEAD
+FLAG_BROKEN = 8  # D2Items.h IFLAG_BROKEN = 0x100
+EXPANSION = "100"  # Hireling.txt Version of the rows an expansion game uses
 
 # Body locations (pd2save items.EQUIP_SLOTS) of the Inventory.txt merc panel boxes.
-PANEL_BOXES = (("head", 1), ("torso", 3), ("rArm", 4), ("lArm", 5), ("belt", 8), ("feet", 9),
-               ("gloves", 10))
-SLOT_NAMES = {1: "head", 3: "torso", 4: "right hand", 5: "left hand", 8: "belt", 9: "feet",
-              10: "gloves"}
+PANEL_BOXES = (
+    ("head", 1),
+    ("torso", 3),
+    ("rArm", 4),
+    ("lArm", 5),
+    ("belt", 8),
+    ("feet", 9),
+    ("gloves", 10),
+)
+SLOT_NAMES = {
+    1: "head",
+    3: "torso",
+    4: "right hand",
+    5: "left hand",
+    8: "belt",
+    9: "feet",
+    10: "gloves",
+}
 RIGHT, LEFT = 4, 5
 
 # Armour every merc wears (PD2 wiki: "All mercenaries can equip helms, chests, gloves, boots, & belts").
@@ -60,12 +80,26 @@ ARMOR_SLOTS = {"helm": 1, "tors": 3, "glov": 10, "boot": 9, "belt": 8}
 #   4 Ascendants: staves.
 #   5 Barbarians: swords, axes, tipped maces/hammers (all maces except clubs), Barbarian helms.
 GEAR_RULES = {
-    1: {"weapon": ("bow", "xbow"), "left": ("bowq", "xboq"), "two_handed": True, "classes": {"ama"}},
+    1: {
+        "weapon": ("bow", "xbow"),
+        "left": ("bowq", "xboq"),
+        "two_handed": True,
+        "classes": {"ama"},
+    },
     2: {"weapon": ("pole", "spea"), "left": (), "two_handed": True, "classes": set()},
-    3: {"weapon": ("swor", "wand", "scep", "mace", "orb"), "left": ("shie", "ashd"), "two_handed": False,
-        "classes": {"pal", "sor"}},
+    3: {
+        "weapon": ("swor", "wand", "scep", "mace", "orb"),
+        "left": ("shie", "ashd"),
+        "two_handed": False,
+        "classes": {"pal", "sor"},
+    },
     4: {"weapon": ("staf",), "left": (), "two_handed": True, "classes": set()},
-    5: {"weapon": ("swor", "axe", "mace", "hamm"), "left": (), "two_handed": True, "classes": {"bar"}},
+    5: {
+        "weapon": ("swor", "axe", "mace", "hamm"),
+        "left": (),
+        "two_handed": True,
+        "classes": {"bar"},
+    },
 }
 
 
@@ -78,12 +112,16 @@ def exp_for_level(exp_per_lvl: int, level: int) -> int:
 
 
 def max_merc_level(t: Tables) -> int:
-    return t.max_level() - 1   # the game stops merc experience at MaxLvl - 1
+    return t.max_level() - 1  # the game stops merc experience at MaxLvl - 1
 
 
 # ------------------------------------------------------------------ Hireling.txt
 def _rows(t: Tables) -> list[dict[str, str]]:
-    return [r for r in t.hirelings if r.get("Version", "").strip() == EXPANSION and r.get("Id", "").strip()]
+    return [
+        r
+        for r in t.hirelings
+        if r.get("Version", "").strip() == EXPANSION and r.get("Id", "").strip()
+    ]
 
 
 def types(t: Tables) -> dict[int, dict]:
@@ -97,14 +135,22 @@ def types(t: Tables) -> dict[int, dict]:
         if ent is None:
             hd = r.get("HireDesc", "").strip()
             ent = out[mid] = {
-                "id": mid, "act": _int(r.get("Act", "")), "hireling": r.get("Hireling", "").strip(),
-                "subtype": r.get("SubType", "").strip(), "difficulty": _int(r.get("Difficulty", "")),
-                "class": _int(r.get("Class", "")), "exp_per_lvl": _int(r.get("Exp/Lvl", "")),
-                "name_first": r.get("NameFirst", "").strip(), "name_last": r.get("NameLast", "").strip(),
-                "variant": _variant(t, hd, r), "rows": [],
+                "id": mid,
+                "act": _int(r.get("Act", "")),
+                "hireling": r.get("Hireling", "").strip(),
+                "subtype": r.get("SubType", "").strip(),
+                "difficulty": _int(r.get("Difficulty", "")),
+                "class": _int(r.get("Class", "")),
+                "exp_per_lvl": _int(r.get("Exp/Lvl", "")),
+                "name_first": r.get("NameFirst", "").strip(),
+                "name_last": r.get("NameLast", "").strip(),
+                "variant": _variant(t, hd, r),
+                "rows": [],
             }
         ent["rows"].append(r)
-    for ent in out.values():  # file order is level order; keep it the game's way regardless
+    for (
+        ent
+    ) in out.values():  # file order is level order; keep it the game's way regardless
         ent["rows"].sort(key=lambda r: _int(r.get("Level", "")))
         ent["hire_level"] = _int(ent["rows"][0].get("Level", ""))
     return out
@@ -156,7 +202,6 @@ def base_stats(info: dict, level: int) -> dict:
     }
 
 
-
 def hire_cost(info: dict, level: int) -> int:
     """The gold a roster merc of `level` costs (brain merc-hire-cost-from-the-hireling-row, D1193.2; D2Common
     MONSTERS_HirelingInit, ordinal 10458, the one function the hire list and the hiring both ask): the Id's hire row
@@ -176,10 +221,13 @@ def base_damage(info: dict, level: int) -> tuple[int, int]:
     r = row_for_level(info, level)
     ups = level - _int(r.get("Level", ""))
     g = lambda k: _int(r.get(k, ""))  # noqa: E731
-    per = int(ups * g("Dmg/Lvl") / 8)   # cdq / and 7 / sar 3: rounds toward 0
+    per = int(ups * g("Dmg/Lvl") / 8)  # cdq / and 7 / sar 3: rounds toward 0
     return max(g("Dmg-Min") + per, 0), max(g("Dmg-Max") + per, 1)
 
-_NAME_TAG = re.compile(r"^(?:A\d|Merc)\s+")   # the act or "Merc" tag PD2 puts in front of a mercenary copy's Skills.txt name
+
+_NAME_TAG = re.compile(
+    r"^(?:A\d|Merc)\s+"
+)  # the act or "Merc" tag PD2 puts in front of a mercenary copy's Skills.txt name
 
 
 def _passive_stats(row: dict[str, str]) -> set[str]:
@@ -205,12 +253,23 @@ def skill_label(t: Tables, sid: int) -> str:
         return t.skill_name(sid)
     desc = row.get("skilldesc", "").strip()
     if desc:
-        owners = [s for s, r in t.skills.items() if s != sid and r.get("charclass", "").strip()
-                  and r.get("skilldesc", "").strip() == desc]
+        owners = [
+            s
+            for s, r in t.skills.items()
+            if s != sid
+            and r.get("charclass", "").strip()
+            and r.get("skilldesc", "").strip() == desc
+        ]
     else:
         mine = _passive_stats(row)
-        owners = [s for s, r in t.skills.items() if r.get("charclass", "").strip()
-                  and r.get("passive", "").strip() == "1" and _passive_stats(r) and _passive_stats(r) <= mine]
+        owners = [
+            s
+            for s, r in t.skills.items()
+            if r.get("charclass", "").strip()
+            and r.get("passive", "").strip() == "1"
+            and _passive_stats(r)
+            and _passive_stats(r) <= mine
+        ]
     if len(owners) == 1:
         return t.skill_name(owners[0])
     name = t.skill_name(sid)
@@ -220,7 +279,9 @@ def skill_label(t: Tables, sid: int) -> str:
 def _by_name(t: Tables) -> dict:
     """Skills.txt `skill` -> id (the last row of a name), kept per Tables: read only (D894.3)."""
     if "_merc_by_name" not in t._extra:
-        t._extra["_merc_by_name"] = {row.get("skill", "").strip(): sid for sid, row in t.skills.items()}
+        t._extra["_merc_by_name"] = {
+            row.get("skill", "").strip(): sid for sid, row in t.skills.items()
+        }
     return t._extra["_merc_by_name"]
 
 
@@ -239,7 +300,14 @@ def skills(t: Tables, info: dict, level: int) -> list[dict]:
             break
         if level < _int(t.skills[sid].get("reqlevel", ""), 1):
             continue
-        slvl = min(max(_int(r.get(f"Level{n}", "")) + (ups * _int(r.get(f"LvlPerLvl{n}", "")) >> 5), 0), 32)
+        slvl = min(
+            max(
+                _int(r.get(f"Level{n}", ""))
+                + (ups * _int(r.get(f"LvlPerLvl{n}", "")) >> 5),
+                0,
+            ),
+            32,
+        )
         if slvl > 0:
             out.append({"id": sid, "name": skill_label(t, sid), "level": slvl})
     return out
@@ -266,14 +334,27 @@ def attack_chances(t: Tables, info: dict, level: int) -> dict:
             break
         if sid not in have or _int(t.skills[sid].get("aitype")) == 1:
             continue
-        c = _int(r.get(f"Chance{n}", "")) + ups * _int(r.get(f"ChancePerLvl{n}", "")) // 4 + (1 if first else 0)
+        c = (
+            _int(r.get(f"Chance{n}", ""))
+            + ups * _int(r.get(f"ChancePerLvl{n}", "")) // 4
+            + (1 if first else 0)
+        )
         first = False
         if c > 0:
             weights[sid] = weights.get(sid, 0) + c
     default = _int(r.get("DefaultChance", ""))
-    auras = {sid: c for sid, c in weights.items() if t.skills[sid].get("aura", "").strip() == "1"}
+    auras = {
+        sid: c
+        for sid, c in weights.items()
+        if t.skills[sid].get("aura", "").strip() == "1"
+    }
     hits = {sid: c for sid, c in weights.items() if sid not in auras}
-    return {"attack": default, "skills": hits, "other": auras, "total": default + sum(weights.values())}
+    return {
+        "attack": default,
+        "skills": hits,
+        "other": auras,
+        "total": default + sum(weights.values()),
+    }
 
 
 def names(t: Tables, info: dict) -> list[str] | None:
@@ -288,7 +369,10 @@ def panel(t: Tables) -> dict | None:
         return None
     boxes = {}
     for col, loc in PANEL_BOXES:
-        left, top = _int(row.get(col + "Left", ""), -1), _int(row.get(col + "Top", ""), -1)
+        left, top = (
+            _int(row.get(col + "Left", ""), -1),
+            _int(row.get(col + "Top", ""), -1),
+        )
         w, h = _int(row.get(col + "Width", "")), _int(row.get(col + "Height", ""))
         if left >= 0 and top >= 0 and w > 0 and h > 0:
             boxes[SLOT_NAMES[loc]] = [left, top, w, h]
@@ -298,9 +382,15 @@ def panel(t: Tables) -> dict | None:
     for b in boxes.values():
         b[0] -= x0
         b[1] -= y0
-    return {"slots": boxes, "width": max(b[0] + b[2] for b in boxes.values()),
-            "height": max(b[1] + b[3] for b in boxes.values()),
-            "cell": [_int(row.get("gridBoxWidth", ""), 29), _int(row.get("gridBoxHeight", ""), 29)]}
+    return {
+        "slots": boxes,
+        "width": max(b[0] + b[2] for b in boxes.values()),
+        "height": max(b[1] + b[3] for b in boxes.values()),
+        "cell": [
+            _int(row.get("gridBoxWidth", ""), 29),
+            _int(row.get("gridBoxHeight", ""), 29),
+        ],
+    }
 
 
 def slot_locations(t: Tables) -> set[int]:
@@ -348,15 +438,24 @@ def _kind(t: Tables, it: Item) -> str:
 
 def _is_broken(it: Item) -> bool:
     """Broken as the game takes it: the saved broken flag, or no durability left of a max above 0 (sheet._broken)."""
-    return bool(it.flag(FLAG_BROKEN) or (it.durability and it.durability[1] > 0 and it.durability[0] <= 0))
+    return bool(
+        it.flag(FLAG_BROKEN)
+        or (it.durability and it.durability[1] > 0 and it.durability[0] <= 0)
+    )
 
 
 def _counted(others: list[Item]) -> list[Item]:
     """The worn items whose stats the mercenary has: not broken and identified."""
-    return [o for o in others if not _is_broken(o) and (o.compact or o.flag(FLAG_IDENTIFIED))]
+    return [
+        o
+        for o in others
+        if not _is_broken(o) and (o.compact or o.flag(FLAG_IDENTIFIED))
+    ]
 
 
-def merc_have(level: int, stats: dict, others: list[Item], t: Tables | None = None) -> dict[str, int]:
+def merc_have(
+    level: int, stats: dict, others: list[Item], t: Tables | None = None
+) -> dict[str, int]:
     """The mercenary's level and effective strength/dexterity with `others` counted, as the game's
     requirement check reads them (D2Common 6FD76DB0: the unit's current stats). With `t`, worked out by
     the sheet's own arithmetic (sheet.compute_merc, the stats before the requirement refresh): each
@@ -365,35 +464,63 @@ def merc_have(level: int, stats: dict, others: list[Item], t: Tables | None = No
     op 2: value x level >> op param). Without `t`, the counted items' plain strength and dexterity."""
     worn = _counted(others)
     if t is None:
+
         def plain(stat: str) -> int:
-            return sum(s["value"] for o in worn for s in o.own_stats() if s.get("stat") == stat)
-        return {"level": level, "str": stats["strength"] + plain("strength"),
-                "dex": stats["dexterity"] + plain("dexterity")}
+            return sum(
+                s["value"] for o in worn for s in o.own_stats() if s.get("stat") == stat
+            )
+
+        return {
+            "level": level,
+            "str": stats["strength"] + plain("strength"),
+            "dex": stats["dexterity"] + plain("dexterity"),
+        }
     from . import sheet as sheetmod
-    ctx = sheetmod.Ctx(t=t, level=level, class_id=0, ops=sheetmod._op_table(t), player=False, lean=True,
-                       base={("strength", 0): stats["strength"], ("dexterity", 0): stats["dexterity"]})
-    ws = [sheetmod.Worn(o, sheetmod._slot_name(o), sheetmod._item_name(t, o)) for o in worn]
+
+    ctx = sheetmod.Ctx(
+        t=t,
+        level=level,
+        class_id=0,
+        ops=sheetmod._op_table(t),
+        player=False,
+        lean=True,
+        base={("strength", 0): stats["strength"], ("dexterity", 0): stats["dexterity"]},
+    )
+    ws = [
+        sheetmod.Worn(o, sheetmod._slot_name(o), sheetmod._item_name(t, o))
+        for o in worn
+    ]
     for w in ws:
         ctx.parts.extend(sheetmod._own_parts(t, w))
     for label, kind, st in sheetmod.set_lists(t, ws):
         if kind != "note":
             sheetmod._add_list(t, ctx, label, kind, st)
     sheetmod._rebuild(ctx)
-    return {"level": level, "str": sheetmod.total(ctx, "strength"), "dex": sheetmod.total(ctx, "dexterity")}
+    return {
+        "level": level,
+        "str": sheetmod.total(ctx, "strength"),
+        "dex": sheetmod.total(ctx, "dexterity"),
+    }
 
 
-def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: list[Item]) -> int:
+def check_item(
+    t: Tables, act: int, level: int, stats: dict, it: Item, others: list[Item]
+) -> int:
     """The slot `it` goes to on this merc, after every rule; MercError naming the first rule broken.
     `others`: the merc's other worn items (what merc_have counts of them: their strength and dexterity
     with sockets, per-level stats and the set bonuses that are on, as the game checks the unit's
     current stats; broken or unidentified ones give none; auras are not counted)."""
     d = t.item(it.code)
-    if d and d.quest:   # the tables decide: flag bit 0 is also set on ordinary items a hireling already wears
+    if (
+        d and d.quest
+    ):  # the tables decide: flag bit 0 is also set on ordinary items a hireling already wears
         raise MercError("quest items cannot be given to a mercenary")
     loc = slot_for(t, act, it)
     cls = _type_class(t, it)
     if cls and cls not in GEAR_RULES[act]["classes"]:
-        raise MercError(f"{_kind(t, it)} are class items ({cls}); an act {act} mercenary cannot use them")
+        raise MercError(
+            f"{_kind(t, it)} are class items ({cls}); an act {act} mercenary cannot use them"
+        )
     if not it.compact and not it.flag(FLAG_IDENTIFIED):
         raise MercError("the item is not identified")
     if _is_broken(it):
@@ -406,11 +533,22 @@ def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: l
     return loc
 
 
-def edit_problem(t: Tables, act: int, level: int, stats: dict,
-                 before_items: list[Item], after_items: list[Item], idx: int) -> str | None:
+def edit_problem(
+    t: Tables,
+    act: int,
+    level: int,
+    stats: dict,
+    before_items: list[Item],
+    after_items: list[Item],
+    idx: int,
+) -> str | None:
     """First worn-item rule broken by editing `before_items[idx]` to `after_items[idx]`, or None."""
-    req_before = before_items[idx].requirements(t) if 0 <= idx < len(before_items) else None
-    req_after = after_items[idx].requirements(t) if 0 <= idx < len(after_items) else None
+    req_before = (
+        before_items[idx].requirements(t) if 0 <= idx < len(before_items) else None
+    )
+    req_after = (
+        after_items[idx].requirements(t) if 0 <= idx < len(after_items) else None
+    )
     for j, m_it in enumerate(after_items):
         if m_it.mode != MODE_EQUIPPED:
             continue
@@ -431,7 +569,8 @@ def edit_problem(t: Tables, act: int, level: int, stats: dict,
             if j == idx and req_before is not None and req_after is not None:
                 have = merc_have(level, stats, others, t)
                 raised = any(
-                    req_after.get(k, 0) > req_before.get(k, 0) and req_after.get(k, 0) > have[k]
+                    req_after.get(k, 0) > req_before.get(k, 0)
+                    and req_after.get(k, 0) > have[k]
                     for k in ("level", "str", "dex")
                 )
             if passed_before or raised:
@@ -439,7 +578,9 @@ def edit_problem(t: Tables, act: int, level: int, stats: dict,
     return None
 
 
-def check_gear(t: Tables, act: int, level: int, stats: dict, items: list[Item]) -> list[str]:
+def check_gear(
+    t: Tables, act: int, level: int, stats: dict, items: list[Item]
+) -> list[str]:
     """Problems with every worn item for a merc of this act/level (empty list = all fine)."""
     out = []
     for it in items:
@@ -457,15 +598,32 @@ def check_gear(t: Tables, act: int, level: int, stats: dict, items: list[Item]) 
 # ------------------------------------------------------------------ header
 def header(prefix: bytes | bytearray) -> dict:
     flags, seed, name, mid, exp = struct.unpack_from("<IIHHI", prefix, OFF_MERC_FLAGS)
-    return {"flags": flags, "seed": seed, "name_index": name, "id": mid, "experience": exp}
+    return {
+        "flags": flags,
+        "seed": seed,
+        "name_index": name,
+        "id": mid,
+        "experience": exp,
+    }
 
 
-def write_header(prefix: bytearray, *, flags: int, seed: int, name_index: int, mid: int, exp: int) -> None:
-    struct.pack_into("<IIHHI", prefix, OFF_MERC_FLAGS, flags, seed, name_index, mid, exp)
+def write_header(
+    prefix: bytearray, *, flags: int, seed: int, name_index: int, mid: int, exp: int
+) -> None:
+    struct.pack_into(
+        "<IIHHI", prefix, OFF_MERC_FLAGS, flags, seed, name_index, mid, exp
+    )
 
 
 def rules_summary() -> dict:
     """What each act's merc may hold, as ItemTypes codes (for the page and the chat)."""
-    return {str(a): {"armor": sorted(ARMOR_SLOTS), "weapon": list(r["weapon"]), "left_hand": list(r["left"]),
-                     "two_handed": r["two_handed"], "class_items": sorted(r["classes"])}
-            for a, r in GEAR_RULES.items()}
+    return {
+        str(a): {
+            "armor": sorted(ARMOR_SLOTS),
+            "weapon": list(r["weapon"]),
+            "left_hand": list(r["left"]),
+            "two_handed": r["two_handed"],
+            "class_items": sorted(r["classes"]),
+        }
+        for a, r in GEAR_RULES.items()
+    }
