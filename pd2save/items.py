@@ -285,11 +285,14 @@ class Item:
         """Level / strength / dexterity needed, zero entries left out, as the game checks them.
 
         Level (D2Common 6FD76190, ITEMS_GetLevelRequirement): the highest of the base's, the
-        unique/set row's "lvl req", the magic or rare affixes' "levelreq" (with the automagic affix's),
-        the socketed items', and each own +single-skill's Skills.txt reqlevel and +non-class-skill's
-        reqlevel + 6 (+0 when `class_id` is given and the skill is that class's; None is the game's
-        non-player case); then the item_levelreq stats are added, floored at 0. A crafted item gets
-        no bonus: vanilla's +10 and +3 per affix is gone in PD2 (DECISIONS 61, D272.1).
+        unique/set row's "lvl req", the magic, rare or crafted affixes' (with the automagic affix's)
+        "levelreq", or "classlevelreq" when the affix's "class" is `class_id`'s (of Teleportation on
+        an amulet: 18 for a Sorceress, 48 for any other class and for None), the socketed items',
+        and each own +single-skill's Skills.txt reqlevel and +non-class-skill's reqlevel + 6 (+0
+        when `class_id` is given and the skill is that class's); None is the game's non-player case
+        (a mercenary, the shared stash). Then the item_levelreq stats are added, floored at 0. A
+        crafted item gets no bonus: vanilla's +10 and +3 per affix is gone in PD2 (DECISIONS 61,
+        D272.1).
         Strength/dexterity (D2Common 6FD76DB0): base + DATATBLS_ApplyRatio(base, percent, 100)
         (6FD511E0, truncated toward zero, so -25% of 125 is -31, not -32), the percent being the item's
         requirement-percent stat (its own and its socketed runes', e.g. Hel), then -10 when ethereal."""
@@ -309,13 +312,18 @@ class Item:
             affixes += [t.magic_affix(True, i) for i in self.rare_suffixes]
         if self.quality in (4, 6):   # the automagic affix counts for magic and rare items only (D2MOO
             affixes.append(t.automagic_row(self.automagic))   # D2Common ITEMS_GetLevelRequirement)
+        code = (
+            CLASS_CODES[class_id]
+            if class_id is not None and 0 <= class_id < len(CLASS_CODES)
+            else None
+        )
         for row in affixes:
             if row:
-                lvl = max(lvl, _int0(row.get("levelreq", "")))
+                own_class = code is not None and row.get("class", "").strip() == code
+                lvl = max(lvl, _int0(row.get("classlevelreq" if own_class else "levelreq", "")))
         for ch in self.children:
             lvl = max(lvl, ch.requirements(t, class_id).get("level", 0))
         own = self.own_stats()
-        code = CLASS_CODES[class_id] if class_id is not None and 0 <= class_id < len(CLASS_CODES) else None
         for s in own:
             if s["stat"] in ("item_singleskill", "item_nonclassskill"):
                 row = t.skills.get(s.get("param"), {}) or {}

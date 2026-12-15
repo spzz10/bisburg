@@ -144,7 +144,15 @@ def automagic_piece(t: Tables, auto: int, code: str, ilvl: int) -> Piece | None:
     except ForgeError:
         return None
     rng = _ranges(t, props, t.item(code), t.is_type(code, "weap"), ilvl)
-    return Piece("automagic", auto, rng, _int(row.get("levelreq")), label=row.get("Name", "").strip())
+    return Piece(
+        "automagic",
+        auto,
+        rng,
+        _int(row.get("levelreq")),
+        cls=row.get("class", "").strip(),
+        classlevelreq=_int(row.get("classlevelreq")),
+        label=row.get("Name", "").strip(),
+    )
 
 
 def corruption_piece(t: Tables, code: str, quality: int, ilvl: int, ethereal: bool, stats: dict,

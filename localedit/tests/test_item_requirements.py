@@ -1,7 +1,8 @@
 """Item requirements equal the game's check (D2Common 6FD76DB0 / 6FD76190 / 6FD511E0): a requirement
-percent is applied with the truncating ratio (-25% of 125 is -31, so 94, not 93), and the level
+percent is applied with the truncating ratio (-25% of 125 is -31, so 94, not 93), the level
 requirement counts the item's +single-skill and +non-class-skill Skills.txt reqlevel (+6 for a
-non-class skill unless it is the wearer's class)."""
+non-class skill unless it is the wearer's class), and a magic, rare or crafted affix whose class is
+the wearer's needs its classlevelreq, not its levelreq."""
 
 from __future__ import annotations
 
@@ -24,6 +25,45 @@ else:
 
 WHO = "shteinburgstein"
 AMAZON, PALADIN, BARBARIAN = (CLASS_CODES.index(c) for c in ("ama", "pal", "bar"))
+SORCERESS, NECROMANCER = (CLASS_CODES.index(c) for c in ("sor", "nec"))
+QUALITY = {"magic": 4, "rare": 6, "crafted": 8}
+
+
+def _affix_id(suffix: bool, name: str, itype: str):
+    """(saved id, row) of the named MagicPrefix/MagicSuffix row that rolls on `itype`, or (None, None)."""
+    rows = TABLES.magic_suffixes if suffix else TABLES.magic_prefixes
+    for idx in range(1, len(rows) + 1):
+        row = TABLES.magic_affix(suffix, idx)
+        if row and row.get("Name", "").strip() == name:
+            if itype in (row.get(f"itype{i}", "").strip() for i in range(1, 8)):
+                return idx, row
+    return None, None
+
+
+def _fillers(
+    code: str, ilvl: int, quality: int, suffix: bool, n: int, groups: set, cap: int
+) -> list:
+    """Up to n affix ids that roll on the base, of no class, of groups not yet in `groups` (added to
+    it), each needing at most level `cap`."""
+    rows = TABLES.magic_suffixes if suffix else TABLES.magic_prefixes
+    out = []
+    for idx in range(1, len(rows) + 1):
+        if len(out) == n:
+            break
+        row = TABLES.magic_affix(suffix, idx)
+        if (
+            not row
+            or row.get("class", "").strip()
+            or int(row.get("levelreq") or 0) > cap
+        ):
+            continue
+        grp = row.get("group", "").strip()
+        if grp and grp in groups:
+            continue
+        if forge.affix_ok(TABLES, suffix, idx, code, ilvl, quality) is None:
+            groups.add(grp)
+            out.append(idx)
+    return out
 
 
 def _trunc_pct(base: int, pct: int) -> int:
@@ -157,6 +197,67 @@ class ItemRequirements(unittest.TestCase):
             it.requirements(TABLES, self.ch.class_id)["level"], max(reqs) + 6
         )  # 36
         self.assertEqual(it.requirements(TABLES, BARBARIAN)["level"], max(reqs))  # 30
+
+    # -------------------------------------------------------------- class affixes' level
+    def class_affix_item(
+        self, quality: str, name: str, itype: str, code: str, slot: str
+    ):
+        """A forged `quality` `code` with the class suffix `name` (its row for `itype`) and other
+        affixes of no class needing at most its classlevelreq, so that suffix sets the level."""
+        sid, row = _affix_id(True, name, itype)
+        if row is None:
+            self.skipTest(f"no {name} row for {itype}")
+        spec, ilvl = {"quality": quality, "base": code, "ilvl": 90, "automagic": 0}, 90
+        if quality == "crafted":
+            recipes = forge.craft_recipes(TABLES, code, False)
+            if not recipes:
+                self.skipTest(f"no crafting recipe takes {code}")
+            spec = {"quality": quality, "base": code, "id": recipes[0]["id"]}
+            ilvl = recipes[0]["max_ilvl"]
+        q, groups = QUALITY[quality], {row.get("group", "").strip()}
+        cap = int(row.get("classlevelreq") or 0)
+        pres, sufs = {"magic": (1, 0), "rare": (3, 2), "crafted": (2, 1)}[quality]
+        spec["prefixes"] = _fillers(code, ilvl, q, False, pres, groups, cap)
+        spec["suffixes"] = [sid] + _fillers(code, ilvl, q, True, sufs, groups, cap)
+        try:
+            it = forge.build(TABLES, spec)[0]
+        except forge.ForgeError as e:
+            self.skipTest(f"{quality} {name}: {e}")
+        self.assertEqual(it.quality, q)
+        return it, row, sheet.Worn(it, slot, it.name(TABLES))
+
+    def assert_class_level(self, it, row, w, own: int, other: int) -> None:
+        """classlevelreq for `own`, levelreq for `other` and for no class (a mercenary, the shared
+        stash); the worn-gear check passes for `own` at classlevelreq, and not for `other`."""
+        low, high = int(row["classlevelreq"]), int(row["levelreq"])
+        self.assertLess(low, high)
+        self.assertEqual(it.requirements(TABLES, own)["level"], low)
+        self.assertEqual(it.requirements(TABLES, other)["level"], high)
+        self.assertEqual(it.requirements(TABLES)["level"], high)
+        for cls, want in ((own, ""), (other, f"needs level {high} (has {low})")):
+            ctx = sheet.Ctx(
+                TABLES,
+                level=low,
+                class_id=cls,
+                base={("strength", 0): 500, ("dexterity", 0): 500},
+            )
+            self.assertEqual(sheet._reqs_ok(TABLES, ctx, w, [w]), want)
+
+    def test_teleportation_amulet_by_class(self):
+        for quality in QUALITY:  # of Teleportation: levelreq 48, Sorceress 18
+            with self.subTest(quality):
+                it, row, w = self.class_affix_item(
+                    quality, "of Teleportation", "amul", "amu", "neck"
+                )
+                self.assert_class_level(it, row, w, SORCERESS, PALADIN)
+
+    def test_lower_resistance_staff_by_class(self):
+        for quality in QUALITY:  # of Lower Resistance: levelreq 72, Necromancer 30
+            with self.subTest(quality):
+                it, row, w = self.class_affix_item(
+                    quality, "of Lower Resistance", "staf", "cst", "right hand"
+                )
+                self.assert_class_level(it, row, w, NECROMANCER, SORCERESS)
 
     # -------------------------------------------------------------- the worn-gear check
     def test_reqs_ok_one_point_under(self):
