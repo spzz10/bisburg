@@ -1911,7 +1911,7 @@ def _str_dex_gap(t, level: int, evals: list) -> tuple[int, int, int] | None:
             it = w.item
             if sheetmod._broken(it):
                 continue
-            req = it.requirements(t)
+            req = it.requirements(t, ctx.class_id)
             if req.get("level", 0) > level:
                 continue
             if sheetmod._class_ok(t, ctx, it) or sheetmod._quiver_ok(t, w, worn):

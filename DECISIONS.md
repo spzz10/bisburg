@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: item requirements match the game's requirement check
+
+- A requirement percent (Gore Rider's -25%, a Hel rune's -15%) is applied as the game does (D2Common 6FD76DB0,
+  DATATBLS_ApplyRatio 6FD511E0): truncated toward zero, not floored. Gore Rider needs 94 Strength (125 - 31), not 93;
+  Templar's Might 198, Tal Rasha's Howling Wind 84, Trang-Oul's Girth 91. The app said an item could be worn one point
+  too early; a positive percent gives the same number as before. The search answers and base ranking use the same rule.
+- The level requirement (D2Common 6FD76190) counts the item's own +single-skill stats (the skill's Skills.txt
+  `reqlevel`) and +non-class-skill stats (`reqlevel` + 6, + 0 when the skill is the wearer's class), then adds the
+  item-level-requirement stat. Pluckeye (+3 Cold Arrow) needs level 12, but 7 for an Amazon; a Druid's Crystal Sword with
+  Barbarian warcries needs 36. A character's own item uses that character's class; a mercenary's or shared-stash item
+  gets the +6, the game's non-player case.
+
 ## Unreleased: set items show their partial-set bonuses, and Edit item personalizes
 
 - An item's tooltip and the change preview show a set item's own partial-set bonus lists in the game's green,

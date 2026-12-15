@@ -958,7 +958,8 @@ def _reqs_ok(t: Tables, ctx: Ctx, w: Worn, worn: list[Worn]) -> str:
     """D2Game 6FCF1830, the test both passes of the refresh use: the requirement check (D2Common
     6FD76DB0: level, strength, dexterity and class), then for a quiver its bow beside it. '' = passes."""
     it = w.item
-    req = _kept("requirements", t, it, None, lambda: it.requirements(t))
+    cls = ctx.class_id if ctx.player else None
+    req = _kept("requirements", t, it, cls, lambda: it.requirements(t, cls))
     have = {"level": ctx.level, "str": total(ctx, "strength"), "dex": total(ctx, "dexterity")}
     for k, label in (("level", "level"), ("str", "strength"), ("dex", "dexterity")):
         if req.get(k, 0) > have[k]:

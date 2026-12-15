@@ -990,7 +990,9 @@ class SaveManager:
                 missing = sheetmod.missing_life(owner, t, items)
             except Exception:  # noqa: BLE001 - a sheet that cannot be worked out must not stop the item list
                 missing = None
-        out = [dict(it.describe(t, level, missing_life=missing), index=i, key=keys[i]) for i, it in enumerate(items)]
+        cls = owner.class_id if owner is not None else None
+        out = [dict(it.describe(t, level, missing_life=missing, class_id=cls), index=i, key=keys[i])
+               for i, it in enumerate(items)]
         if shared:  # in the shared stash the item's location is its tab (see parse_where)
             for d, it in zip(out, items):
                 if it.mode == MODE_STORED and it.page == PAGE_STASH:
@@ -3252,12 +3254,13 @@ class SaveManager:
         except (forger.ForgeError, TypeError) as e:
             raise Refused(str(e)) from e
 
-    def _forge(self, spec: dict, level: int | None = None) -> tuple[Item, dict, dict]:
+    def _forge(self, spec: dict, level: int | None = None,
+               class_id: int | None = None) -> tuple[Item, dict, dict]:
         try:
             it, p = forger.build(self.tables, spec)
         except forger.ForgeError as e:
             raise Refused(str(e)) from e
-        return it, p, it.describe(self.tables, level)
+        return it, p, it.describe(self.tables, level, class_id=class_id)
 
     def op_forge_preview(self, spec: dict, level: int | None = None) -> dict:
         """What forge_item would make, without writing anything."""
@@ -3281,8 +3284,9 @@ class SaveManager:
         items.append(it)
         res = self._commit([(p, obj.to_bytes())], "forge_item", {"owner": owner, "spec": plan["spec"]})
         level = None if isinstance(obj, SharedStash) else obj.level
+        cls = None if isinstance(obj, SharedStash) else obj.class_id
         res["added"] = item_keys(items)[items.index(it)]
-        res["item"] = it.describe(self.tables, level)
+        res["item"] = it.describe(self.tables, level, class_id=cls)
         res["spec"] = plan["spec"]
         res["placed"] = {c.label: 1}
         self._charm_notes(res, [it])
@@ -3349,9 +3353,12 @@ class SaveManager:
         return parse_item(bytes(ch.raw), 0, t)[0]
 
     def _edit_result(self, it: Item, pl, new: Item, level: int | None,
-                     placed_removed: list[tuple[Item, str]] = ()) -> dict:
+                     placed_removed: list[tuple[Item, str]] = (), class_id: int | None = None) -> dict:
+        """`class_id`: the owning character's class for the level requirement (None for an item of the
+        mercenary or the shared stash, the game's non-player case)."""
         t = self.tables
-        return {"before": it.describe(t, level), "after": new.describe(t, level), "changes": pl.changes,
+        return {"before": it.describe(t, level, class_id=class_id), "after": new.describe(t, level, class_id=class_id),
+                "changes": pl.changes,
                 "rolls": pl.rolls, "options": pl.options, "notes": pl.notes,
                 "removed": [c.describe(t)["name"] for c in pl.removed], "unstacked": dict(pl.unstacked),
                 "unsocketed_to": [lbl for _, lbl in placed_removed]}
@@ -3359,8 +3366,9 @@ class SaveManager:
     def op_item_edit_preview(self, owner: str, key: str, changes: dict | None = None, merc: bool = False) -> dict:
         """The item as it is and as `changes` would make it, its rolls (range, value, perfect, editable)
         and what else can be changed. Writes nothing; `changes` in the answer is what item_edit takes."""
-        _, _, _, _, _, it, pl, new, level, _, _, placed_removed = self._edit(owner, key, changes, merc, write=False)
-        res = self._edit_result(it, pl, new, level, placed_removed)
+        _, obj, _, _, _, it, pl, new, level, _, _, placed_removed = self._edit(owner, key, changes, merc, write=False)
+        cls = None if _bool(merc, "merc") or isinstance(obj, SharedStash) else obj.class_id
+        res = self._edit_result(it, pl, new, level, placed_removed, cls)
         res["key"] = key
         return res
 
@@ -3411,7 +3419,8 @@ class SaveManager:
             obj.set_merc_items(items)
         res = self._commit([(p, obj.to_bytes())], "item_edit",
                            {"owner": owner, "key": key, "changes": pl.changes, "merc": bool(merc)})
-        res.update(self._edit_result(it, pl, new, level, placed_removed))
+        cls = None if _bool(merc, "merc") or isinstance(obj, SharedStash) else obj.class_id
+        res.update(self._edit_result(it, pl, new, level, placed_removed, cls))
         res["key"] = item_keys(items)[items.index(new)]
         return res
 
@@ -4213,7 +4222,7 @@ class SaveManager:
             raise Refused(str(e)) from e
         if not after["watched"]["counted"]:
             notes.append(f"{it.describe(t)['name']} would give nothing: {after['watched']['reason']}")
-        res = {"name": ch.name, "item": it.describe(t, ch.level), "from": src, "slot": used,
+        res = {"name": ch.name, "item": it.describe(t, ch.level, class_id=ch.class_id), "from": src, "slot": used,
                "weapon_set": ws, "changes": sheetmod.diff(before, after), "notes": notes,
                "counted": after["watched"]["counted"], "before": before, "after": after}
         if base_choice:
@@ -4790,7 +4799,8 @@ class SaveManager:
         t = self.tables
         items = ch.items.items
         merc_items = list(ch.merc_items.items) if ch.merc_items else []
-        before = [it.describe(t, None if merc else ch.level) for it, _, merc, _ in targets]
+        before = [it.describe(t, None if merc else ch.level, class_id=None if merc else ch.class_id)
+                  for it, _, merc, _ in targets]
         for it, new, merc, _ in targets:
             lst = merc_items if merc else items
             lst[lst.index(it)] = new
@@ -4818,7 +4828,7 @@ class SaveManager:
         keys, mkeys = item_keys(items), item_keys(merc_items)
         res["edited"] = [{"key": (mkeys[merc_items.index(new)] if merc else keys[items.index(new)]),
                           **({"merc": True} if merc else {}), "before": b,
-                          "after": new.describe(t, None if merc else ch.level)}
+                          "after": new.describe(t, None if merc else ch.level, class_id=None if merc else ch.class_id)}
                          for b, (_, new, merc, _) in zip(before, targets)]
         if moved:
             res["moved_into_sockets"] = moved

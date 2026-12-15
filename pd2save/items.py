@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .bits import BitReader, BitWriter, get_bits, set_bits
-from .tables import Tables
+from .tables import CLASS_CODES, Tables
 from . import tooltip
 
 ITEM_HEADER = b"JM"
@@ -281,15 +281,20 @@ class Item:
                 return f"{' '.join(words)} ({base})"
         return base
 
-    def requirements(self, t: Tables) -> dict:
-        """Level / strength / dexterity needed, zero entries left out.
+    def requirements(self, t: Tables, class_id: int | None = None) -> dict:
+        """Level / strength / dexterity needed, zero entries left out, as the game checks them.
 
-        Level: the highest of the base's, the unique/set row's "lvl req", the magic or
-        rare affixes' "levelreq" (with the automagic affix's), and the socketed items'. A crafted item gets
-        no bonus: vanilla's +10 and +3 per affix (D2MOO ITEMS_GetLevelRequirement) is gone in PD2 (DECISIONS 61,
-        D272.1). Strength/dexterity: the base's,
-        changed by the item's requirement-percent stat (its own and its socketed runes', e.g. Hel) and lowered by 10 when ethereal
-        (as the game's ITEMS_Get*Requirement do, D2MOO D2Common)."""
+        Level (D2Common 6FD76190, ITEMS_GetLevelRequirement): the highest of the base's, the
+        unique/set row's "lvl req", the magic or rare affixes' "levelreq" (with the automagic affix's),
+        the socketed items', and each own +single-skill's Skills.txt reqlevel and +non-class-skill's
+        reqlevel + 6 (+0 when `class_id` is given and the skill is that class's; None is the game's
+        non-player case); then the item_levelreq stats are added, floored at 0. A crafted item gets
+        no bonus: vanilla's +10 and +3 per affix is gone in PD2 (DECISIONS 61, D272.1).
+        Strength/dexterity (D2Common 6FD76DB0): base + DATATBLS_ApplyRatio(base, percent, 100)
+        (6FD511E0, truncated toward zero, so -25% of 125 is -31, not -32), the percent being the item's
+        requirement-percent stat (its own and its socketed runes', e.g. Hel), then -10 when ethereal."""
+        from .sheet import _ratio  # sheet imports this module
+
         d = t.item(self.code)
         lvl = d.levelreq if d else 0
         if self.quality == 7 and 0 <= self.unique_id < len(t.uniques):
@@ -308,13 +313,23 @@ class Item:
             if row:
                 lvl = max(lvl, _int0(row.get("levelreq", "")))
         for ch in self.children:
-            lvl = max(lvl, ch.requirements(t).get("level", 0))
+            lvl = max(lvl, ch.requirements(t, class_id).get("level", 0))
+        own = self.own_stats()
+        code = CLASS_CODES[class_id] if class_id is not None and 0 <= class_id < len(CLASS_CODES) else None
+        for s in own:
+            if s["stat"] in ("item_singleskill", "item_nonclassskill"):
+                row = t.skills.get(s.get("param"), {}) or {}
+                req = _int0(row.get("reqlevel", "") or "")
+                if s["stat"] == "item_nonclassskill" and not (code and row.get("charclass", "").strip() == code):
+                    req += 6
+                lvl = max(lvl, req)
+        lvl = max(lvl + sum(s["value"] for s in own if s["stat"] == "item_levelreq"), 0)
         out = {"level": lvl}
         if d:
             # socketed runes count too (Hel: -15% requirements), as the game sums the stat on the item
             pct = sum(s["value"] for s in self.stats + self.socket_stats(t) if s["stat"] == "item_req_percent")
             for key, base in (("str", d.reqstr), ("dex", d.reqdex)):
-                v = base + base * pct // 100 if base else 0
+                v = base + _ratio(base, pct, 100) if base else 0
                 if v and self.flag(FLAG_ETHEREAL):
                     v -= 10
                 out[key] = max(v, 0)
@@ -448,9 +463,10 @@ class Item:
         return self._name(t, tooltip.clean(t.item_name(self.code)) if self.code else "")
 
     def describe(self, t: Tables, level: int | None = None, rolls: bool = True,
-                 missing_life: int | None = None) -> dict:
+                 missing_life: int | None = None, class_id: int | None = None) -> dict:
         """Display data. `level`: the owning character's level, for per-level stats (None
-        for the shared stash and the mercenary). `rolls`: add each variable roll's legal range
+        for the shared stash and the mercenary). `class_id`: the owning character's class, for
+        the level requirement only (None for the shared stash and the mercenary). `rolls`: add each variable roll's legal range
         (rollquality.item_rolls; False when only the name is wanted). `missing_life`: the owner's
         missing life %, for the missing-life radius line (None: the stored value, as for no owner)."""
         base = tooltip.clean(t.item_name(self.code)) if self.code else ""
@@ -516,7 +532,7 @@ class Item:
             gl = {slot: tooltip.stat_lines(t, tooltip.gem_stats(t, self.code, i))
                   for i, slot in enumerate(tooltip.GEM_SLOTS)}
             d["gem_lines"] = {k: v for k, v in gl.items() if v}
-        d["req"] = self.requirements(t)
+        d["req"] = self.requirements(t, class_id)
         # the tables decide, not flag bit 0: it is also set on gear a hireling wore (merc.check_item)
         if bdef is not None and not bdef.quest:
             from . import sheet

@@ -148,7 +148,7 @@ def _requirements(t: Tables, code: str, st: dict, eth: bool, level: int) -> dict
     pct = st.get("item_req_percent", 0)
     out = {"level": max(d.levelreq, level)}
     for key, base in (("str", d.reqstr), ("dex", d.reqdex)):
-        v = base + base * pct // 100 if base else 0
+        v = base + _ratio(base, pct, 100) if base else 0
         if v and eth:
             v -= 10
         out[key] = max(v, 0)

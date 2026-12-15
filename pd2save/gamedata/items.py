@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 
+from ..sheet import _ratio
 from ..tables import CLASSES, ItemDef, Tables
 from ..tooltip import _DAMAGE_PAIRS, GEM_SLOTS, clean, gem_stats, property_stats, stat_lines
 from .common import MAX_RESULTS, best_matches, norm, num, text
@@ -487,11 +488,12 @@ def _final_stats(t: Tables, d: ItemDef | None, R: _Rendered) -> dict:
     """Defense, damage, durability and strength/dexterity requirements of a unique or set item at
     its low and high rolls.
 
-    A stat's total is its base value + the flat stats + base * percent / 100 for every ItemStatCost
+    A stat's total is its base value + the flat stats + base * percent / 100 (truncated toward zero,
+    DATATBLS_ApplyRatio) for every ItemStatCost
     op-13 percent stat that names it. Defense: an armor whose properties add defense or +% defense
     gets the base's maxac + 1 as its base defense (D2MOO ItemMods.cpp sub_6FD92CF0, run by
     PropertyFunc01/02); otherwise it rolls minac-maxac. Requirements: base + base * req% / 100 (as
-    pd2save.items requirements, from D2MOO ITEMS_Get*Requirement). Per-level stats and ethereal are
+    pd2save.items requirements, D2Common 6FD76DB0). Per-level stats and ethereal are
     left out."""
     if d is None:
         return {}
@@ -500,7 +502,7 @@ def _final_stats(t: Tables, d: ItemDef | None, R: _Rendered) -> dict:
     def total(stats, name, base=0):
         v = base + sum(s["value"] for s in stats if s["stat"] == name)
         pct = sum(s["value"] for s in stats if name in op13.get(s["stat"], ()))
-        return v + base * pct // 100
+        return v + _ratio(base, pct, 100)
 
     def touched(stats, name):
         return any(s["stat"] == name or name in op13.get(s["stat"], ()) for s in stats)
@@ -532,7 +534,7 @@ def _final_stats(t: Tables, d: ItemDef | None, R: _Rendered) -> dict:
     req = {}
     for key, base in (("str", d.reqstr), ("dex", d.reqdex)):
         if base:
-            req[key] = ends([base + base * sum(s["value"] for s in st if s["stat"] == "item_req_percent") // 100
+            req[key] = ends([base + _ratio(base, sum(s["value"] for s in st if s["stat"] == "item_req_percent"), 100)
                              for st in (R.lo, R.hi)])
     if req:
         out["req"] = req
@@ -840,7 +842,6 @@ def set_lookup(t: Tables, query: str) -> dict:
     for i in members:
         s = t.sets[i]
         code = s.get("item", "").strip()
-        d = t.item(code)
         items.append({"name": text(t, s.get("index", "")), "id": i, "base": clean(t.item_name(code)),
                       "code": code, **req_level(t, "set", i)})
     out: dict = {"name": text(t, r.get("name", "")) or key, "key": key, "level": num(r.get("level", "")),
