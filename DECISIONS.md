@@ -2,6 +2,19 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a runeword is named by its socketed runes, as the game does
+
+- A runeword item was named, and its rolls read, by the 16-bit id in its save. A planner export (hiimpd2) saves other
+  ids: its Spirit read as "Desire", Insight as "Lust", Infinity as "Lore", and Lore and Stealth as "runeword #20488" and
+  "#20497", so Find in saves did not find them by name, the chat and the sheet's source labels named them wrongly, and
+  Edit item and Perfect rolls read them against the wrong roll table. The game does not use the saved id to name the
+  item: it takes the first complete Runes.txt row whose runes are the socketed runes, in order, and whose types take
+  the base (D2Common ITEMS_GetRunesTxtRecordFromItem, the walk the forge already uses for the id it writes). BISburg now
+  does the same (`forge.runeword_row_of_runes`, `Item.runeword_row`), and falls back to the saved id only when the
+  sockets spell no complete row (a runeword this build disables, gems or jewels in the sockets). Nothing written
+  changes: an edit keeps the saved id, an empty edit of a game-written item stays byte-identical, and game-written and
+  forged runewords keep their names and rolls.
+
 ## Unreleased: an item copied in memory keeps every decoded field
 
 - Put on, the what-if check, item move and copy and the import carry work on a copy of the item, and each copy was

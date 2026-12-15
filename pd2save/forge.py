@@ -1962,23 +1962,37 @@ def runeword_bases_ok(t: Tables, r: dict, code: str) -> bool:
     return _types_ok(t, code, r, "itype", "etype", 6, 3)
 
 
+def runeword_row_of_runes(t: Tables, runes: list[str], code: str) -> dict | None:
+    """The Runes.txt row the game reads for an item with socketed `runes` (codes, in socket order) in
+    base `code`: the first complete row with the same runes whose types take the item (D2MOO D2Common
+    Items.cpp ITEMS_GetRunesTxtRecordFromItem). The game names the item and reads its rolls by this
+    row, not by the saved id. None when no complete row has these runes for this base. Kept per
+    Tables."""
+    memo = t._extra.setdefault("_runeword_row_of_runes", {})
+    key = (tuple(runes), code.strip())
+    if key not in memo:
+        memo[key] = None
+        for r in t.runes:  # the game compares the row's runes with the socketed items, as many as the sockets
+            rr = runes_of(r)  # (D2Common 6FD76CA9, D691.6)
+            if (
+                r.get("complete", "").strip() == "1"
+                and rr
+                and rr == list(runes)
+                and runeword_bases_ok(t, r, code)
+            ):
+                memo[key] = r
+                break
+    return memo[key]
+
+
 def game_runeword_id(t: Tables, row: dict, code: str) -> int | None:
     """The runeword id the game saves for `row`'s runes in base `code`: the game does not keep the row,
     it looks for the first complete Runes.txt row with the same runes whose types take the item and
     saves that row's string id (D2MOO D2Common Items.cpp ITEMS_GetRunesTxtRecordFromItem, written by
     the item serializer as wStringId in 16 bits). So Phoenix made from the "Phoenix Staff" row in a
     staff saves as the earlier Runeword103 row when that one takes staves too."""
-    runes = runes_of(row)
-    for r in t.runes:  # the game compares the row's runes with the socketed items, as many as the sockets
-        rr = runes_of(r)  # (D2Common 6FD76CA9, D691.6)
-        if (
-            r.get("complete", "").strip() == "1"
-            and rr
-            and rr == runes
-            and runeword_bases_ok(t, r, code)
-        ):
-            return t.runeword_save_id(r)
-    return t.runeword_save_id(row)
+    found = runeword_row_of_runes(t, runes_of(row), code)
+    return t.runeword_save_id(found if found is not None else row)
 
 
 class Plan:

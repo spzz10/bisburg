@@ -139,6 +139,7 @@ class Decoded:
     unique_id: int = -1
     set_id: int = -1
     runeword_id: int = -1
+    runes: tuple = ()             # the socketed items' codes, the runes the game names a runeword by
     rw_at: tuple = (0, 0)         # (start, end) bits of the 16-bit runeword id, or (pos, pos) where it would go
     magic: tuple = (0, 0)
     rare_prefixes: list = field(default_factory=list)
@@ -235,6 +236,7 @@ def decode(it: Item, t: Tables) -> Decoded:
     if flags >> FLAG_RUNEWORD & 1:
         dec.runeword_id = r.read(16)
     dec.rw_at = (rw0, r.pos)
+    dec.runes = tuple(c.code.strip() for c in it.children)
     start = r.pos
     if flags >> FLAG_PERSONALIZED & 1:
         dec.name = _read_name(r)
@@ -634,7 +636,10 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
         rw_alts: list = [None]
         if dec.runeword_id >= 0:
             rw_alts = []
-            want = t.runeword_row(dec.runeword_id)
+            # the row the game reads: by the socketed runes and the base, the saved id's when they spell
+            # no complete row (forge.runeword_row_of_runes; a planner export saves another row's id)
+            want = fg.runeword_row_of_runes(t, list(dec.runes), dec.code) if dec.runes else None
+            want = want if want is not None else t.runeword_row(dec.runeword_id)
             key = want.get("Name", "").strip() if want else None
             for r in t.runes:   # rows with one Name key share its id (Spirit's sword and staff rows)
                 if key is None or r.get("Name", "").strip() != key:
@@ -1111,6 +1116,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         keys = [r.key for r in editable]
         dec.flags &= ~(1 << FLAG_RUNEWORD)
         dec.runeword_id = -1
+        dec.runes = ()
         dec.rw = None
         if dec.maxdur and dec.dur is not None:
             dec.dur = min(dec.dur, _effective_maxdur(t, dec))
@@ -1530,6 +1536,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         dec.rw = set_stats(t, [], rw_add, dec.cols)
         dec.flags |= 1 << FLAG_RUNEWORD
         dec.runeword_id = rw_id
+        dec.runes = ()   # the id written is the game's; never the old fillers
         if (
             dec.maxdur
             and dec.dur is not None

@@ -269,6 +269,20 @@ class Item:
             return f"belt slot {self.x}"
         return MODE_NAMES.get(m, f"mode {m}")
 
+    def runeword_row(self, t: Tables) -> dict | None:
+        """The Runes.txt row of a runeword item, found as the game finds it: by the socketed runes and
+        the base (forge.runeword_row_of_runes; D2Common ITEMS_GetRunesTxtRecordFromItem), so a
+        planner export that saved another id is named and rolled as the game shows it. The saved id's
+        row when the sockets spell no complete row for this base (a runeword disabled in this build,
+        gems or jewels in the sockets, no parsed children)."""
+        if not self.flag(FLAG_RUNEWORD):
+            return None
+        from . import forge  # forge imports this module
+
+        runes = [c.code.strip() for c in self.children]
+        row = forge.runeword_row_of_runes(t, runes, self.code) if runes else None
+        return row if row is not None else t.runeword_row(self.runeword_id)
+
     def _name(self, t: Tables, base: str) -> str:
         c = tooltip.clean
         if self.ear:
@@ -278,7 +292,11 @@ class Item:
         if self.quality == 5 and self.set_id >= 0:
             return f"{c(t.set_name(self.set_id))} ({base})"
         if self.flag(FLAG_RUNEWORD) and self.runeword_id >= 0:
-            return f"{c(t.runeword_name(self.runeword_id))} ({base})"
+            r = self.runeword_row(t)
+            if r is None:
+                return f"{c(t.runeword_name(self.runeword_id))} ({base})"
+            n = r.get("Name", "")
+            return f"{c(t.strings.get(n) or r.get('Rune Name', '').strip() or n)} ({base})"
         if self.compact:
             return base
         if self.quality == 4:
