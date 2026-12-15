@@ -1621,6 +1621,8 @@ class CharacterTab(LocalPage):
         self.assertIn("not a runeword", str(err.exception))
 
     def test_belt_capacity_moves_fill_rejuvs_and_clear(self):
+        if not (names.TABLES_DIR / "Belts.txt").is_file():
+            self.skipTest("the fixture lacks Belts.txt")
         v = self.view
         worn_belt = next(
             (i for i in v["items"] if i["mode"] == 1 and i["where"] == "equipped belt"),
