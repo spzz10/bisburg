@@ -138,7 +138,8 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
     """Perfect rolls (the Character tab, no model): the character's name, a minmax_apply step for each worn item
     (both weapon sets), inventory charm and hired mercenary's worn item with a variable roll below its best (every
     such roll set to its best, nothing else), and how many items were looked at. Needs no skills: minmax_plan does
-    (its main skill), and it leaves out the weapon set not in use."""
+    (its main skill), and it leaves out the weapon set not in use. A roll is never lowered and never guessed: one
+    saved outside its range on the better side (an older season's roll) and one whose value cannot be told stay."""
     t = mgr.tables
     _, ch = mgr.load_char(name)
     groups = [(ch.items.items, False, ch.level)]
@@ -158,12 +159,27 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
                 continue
             seen += 1
             try:
-                pl = itemedit.plan(t, it, {"perfect": True}, level, view=False)
+                reading = itemedit.read_rolls(t, itemedit.decode(it, t))
+                keys = [r.key for r in reading.rolls if r.editable and not r.choice and _below_best(r)]
+                if not keys:
+                    continue
+                pl = itemedit.plan(t, it, {"perfect": keys}, level, view=False, reading=reading)
             except (itemedit.EditError, forge.ForgeError):   # an item the editor cannot change: left as it is
                 continue
             if pl.changes:
                 out.append({"key": k, "changes": pl.changes, **({"merc": True} if merc else {})})
     return ch.name, out[:MINMAX_MAX_STEPS], seen   # (a full inventory of charms: a second press does the rest)
+
+
+def _below_best(r) -> bool:
+    """Whether Perfect rolls may set roll `r` to its best: a roll in its range, or one saved outside it (an older
+    season's, or an edited item) on the worse side of its best end. A roll outside a one-value range has no worse
+    side to tell, so it stays as it is."""
+    if not r.outside:
+        return True
+    best = r.prop.perfect
+    return r.value is not None and r.lo != r.hi and (
+        (best == r.hi and r.value < best) or (best == r.lo and r.value > best))
 
 
 def _save_key(p: Path) -> str:
@@ -991,7 +1007,7 @@ class App:
                     return {"noop": "Nothing worn, in inventory charms, or on the mercenary has rolls to perfect."}
                 if not planned:
                     return {"noop": "Every variable roll on worn items, weapon swap, inventory charms and mercenary "
-                                    "gear is already perfect."}
+                                    "gear is already perfect (or better)."}
             else:
                 try:
                     plan = mgr.run("minmax_plan", {"name": str(name or ""), "merc": True, "goal": "mapping",

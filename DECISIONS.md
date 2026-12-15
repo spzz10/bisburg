@@ -12,6 +12,9 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   hired mercenary's worn items to its best, and nothing else. It does not use `minmax_plan`, which needs skill
   points in a main skill and only looks at the weapon set in use; a character with no skills can still have perfect
   rolls. An item the editor cannot change is left as it is; nothing to raise says so instead of adding a step.
+- Perfect rolls never lowers a roll and never guesses one. A roll saved outside its range on the better side (an
+  older season's pierce 5 where the range is now 3-4) stays as it is, and so does one whose value cannot be told;
+  one saved below its range is raised. Why: "perfect" must never make an item worse than the player's.
 - **Min-max gear** is the chat's `minmax_plan` for mapping (bases, perfect rolls, corruptions, desecration, socket
   fillers, the mercenary's items too) on the weapon set the doll shows. With no skill points to build around it
   says to spend them first rather than guessing a build.

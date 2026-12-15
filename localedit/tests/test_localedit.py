@@ -21,8 +21,9 @@ from localedit.resolve import Resolver, merc_can_use
 from pd2save import gamecheck, itemedit
 from pd2save.bits import get_bits, set_bits
 from pd2save.d2s import OFF_STATUS, Character, SharedStash
-from pd2save.items import FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, PAGE_INVENTORY, ItemList, build_item, parse_item
-from pd2save.ops import HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key
+from pd2save.items import (FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, MODE_STORED, PAGE_INVENTORY, ItemList, build_item,
+                           parse_item)
+from pd2save.ops import MINMAX_MAX_STEPS, HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key, item_keys
 
 from . import support as names
 from .support import SAVES, STASH, TABLES, Sandbox, assert_clean
@@ -1822,6 +1823,93 @@ class CharacterTab(LocalPage):
             )
             bare_view = self.post("/api/character", {"name": self.who})["view"]
             self.assertEqual(bare_view["belt_boxes"], TABLES.belt_boxes(None))
+
+    # ---- the Gear row: Perfect rolls and Min-max gear, one press each without the model (/api/minmax)
+    def minmax(self, name, mode, steps=None, weapon_set=None):
+        return self.post("/api/minmax", {"name": name, "mode": mode, "steps": steps or [],
+                                         **({"weapon_set": weapon_set} if weapon_set else {})})
+
+    def test_gear_perfect_rolls_is_one_step_tried_then_nothing_is_left(self):
+        """Worn items, charms and the mercenary's gear in one minmax_apply step, tried as one line; pressed again
+        on the tried copy, there is nothing left to raise."""
+        who = "shteinburgstein"
+        step = self.minmax(who, "perfect")["step"]
+        self.assertEqual(step["op"], "minmax_apply")
+        sts = step["args"]["steps"]
+        self.assertTrue(any(st.get("merc") for st in sts) and any(not st.get("merc") for st in sts), sts)
+        self.assertIsInstance(charview.check([step]), list)
+        out = self.change_of(who, step)
+        self.assertEqual(out["lines"], [f"{who}: perfect rolls on {len(sts)} items, mercenary included"])
+        again = self.minmax(who, "perfect", [step])
+        self.assertIn("already perfect", again.get("noop", ""), again)
+        self.assertNotIn("step", again)
+
+    def change_of(self, who, *steps):
+        out = self.post("/api/change", {"name": who, "steps": list(steps)})
+        self.assertNotIn("error", out)
+        return out
+
+    def test_gear_perfect_rolls_never_lowers_a_roll_or_guesses_one(self):
+        """An older season's roll saved above its range (the worn umg's pierce 5, range 3-4) stays, and so does a
+        roll whose value cannot be told (the mercenary's zvb max damage); a roll below its range is raised."""
+        (self.save / "shteinburgstein.d2s").unlink()
+        (self.save / "shtein1.d2s").rename(self.save / "ShteinBurgstein.d2s")
+        who = "ShteinBurgstein"
+        _, ch = self.mgr.load_char(who)
+        umg = next(k for k, it in zip(item_keys(ch.items.items), ch.items.items)
+                   if it.mode == MODE_EQUIPPED and it.code.strip() == "umg")
+        zvb = next(k for k, it in zip(item_keys(ch.merc_items.items), ch.merc_items.items)
+                   if it.mode == MODE_EQUIPPED and it.code.strip() == "zvb")
+        sts = self.minmax(who, "perfect")["step"]["args"]["steps"]
+        rolls = {(st["key"], bool(st.get("merc"))): st["changes"].get("rolls", {}) for st in sts}
+        self.assertNotEqual(rolls.get((umg, False), {}).get("u6"), 4)
+        self.assertNotIn("u6", rolls.get((umg, False), {}))
+        self.assertIn("def", rolls[(umg, False)])   # its defense, saved below its range, is raised
+        self.assertNotIn("u6", rolls.get((zvb, True), {}))
+
+    def test_gear_perfect_rolls_with_nothing_to_change_says_so(self):
+        p, ch = self.mgr.load_char(self.name)   # eeeee: no charms and no mercenary; its worn items taken off
+        ch.items.items[:] = [it for it in ch.items.items if it.mode != MODE_EQUIPPED]
+        p.write_bytes(ch.to_bytes())
+        self.char()
+        r = self.minmax(self.name, "perfect")
+        self.assertTrue(r.get("noop", "").startswith("Nothing worn"), r)
+
+    def test_gear_min_max_needs_skills_and_plans_with_them(self):
+        r = self.minmax(self.name, "minmax", weapon_set=1)
+        self.assertTrue(r.get("error", "").startswith("Put points into your main skill"), r)
+        who = "Phasinghydravid"
+        step = self.minmax(who, "minmax", weapon_set=1)["step"]
+        self.assertEqual(step["op"], "minmax_apply")
+        self.assertIsInstance(charview.check([step]), list)
+        n = len(step["args"]["steps"])
+        line = self.change_of(who, step)["lines"][0]
+        self.assertTrue(line.startswith(f"{who}: min-max {charview._items_n(n)} ("), line)
+        self.assertEqual(self.file.read_bytes(), self.before)   # tried on a copy: nothing written
+
+    def test_gear_steps_are_checked_before_they_run(self):
+        ok = {"key": "abc", "changes": {"perfect": True}}
+
+        def check(steps):
+            return charview.check([{"op": "minmax_apply", "args": {"name": self.name, "steps": steps}}])
+        self.assertIsInstance(check([ok]), list)
+        jewel = {"quality": "magic", "base": "jew", "prefixes": [1]}   # a jewel made new, as the planner gives it
+        self.assertIsInstance(check([{"key": "abc", "changes": {"fillers": [jewel], "unsocket_to": "stash"}}]), list)
+        for steps in ([], [ok] * (MINMAX_MAX_STEPS + 1), [{**ok, "slot": "head"}], [{**ok, "merc": 1}],
+                      [{"key": "abc", "changes": {"perfect": ["u1"]}}]):
+            self.assertIsInstance(check(steps), str, steps)
+        self.assertIn("error", self.minmax(self.name, "perfect",
+                                           [{"op": "minmax_apply", "args": {"name": self.name, "steps": []}}]))
+        self.assertIn("error", self.minmax(self.name, "both"))
+
+    def test_the_view_counts_inventory_charms(self):
+        who = "shteinburgstein"
+        _, ch = self.mgr.load_char(who)
+        n = sum(1 for it in ch.items.items
+                if it.mode == MODE_STORED and it.page == PAGE_INVENTORY and TABLES.is_type(it.code, "char"))
+        self.assertGreater(n, 0)
+        self.assertEqual(charview.view(self.mgr, who)["charms"], n)
+        self.assertEqual(self.view["charms"], 3)   # PaladinHammerdi's three
 
 
 class Updating(unittest.TestCase):
