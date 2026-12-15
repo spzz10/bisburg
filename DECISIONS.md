@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a rolled cold length stops at its save width, so Baranar's Star and Winter can be forged
+
+- Baranar's Star (`dmg-cold` 50-300) and the Winter runeword (200-320) could not be forged, and the item editor
+  could not make them perfect: the forge's perfect cold length was the row's top, 300 or 320, and the stat that holds it
+  (`coldlength`) has 8 save bits, so the save refused it ("does not fit the installed build's save width"). A
+  property whose func 17 saves the roll itself as a stat (no par) now rolls only up to what that stat's save field holds,
+  in every column set so an older item's edit fits too: for these two that is 255, the most an 8-bit field can hold,
+  the largest cold length a saved item can carry. The cold damage keeps the row's own min and max ("Adds 50-300 cold
+  damage"); only the roll range, its perfect end and the value an edit may ask for change. A value above it is refused
+  as outside the range (50-255), and a range the save cannot hold at all is refused as before.
+
 ## Unreleased: perfect rolls with a base upgrade also perfect the new base's defense
 
 - An item edit that upgrades the base and asks for perfect rolls (`perfect` true, or naming `def`) now gives the

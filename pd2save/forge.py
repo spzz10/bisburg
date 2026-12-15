@@ -32,7 +32,8 @@ Spec fields (all but `quality` optional):
 
 Rules, each from the tables or the game code (D2MOO, ThePhrozenKeep/D2MOO master):
   * a roll is any value from min to max of its property (min and max swapped when max < min, as every
-    ITEMMODS_PropertyFuncNN does); "perfect" is the end with the larger magnitude;
+    ITEMMODS_PropertyFuncNN does); "perfect" is the end with the larger magnitude; a roll func 17 saves
+    as its stat (a cold length) stops at that stat's save width, as a saved item cannot hold more;
   * which property funcs roll and how a value becomes stats: ITEMMODS_PropertyFunc01-36
     (D2Common/src/Items/ItemMods.cpp); funcs not ported are refused, never guessed;
   * affix level: ITEMS_ComputeCraftedMagicAffixLevel; which affixes an item can have: the affix's
@@ -283,14 +284,29 @@ class Prop:
         self.min, self.max = _i(vmin), _i(vmax)
         self.key, self.source = key, source
         self._t = t
+        # the roll range: min to max, cut to what a stat's save field holds where func 17 (no par)
+        # saves the roll itself as that stat, in every column set so an older item's edit fits too
+        # (Baranar's Star's and Winter's cold length stop at 255: coldlength is 8 bits). min and max
+        # stay as they are: funcs 15 and 16 save them (Adds 50-300 cold damage).
+        lo, hi = min(self.min, self.max), max(self.min, self.max)
+        self._lo, self._hi = lo, hi
+        if not self.par:
+            for f, stat, _ in self.funcs:
+                sd = t.stat(stat) if f == 17 and stat else None
+                for bits, add, _ in sd.sets.values() if sd is not None else ():
+                    if bits > 0:
+                        lo, hi = max(lo, -add), min(hi, (1 << bits) - 1 - add)
+            # an empty range keeps min-max, so the save-width refusal still fires
+            if lo <= hi:
+                self._lo, self._hi = lo, hi
 
     @property
     def lo(self) -> int:
-        return min(self.min, self.max)
+        return self._lo
 
     @property
     def hi(self) -> int:
-        return max(self.min, self.max)
+        return self._hi
 
     @property
     def perfect(self) -> int:
@@ -389,6 +405,7 @@ class Prop:
                 else:
                     tooltip._add(t, tmp, stat, self.max)
             elif func == 17:  # per level / length: the par column, else the roll
+                # (which stops at the stat's save width, `lo`/`hi`: a saved item cannot hold more)
                 tooltip._add(t, tmp, stat, self.par or v)
             elif (
                 func == 19
