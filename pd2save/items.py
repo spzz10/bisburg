@@ -832,7 +832,7 @@ def _template_flags(compact: bool, socketed: bool = False, starter: bool = False
 
 
 def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: int = 0,
-               ilvl: int = 1, ethereal: bool = False, guid: int = 0,
+               ilvl: int | None = None, ethereal: bool = False, guid: int = 0,
                starter: bool = False) -> Item:
     """Build a plain (normal quality, no stats) item of `code` in the current item format.
 
@@ -840,6 +840,12 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
     an optional socket count. Types the game only makes magic (rings, amulets, charms,
     jewels) are refused, as are options the base cannot have. Magic, rare, set, unique
     and runeword items are made by copying an existing item instead.
+
+    `ilvl` defaults to 99 (1 for a level-1 character's starting gear): a base made at item level 1 caps its
+    sockets at ItemTypes MaxSock1 and its corruptions at the low-level pool, so a new plain Monarch could
+    not hold Spirit. Sockets are capped as the game caps them (ITEMS_GetMaxSockets: MaxSock1/25/40 by item
+    level, gemsockets; PropertyFunc14: the base's size). An ethereal armour saves its defense raised
+    (ethereal_defense), as the game writes it.
     """
     code = code.strip()
     d = t.item(code)
@@ -852,8 +858,16 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
             raise ValueError(f"{t.item_name(code)} only exists as a magic item; copy an existing one")
     if d.quest and code != CUBE_CODE:
         raise ValueError("quest items are not created")
-    if sockets and (not gear or sockets > d.gemsockets or sockets < 0):
-        raise ValueError(f"{t.item_name(code)} can have at most {d.gemsockets if gear else 0} sockets")
+    eff_ilvl = (1 if starter else 99) if ilvl is None else max(1, min(int(ilvl), 99))
+    row = t.type_row.get(d.type.strip(), {})
+    col = "MaxSock1" if eff_ilvl <= 25 else "MaxSock25" if eff_ilvl <= 40 else "MaxSock40"
+    try:
+        type_max = int(str(row.get(col) or "0").strip() or 0)
+    except ValueError:
+        type_max = 0
+    max_sock = max(0, min(type_max, d.gemsockets, d.width * d.height)) if gear else 0
+    if sockets < 0 or (sockets and sockets > max_sock):
+        raise ValueError(f"{t.item_name(code)} of item level {eff_ilvl} can have at most {max_sock} sockets")
     if ethereal and (not gear or d.nodurability):
         raise ValueError("only weapons and armour with durability can be ethereal")
     if quantity is not None and (not d.stackable or not 1 <= quantity <= min(d.maxstack or 511, 511)):
@@ -880,7 +894,7 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
     else:
         w.write(0, 3)  # nothing socketed
         w.write(guid & 0xFFFFFFFF, 32)
-        w.write(max(1, min(ilvl, 99)), 7)
+        w.write(eff_ilvl, 7)
         w.write(2, 4)  # normal quality
         w.write(0, 1)  # one graphic
         w.write(0, 1)  # no automagic affix
@@ -891,9 +905,12 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
         w.write(0, 1)  # no realm data
         if t.is_type(code, "armo") or t.is_type(code, "weap"):
             if t.is_type(code, "armo"):
+                ac = max(d.maxac, 0)
+                if ethereal:
+                    ac = ethereal_defense(ac)
                 bits, add, _ = _widths(t, STAT_ARMORCLASS, cols)
-                w.write(max(d.maxac, 0) + add, bits)
-            maxd = 0 if d.nodurability else d.durability
+                w.write(ac + add, bits)
+            maxd = base_max_durability(d, ethereal)
             bits, add, _ = _widths(t, STAT_MAXDURABILITY, cols)
             w.write(maxd + add, bits)
             if maxd != 0:

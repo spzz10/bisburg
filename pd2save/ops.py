@@ -45,7 +45,8 @@ from .d2s import D2S_MAGIC, DIFFICULTIES, VERSION_D2S, Character, SaveFormatErro
 from .items import (EQUIP_SLOTS, FLAG_EAR, FLAG_COMPACT, FLAG_ETHEREAL, FLAG_IDENTIFIED, FLAG_QUEST, FLAG_RUNEWORD,
                     MODE_BELT, MODE_EQUIPPED, MODE_STORED,
                     CUBE_CODE, PAGE_CUBE, PAGE_NONE,
-                    PAGE_INVENTORY, PAGE_STASH, Item, ItemParseError, build_item, compact_raw, compact_socketed_gems)
+                    PAGE_INVENTORY, PAGE_STASH, Item, ItemParseError, build_item, compact_raw, compact_socketed_gems,
+                    is_gem_or_rune, parse_item)
 from . import export as exporter
 from . import armory as armory_mod
 from . import bundle as bundler
@@ -3329,11 +3330,23 @@ class SaveManager:
                     drop.add(id(o))
             work_store = [new if o is it else o for o in store if id(o) not in drop]
             for ch in pl.removed:
-                out = Item(raw=bytearray(ch.raw), code=ch.code, flags=ch.flags)
+                out = self._unsocketed_item(ch)
                 c = self._place_first(work_store, out, places, cid, None, None, shared)
                 work_store.append(out)
                 placed_removed.append((out, c.label))
         return (p, obj, items, store, cid, it, pl, new, level, taken, stacks, placed_removed)
+
+    def _unsocketed_item(self, ch: Item) -> Item:
+        """What comes out of a socket as a loose item. A gem or rune is made new and plain (one, no stat list,
+        not compact): a socketed one may be compact or carry the stats the game adds in a socket, which a loose
+        one never has, and those would keep it off a shared-stash counter and out of the item editor. A jewel
+        keeps its own bytes (affixes, rare name, unique id), read again so nothing is shared with the parent."""
+        t = self.tables
+        if is_gem_or_rune(t, ch):
+            d = t.item(ch.code)
+            return build_item(t, ch.code, quantity=1 if d and d.stackable and not d.compactsave else None,
+                              guid=random.getrandbits(32))
+        return parse_item(bytes(ch.raw), 0, t)[0]
 
     def _edit_result(self, it: Item, pl, new: Item, level: int | None,
                      placed_removed: list[tuple[Item, str]] = ()) -> dict:
@@ -4679,7 +4692,14 @@ class SaveManager:
         lists = {False: ch.items.items, True: ch.merc_items.items if ch.merc_items else []}
         levels = {False: ch.level, True: None}
         owned = self._owned_jewels(ch)
+        t = self.tables
+        # gems and runes lying beside the jewels may fill a socket too, one off a stack (as item_edit takes them)
+        for o, k in zip(ch.items.items, item_keys(ch.items.items)):
+            if k not in owned and o.mode == MODE_STORED and o.page in (PAGE_INVENTORY, PAGE_STASH) \
+                    and not o.children and (is_gem_or_rune(t, o) or itemedit.stack_of(t, o)[0] is not None):
+                owned[k] = o
         taken_keys: set = set()
+        unstacked: dict = {}
         targets = []
         st_m = None
         for st in steps:
@@ -4713,8 +4733,13 @@ class SaveManager:
                 raise Refused(f"{what}: nothing to change")
             # an owned jewel moves into one socket only; what comes out is kept, never gone (D327.3)
             if taken_keys & set(pl.taken):
-                raise Refused(f"{what}: jewel {sorted(taken_keys & set(pl.taken))[0]} is in two steps")
+                raise Refused(f"{what}: stored item {sorted(taken_keys & set(pl.taken))[0]} is in two steps")
             taken_keys.update(pl.taken)
+            for k, n in pl.unstacked.items():   # two steps may take from one stack, never more than it gives
+                most = itemedit.stack_of(t, owned[k])[1]
+                if unstacked.get(k, 0) + n > most:
+                    raise Refused(f"{what}: the stack {k} gives at most {most} for all steps together")
+                unstacked[k] = unstacked.get(k, 0) + n
             if pl.removed and not pl.changes.get("unsocket_to"):
                 raise Refused(f"{what}: a min-max step never destroys what comes out of a socket "
                               "(unsocket_to: stash, inventory or cube)")
@@ -4737,14 +4762,26 @@ class SaveManager:
                 problem = None
             if problem:
                 raise Refused(problem)
-        return p, ch, cid, targets, owned
+        # what comes out of the sockets goes in where the taken jewels and used-up stacks leave room, tried here
+        # so a preview refuses a full grid as the write would (D327.3)
+        drop = {id(owned[k]) for k in taken_keys}
+        drop |= {id(owned[k]) for k, n in unstacked.items()
+                 if (itemedit.decode(owned[k], t).quantity or 0) - n <= 0}
+        work = [o for o in after[False] if id(o) not in drop]
+        placed: list[tuple[Item, str]] = []
+        for _it, _new, _merc, pl in targets:
+            for c in pl.removed:
+                out = self._unsocketed_item(c)
+                placed.append((out, self._place_unsocketed(work, out, pl.changes["unsocket_to"], ch.class_id)))
+                work.append(out)
+        return p, ch, cid, targets, owned, unstacked, placed
 
     def op_minmax_apply(self, name: str, steps: list) -> dict:
         """Make a minmax_plan: every step's item_edit changes, in place (the character's items and charms,
         and the mercenary's for steps with merc: true), one write and one backup. Owned jewels a step takes
         leave the grids; what comes out of a socket goes to its unsocket_to place, else the stash, inventory
         or cube (D327.3), and a step that would destroy one is refused."""
-        p, ch, cid, targets, owned = self._minmax_apply(name, steps, write=True)
+        p, ch, _cid, targets, owned, unstacked, placed = self._minmax_apply(name, steps, write=True)
         t = self.tables
         items = ch.items.items
         merc_items = list(ch.merc_items.items) if ch.merc_items else []
@@ -4757,12 +4794,19 @@ class SaveManager:
             for k in pl.taken:
                 items.remove(owned[k])
                 moved.append(owned[k].describe(t, rolls=False)["name"])
-        for _, _, _, pl in targets:          # then what came out goes in (D327.3)
-            for c in pl.removed:
-                out = Item(raw=bytearray(c.raw), code=c.code, flags=c.flags)
-                unsocketed.append({"name": out.describe(t, rolls=False)["name"],
-                                   "to": self._place_unsocketed(items, out, pl.changes["unsocket_to"], cid)})
-                items.append(out)
+        for k, n in unstacked.items():       # one off a stack per filler taken from it, as item_edit does
+            o = owned[k]
+            left = (itemedit.decode(o, t).quantity or 0) - n
+            if left <= 0:
+                items.remove(o)
+            else:
+                try:
+                    items[items.index(o)] = itemedit.build(t, o, itemedit.plan(t, o, {"quantity": left}))
+                except itemedit.EditError as e:
+                    raise Refused(f"the stack could not be lowered to {left}: {e}") from e
+        for out, where in placed:            # then what came out goes in, where _minmax_apply found room (D327.3)
+            unsocketed.append({"name": out.describe(t, rolls=False)["name"], "to": where})
+            items.append(out)
         if any(merc for _, _, merc, _ in targets):
             ch.set_merc_items(merc_items)
         res = self._commit([(p, ch.to_bytes())], "minmax_apply", {"name": name, "steps": steps})
@@ -4773,18 +4817,21 @@ class SaveManager:
                          for b, (_, new, merc, _) in zip(before, targets)]
         if moved:
             res["moved_into_sockets"] = moved
+        if unstacked:
+            res["unstacked"] = dict(unstacked)
         if unsocketed:
             res["unsocketed"] = unsocketed
         return res
 
     def _place_unsocketed(self, items: list, it: Item, where: str, cid: int) -> str:
-        """Put `it` in the first of `where`, the stash, the inventory and the cube that has room (D327.3);
-        refused (nothing written) when none has."""
-        tried = []
-        for w in dict.fromkeys([where, "stash", "inventory", "cube"]):
-            c = parse_where(w)
-            if c.in_stash_file:
+        """Put `it` in the first of `where` (one place or several, "inventory,stash,cube"), the stash, the
+        inventory and the cube that has room (D327.3); refused (nothing written) when none has. Shared-stash
+        tabs are skipped: they are another file."""
+        tried, seen = [], set()
+        for c in [*parse_places(where), *(parse_where(w) for w in ("stash", "inventory", "cube"))]:
+            if c.in_stash_file or (c.mode, c.page, c.location) in seen:
                 continue
+            seen.add((c.mode, c.page, c.location))
             try:
                 self._place(items, it, c, cid, None, None, False)
             except Refused:

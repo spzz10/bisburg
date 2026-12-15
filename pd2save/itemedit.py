@@ -1204,6 +1204,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     # ---- sockets, fillers and in-place runeword formation
     eff_code = up_steps[-1]["to"] if up_steps else dec.code
     mxs = fg.max_sockets(t, eff_code, dec.ilvl)
+    # an un-upgraded item that already has more sockets than its item level allows (a low-ilvl base an older
+    # build or another tool made) keeps them and their runewords; a corruption still rolls by the game's cap
+    eff_mxs = max(mxs, dec.sockets) if not up_steps else mxs
     cor_sockets = None
     if new_props:
         st_sock: dict = {}
@@ -1224,9 +1227,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             raise EditError("a runeword's sockets and runes make the runeword; they are not changed")
     if "sockets" in changes:
         n = fg._int_arg(changes["sockets"], "sockets")
-        if not 0 <= n <= mxs:
+        if not 0 <= n <= eff_mxs:
             raise EditError(f"a {tooltip.clean(t.item_name(eff_code))} of item level {dec.ilvl} can have "
-                            f"0-{mxs} sockets (asked: {n})")
+                            f"0-{eff_mxs} sockets (asked: {n})")
         if n != dec.sockets:
             norm["sockets"] = n
         dec.sockets = n
@@ -1622,9 +1625,10 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     unid_locked = unid and bool(dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4)
     broken = bool(dec.flags >> FLAG_BROKEN & 1)
     options = {
-        "sockets": {"current": dec.sockets, "max": 0 if runeword else mxs, "changeable": not runeword and mxs > 0,
+        "sockets": {"current": dec.sockets, "max": 0 if runeword else eff_mxs,
+                    "changeable": not runeword and eff_mxs > 0,
                     **({"why": "a runeword's sockets make the runeword"} if runeword else
-                       {} if mxs > 0 else {"why": "this base cannot have sockets"})},
+                       {} if eff_mxs > 0 else {"why": "this base cannot have sockets"})},
         "clear_runeword": runeword,
         "ethereal": {"current": eth_now, "can_set": ethereal_why(t, dec, src, True) is None and not eth_now,
                      "can_clear": eth_now and ethereal_why(t, dec, src, False) is None},
