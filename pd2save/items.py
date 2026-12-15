@@ -498,6 +498,7 @@ class Item:
         ctx = self.line_context(missing_life)
         if self.set_bonus_stats:
             d["set_lines"] = [tooltip.stat_lines(t, lst, level, **ctx) for lst in self.set_bonus_stats]
+            d["set_requires"] = self._set_requires(t)
         d["lines"] = tooltip.stat_lines(t, own, level, **ctx)
         marks = tooltip.line_marks(t, own, level, **ctx)   # the game's red "Corrupted" and BH's stars (D843.1)
         if marks:
@@ -530,6 +531,31 @@ class Item:
             if dmg:
                 d["damage"] = dmg
         return d
+
+    def _set_requires(self, t: Tables) -> list[str]:
+        """What turns each set-bonus list on, one label per list of set_bonus_stats, as sheet.set_lists reads
+        SetItems.txt `add func`: 2 "(n Items)" worn of the set, 1 "(<the other set item>)" worn, else "" (always
+        on, or a row the tables do not have)."""
+        row = t.sets[self.set_id] if 0 <= self.set_id < len(t.sets) else {}
+        func = _int0(row.get("add func", ""))
+        members = []
+        if func == 1:
+            key = row.get("set", "").strip()
+            members = [i for i, r in enumerate(t.sets) if r.get("set", "").strip() == key] if key else []
+        out = []
+        for k in range(len(self.set_bonus_stats)):
+            slot = self.set_bonus_slots[k] if k < len(self.set_bonus_slots) else -1
+            if slot < 0:
+                out.append("")
+            elif func == 2:
+                out.append(f"({slot + 2} Items)")
+            elif func == 1 and self.set_id in members:
+                mine = members.index(self.set_id)
+                oi = slot if slot < mine else slot + 1   # the list's bit skips the item's own place in the set
+                out.append(f"({tooltip.clean(t.set_name(members[oi]))})" if 0 <= oi < len(members) else "")
+            else:
+                out.append("")
+        return out
 
     def _socket_apart(self, t: Tables, level: int | None, ctx: dict, rolls: bool,
                       missing_life: int | None) -> dict:

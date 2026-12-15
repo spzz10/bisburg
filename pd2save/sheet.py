@@ -19,7 +19,8 @@ used; values come from the tables, never typed in:
   D495.1), unless broken or their level/strength/dexterity requirement is not met by the character as worn
   (D2Common Items.cpp ITEMS_CheckRequirements: such an item gives nothing). A set item's own
   bonus lists by D2Common Items.cpp sub_6FDA4380 (add func 2: number of set items worn; add
-  func 1: which other items of the set are worn), the set's partial and full bonuses by
+  func 1: which other items of the set are worn; no add func: always on, D2MOO ItemMods.cpp
+  PROPMODE_SET), the set's partial and full bonuses by
   ItemMods.cpp ITEMMODS_UpdateFullSetBoni (Sets.txt).
 * Skill levels: hard points + D2Skills.cpp SKILLS_GetBonusSkillLevel (all skills, class skills,
   the skill's tab, an item's +skill capped at 3 on a class skill, element skills, single skill).
@@ -73,7 +74,7 @@ from dataclasses import dataclass, field
 
 from .gamedata import breakpoints as bp
 from .gamedata.brain_values import VALUES as _BRAIN
-from .items import (EQUIP_SLOTS, FLAG_ETHEREAL, FLAG_RUNEWORD, MODE_EQUIPPED, MODE_STORED,
+from .items import (EQUIP_SLOTS, FLAG_ETHEREAL, MODE_EQUIPPED, MODE_STORED,
                     PAGE_INVENTORY, Item)
 from .skillinfo import SkillCalc, Unevaluable
 from .tables import CLASS_CODES, CLASSES, Tables, _int, copied
@@ -621,6 +622,8 @@ def set_lists(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict]]]:
                 for i in range(6):
                     if i != mine and mask & (1 << i):
                         on.add(i - 1 if i > mine else i)
+            elif func == 0:   # no add func: every saved list is always on (D2MOO ItemMods.cpp PROPMODE_SET)
+                on = set(w.item.set_bonus_slots)
             for slot, lst in zip(w.item.set_bonus_slots, w.item.set_bonus_stats):
                 if slot in on:
                     out.append((f"{w.name}: set bonus", "set", lst))
@@ -1911,8 +1914,9 @@ def _assemble(ch, t: Tables, ctx: Ctx, worn, levels, hard, running, item_auras, 
         t, cls, btn[1] if btn else None, levels, worn,
         dict(value=speed["ias"]["value"], weapon=weapon_code, shield=shield, skill_ias=total(ctx, "attackrate"),
              form=form, weapon_ias=w_ias, offhand=offhand_code, offhand_ias=off_ias))
-    other = lambda: next((x for x in worn if x.active and x.slot == ("left hand" if weapon_w.slot == "right hand"
-                                                                     else "right hand") and x is not weapon_w), None)
+    def other():
+        return next((x for x in worn if x.active and x.slot == ("left hand" if weapon_w.slot == "right hand"
+                                                                else "right hand") and x is not weapon_w), None)
     out["advanced"].update(bh_skill_crit(t, levels, hard, btn[1] if btn else None, weapon_w, other,
                                          cls in DUAL_WIELD_CLASSES, ctx))
     out["advanced"].update(bh_skill_stats(t, levels, hard, btn[1] if btn else None, weapon_w, other,
@@ -1989,8 +1993,12 @@ def bh_skill_crit(t: Tables, levels: dict, hard: dict, right: int | None, weapon
     then the skill's passivecalc3 (Skills.txt +0xAC, #10786) at its level with every bonus (#10306, total)."""
     from . import damage
     codes = _type_numbers(t)
-    kind = lambda i: codes[i] if 0 <= i < len(codes) else ""
-    is_a = lambda a, b: _type_is(t, a, b)
+    def kind(i):
+        return codes[i] if 0 <= i < len(codes) else ""
+
+    def is_a(a, b):
+        return _type_is(t, a, b)
+
     out = {}
     for sid in BH_CRIT_SKILLS:
         row = t.skills.get(sid)
