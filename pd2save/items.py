@@ -109,6 +109,12 @@ FLAG_SIMPLE = 25          # item stops right after its code (hiimpd2 reader: "fl
 SAVE_VERSION = 0x60
 CUBE_CODE = "box"         # the Horadric Cube: the one quest item build_item makes (a character needs it to cube)
 STAT_ARMORCLASS, STAT_DURABILITY, STAT_MAXDURABILITY = 31, 72, 73
+# the flat min / max damage stats of each way of using a weapon (sheet.weapon_damage)
+_FLAT_DAMAGE = {
+    "one": ("mindamage", "maxdamage"),
+    "two": ("secondary_mindamage", "secondary_maxdamage"),
+    "throw": ("item_throw_mindamage", "item_throw_maxdamage"),
+}
 STAT_NUMSOCKETS, STAT_QUESTDIFF = 194, 356
 # Item format 105 (the Season 14 game, D444.1): an unidentified set or unique item carries, right after
 # the realm data, a 4-bit count and that many (the game reads at most 8) 32-bit values, kept in the
@@ -472,8 +478,6 @@ class Item:
             d["quantity"] = self.quantity
         if self.defense is not None:
             d["defense"] = self.defense
-        if self.durability:
-            d["durability"] = f"{self.durability[0]}/{self.durability[1]}"
         if self.personalized:
             d["personalized"] = self.personalized
         if self.children:
@@ -495,6 +499,7 @@ class Item:
         if self.automagic:
             d["automagic"] = tooltip.clean(t.automagic_name(self.automagic)) or f"#{self.automagic}"
         own = self.tooltip_stats(t)
+        d.update(self._header(t, bdef, own))
         ctx = self.line_context(missing_life)
         if self.set_bonus_stats:
             d["set_lines"] = [tooltip.stat_lines(t, lst, level, **ctx) for lst in self.set_bonus_stats]
@@ -522,15 +527,71 @@ class Item:
                 d["merc_acts"] = [
                     act for act in range(1, 6) if _merc_wears(t, act, self.code)
                 ]
-        if bdef and bdef.kind == "weapon":
-            dmg = {}
-            if bdef.maxdam:
-                dmg["one"] = [bdef.mindam, bdef.maxdam]
-            if bdef.twohandmaxdam:
-                dmg["two"] = [bdef.twohandmindam, bdef.twohandmaxdam]
-            if dmg:
-                d["damage"] = dmg
         return d
+
+    def _header(self, t: Tables, bdef, own: list[dict]) -> dict:
+        """The tooltip's header values with the item's stats counted in (`own`: tooltip_stats,
+        its own lists and what its sockets add), as the game draws them.
+
+        `damage`, per way of using a weapon ("one", "two", "throw"): the base (x 5/4 when
+        ethereal), plus enhanced damage of that base (truncated toward zero), plus the flat
+        damage, as sheet.weapon_damage; a min above the max shows as min-min (damage.py).
+        `total_defense`: the saved defense plus its enhanced and flat defense, as
+        sheet.item_defense, only when they change it (`defense` stays the saved value).
+        `durability`: the current value against STATLIST_GetMaxDurabilityFromUnit, as
+        itemedit._effective_maxdur reads it, the sockets counted in (a Superior item's 69/69,
+        not 69/60); the saved pair stays on the item. `indestructible`: the item has the
+        stat (the game then draws no durability)."""
+        from .sheet import ETHEREAL_DAMAGE, _ratio  # sheet imports this module
+
+        agg: dict[str, int] = {}
+        for x in own:
+            if not x.get("param"):
+                agg[x["stat"]] = agg.get(x["stat"], 0) + x["value"]
+        out: dict = {}
+        if bdef is not None and (bdef.kind == "weapon" or t.is_type(self.code, "weap")):
+            num, den = ETHEREAL_DAMAGE if self.flag(FLAG_ETHEREAL) else (1, 1)
+            ed_min = agg.get("item_mindamage_percent", 0)
+            ed_max = agg.get("item_maxdamage_percent", 0)
+            dmg = {}
+            for key, lo, hi in (
+                ("one", bdef.mindam, bdef.maxdam),
+                ("two", bdef.twohandmindam, bdef.twohandmaxdam),
+                ("throw", bdef.minmisdam, bdef.maxmisdam),
+            ):
+                if hi <= 0:
+                    continue
+                flo, fhi = _FLAT_DAMAGE[key]
+                blo, bhi = lo * num // den, hi * num // den
+                mn = blo + _ratio(blo, ed_min, 100) + agg.get(flo, 0)
+                mx = bhi + _ratio(bhi, ed_max, 100) + agg.get(fhi, 0)
+                dmg[key] = [mn, max(mx, mn)]
+            if dmg:
+                out["damage"] = dmg
+        if self.defense is not None:
+            base = self.defense
+            ed = agg.get("item_armor_percent", 0)
+            total = base + _ratio(base, ed, 100) + agg.get("armorclass", 0)
+            if total != base:
+                out["total_defense"] = total
+        if self.durability:
+            # the lists itemedit._effective_maxdur reads (all of `stats`: main, set bonus,
+            # runeword), and what the sockets add
+            bonus = [s for lst in self.set_bonus_stats for s in lst]
+            flat = pct = 0
+            for x in own + bonus:
+                if x["stat"] == "maxdurability":
+                    flat += x["value"]
+                elif x["stat"] == "item_maxdurability_percent":
+                    pct += x["value"]
+            cur, saved = self.durability
+            cols = self.cols if self.cols is not None else column_set(self.version)
+            top = (1 << _widths(t, STAT_DURABILITY, cols)[0]) - 1
+            eff = max(1, min(saved + flat + _ratio(saved, pct, 100), top))
+            out["durability"] = f"{cur}/{eff}"
+        if agg.get("item_indesctructible", 0) > 0:
+            out["indestructible"] = True
+        return out
 
     def _set_requires(self, t: Tables) -> list[str]:
         """What turns each set-bonus list on, one label per list of set_bonus_stats, as sheet.set_lists reads

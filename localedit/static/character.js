@@ -382,10 +382,18 @@ const CV = (() => {
     box.append(h("div", { class: "tt-tags", text: tags.join(" · ") }));
     const core = [];
     const rrSpan = (r) => (r && r.range ? h("span", { class: `rr${r.mark ? ` rr-${r.mark}` : ""}`, text: ` [${r.range}]` }) : null);
-    if (it.defense !== undefined && it.defense !== null) core.push(["Defense", fmt(it.defense), rrSpan(it.defense_roll)]);
+    /* the game's header: defense, damage and max durability with the item's own and socketed stats counted in;
+       the saved base defense (what the roll range is of) follows the total when they differ */
+    if (it.defense !== undefined && it.defense !== null) {
+      const tot = it.total_defense;
+      if (tot !== undefined && tot !== null && tot !== it.defense) {
+        core.push(["Defense", fmt(tot), h("span", { class: "rr" }, ` (base ${fmt(it.defense)}`, rrSpan(it.defense_roll), ")")]);
+      } else core.push(["Defense", fmt(it.defense), rrSpan(it.defense_roll)]);
+    }
     if (it.damage && it.damage.one) core.push(["One-hand damage", `${it.damage.one[0]}–${it.damage.one[1]}`]);
     if (it.damage && it.damage.two) core.push(["Two-hand damage", `${it.damage.two[0]}–${it.damage.two[1]}`]);
-    if (it.durability) core.push(["Durability", String(it.durability)]);
+    if (it.damage && it.damage.throw) core.push(["Throw damage", `${it.damage.throw[0]}–${it.damage.throw[1]}`]);
+    if (it.durability && !it.indestructible) core.push(["Durability", String(it.durability)]);
     if (it.quantity !== undefined && it.quantity !== null) core.push(["Quantity", fmt(it.quantity)]);
     if (core.length) box.append(h("dl", { class: "tt-core" }, core.map(([k, v, x]) => [h("dt", { text: k }), h("dd", { text: v }, x)])));
     /* The lines are the game's: what the item gives with its sockets counted in (a weapon with 60% attack speed
@@ -394,7 +402,9 @@ const CV = (() => {
     const lines = it.lines || [];
     const lr = it.line_rolls || [], lm = it.line_marks || [];
     const gc = (n) => ([1, 4, 8, 10, 11].includes(n) ? `gc-${n}` : null);
-    if (lines.length) box.append(h("ul", { class: "tt-lines" }, lines.map((l, i) => h("li", { class: gc(lm[i] && lm[i].color) }, l,
+    /* BH's '*' after a line a desecration (gold) and/or a corruption (red) gave, in its colours (line_marks stars) */
+    const stars = (m) => (m && Array.isArray(m.stars) ? m.stars.map((c) => h("span", { class: gc(c) || "", text: "*" })) : null);
+    if (lines.length) box.append(h("ul", { class: "tt-lines" }, lines.map((l, i) => h("li", { class: gc(lm[i] && lm[i].color) }, l, stars(lm[i]),
       lr[i] && lr[i].range ? h("span", { class: `rr${lr[i].mark ? ` rr-${lr[i].mark}` : ""}`, text: ` [${lr[i].range}]` }) : null))));
     /* the set item's own partial-set bonuses, in the game's green, each list with what turns it on ("(2 Items)") */
     if (Array.isArray(it.set_lines) && it.set_lines.length) {
