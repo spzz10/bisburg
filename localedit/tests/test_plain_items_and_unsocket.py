@@ -5,10 +5,11 @@ loose item: a gem or rune made plain (quantity 1, no stat list, not compact), a 
 
 from __future__ import annotations
 
+import re
 import unittest
 
 from localedit import charview
-from pd2save import armory, itemedit
+from pd2save import armory, forge, itemedit, items
 from pd2save.bits import BitWriter, get_bits, set_bits
 from pd2save.d2s import Character, SharedStash
 from pd2save.items import (
@@ -70,6 +71,15 @@ class Built(unittest.TestCase):
                 build_item(TABLES, "uit", sockets=bad)
         with self.assertRaises(ValueError):
             build_item(TABLES, "r01", sockets=1)
+
+    def test_one_socket_cap_for_build_item_and_the_forge(self):
+        self.assertIs(forge.max_sockets, items.max_sockets)
+        caps = [items.max_sockets(TABLES, "uit", lv) for lv in (1, 25, 26, 40, 41, 99)]
+        self.assertEqual(
+            caps, [3, 3, 3, 3, 4, 4]
+        )  # shie MaxSock1 3, MaxSock25 3, MaxSock40 4
+        self.assertEqual(items.max_sockets(TABLES, "r01", 99), 0)  # gemsockets 0
+        self.assertEqual(items.max_sockets(TABLES, "zzz", 99), 0)  # unknown code
 
     def test_ethereal_armour_saves_its_raised_defense(self):
         d = TABLES.item("utp")
@@ -245,3 +255,20 @@ class Saved(Sandbox):
             len(o.children) for o in self.char().items.items if o.code == "uit "
         )
         self.assertEqual(sockets, [1, 1])
+
+    def test_minmax_refuses_a_stored_item_both_edited_and_socketed(self):
+        stack = self.add("r01", where="inventory", quantity=3)
+        four = self.add("uit", sockets=4)
+        path = self.save / "eeeee.d2s"
+        before = path.read_bytes()
+        edit = {"key": stack, "changes": {"quantity": 5}}
+        fill = {"key": four, "changes": {"fillers": [{"key": stack}]}}
+        why = re.escape(
+            f"stored item {stack} is both edited and put in a socket: split it into two batches"
+        )
+        for steps in ([edit, fill], [fill, edit]):
+            with self.assertRaisesRegex(Refused, why):
+                self.mgr._minmax_apply(self.name, steps, write=False)
+            with self.assertRaisesRegex(Refused, why):
+                self.mgr.run("minmax_apply", {"name": self.name, "steps": steps})
+        self.assertEqual(path.read_bytes(), before)

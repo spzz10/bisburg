@@ -4744,6 +4744,11 @@ class SaveManager:
                 raise Refused(f"{what}: a min-max step never destroys what comes out of a socket "
                               "(unsocket_to: stash, inventory or cube)")
             targets.append((it, new, merc, pl))
+        # a stored item a step edits is not also put in a socket by a step (either order): which one wins is not clear
+        target_ids = {id(it) for it, _n, _m, _p in targets}
+        for k in sorted(taken_keys | set(unstacked)):
+            if id(owned[k]) in target_ids:
+                raise Refused(f"stored item {k} is both edited and put in a socket: split it into two batches")
         # every step at once: what the batch leaves worn (either weapon set, the mercenary's) must still be wearable;
         # one step may make another's upgraded base fit (a +Strength roll made perfect)
         after = {False: list(lists[False]), True: list(lists[True])}

@@ -79,7 +79,7 @@ from .bits import BitWriter
 from .items import (FLAG_ETHEREAL, FLAG_RUNEWORD, ITEM_HEADER, ITEM_VERSION, MODE_SOCKET, PAGE_INVENTORY,
                     STAT_ARMORCLASS, STAT_DURABILITY, STAT_MAXDURABILITY, STAT_NUMSOCKETS, Item,
                     ItemParseError, _template_flags, _widths, base_max_durability, build_item, column_set,
-                    ethereal_defense, parse_item)
+                    ethereal_defense, max_sockets, parse_item)
 from .tables import Tables, copied
 
 QUALITY_IDS = {"magic": 4, "set": 5, "rare": 6, "unique": 7, "crafted": 8, "runeword": 2, "superior": 3}
@@ -514,17 +514,6 @@ def quiver(t: Tables, code: str) -> bool:
 def can_be_ethereal(t: Tables, code: str) -> bool:
     d = t.item(code)
     return bool(d) and gear(t, code) and not d.nodurability and d.durability > 0
-
-
-def max_sockets(t: Tables, code: str, ilvl: int) -> int:
-    """ITEMS_GetMaxSockets: ItemTypes MaxSock1 / 25 / 40 by item level, at most gemsockets; and at most
-    the base's size (PropertyFunc14)."""
-    d = t.item(code)
-    if not d:
-        return 0
-    row = _type_row(t, code)
-    col = "MaxSock1" if ilvl <= 25 else "MaxSock25" if ilvl <= 40 else "MaxSock40"
-    return max(0, min(_i(row.get(col)), d.gemsockets, d.width * d.height))
 
 
 def affix_level(t: Tables, code: str, ilvl: int) -> int:

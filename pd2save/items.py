@@ -831,6 +831,18 @@ def _template_flags(compact: bool, socketed: bool = False, starter: bool = False
     return flags
 
 
+def max_sockets(t: Tables, code: str, ilvl: int) -> int:
+    """ITEMS_GetMaxSockets: ItemTypes MaxSock1 / 25 / 40 by item level, at most gemsockets; and at most
+    the base's size (PropertyFunc14). 0 for a code the tables do not know."""
+    d = t.item(code)
+    if not d:
+        return 0
+    row = t.type_row.get(d.type.strip(), {})
+    col = "MaxSock1" if ilvl <= 25 else "MaxSock25" if ilvl <= 40 else "MaxSock40"
+    v = row.get(col)
+    return max(0, min(_int0(str(v) if v is not None else ""), d.gemsockets, d.width * d.height))
+
+
 def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: int = 0,
                ilvl: int | None = None, ethereal: bool = False, guid: int = 0,
                starter: bool = False) -> Item:
@@ -859,13 +871,7 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
     if d.quest and code != CUBE_CODE:
         raise ValueError("quest items are not created")
     eff_ilvl = (1 if starter else 99) if ilvl is None else max(1, min(int(ilvl), 99))
-    row = t.type_row.get(d.type.strip(), {})
-    col = "MaxSock1" if eff_ilvl <= 25 else "MaxSock25" if eff_ilvl <= 40 else "MaxSock40"
-    try:
-        type_max = int(str(row.get(col) or "0").strip() or 0)
-    except ValueError:
-        type_max = 0
-    max_sock = max(0, min(type_max, d.gemsockets, d.width * d.height)) if gear else 0
+    max_sock = max_sockets(t, code, eff_ilvl) if gear else 0
     if sockets < 0 or (sockets and sockets > max_sock):
         raise ValueError(f"{t.item_name(code)} of item level {eff_ilvl} can have at most {max_sock} sockets")
     if ethereal and (not gear or d.nodurability):
