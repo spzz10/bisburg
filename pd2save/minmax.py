@@ -55,7 +55,7 @@ from . import damage
 from . import forge as fg
 from . import itemedit as ie
 from . import sheet as sheetmod
-from .items import FLAG_RUNEWORD, MODE_EQUIPPED, Item
+from .items import FLAG_RUNEWORD, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY, Item
 from .tables import Tables
 
 KINDS = ("base", "perfect", "corrupt", "desecrate", "fillers")
@@ -443,6 +443,8 @@ class Merc(_Items):
     level: int
     edits: dict = field(default_factory=dict)
     built: dict = field(default_factory=dict)
+    # (items before, items after, edited index) -> the first worn item the edit leaves unwearable, or None
+    check: object = None
 
 
 @dataclass
@@ -530,6 +532,16 @@ def _edit_made(ctx: Ctx, i: int, changes: dict, merc: bool = False):
         new = ie.build(ctx.t, sd.items[i], pl)
     except (ie.EditError, fg.ForgeError) as e:
         return None, str(e)
+    if changes:   # no edit leaves a worn item (either weapon set, or the mercenary's) unwearable
+        it, problem = sd.items[i], None
+        old_items, new_items = sd.item_list(), sd.item_list({i: new})
+        if not merc and ctx.ch is not None and (it.mode == MODE_EQUIPPED or (
+                it.mode == MODE_STORED and it.page == PAGE_INVENTORY and ctx.t.is_type(it.code, "char"))):
+            problem = sheetmod.worn_edit_problem(ctx.ch, ctx.t, old_items, new_items, i)
+        elif merc and sd.check is not None and it.mode == MODE_EQUIPPED:
+            problem = sd.check(old_items, new_items, i)
+        if problem:
+            return None, problem
     return pl, new
 
 
@@ -941,8 +953,10 @@ def socket_option(ctx: Ctx, base: dict, i: int, merc: bool = False) -> dict | No
         if new is not None:
             fill = [new if f is None else f for f in fill]
     elif any(_is_from(f) for f in fill):
-        # the best made-new filler for one socket, the others as they are but the first one kept out
-        p0 = next(p for p, f in enumerate(fill) if _is_from(f))
+        # the best made-new filler for one socket, the others as they are but the first one kept out that can
+        # come out without leaving a worn item unwearable (a +Strength gem another item needs stays in)
+        froms = [p for p, f in enumerate(fill) if _is_from(f)]
+        p0 = next((p for p in froms if measure(fill[:p] + [None] + fill[p + 1:]) is not None), froms[0])
         new, _o = _best_filler(ctx, base, i, {}, 1, merc, fill[:p0] + fill[p0 + 1:])
     cur = measure(fill)
     if cur is None:

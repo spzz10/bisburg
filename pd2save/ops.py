@@ -4394,7 +4394,10 @@ class SaveManager:
         def merc_party(ms: dict) -> list:
             return [] if dead else sheetmod.merc_party(ms)
         return minmax.Merc(lambda items, full=False: self._merc_sheet(ch, st, items, None, lean=not full), merc_party,
-                           list(ch.merc_items.items), st["level"])
+                           list(ch.merc_items.items), st["level"],
+                           check=lambda before_items, after_items, idx: mercmod.edit_problem(
+                               self.tables, st["info"]["act"], st["level"], st["stats"], before_items, after_items,
+                               idx))
 
     @staticmethod
     def _minmax_kinds(kinds, allowed: tuple) -> tuple:
@@ -4678,6 +4681,7 @@ class SaveManager:
         owned = self._owned_jewels(ch)
         taken_keys: set = set()
         targets = []
+        st_m = None
         for st in steps:
             if not isinstance(st, dict) or set(st) - {"merc"} != {"key", "changes"} \
                     or not isinstance(st["key"], str) or not isinstance(st["changes"], dict):
@@ -4715,6 +4719,24 @@ class SaveManager:
                 raise Refused(f"{what}: a min-max step never destroys what comes out of a socket "
                               "(unsocket_to: stash, inventory or cube)")
             targets.append((it, new, merc, pl))
+        # every step at once: what the batch leaves worn (either weapon set, the mercenary's) must still be wearable;
+        # one step may make another's upgraded base fit (a +Strength roll made perfect)
+        after = {False: list(lists[False]), True: list(lists[True])}
+        at = [next(j for j, x in enumerate(lists[merc]) if x is it) for it, _new, merc, _pl in targets]
+        for idx, (_it, new, merc, _pl) in zip(at, targets):
+            after[merc][idx] = new
+        for idx, (it, _new, merc, _pl) in zip(at, targets):
+            if merc:
+                problem = mercmod.edit_problem(self.tables, st_m["info"]["act"], st_m["level"], st_m["stats"],
+                                               lists[True], after[True], idx) \
+                    if it.mode == MODE_EQUIPPED and st_m is not None else None
+            elif it.mode == MODE_EQUIPPED or (it.mode == MODE_STORED and it.page == PAGE_INVENTORY
+                                              and self.tables.is_type(it.code, "char")):
+                problem = sheetmod.worn_edit_problem(ch, self.tables, lists[False], after[False], idx)
+            else:
+                problem = None
+            if problem:
+                raise Refused(problem)
         return p, ch, cid, targets, owned
 
     def op_minmax_apply(self, name: str, steps: list) -> dict:
