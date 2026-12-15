@@ -2,6 +2,27 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: one-press Perfect rolls and Min-max gear on the Character tab
+
+- A **Gear** row under the belt has **Perfect rolls** and **Min-max gear**. Both work without the model: the app
+  works out one `minmax_apply` step (`/api/minmax`) on the character as the tab shows it, unsaved changes
+  included, and the tab tries it as its own Step back; **Do it** saves it in one write with one backup, and Undo
+  or Put back takes all of it back.
+- **Perfect rolls** sets every variable roll of the worn items (weapon sets I and II), the inventory charms and a
+  hired mercenary's worn items to its best, and nothing else. It does not use `minmax_plan`, which needs skill
+  points in a main skill and only looks at the weapon set in use; a character with no skills can still have perfect
+  rolls. An item the editor cannot change is left as it is; nothing to raise says so instead of adding a step.
+- **Min-max gear** is the chat's `minmax_plan` for mapping (bases, perfect rolls, corruptions, desecration, socket
+  fillers, the mercenary's items too) on the weapon set the doll shows. With no skill points to build around it
+  says to spend them first rather than guessing a build.
+- Why the tab's busy state (`S.busy = "plan"`) and not a plain request: while the step is worked out, Do it, Step
+  back, Copy and Put back are off, and edits made meanwhile are queued. The step is thrown away if Discard all is
+  pressed, another character is picked or the files change before it answers, because it was worked out on what
+  was shown then. Skill clicks not tried yet are tried first, so Min-max builds around the skills on screen.
+- `charview.check` accepts `minmax_apply` only in the planner's shape: 1-60 `{key, changes, merc?}` steps, each
+  change checked as an Edit item change, plus a jewel forge spec as a socket filler (the planner's jewels made
+  new). The plan line reads every key and change on the files first, so a stale step is refused before it runs.
+
 ## Unreleased: interactive belt with capacity, potion moves, Full Rejuv fill, and Clear
 
 - `Item.describe()` now flags beltable items (`"beltable": True`, driven by `ItemTypes.txt`) and `show` /

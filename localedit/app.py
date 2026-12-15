@@ -43,11 +43,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pd2save import forge
+from pd2save import forge, itemedit, merc as mercmod
 from pd2save.d2s import validate_name
-from pd2save.items import CUBE_CODE
-from pd2save.ops import (HC_SHARED, HC_STASH_FILE, NOTHING_BACK, STASH_FILE, STASH_FILES, GameRunning,
-                         PartlyWritten, Refused, SaveManager)
+from pd2save.items import CUBE_CODE, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY
+from pd2save.ops import (HC_SHARED, HC_STASH_FILE, MINMAX_MAX_STEPS, NOTHING_BACK, STASH_FILE, STASH_FILES,
+                         GameRunning, PartlyWritten, Refused, SaveManager, item_keys)
 
 from . import __version__, affixes, armory, catalog, charview, commands, engine, rehearse, winsys
 from .modelsrv import ModelServer, reserved_ports_help
@@ -132,6 +132,38 @@ def _find_where(r: dict) -> str:
     elif c == "currency":
         c = f"counter × {r.get('count')}"
     return f"{who} · {c}"
+
+
+def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
+    """Perfect rolls (the Character tab, no model): the character's name, a minmax_apply step for each worn item
+    (both weapon sets), inventory charm and hired mercenary's worn item with a variable roll below its best (every
+    such roll set to its best, nothing else), and how many items were looked at. Needs no skills: minmax_plan does
+    (its main skill), and it leaves out the weapon set not in use."""
+    t = mgr.tables
+    _, ch = mgr.load_char(name)
+    groups = [(ch.items.items, False, ch.level)]
+    if ch.expansion and ch.merc_span is not None and ch.merc_items and ch.merc_items.items:
+        try:
+            hired = mgr._merc_state(ch, mgr._merc_types()) is not None
+        except (Refused, mercmod.MercError):   # its type is not in this build's tables: minmax_apply refuses it too
+            hired = False
+        if hired:
+            groups.append((ch.merc_items.items, True, None))
+    out: list[dict] = []
+    seen = 0
+    for items, merc, level in groups:
+        for k, it in zip(item_keys(items), items):
+            if not (it.mode == MODE_EQUIPPED or (not merc and it.mode == MODE_STORED and it.page == PAGE_INVENTORY
+                                                 and t.is_type(it.code, "char"))):
+                continue
+            seen += 1
+            try:
+                pl = itemedit.plan(t, it, {"perfect": True}, level, view=False)
+            except (itemedit.EditError, forge.ForgeError):   # an item the editor cannot change: left as it is
+                continue
+            if pl.changes:
+                out.append({"key": k, "changes": pl.changes, **({"merc": True} if merc else {})})
+    return ch.name, out[:MINMAX_MAX_STEPS], seen   # (a full inventory of charms: a second press does the rest)
 
 
 def _save_key(p: Path) -> str:
@@ -938,6 +970,49 @@ class App:
                 else {"op": "item_add", "args": {"owner": owner, "code": what, "where": where}})
         return {"steps": [step], "label": label}
 
+    def minmax(self, name, mode, weapon_set=None, steps=None) -> dict:
+        """One press on the Character tab, without the model: the minmax_apply step for `name` as the tab shows it
+        (its unsaved `steps`), which the tab tries as its own Step back. "perfect": every variable roll of the worn
+        items (both weapon sets), the inventory charms and the hired mercenary's worn items at its best, nothing
+        else, so it needs no skills. "minmax": minmax_plan for mapping (bases, perfect rolls, corruptions, sockets),
+        built around the main skill, on `weapon_set` (1 or 2: the set the tab shows; None: the one in use)."""
+        if not self.rv:
+            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+        if mode not in ("perfect", "minmax") or isinstance(weapon_set, bool) or weapon_set not in (None, 1, 2):
+            return {"error": "Perfect rolls or Min-max gear?"}
+        checked = charview.check(steps or [])
+        if isinstance(checked, str):
+            return {"error": checked}
+
+        def _plan(mgr: SaveManager) -> dict:
+            if mode == "perfect":
+                who, planned, seen = _perfect_steps(mgr, str(name or ""))
+                if not seen:
+                    return {"noop": "Nothing worn, in inventory charms, or on the mercenary has rolls to perfect."}
+                if not planned:
+                    return {"noop": "Every variable roll on worn items, weapon swap, inventory charms and mercenary "
+                                    "gear is already perfect."}
+            else:
+                try:
+                    plan = mgr.run("minmax_plan", {"name": str(name or ""), "merc": True, "goal": "mapping",
+                                                   **({"weapon_set": weapon_set} if weapon_set in (1, 2) else {})})
+                except Refused as e:
+                    if "no skills to build around" not in str(e):
+                        raise
+                    return {"error": "Put points into your main skill on the Skills card below first so Min-max "
+                                     "gear knows what build to optimize for (Perfect rolls works without skills)."}
+                who, planned = plan["name"], plan["apply"]["args"]["steps"]
+                if not planned:
+                    return {"noop": "Worn gear, charms and mercenary items are already as good as the min-max "
+                                    "planner can make them."}
+            return {"step": {"op": "minmax_apply", "args": {"name": who, "steps": planned}}}
+
+        with self.work:
+            try:
+                return rehearse.peek(self.mgr, checked, _plan, keep=self.trial) if checked else _plan(self.mgr)
+            except Refused as e:
+                return {"error": str(e)}
+
     def build_bases(self, q, quality) -> dict:
         """Bases for a magic, rare or crafted item with chosen affixes (the tab's builder)."""
         if not self.rv:
@@ -1210,7 +1285,8 @@ class App:
                  "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",
                  "take_file_name": "Character named after its file",
                  "items_move_all": "Items moved", "items_remove_all": "Items removed",
-                 "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied"}
+                 "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied",
+                 "minmax_apply": "Gear min-maxed"}
 
     def _changes_path(self) -> Path:
         """changes.json of the Save folder open now, beside (never inside) its backups folder: data/changes.json for
@@ -1739,6 +1815,8 @@ def make_handler(app: App):
                      "/api/find": lambda: app.find_in_saves(body.get("q"), body.get("steps")),
                      "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where"),
                                                    body.get("steps"), body.get("base")),
+                     "/api/minmax": lambda: app.minmax(body.get("name"), body.get("mode"), body.get("weapon_set"),
+                                                       body.get("steps")),
                      "/api/build/bases": lambda: app.build_bases(body.get("q"), body.get("quality")),
                      "/api/build/options": lambda: app.build_options(body.get("quality"), body.get("base"),
                                                                      body.get("recipe"), body.get("ilvl")),

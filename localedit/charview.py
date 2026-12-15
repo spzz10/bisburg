@@ -18,10 +18,11 @@ import re
 
 from pd2save import forge, merc as mercmod, tooltip
 from pd2save.d2s import QUEST_NAMES
-from pd2save.items import EQUIP_SLOTS, MODE_BELT, MODE_EQUIPPED
+from pd2save.items import EQUIP_SLOTS, MODE_BELT, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY
 from pd2save.ops import (
     HC_SHARED,
     HC_STASH_FILE,
+    MINMAX_MAX_STEPS,
     STASH_FILE,
     Refused,
     SaveManager,
@@ -62,6 +63,9 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "set_gold": {"name": (str, True), "gold": (int, False), "stash_gold": (int, False)},
     # an item changed in place (pd2save's item editor checks every part against the game's tables)
     "item_edit": {"owner": (str, True), "key": (str, True), "changes": (dict, True), "merc": (bool, False)},
+    # Perfect rolls / Min-max gear (one press, no model): item_edit changes on the worn items, charms and the
+    # mercenary's items in one write; each step is {key, changes} (merc: true for the mercenary's), checked below
+    "minmax_apply": {"name": (str, True), "steps": (list, True)},
     "item_copy": {"owner": (str, True), "key": (str, True), "where": (str, True), "to_owner": (str, False),
                   "x": (int, False), "y": (int, False)},
     # a new item: the spec comes from the app (make), the forge checks it
@@ -149,6 +153,14 @@ def check(raw) -> list[tuple[str, dict]] | str:
                 return "respec: skills, stats, or attributes to lower by a whole number above 0"
         if op in ("set_stats", "set_gold", "set_mercenary") and len(args) < 2:
             return f"{op}: nothing to set"
+        if op == "minmax_apply":
+            sts = args["steps"]
+            if not 1 <= len(sts) <= MINMAX_MAX_STEPS or not all(
+                    isinstance(st, dict) and {"key", "changes"} <= set(st) <= {"key", "changes", "merc"}
+                    and isinstance(st["key"], str) and 0 < len(st["key"]) <= 40
+                    and isinstance(st.get("merc", False), bool) and isinstance(st["changes"], dict)
+                    and _changes_bad(st["changes"]) is None for st in sts):
+                return f"{op}: 1-{MINMAX_MAX_STEPS} items, each with its changes"
         bad = (_changes_bad(args["changes"]) if op == "item_edit" else _spec_bad(args["spec"]) if op == "forge_item"
                else None)
         if bad:
@@ -222,7 +234,8 @@ def _changes_bad(ch: dict) -> str | None:
     f = ch.get("fillers", [])
     if not isinstance(f, list) or len(f) > 6 or not all(
             (isinstance(x, str) and 0 < len(x) <= 4) or (isinstance(x, dict) and len(x) == 1 and (
-                _int(x.get("from")) or (isinstance(x.get("key"), str) and len(x["key"]) <= 40))) for x in f):
+                _int(x.get("from")) or (isinstance(x.get("key"), str) and len(x["key"]) <= 40)))
+            or (isinstance(x, dict) and "quality" in x and _spec_bad(x) is None) for x in f):   # a jewel made new
         return "what goes in the sockets?"
     if "quantity" in ch and not (_int(ch["quantity"]) and 1 <= ch["quantity"] <= 511):
         return "a quantity of 1 or more"
@@ -359,6 +372,13 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
                 + ("" if to.lower() == a["owner"].lower() else f"{_of(to)}'s ") + _to(a["where"], a.get("x"), a.get("y")))
     if op == "item_edit":
         return _edit_words(mgr, a)
+    if op == "minmax_apply":
+        mgr._minmax_apply(a["name"], a["steps"], write=False)   # every key and change, on the files as they are now
+        n, merc = len(a["steps"]), any(st.get("merc") for st in a["steps"])
+        also = ", mercenary included" if merc else ""
+        if all(set(st["changes"]) <= {"rolls", "perfect"} for st in a["steps"]):
+            return f"{a['name']}: perfect rolls on {_items_n(n)}{also}"
+        return f"{a['name']}: min-max {_items_n(n)} (perfect rolls, best corruptions and sockets{also})"
     if op == "forge_item":
         name = _name(mgr.run("forge_preview", {"spec": a["spec"]})["item"])
         return f"Make {name} in {_of(a['owner'])}'s {_to(a['where'], None, None)}"
@@ -1063,6 +1083,9 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
            "belt_boxes": s.get("belt_boxes"),
            "mercenary": {k: merc[k] for k in _MERC_KEYS if k in merc}, "stash": stash, "progress": _progress(s),
            "base": class_base(mgr, sm["name"])}
+    # the inventory's charms: with the worn items and the mercenary's, what Perfect rolls and Min-max gear change
+    out["charms"] = sum(1 for i in out["items"] if i.get("mode") == MODE_STORED and i.get("page") == PAGE_INVENTORY
+                        and mgr.tables.is_type(str(i.get("code") or ""), "char"))
     if s.get("corpse"):  # what it wore when it died, still lying on its corpse
         lying = s["corpse"]["items"]
         out["corpse"] = {"count": len(lying), "names": [_name(i) for i in lying[:12]]}

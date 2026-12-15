@@ -17,10 +17,11 @@ const CV = (() => {
   const S = { copy: false, name: null, view: null, pending: [], groups: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
     skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
     stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null,
-    // busy: false, or what runs ("try", "read", "save"). queue: the push()es made meanwhile, each tried next as its
+    // busy: false, or what runs ("try", "read", "save", "plan"). queue: the push()es made meanwhile, each tried next as its
     // own Step back. skillEdit: {name, pts} untried skill clicks and the character they were made on. gen: bumped when
     // another character is picked or the files change; drop: bumped by Discard all. folded: skill clicks were put
-    // into `pending` and not tried yet. skSent: the clicks a skill trial now running has sent.
+    // into `pending` and not tried yet. skSent: the clicks a skill trial now running has sent. "plan": the Gear row's
+    // step (Perfect rolls, Min-max gear) being worked out by the app.
     queue: [], gen: 0, drop: 0, folded: false, skSent: null };
   const PICS = new Map(), WAIT = new Map(), ICONS = new Map();
   let picTimer = null;
@@ -136,7 +137,9 @@ const CV = (() => {
     const all = [{ owner: v.name, items: v.items || [] }, { owner: sOwner, items: (v.stash || {}).items || [] }, { owner: "merc", items: (v.mercenary || {}).items || [] }];
     const mine = (a) => a && a.key === sel.key && (sel.owner === "merc" ? !!a.merc : a.owner === sel.owner);
     if (added.some((st) => st.op === "item_remove" && mine(st.args))) return null;
-    if (added.some((st) => st.op === "item_edit" && mine(st.args))) {
+    const mm = (st) => st.op === "minmax_apply" && (st.args.steps || []).some((x) => x.key === sel.key &&
+      (sel.owner === "merc" ? !!x.merc : !x.merc && st.args.name === sel.owner));
+    if (added.some((st) => (st.op === "item_edit" && mine(st.args)) || mm(st))) {
       if (!was) return null;
       const list = lists(sel.owner), same = (i) => i.where === was.where && i.mode === was.mode && i.location === was.location &&
         (was.mode !== 0 || (i.page === was.page && i.x === was.x && i.y === was.y));
@@ -276,6 +279,29 @@ const CV = (() => {
     S.note = res.error ? { text: (n ? `${n} saved, then: ` : "") + res.error, cls: "err" }
       : { text: `Saved ${n} change${n === 1 ? "" : "s"}. A backup was kept: "Undo last change" puts it back.` + (lost ? " " + notTried(lost, "saved") : ""), cls: "done" };
     forget = true; await load(); poll();
+  }
+
+  /* Perfect rolls / Min-max gear: one press, no model. The app works out one minmax_apply step on the character as the
+     tab shows it (/api/minmax, with the unsaved changes), and it is tried as its own Step back. It holds S.busy
+     ("plan") while it is worked out, so nothing is tried, saved or read meanwhile; changes made then are queued. */
+  async function runMinmax(who, mode) {
+    if (S.busy || S.queue.length) return;   // the buttons are off meanwhile
+    const d0 = S.drop, g0 = S.gen;
+    if (clicks() || S.folded) {   // untried skill clicks first: Min-max builds around the skills the tab shows
+      for (let k = 0; k < 2 && (clicks() || S.folded); k++) { if (clicks()) await flushSkills(); else await replan(S.pending, S.pending.length); }
+      if (S.drop !== d0 || S.gen !== g0 || S.busy || S.queue.length || drawn() !== who || clicks() || S.folded || (S.note && S.note.cls === "err")) return;
+    }
+    const g = S.gen, d = S.drop, steps0 = S.pending.slice(), swap = S.swap;
+    S.busy = "plan"; render();
+    let r;
+    try { r = await api("/api/minmax", { name: who, mode, ...(mode === "minmax" ? { weapon_set: swap } : {}), steps: steps0 }); } catch (e) { r = { error: "BISburg did not answer." }; }
+    S.busy = false;
+    if (S.drop !== d) { unqueue(); return refresh(); }   // Discard all was pressed meanwhile: read again
+    // another character was picked, Reload pressed or the files changed meanwhile: the step was for what was shown
+    if (S.gen !== g || drawn() !== who || S.pending.length !== steps0.length) { later(); return refresh(); }
+    if (r.error || r.noop || !r.step) { S.note = { text: r.error || r.noop || "BISburg did not answer.", cls: r.noop ? "warn" : "err" }; render(); later(); return; }
+    // tried at once, on exactly the changes it was worked out on (replan takes S.busy before a queued change can)
+    return replan(S.pending.concat([r.step]), S.pending.length);
   }
 
   /* ---- item tiles and the tooltip */
@@ -771,6 +797,15 @@ const CV = (() => {
         push({ op: cp ? "item_copy" : "item_move", args });
       });
       out.push(beltRow);
+      const mi = m.present ? (m.items || []).filter((i) => i.mode === 1).length : 0;
+      const gear = v.items.filter((i) => i.mode === 1).length + (v.charms || 0) + mi;
+      const off = !!S.busy || S.queue.length > 0 || !gear;
+      const why = gear ? "" : " (nothing worn, no charms in the inventory and no mercenary gear)";
+      out.push(h("div", { class: "act-row", id: "cv-gear" }, h("span", { class: "seg-k", text: "Gear" }),
+        h("button", { type: "button", disabled: off, onclick: () => runMinmax(v.name, "perfect"),
+          title: "Every variable roll on the worn items (both weapon sets), the inventory charms and the mercenary's gear set to its best. Nothing else changes, and no skill points are needed. Shown as a change below: press Do it to save it (a backup is kept)." + why }, "Perfect rolls"),
+        h("button", { type: "button", disabled: off, onclick: () => runMinmax(v.name, "minmax"),
+          title: `The best the worn items (weapon set ${S.swap === 2 ? "II" : "I"}), the inventory charms and the mercenary's gear can be for your main skill when mapping: upgraded bases, perfect rolls, the best corruptions and socket fillers (gems, runes, jewels). What comes out of a socket goes to the stash. Needs skill points in your main skill. Shown as a change below: press Do it to save it (a backup is kept).` + why }, "Min-max gear")));
     }
     return h("div", { class: "cv-col" }, out);
   }
@@ -1731,7 +1766,7 @@ const CV = (() => {
   }
   async function copyIt(v) {
     const new_name = (S.copyName || "").trim();
-    if (S.copyBusy || unsaved() > 0 || !new_name) return;
+    if (S.copyBusy || S.busy || unsaved() > 0 || !new_name) return;
     S.copyBusy = true; render();
     let r;
     try { r = await api("/api/copy_character", { name: v.name, new_name }); } catch (e) { r = { error: "BISburg did not answer." }; }
@@ -1750,7 +1785,7 @@ const CV = (() => {
       onkeydown: (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); toggleCopy(false); } } });
     inp.value = S.copyName || ""; draft(inp, "copy:name", "");   // the focus stays in it across redraws
     const go = h("button", { type: "submit", class: "primary" }, S.copyBusy ? "Copying…" : "Make the copy");
-    go.disabled = held || !!S.copyBusy;
+    go.disabled = held || !!S.copyBusy || !!S.busy;
     return h("form", { class: "cv-copy", onsubmit: (e) => { e.preventDefault(); copyIt(v); } }, inp, go,
       h("button", { type: "button", onclick: () => toggleCopy(false) }, "Cancel"),
       h("div", { class: held ? "hint warn" : "hint", text: held ? "Do it or Discard all the unsaved changes first: the copy is made from the saved file."
@@ -1797,7 +1832,7 @@ const CV = (() => {
   }
   async function putBack(id, force) {
     const bk = S.bk;
-    if (!bk || bk.busy) return;
+    if (!bk || bk.busy || S.busy) return;
     bk.busy = id; bk.warn = null; bk.err = null; render();
     let r;
     try { r = await api("/api/restore", { name: bk.name, id, force: !!force, stash: bk.stash }); } catch (e) { r = { error: "BISburg did not answer." }; }
@@ -1821,7 +1856,7 @@ const CV = (() => {
       : `No backups of ${bk.stash ? stashWord : "this character"} yet: one is kept each time BISburg saves a change.` });
     else body = h("ol", { class: "bk-list" }, bk.list.map((b) => {
       const btn = h("button", { type: "button", onclick: () => putBack(b.id) }, bk.busy === b.id ? "Putting back…" : "Put back");
-      btn.disabled = !!bk.busy || !!S.pending.length || b.same;
+      btn.disabled = !!bk.busy || !!S.pending.length || b.same || !!S.busy;
       const warn = bk.warn && bk.warn.id === b.id ? h("div", { class: "bk-warn" }, h("div", { class: "hint warn", text: bk.warn.text }),
         h("div", { class: "acts-r" }, h("button", { type: "button", onclick: () => putBack(b.id, true) }, "Put back anyway"),
           h("button", { type: "button", onclick: () => { bk.warn = null; render(); } }, "Keep my play"))) : null;
@@ -1845,13 +1880,15 @@ const CV = (() => {
       bk.played ? h("div", { class: "hint warn", text: `The game has saved ${bk.file || file} since BISburg last did: putting a copy back loses that play.` }) : null,
       bk.err && bk.list ? h("div", { class: "cv-note err", text: bk.err }) : null, body);
   }
-  /* what runs now, and how many changes wait their turn; Do it and Step back are off until the next render() */
-  const BUSY = { try: "Trying it on a copy of your save…", save: "Saving (a backup is kept)…", read: "Reading the character…" };
+  /* what runs now, and how many changes wait their turn; Do it, Step back and the Gear row are off until the next render() */
+  const BUSY = { try: "Trying it on a copy of your save…", save: "Saving (a backup is kept)…", read: "Reading the character…",
+    plan: "Working out the gear changes…" };
   function busyMark() {
     if (!S.busy) return;
     const b = $("#cv-busy"), n = S.queue.length;
     if (b) { b.hidden = false; b.textContent = (BUSY[S.busy] || BUSY.try) + (n ? ` (${n} more change${n === 1 ? "" : "s"} waiting)` : ""); }
     for (const id of ["#cv-do", "#cv-back"]) { const x = $(id); if (x) x.disabled = true; }
+    for (const x of document.querySelectorAll("#cv-gear button")) x.disabled = true;
   }
   function discard() {   // Discard all: the unsaved changes, the queued ones and untried skill clicks; then read again
     clearTimeout(S.skT); S.skillEdit = null; unqueue(); S.note = null; forget = true;
