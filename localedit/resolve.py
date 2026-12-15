@@ -3001,7 +3001,10 @@ def _outcome_lines(c: dict, rolls: dict) -> str:
     for line in c.get("lines") or []:
         for r in c.get("rolls") or []:
             if r.get("line") == line and r["key"] in rolls:
-                perfect = r["max"] if abs(r["max"]) >= abs(r["min"]) else r["min"]
+                # the value the line shows: pd2save's perfect roll (a drawback's smaller magnitude, Vitality
+                # -20 of -30..-20); the larger magnitude only for an outcome listed without it
+                perfect = r["perfect_value"] if r.get("perfect_value") is not None else (
+                    r["max"] if abs(r["max"]) >= abs(r["min"]) else r["min"])
                 line = line.replace(str(abs(perfect)), str(abs(rolls[r["key"]])), 1)
         out.append(line)
     return "; ".join(out) or "no change"

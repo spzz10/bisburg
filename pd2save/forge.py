@@ -1143,7 +1143,9 @@ def _rare_outcomes(t: Tables, rare: dict) -> list[dict]:
 
 
 def _outcome_view(t: Tables, it: dict, shown: list) -> dict:
-    """Tooltip lines and rolls of a corruption or desecration outcome's properties on the item."""
+    """Tooltip lines and rolls of a corruption or desecration outcome's properties on the item. Each roll's
+    `perfect_value` is the value its lines show: `Prop.perfect` (the better end, -30 of requirements
+    -30..-20, -20 of a Vitality -30..-20 drawback), which `_apply` gives every roll left out of `vals`."""
     tmp, st = Plan(), {}
     got = _apply(t, shown, {}, t.item(it["code"]), t.is_type(it["code"], "weap"), it.get("ilvl", MAX_LEVEL),
                  st, tmp)
@@ -1154,7 +1156,8 @@ def _outcome_view(t: Tables, it: dict, shown: list) -> dict:
         n = min(max(st["sockets"], 1), max_sockets(t, it["code"], it.get("ilvl", MAX_LEVEL)))
         lines.insert(0, f"Sockets ({n})")
     return {"lines": lines,
-            "rolls": [{"key": x["key"], "min": x["min"], "max": x["max"], "line": x["line"]} for x in tmp.rolls]}
+            "rolls": [{"key": x["key"], "min": x["min"], "max": x["max"], "perfect_value": x["value"],
+                       "line": x["line"]} for x in tmp.rolls]}
 
 
 # ---------------------------------------------------------------------------------- desecration

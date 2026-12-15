@@ -1063,6 +1063,27 @@ def _reward_words(mgr: SaveManager, op: str, a: dict, short: bool = False) -> st
     )
 
 
+def _rolled_outcome_lines(outcome: dict, pv_rolls: dict[str, dict]) -> list[str]:
+    """A corruption or desecration outcome's own lines with the values the edit rolls. The outcome lists its
+    lines at the perfect rolls; a line one of its rolls gives becomes that roll's line in the edit's preview
+    (`pv_rolls`, by key: pd2save's line at the chosen value). A fixed line (Cannot Be Frozen) stays as it is;
+    a roll that gives several lines ("a; b") swaps each of them."""
+    swap: dict[str, str] = {}
+    for r in outcome.get("rolls") or []:
+        got = pv_rolls.get(r.get("key"))
+        if not got or not r.get("line") or not got.get("line"):
+            continue
+        old, new = tooltip.clean(r["line"]), tooltip.clean(got["line"])
+        swap.setdefault(old, new)
+        olds, news = old.split("; "), new.split("; ")
+        if len(olds) > 1 and len(olds) == len(news):
+            for o, n in zip(olds, news):
+                swap.setdefault(o, n)
+    return [
+        swap.get(x, x) for x in (tooltip.clean(y) for y in outcome.get("lines") or [])
+    ]
+
+
 def _edit_words(mgr: SaveManager, a: dict) -> str:
     """An item edit in words: the item as pd2save's editor would make it, against how it is."""
     merc = bool(a.get("merc"))
@@ -1102,10 +1123,14 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
             f"upgraded to {nm}"
             + (f" (the cube recipe adds: {'; '.join(add)})" if add else "")
         )
-    if (
-        ch.get("corrupt") is not None
-    ):  # the outcome's own lines, as the item's choices list them
-        cor_src = (
+    rolls = {r["key"]: r for r in pv.get("rolls") or []}
+    # where an outcome is listed: the unchanged item, else this change's own preview
+    srcs = [was, pv]
+    if ch.get("upgrade") and (
+        ch.get("corrupt") is not None or ch.get("desecrate") is not None
+    ):  # pd2save upgrades the base first: the upgraded base's outcomes come first
+        srcs.insert(
+            0,
             mgr.run(
                 "item_edit_preview",
                 {
@@ -1114,32 +1139,25 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
                     "changes": {"upgrade": ch["upgrade"]},
                     "merc": merc,
                 },
-            )
-            if ch.get("upgrade")
-            else was
+            ),
         )
-        c = next(
+    for kind, list_key, word in (
+        ("corrupt", "corruptions", "corrupted"),
+        ("desecrate", "desecrations", "desecrated"),
+    ):  # the outcome's own lines, as the item's choices list them, at the values this change rolls
+        if ch.get(kind) is None:
+            continue
+        hit = next(
             (
-                c
-                for c in (cor_src.get("options") or {}).get("corruptions") or []
-                if c.get("id") == ch["corrupt"]
+                x
+                for src in srcs
+                for x in ((src or {}).get("options") or {}).get(list_key) or []
+                if x.get("id") == ch[kind]
             ),
             {},
         )
-        own = [tooltip.clean(x) for x in c.get("lines") or []]
-        said.append("corrupted" + (": " + "; ".join(own[:3]) if own else ""))
-    if ch.get("desecrate") is not None:
-        d = next(
-            (
-                d
-                for d in (was.get("options") or {}).get("desecrations") or []
-                if d.get("id") == ch["desecrate"]
-            ),
-            {},
-        )
-        own = [tooltip.clean(x) for x in d.get("lines") or []]
-        said.append("desecrated" + (": " + "; ".join(own[:3]) if own else ""))
-    rolls = {r["key"]: r for r in pv.get("rolls") or []}
+        own = _rolled_outcome_lines(hit, rolls)
+        said.append(word + (": " + "; ".join(own[:3]) if own else ""))
     named = [
         rolls[k]["line"]
         for k in ch.get("rolls") or {}
@@ -1266,6 +1284,21 @@ def _runewords(t, code: str, max_sockets: int = 6) -> list[dict]:
     return out
 
 
+def _outcome_rolls_view(rolls) -> list[dict]:
+    """A corruption or desecration outcome's rolls for the editor: range, the value its lines show
+    (pd2save's perfect roll, the default) and the line it gives, so each input says which stat it sets."""
+    return [
+        {
+            "key": r.get("key"),
+            "min": r.get("min"),
+            "max": r.get("max"),
+            "perfect_value": r.get("perfect_value"),
+            "line": tooltip.clean(r.get("line") or ""),
+        }
+        for r in rolls or []
+    ]
+
+
 def _corruptions_view(every) -> list[dict]:
     out = []
     for c in every or []:
@@ -1276,10 +1309,7 @@ def _corruptions_view(every) -> list[dict]:
             "id": c["id"],
             "chance": c.get("chance"),
             "lines": lines,
-            "rolls": [
-                {k: r.get(k) for k in ("key", "min", "max")}
-                for r in c.get("rolls") or []
-            ],
+            "rolls": _outcome_rolls_view(c.get("rolls")),
         }
         if "sock" in (c.get("mods") or ()):
             for line in lines:
@@ -1369,10 +1399,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                     "id": d["id"],
                     "chance": d.get("chance"),
                     "lines": [tooltip.clean(x) for x in d.get("lines") or []],
-                    "rolls": [
-                        {k: r.get(k) for k in ("key", "min", "max")}
-                        for r in d.get("rolls") or []
-                    ],
+                    "rolls": _outcome_rolls_view(d.get("rolls")),
                 }
                 for d in o.get("desecrations") or []
                 if d.get("forgeable")

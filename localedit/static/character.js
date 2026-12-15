@@ -1003,6 +1003,13 @@ const CV = (() => {
       }
       return { r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) };
     });
+    // a corruption's or desecration's rolls: each starts at its perfect value (the better end: -30% of
+    // requirements -30 to -20, not -20) and is labelled with the line it gives
+    const bestOf = (r) => r.perfect_value ?? r.max;
+    const outcomeInputs = (list, key) => (list || []).map((r, i) => ({ r, inp: draft(num(bestOf(r), r.min, r.max), `${key}:${i}`, bestOf(r)) }));
+    const outcomeRows = (list) => list.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
+      h("span", { class: "ed-line", text: clean(r.line) || (list.length > 1 ? `Its roll ${i + 1}` : "Its roll") }), inp,
+      h("span", { class: "hint", text: `${r.min} to ${r.max}` })));
     const body = [];
     const rn = o.rare_name, rnIds = rn ? [rn.prefixes.map(([id]) => id), rn.suffixes.map(([id]) => id)] : null;
     const rnSel = rn ? [0, 1].map((i) => {
@@ -1015,15 +1022,21 @@ const CV = (() => {
     if (rnSel) body.push(h("label", { class: "f" }, h("span", { text: "Name" }), h("div", { class: "bld-name" }, rnSel)));
     let perfBtn = null, randBtn = null;
     if (rolls.length) {
-      perfBtn = h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
-        if (!inp.disabled && r.perfect_value !== null && r.perfect_value !== undefined) inp.value = String(r.perfect_value);
-      }) }, "All perfect");
-      randBtn = h("button", { type: "button", onclick: () => rolls.forEach(({ r, inp }) => {
-        if (inp.disabled) return;
-        if (Array.isArray(r.choices) && r.choices.length) {
-          inp.value = String(r.choices[Math.floor(Math.random() * r.choices.length)].value);
-        } else inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
-      }) }, "Random");
+      perfBtn = h("button", { type: "button", onclick: () => {
+        rolls.forEach(({ r, inp }) => {
+          if (!inp.disabled && r.perfect_value !== null && r.perfect_value !== undefined) inp.value = String(r.perfect_value);
+        });
+        for (const { r, inp } of [...cin, ...din]) if (!inp.disabled) inp.value = String(bestOf(r));   // the picked corruption's and desecration's too
+      } }, "All perfect");
+      randBtn = h("button", { type: "button", onclick: () => {
+        rolls.forEach(({ r, inp }) => {
+          if (inp.disabled) return;
+          if (Array.isArray(r.choices) && r.choices.length) {
+            inp.value = String(r.choices[Math.floor(Math.random() * r.choices.length)].value);
+          } else inp.value = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
+        });
+        for (const { r, inp } of [...cin, ...din]) if (!inp.disabled) inp.value = String(r.min + Math.floor(Math.random() * (r.max - r.min + 1)));
+      } }, "Random");
       body.push(h("div", { class: "ed-rolls" }, rolls.map(({ r, inp }) => h("label", { class: "ed-roll" },
         h("span", { class: "ed-line", text: clean(r.line) }), inp,
         Array.isArray(r.choices) && r.choices.length ? null : h("span", { class: "hint", text: `${r.min} to ${r.max}` })))),
@@ -1180,9 +1193,8 @@ const CV = (() => {
       csel = draft(h("select", { "aria-label": "Corruption" }, corOpts(cor)), `${dp}:cor`, "");
       csel.addEventListener("change", () => {
         const c = activeCor().find((x) => String(x.id) === csel.value);
-        cin = c ? c.rolls.map((r, i) => ({ r, inp: draft(num(r.max, r.min, r.max), `${dp}:cor:${c.id}:${i}`, r.max) })) : [];
-        cbox.replaceChildren(...cin.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
-          h("span", { class: "ed-line", text: cin.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
+        cin = c ? outcomeInputs(c.rolls, `${dp}:cor:${c.id}`) : [];
+        cbox.replaceChildren(...outcomeRows(cin));
         syncSock();
       });
       body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox, chint);
@@ -1195,9 +1207,8 @@ const CV = (() => {
         des.map((d) => h("option", { value: String(d.id), text: `${d.lines.map(clean).join("; ") || "nothing extra"}${d.chance != null ? ` (${d.chance}%)` : ""}` }))), `${dp}:des`, "");
       dsel.addEventListener("change", () => {
         const d = des.find((x) => String(x.id) === dsel.value);
-        din = d ? d.rolls.map((r, i) => ({ r, inp: draft(num(r.max, r.min, r.max), `${dp}:des:${d.id}:${i}`, r.max) })) : [];
-        dbox.replaceChildren(...din.map(({ r, inp }, i) => h("label", { class: "ed-roll" },
-          h("span", { class: "ed-line", text: din.length > 1 ? `Its roll ${i + 1}` : "Its roll" }), inp, h("span", { class: "hint", text: `${r.min} to ${r.max}` }))));
+        din = d ? outcomeInputs(d.rolls, `${dp}:des:${d.id}`) : [];
+        dbox.replaceChildren(...outcomeRows(din));
       });
       if (later) {
         const sync = () => {
