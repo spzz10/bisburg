@@ -21,8 +21,8 @@ from localedit.resolve import Resolver, merc_can_use
 from pd2save import gamecheck, itemedit
 from pd2save.bits import get_bits, set_bits
 from pd2save.d2s import OFF_STATUS, Character, SharedStash
-from pd2save.items import (FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, MODE_STORED, PAGE_INVENTORY, ItemList, build_item,
-                           parse_item)
+from pd2save.items import (FLAG_ETHEREAL, FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, MODE_STORED, OFF_FLAGS, PAGE_INVENTORY,
+                           ItemList, build_item, parse_item)
 from pd2save.ops import MINMAX_MAX_STEPS, HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key, item_keys
 
 from . import support as names
@@ -2269,6 +2269,193 @@ class Corpse(Sandbox):
 
 
 REAL_REPLACE = os.replace   # captured before any test patches it
+
+
+class StashCounters(Sandbox):
+    """Items moved both ways between the grids and the shared stash's counters (stash_take, stash_put): a take
+    makes ONE item and drops its counter by one, a put adds an item's whole quantity, all or nothing at the stash's
+    own counter_max, and a refusal writes nothing. The Sandbox stash is format 2 (65,535 a counter); the Season 14
+    one (9,999) is copied in where its cap or its map counters matter."""
+
+    def files(self, who: str | None = None) -> tuple[bytes, bytes]:
+        return (self.save / f"{who or self.name}.d2s").read_bytes(), (self.save / STASH.name).read_bytes()
+
+    def counters(self, **counts) -> None:
+        self.mgr.run("stash_counters", {"counts": counts})
+
+    def count(self, code: str) -> int:
+        return assert_clean(self, self.save / STASH.name).currency()[code]
+
+    @staticmethod
+    def item(items, key: str):
+        return next(o for o, k in zip(items, item_keys(items)) if k == key)
+
+    def add(self, code: str, **kw) -> str:
+        return self.mgr.run("item_add", {"owner": self.name, "code": code, **kw})["added"][0]
+
+    def take(self, code: str = "r30", **kw) -> str:
+        return self.mgr.run("stash_take", {"owner": self.name, "code": code, "where": "inventory", **kw})["item"]
+
+    def use_s14_stash(self) -> None:
+        (self.save / STASH.name).write_bytes((names.FIX / "saves_game_s14" / "pd2_shared.stash").read_bytes())
+
+    def test_take_into_inventory_makes_one_and_pays_one(self):
+        self.counters(r30=5)
+        res = self.mgr.run("stash_take", {"owner": self.name, "code": "r30", "where": "inventory"})
+        self.assertEqual(sorted(res["files"]), sorted([f"{self.name}.d2s", STASH.name]))
+        it = self.item(self.char().items.items, res["item"])
+        # a Season 14 rune stacks to 50: the take makes a stack of one, never build_item's full stack
+        self.assertEqual((it.code.strip(), it.mode, it.page, it.quantity), ("r30", MODE_STORED, PAGE_INVENTORY, 1))
+        self.assertEqual((res["old"], res["new"], self.count("r30")), (5, 4, 4))
+
+    def test_take_into_a_shared_tab_writes_only_the_stash(self):
+        self.counters(r30=3)
+        char_before = self.files()[0]
+        res = self.mgr.run("stash_take", {"owner": "shared", "code": "r30", "where": "shared:2"})
+        self.assertEqual(res["files"], [STASH.name])
+        st = assert_clean(self, self.save / STASH.name)
+        it = self.item(st.items.items, res["item"])
+        self.assertEqual((it.code.strip(), it.mode, it.location, it.quantity), ("r30", MODE_STORED, 2, 1))
+        self.assertEqual(st.currency()["r30"], 2)
+        # and back onto the counter from the tab: the same one file
+        back = self.mgr.run("stash_put", {"owner": "shared", "key": res["item"]})
+        self.assertEqual((back["files"], back["changes"]), ([STASH.name], {"r30": [2, 3]}))
+        self.assertNotIn(res["item"], item_keys(assert_clean(self, self.save / STASH.name).items.items))
+        self.assertEqual(self.files()[0], char_before)
+
+    def test_take_refusals_write_nothing(self):
+        self.counters(r30=2, r31=0)
+        before = self.files()
+        for args, words in (
+                ({"owner": self.name, "code": "r30", "where": "inventory", "hardcore": True},
+                 "a softcore character uses the softcore shared stash"),
+                ({"owner": self.name, "code": "r30", "where": "shared:1"}, "shared-stash tabs are only in the shared stash"),
+                ({"owner": self.name, "code": "r31", "where": "inventory"}, "counter of that item is 0"),
+                ({"owner": "hc shared", "code": "r30", "where": "shared:1"}, "a tab of that same shared stash")):
+            with self.subTest(args=args):
+                with self.assertRaisesRegex(Refused, words):
+                    self.mgr.run("stash_take", args)
+                self.assertEqual(self.files(), before)
+        self.assertFalse((self.save / HC_STASH_FILE).exists())
+
+    def test_put_adds_the_whole_quantity_and_removes_the_item(self):
+        self.counters(r30=5, r01=10)
+        took = self.take()
+        res = self.mgr.run("stash_put", {"owner": self.name, "key": took})
+        self.assertEqual((res["changes"], res["deposited"], res["added"]), ({"r30": [4, 5]}, 1, 1))
+        self.assertNotIn(took, item_keys(self.char().items.items))
+        self.assertEqual(self.count("r30"), 5)
+        stack = self.add("r01", quantity=7)
+        self.assertEqual(self.item(self.char().items.items, stack).quantity, 7)
+        res = self.mgr.run("stash_put", {"owner": self.name, "key": stack})
+        self.assertEqual((res["changes"], res["added"]), ({"r01": [10, 17]}, 7))
+        self.assertNotIn(stack, item_keys(self.char().items.items))
+        if TABLES.item("r01s") is not None:   # an old rune stack item goes onto its single rune's counter
+            old = self.add("r01s", quantity=3)
+            res = self.mgr.run("stash_put", {"owner": self.name, "key": old})
+            self.assertEqual((res["changes"], res["added"]), ({"r01": [17, 20]}, 3))
+            self.assertNotIn(old, item_keys(self.char().items.items))
+        assert_clean(self, self.save / STASH.name)
+
+    def test_put_refuses_items_with_no_counter_or_with_stats(self):
+        cap = self.add("cap")
+        before = self.files()
+        with self.assertRaisesRegex(Refused, "that item has no counter in the shared stash"):
+            self.mgr.run("stash_put", {"owner": self.name, "key": cap})
+        self.assertEqual(self.files(), before)
+        # an ethereal rune: a counted code, but never flattened into a number
+        self.counters(r30=1)
+        took = self.take()
+        p, ch = self.mgr.load_char(self.name)
+        set_bits(self.item(ch.items.items, took).raw, OFF_FLAGS + FLAG_ETHEREAL, 1, 1)
+        p.write_bytes(ch.to_bytes())
+        items = self.char().items.items
+        eth = next(k for o, k in zip(items, item_keys(items)) if o.code.strip() == "r30" and o.flag(FLAG_ETHEREAL))
+        before = self.files()
+        with self.assertRaisesRegex(Refused, "has no counter"):
+            self.mgr.run("stash_put", {"owner": self.name, "key": eth})
+        self.assertEqual(self.files(), before)
+        # a rare map with rolled stats, though the Season 14 stash has a counter for its map
+        self.use_s14_stash()
+        who = "PaladinHammerdi"
+        self.assertTrue(self.mgr.load_stash()[1].has_counter("t35"))
+        items = self.char(who).items.items
+        rare = next(k for o, k in zip(items, item_keys(items)) if o.code.strip() == "t35" and o.stats)
+        before = self.files(who)
+        with self.assertRaisesRegex(Refused, "has no counter"):
+            self.mgr.run("stash_put", {"owner": who, "key": rare})
+        self.assertEqual(self.files(who), before)
+
+    def test_sweep_moves_only_counted_items(self):
+        self.counters(r30=2, r01=0)
+        self.add("r01", quantity=7)
+        self.add("cap")
+        self.take()
+
+        def inv():
+            return [(o.code.strip(), o.x, o.y) for o in self.char().items.items
+                    if o.mode == MODE_STORED and o.page == PAGE_INVENTORY]
+
+        before = inv()
+        counted = [x for x in before if x[0] in ("r01", "r30")]
+        self.assertEqual(len(counted), 2)
+        res = self.mgr.run("stash_put", {"owner": self.name, "from_where": "inventory"})
+        self.assertEqual(res["changes"], {"r01": [0, 7], "r30": [1, 2]})
+        self.assertEqual((res["deposited"], res["kept"]), (2, len(before) - 2))
+        self.assertEqual(inv(), [x for x in before if x not in counted])   # the rest stays where it was
+        self.assertIn("cap", [c for c, _, _ in inv()])
+        with self.assertRaisesRegex(Refused, "nothing there goes on a shared-stash counter"):
+            self.mgr.run("stash_put", {"owner": self.name, "from_where": "inventory"})
+
+    def test_overflow_is_refused_whole_and_named(self):
+        for s14 in (False, True):
+            with self.subTest(s14=s14):
+                if s14:
+                    self.use_s14_stash()
+                top = self.mgr.load_stash()[1].counter_max()
+                self.assertEqual(top, 9999 if s14 else 65535)
+                self.counters(r01=top - 3)
+                stack = self.add("r01", quantity=7)
+                before = self.files()
+                for step in ({"owner": self.name, "key": stack}, {"owner": self.name, "from_where": "inventory"}):
+                    with self.assertRaises(Refused) as r:
+                        self.mgr.run("stash_put", step)
+                    msg = str(r.exception)
+                    for words in (names.base("r01"), f"holds {top - 3:,}", f"stops at {top:,}", "adding 7"):
+                        self.assertIn(words, msg)
+                    self.assertEqual(self.files(), before)
+                    with self.assertRaises(Refused) as d:   # the plan line refuses in the same words
+                        describe(self.mgr, "stash_put", step)
+                    self.assertEqual(str(d.exception), msg)
+                self.assertEqual(self.count("r01"), top - 3)
+                self.assertIn(stack, item_keys(self.char().items.items))
+                self.mgr.run("item_remove", {"owner": self.name, "key": stack})
+
+    def test_view_marks_counted_items_and_steps_are_checked_and_worded(self):
+        self.counters(r01=0, r30=2)
+        stack, cap = self.add("r01", quantity=7), self.add("cap")
+        tab = self.mgr.run("stash_take", {"owner": "shared", "code": "r30", "where": "shared:1"})["item"]
+        v = charview.view(self.mgr, self.name)
+        by = {d["key"]: d for d in v["items"]}
+        self.assertEqual((by[stack]["counter"], by[stack]["counter_qty"]), ("r01", 7))
+        self.assertNotIn("counter", by[cap])
+        on_tab = {d["key"]: d for d in v["stash"]["items"]}[tab]
+        self.assertEqual((on_tab["counter"], on_tab["counter_qty"]), ("r30", 1))
+        ok = [{"op": "stash_take", "args": {"owner": self.name, "code": "r30", "where": "inventory"}},
+              {"op": "stash_put", "args": {"owner": self.name, "key": stack}},
+              {"op": "stash_put", "args": {"owner": self.name, "from_where": "inventory"}}]
+        self.assertEqual(charview.check(ok), [(s["op"], s["args"]) for s in ok])
+        for bad in ({"owner": self.name}, {"owner": self.name, "key": stack, "from_where": "inventory"},
+                    {"owner": self.name, "from_where": "belt"}):
+            self.assertEqual(charview.check([{"op": "stash_put", "args": bad}]), "stash_put: one item or one grid")
+        self.assertEqual(charview.check([{"op": "stash_take", "args": {"owner": self.name, "code": "r30", "where": "belt"}}]),
+                         "stash_take: which counter, and where?")
+        r01 = names.base("r01")
+        self.assertEqual(describe(self.mgr, "stash_put", {"owner": self.name, "key": stack}),
+                         f"Put {r01} (x7) (inventory ({by[stack]['x']},{by[stack]['y']}) of {self.name}) onto the shared "
+                         f"stash's {r01} counter (0 -> 7)")
+        self.assertIn(f"Take 1 {names.base('r30')} from the shared stash's counter (1 -> 0) into shared stash tab 3",
+                      describe(self.mgr, "stash_take", {"owner": "shared", "code": "r30", "where": "shared:3"}))
 
 
 class CommitRollback(Sandbox):
