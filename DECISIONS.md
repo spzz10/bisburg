@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: an item copied in memory keeps every decoded field
+
+- Put on, the what-if check, item move and copy and the import carry work on a copy of the item, and each copy was
+  built by hand from a few of its fields. The copy lost the rest: Put on and the what-if check did not see the level an
+  automagic affix needs (a magic Targe with a level 42 automagic affix was put on a level 10 Paladin), the note for a
+  charm moved into inventory rows 0-3 named its base ("Charm Small") and not the item ("Annihilus (Charm Small)"), and
+  a copied item with socketed runes in their full form could return a key that the written file does not list. One
+  helper, `Item.copy`, now copies every field, including any field added later. The copy has its own bytes (the
+  position and the new GUID are written there), and `children=True` also copies each socketed item. Put on and the
+  what-if check now refuse that Targe with the sheet's words ("needs level 42 (has 10)") and write nothing. What a move,
+  copy or put-on writes does not change: the bytes still come from the item's own bytes and its socketed items.
+
 ## Unreleased: a rolled cold length stops at its save width, so Baranar's Star and Winter can be forged
 
 - Baranar's Star (`dmg-cold` 50-300) and the Winter runeword (200-320) could not be forged, and the item editor

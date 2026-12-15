@@ -8,7 +8,7 @@ Layout follows D2SLib / PD2Smithy (GPL-3.0), which this module was ported from.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .bits import BitReader, BitWriter, get_bits, set_bits
 from .tables import CLASS_CODES, Tables
@@ -240,6 +240,17 @@ class Item:
     @property
     def compact(self) -> bool:
         return self.flag(FLAG_COMPACT)
+
+    def copy(self, children: bool = False) -> Item:
+        """A new item with its own `raw` and every decoded field of this one (a field added later
+        is copied too). Only `raw`, which set_position and the GUID patch write to, is the copy's
+        own; the decoded lists (stats, set_bonus_stats ...) are shared with the original, as before.
+        With children=True each socketed child is copied the same way; otherwise the copy refers
+        to the same children list."""
+        dup = replace(self, raw=bytearray(self.raw))
+        if children:
+            dup.children = [c.copy(children=True) for c in self.children]
+        return dup
 
     def to_bytes(self) -> bytes:
         return bytes(self.raw) + b"".join(c.to_bytes() for c in self.children)

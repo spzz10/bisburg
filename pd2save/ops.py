@@ -1352,7 +1352,7 @@ class SaveManager:
             if any(fw <= w and fh <= h for fw, fh in full):
                 results[i] = ("left", dict(entry, reason="no room left in the personal stash, cube or inventory"))
                 continue
-            moved = Item(raw=bytearray(it.raw), children=it.children, code=it.code, flags=it.flags)
+            moved = it.copy()
             for c in places:
                 try:
                     x, y = self._free_slot(ch.items.items, c, moved, ch.class_id)
@@ -3470,10 +3470,8 @@ class SaveManager:
             tp, tobj, titems, tcid = p, obj, items, cid
         else:
             tp, tobj, titems, tcid = self._owner_for_write(to_owner)
-        moved = Item(raw=bytearray(it.raw), children=it.children, code=it.code, flags=it.flags)
+        moved = it.copy(children=True) if copy else it.copy()
         if copy:
-            moved.children = [Item(raw=bytearray(ch.raw), children=ch.children, code=ch.code,
-                                   flags=ch.flags) for ch in it.children]
             self._new_guid(moved)
         # one Horadric Cube per character (into the cube itself, _place gives its own reason)
         if (

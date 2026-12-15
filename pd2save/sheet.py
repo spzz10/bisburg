@@ -3241,14 +3241,7 @@ def hands_misfit(t: Tables, a: Item, b: Item | None, class_id: int | None) -> st
 
 
 def _clone(new: Item) -> Item:
-    return Item(raw=bytearray(new.raw), children=new.children, code=new.code, flags=new.flags,
-                version=new.version, quality=new.quality, ilvl=new.ilvl, unique_id=new.unique_id,
-                set_id=new.set_id, runeword_id=new.runeword_id, sockets=new.sockets, quantity=new.quantity,
-                defense=new.defense, durability=new.durability, stats=new.stats, ear=new.ear,
-                magic_prefix=new.magic_prefix, magic_suffix=new.magic_suffix, rare_names=new.rare_names,
-                rare_prefixes=new.rare_prefixes, rare_suffixes=new.rare_suffixes,
-                set_bonus_stats=new.set_bonus_stats, set_bonus_slots=new.set_bonus_slots, gfx=new.gfx,
-                personalized=new.personalized)
+    return new.copy()
 
 
 def place_on_merc(items: list[Item], new: Item, loc: int,
