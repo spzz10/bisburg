@@ -1179,8 +1179,16 @@ def _mark_inactive(t, objs: list, evals: dict, char_items: list[dict]) -> None:
 def _merc_inactive(t, merc: dict, objs: list) -> dict[int, str]:
     """{index in `objs`: why} for the mercenary's worn items it cannot use. Taken off one by
     one until none more fails, so a failing item's +Strength or +Dexterity holds up no
-    other (mercmod.check_item counts the others' plain strength and dexterity)."""
+    other (mercmod.check_item counts the others' strength and dexterity as the sheet does).
+    A quiver with no bow of its type in the other hand is off too (sheet._quiver_ok, the
+    game's refresh); the other hand's item counts whatever its own state."""
     worn = [(i, o) for i, o in enumerate(objs) if o.mode == MODE_EQUIPPED]
+    in_hand = {
+        i: sheetmod.Worn(o, sheetmod._slot_name(o), "")
+        for i, o in worn
+        if o.location in (mercmod.RIGHT, mercmod.LEFT)
+    }
+    hands = list(in_hand.values())
     off: dict[int, str] = {}
     changed = True
     while changed:
@@ -1196,10 +1204,14 @@ def _merc_inactive(t, merc: dict, objs: list) -> dict[int, str]:
             except mercmod.MercError as e:
                 off[i] = str(e) or "the mercenary cannot use it"
             else:
-                if loc == it.location:
-                    continue
-                where = mercmod.SLOT_NAMES.get(loc, f"body location {loc}")
-                off[i] = f"belongs in the {where}"
+                if loc != it.location:
+                    where = mercmod.SLOT_NAMES.get(loc, f"body location {loc}")
+                    off[i] = f"belongs in the {where}"
+                else:
+                    why = sheetmod._quiver_ok(t, in_hand[i], hands) if i in in_hand else ""
+                    if not why:
+                        continue
+                    off[i] = why
             changed = True
     return off
 

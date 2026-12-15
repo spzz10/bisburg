@@ -34,7 +34,7 @@ from __future__ import annotations
 import re
 import struct
 
-from .items import (FLAG_IDENTIFIED, FLAG_QUEST, MODE_EQUIPPED, Item)
+from .items import FLAG_IDENTIFIED, MODE_EQUIPPED, Item
 from .tables import Tables, _int
 
 OFF_MERC_FLAGS, OFF_MERC_SEED, OFF_MERC_NAME, OFF_MERC_ID, OFF_MERC_EXP = 175, 179, 183, 185, 187
@@ -346,19 +346,47 @@ def _kind(t: Tables, it: Item) -> str:
     return (row.get("ItemType", "") or (d.type if d else it.code)).strip().lower() + "s"
 
 
-def merc_have(level: int, stats: dict, others: list[Item]) -> dict[str, int]:
-    """The mercenary's level and effective strength/dexterity with `others` counted."""
-    return {
-        "level": level,
-        "str": stats["strength"] + sum(s["value"] for o in others for s in o.stats if s.get("stat") == "strength"),
-        "dex": stats["dexterity"] + sum(s["value"] for o in others for s in o.stats if s.get("stat") == "dexterity"),
-    }
+def _is_broken(it: Item) -> bool:
+    """Broken as the game takes it: the saved broken flag, or no durability left of a max above 0 (sheet._broken)."""
+    return bool(it.flag(FLAG_BROKEN) or (it.durability and it.durability[1] > 0 and it.durability[0] <= 0))
+
+
+def _counted(others: list[Item]) -> list[Item]:
+    """The worn items whose stats the mercenary has: not broken and identified."""
+    return [o for o in others if not _is_broken(o) and (o.compact or o.flag(FLAG_IDENTIFIED))]
+
+
+def merc_have(level: int, stats: dict, others: list[Item], t: Tables | None = None) -> dict[str, int]:
+    """The mercenary's level and effective strength/dexterity with `others` counted, as the game's
+    requirement check reads them (D2Common 6FD76DB0: the unit's current stats). With `t`, worked out by
+    the sheet's own arithmetic (sheet.compute_merc, the stats before the requirement refresh): each
+    counted item's own lists and what its sockets add (gems, runes, jewels), the set bonuses that are on
+    (a lone set item's partial lists are not), and the ops onto strength and dexterity (per-level stats,
+    op 2: value x level >> op param). Without `t`, the counted items' plain strength and dexterity."""
+    worn = _counted(others)
+    if t is None:
+        def plain(stat: str) -> int:
+            return sum(s["value"] for o in worn for s in o.own_stats() if s.get("stat") == stat)
+        return {"level": level, "str": stats["strength"] + plain("strength"),
+                "dex": stats["dexterity"] + plain("dexterity")}
+    from . import sheet as sheetmod
+    ctx = sheetmod.Ctx(t=t, level=level, class_id=0, ops=sheetmod._op_table(t), player=False, lean=True,
+                       base={("strength", 0): stats["strength"], ("dexterity", 0): stats["dexterity"]})
+    ws = [sheetmod.Worn(o, sheetmod._slot_name(o), sheetmod._item_name(t, o)) for o in worn]
+    for w in ws:
+        ctx.parts.extend(sheetmod._own_parts(t, w))
+    for label, kind, st in sheetmod.set_lists(t, ws):
+        if kind != "note":
+            sheetmod._add_list(t, ctx, label, kind, st)
+    sheetmod._rebuild(ctx)
+    return {"level": level, "str": sheetmod.total(ctx, "strength"), "dex": sheetmod.total(ctx, "dexterity")}
 
 
 def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: list[Item]) -> int:
     """The slot `it` goes to on this merc, after every rule; MercError naming the first rule broken.
-    `others`: the merc's other worn items (their plain strength/dexterity count, as the game checks
-    the unit's current stats; set bonuses and auras are not counted)."""
+    `others`: the merc's other worn items (what merc_have counts of them: their strength and dexterity
+    with sockets, per-level stats and the set bonuses that are on, as the game checks the unit's
+    current stats; broken or unidentified ones give none; auras are not counted)."""
     d = t.item(it.code)
     if d and d.quest:   # the tables decide: flag bit 0 is also set on ordinary items a hireling already wears
         raise MercError("quest items cannot be given to a mercenary")
@@ -368,10 +396,10 @@ def check_item(t: Tables, act: int, level: int, stats: dict, it: Item, others: l
         raise MercError(f"{_kind(t, it)} are class items ({cls}); an act {act} mercenary cannot use them")
     if not it.compact and not it.flag(FLAG_IDENTIFIED):
         raise MercError("the item is not identified")
-    if it.flag(FLAG_BROKEN):
+    if _is_broken(it):
         raise MercError("the item is broken")
     req = it.requirements(t)
-    have = merc_have(level, stats, others)
+    have = merc_have(level, stats, others, t)
     for key, label in (("level", "level"), ("str", "strength"), ("dex", "dexterity")):
         if req.get(key, 0) > have[key]:
             raise MercError(f"needs {label} {req[key]}; the mercenary has {have[key]}")
@@ -401,7 +429,7 @@ def edit_problem(t: Tables, act: int, level: int, stats: dict,
                     passed_before = False
             raised = False
             if j == idx and req_before is not None and req_after is not None:
-                have = merc_have(level, stats, others)
+                have = merc_have(level, stats, others, t)
                 raised = any(
                     req_after.get(k, 0) > req_before.get(k, 0) and req_after.get(k, 0) > have[k]
                     for k in ("level", "str", "dex")

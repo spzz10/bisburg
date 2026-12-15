@@ -6,6 +6,7 @@ its own +Strength counts for the next."""
 
 from __future__ import annotations
 
+import dataclasses
 import shutil
 import tempfile
 import unittest
@@ -13,8 +14,11 @@ from pathlib import Path
 
 from localedit import charview
 from pd2save import merc as mercmod
+from pd2save import sheet as sheetmod
 from pd2save.d2s import Character
-from pd2save.ops import SaveManager
+from pd2save.items import FLAG_IDENTIFIED, MODE_EQUIPPED, Item
+from pd2save.ops import Refused, SaveManager
+from pd2save.tables import ItemDef, StatDef, Tables
 
 # no test data: the tests are skipped, also when this file is run alone
 try:
@@ -33,6 +37,15 @@ def worn(v: dict) -> list[dict]:
 
 def flagged(v: dict) -> list[dict]:
     return [i for i in v["items"] if i.get("inactive") or i.get("inactive_set2")]
+
+
+def merc_marks(v: dict) -> list[tuple[str, str | None]]:
+    """(name, why it is off) of each worn mercenary item on the Character tab."""
+    return [
+        (i["name"], i.get("inactive"))
+        for i in v["mercenary"]["items"]
+        if i["mode"] == 1
+    ]
 
 
 def spend(v: dict, less_str: int = 0, less_dex: int = 0) -> dict:
@@ -214,6 +227,253 @@ class TestNewCharacter(unittest.TestCase):
         plate = next(i for i in v["mercenary"]["items"] if i["mode"] == 1)
         self.assertIn("needs strength", plate["inactive"])
         self.assertNotIn("gear_stats", v)
+
+    def merc_state(self) -> tuple[Character, dict]:
+        ch = self.mgr.load_char(self.name)[1]
+        return ch, self.mgr._merc_state(ch, self.mgr._merc_types())
+
+    def merc_key(self, loc: int) -> str:
+        items = self.view()["mercenary"]["items"]
+        return next(i["key"] for i in items if i["mode"] == 1 and i["location"] == loc)
+
+    def test_mercenary_socketed_strength_holds_up_its_gear(self):
+        # an Act 1 mercenary of level 45 has 88 Strength; the Ancient Armor needs 100
+        self.mgr.run("set_mercenary", {"name": self.name, "type": 0, "level": 45})
+        self.assertEqual(self.merc_state()[1]["stats"]["strength"], 88)
+        with self.assertRaisesRegex(
+            Refused, "needs strength 100; the mercenary has 88"
+        ):
+            self.mgr.run("merc_equip", {"name": self.name, "code": "aar"})
+        # a Skull Cap with a Perfect Amethyst and a Fal Rune: +10 Strength each
+        self.mgr.run("merc_equip", {"name": self.name, "code": "skp", "sockets": 2})
+        fill = {"fillers": ["gpv", "r19"]}
+        args = {"owner": self.name, "key": self.merc_key(1), "merc": True}
+        self.mgr.run("item_edit", {**args, "changes": fill})
+        self.mgr.run("merc_equip", {"name": self.name, "code": "aar"})
+        self.assertEqual([why for _n, why in merc_marks(self.view())], [None, None])
+        # a level change keeps the armour on (the eviction counts the sockets too)
+        self.mgr.run("set_mercenary", {"name": self.name, "level": 46})
+        self.assertEqual([why for _n, why in merc_marks(self.view())], [None, None])
+        # taking the gems out would leave the armour unwearable: refused
+        args["key"] = self.merc_key(1)
+        out = {"fillers": [], "unsocket_to": "inventory"}
+        with self.assertRaisesRegex(Refused, "Ancient Armor: needs strength 100"):
+            self.mgr.run("item_edit", {**args, "changes": out})
+        ch, st = self.merc_state()
+        worn = list(ch.merc_items.items)
+        helm = next(o for o in worn if o.location == 1)
+        bare = dataclasses.replace(helm, children=[])
+        i = worn.index(helm)
+        after = worn[:i] + [bare] + worn[i + 1 :]
+        problem = mercmod.edit_problem(
+            TABLES, 1, st["level"], st["stats"], worn, after, i
+        )
+        self.assertIn("needs strength 100", problem)
+
+    def test_mercenary_set_bonuses_and_per_level_strength_match_its_sheet(self):
+        sets = {r.get("index"): i for i, r in enumerate(TABLES.sets)}
+        self.mgr.run("set_mercenary", {"name": self.name, "type": 0, "level": 45})
+
+        def same_as_sheet() -> tuple[int, int]:
+            ch, st = self.merc_state()
+            worn = list(ch.merc_items.items)
+            have = mercmod.merc_have(st["level"], st["stats"], worn, TABLES)
+            attrs = sheetmod.compute_merc(TABLES, st["info"], st["level"], worn)
+            attrs = attrs["attributes"]
+            got = (attrs["strength"]["value"], attrs["dexterity"]["value"])
+            self.assertEqual((have["str"], have["dex"]), got)
+            return got
+
+        base = same_as_sheet()
+        # Arctic Mitts alone: its partial-set lists are off
+        mitts = {"quality": "set", "id": sets["Arctic Mitts"]}
+        self.mgr.run("merc_equip", {"name": self.name, "forge": mitts})
+        self.assertEqual(same_as_sheet(), base)
+        # with the Binding: the set's two-item +5 Strength
+        binding = {"quality": "set", "id": sets["Arctic Binding"]}
+        self.mgr.run("merc_equip", {"name": self.name, "forge": binding})
+        self.assertEqual(same_as_sheet(), (base[0] + 5, base[1]))
+        # with the Furs: the Mitts' own three-item +10 Dexterity as well
+        furs = {"quality": "set", "id": sets["Arctic Furs"]}
+        self.mgr.run("merc_equip", {"name": self.name, "forge": furs})
+        self.assertEqual(same_as_sheet(), (base[0] + 5, base[1] + 10))
+        # Hellslayer on an Act 5 mercenary of level 85: +4/8 Strength per level
+        self.mgr.run("set_mercenary", {"name": self.name, "type": 28, "level": 85})
+        base = self.merc_state()[1]["stats"]["strength"]
+        hell = {"quality": "unique", "id": self.unique("Hellslayer")}
+        self.mgr.run("merc_equip", {"name": self.name, "forge": hell})
+        self.assertEqual(same_as_sheet()[0], base + 5 + (4 * 85 >> 3))
+
+    def test_mercenary_quiver_needs_its_bow_and_broken_gear_is_off(self):
+        self.mgr.run("set_mercenary", {"name": self.name, "type": 0, "level": 45})
+        # a quiver may go on first (D782.3); it counts once the bow is beside it
+        self.mgr.run("merc_equip", {"name": self.name, "code": "aqv"})
+        marks = merc_marks(self.view())
+        self.assertEqual(marks, [("Blunt Arrows", "no bow in the other hand")])
+        self.mgr.run("merc_equip", {"name": self.name, "code": "cbw"})
+        self.assertEqual([why for _n, why in merc_marks(self.view())], [None, None])
+        ch, st = self.merc_state()
+        merc = {"act": 1, "level": st["level"], "stats": st["stats"]}
+        worn = list(ch.merc_items.items)
+        bow = next(o for o in worn if o.location == mercmod.RIGHT)
+        # no durability left of its base's 36 (a plain bow saves none of its own)
+        broken = dataclasses.replace(bow, durability=(0, TABLES.item("cbw").durability))
+        with self.assertRaisesRegex(mercmod.MercError, "broken"):
+            mercmod.check_item(TABLES, 1, st["level"], st["stats"], broken, [])
+        objs = [broken if o is bow else o for o in worn]
+        # the bow is off; the quiver still has it in the other hand (sheet._quiver_ok)
+        off = charview._merc_inactive(TABLES, merc, objs)
+        self.assertEqual(off, {objs.index(broken): "the item is broken"})
+        # bolts put the bow back (the hands' pair rule) and want a crossbow
+        self.mgr.run("merc_equip", {"name": self.name, "code": "cqv"})
+        marks = merc_marks(self.view())
+        self.assertEqual(marks, [("Light Bolts", "no crossbow in the other hand")])
+
+
+# ---------------------------------------------------------------- no test data needed
+PERLEVEL = "item_strength_perlevel"
+
+
+def _stat(sid: int, name: str) -> StatDef:
+    return StatDef(sid, name, 10, 0, 10, 0, 0, 0, 0)
+
+
+def _base(code: str, ty: str, reqstr: int = 0) -> ItemDef:
+    d = ItemDef(
+        code, code, "armor", ty, "", 2, 2, False, 0, False, 1, 1, 20, False, 2, code, 0
+    )
+    d.reqstr = reqstr
+    return d
+
+
+def mini_tables() -> Tables:
+    """Just enough of the game's tables for merc_have and check_item: strength, dexterity, one
+    per-level stat (op 2: value x level >> 3, as ItemStatCost.txt has it), a helm and an armour,
+    and a two-item set (add func 2: a list per further piece worn)."""
+    t = Tables()
+    for st in (_stat(0, "strength"), _stat(2, "dexterity"), _stat(220, PERLEVEL)):
+        t.stats_by_name[st.name] = st
+        t.stats_by_id[st.id] = st
+    isc = [
+        {
+            "Stat": PERLEVEL,
+            "op": "2",
+            "op param": "3",
+            "op base": "level",
+            "op stat1": "strength",
+        }
+    ]
+    t._extra[("ItemStatCost.txt", False)] = isc
+    t.charstats = [{"class": "Amazon"}]
+    t.type_equiv = {"helm": ("armo",), "tors": ("armo",)}
+    t.items = {
+        "hat": _base("hat", "helm"),
+        "top": _base("top", "tors", reqstr=60),
+        "jew": _base("jew", "jewl"),
+    }
+    t.sets = [
+        {"index": f"Mini {c}", "set": "Mini Set", "item": c, "add func": "2"}
+        for c in ("hat", "top")
+    ]
+    return t
+
+
+def mini_item(code: str, loc: int, stats: list[dict], **kw) -> Item:
+    kw.setdefault("quality", 2)
+    it = Item(
+        raw=bytearray(32), code=code, flags=1 << FLAG_IDENTIFIED, stats=stats, **kw
+    )
+    it.set_position(MODE_EQUIPPED, loc, 0, 0, 0)
+    return it
+
+
+def plus(stat: str, value: int) -> dict:
+    return {"stat": stat, "value": value}
+
+
+def set_piece(code: str, loc: int, set_id: int, bonus: int) -> Item:
+    """A set item whose one partial-set list (+`bonus` Strength) is on with a second piece worn."""
+    lst = [plus("strength", bonus)]
+    return mini_item(
+        code,
+        loc,
+        list(lst),
+        quality=5,
+        set_id=set_id,
+        set_bonus_stats=[lst],
+        set_bonus_slots=[0],
+    )
+
+
+class TestMercHave(unittest.TestCase):
+    """merc_have counts the other worn items as the mercenary's sheet does (sheet.compute_merc)."""
+
+    STATS = {"strength": 50, "dexterity": 40}
+
+    def setUp(self) -> None:
+        self.t = mini_tables()
+
+    def have(
+        self, others: list[Item], level: int = 1, tables: bool = True
+    ) -> tuple[int, int]:
+        """(Strength, Dexterity) with `others` worn; tables=False: merc_have's fallback without tables."""
+        h = mercmod.merc_have(level, self.STATS, others, self.t if tables else None)
+        return h["str"], h["dex"]
+
+    def test_socketed_jewel_counts(self):
+        hat = mini_item("hat", 1, [plus("dexterity", 3)])
+        hat.children = [mini_item("jew", 0, [plus("strength", 9)])]
+        self.assertEqual(self.have([hat]), (59, 43))
+        # without tables: the plain stats only
+        self.assertEqual(self.have([hat], tables=False), (50, 43))
+
+    def test_per_level_strength_scales_with_the_level(self):
+        hat = mini_item("hat", 1, [plus(PERLEVEL, 4)])  # +0.5 Strength per level
+        for level, want in ((1, 50), (2, 51), (30, 65), (85, 92)):
+            self.assertEqual(self.have([hat], level)[0], want, level)
+
+    def test_lone_set_item_keeps_its_partial_list_off(self):
+        self.assertEqual(self.have([set_piece("hat", 1, 0, 7)]), (50, 40))
+        self.assertEqual(self.have([set_piece("hat", 1, 0, 7)], tables=False), (50, 40))
+        self.assertEqual(
+            self.have([set_piece("hat", 1, 0, 7), set_piece("top", 3, 1, 5)]), (62, 40)
+        )
+
+    def test_broken_or_unidentified_gives_nothing(self):
+        broken = mini_item("hat", 1, [plus("strength", 10)], durability=(0, 20))
+        unid = mini_item("hat", 1, [plus("strength", 10)])
+        unid.flags = 0
+        flagged = mini_item("hat", 1, [plus("strength", 10)])
+        flagged.flags |= 1 << mercmod.FLAG_BROKEN
+        # no durability at all (no max): not broken
+        no_max = mini_item("hat", 1, [plus("strength", 10)], durability=(0, 0))
+        for tables in (True, False):
+            self.assertEqual(
+                self.have([broken, unid, flagged], tables=tables), (50, 40)
+            )
+            self.assertEqual(self.have([no_max], tables=tables), (60, 40))
+        self.assertTrue(mercmod._is_broken(broken))
+        self.assertTrue(mercmod._is_broken(flagged))
+        self.assertFalse(mercmod._is_broken(no_max))
+
+    def test_check_item_counts_the_jewel_and_refuses_broken(self):
+        top = mini_item("top", 3, [], durability=(20, 20))
+        hat = mini_item("hat", 1, [])
+        with self.assertRaisesRegex(
+            mercmod.MercError, "needs strength 60; the mercenary has 50"
+        ):
+            mercmod.check_item(self.t, 2, 10, self.STATS, top, [hat])
+        hat.children = [mini_item("jew", 0, [plus("strength", 10)])]
+        self.assertEqual(mercmod.check_item(self.t, 2, 10, self.STATS, top, [hat]), 3)
+        worn_out = dataclasses.replace(top, durability=(0, 20))
+        with self.assertRaisesRegex(mercmod.MercError, "broken"):
+            mercmod.check_item(self.t, 2, 10, self.STATS, worn_out, [hat])
+        merc = {"act": 2, "level": 10, "stats": self.STATS}
+        self.assertEqual(charview._merc_inactive(self.t, merc, [hat, top]), {})
+        self.assertEqual(
+            charview._merc_inactive(self.t, merc, [hat, worn_out]),
+            {1: "the item is broken"},
+        )
 
 
 if __name__ == "__main__":
