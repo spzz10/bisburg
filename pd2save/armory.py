@@ -795,19 +795,27 @@ def _magic_row(
     whose stats the item has, best fitting: all in range, then how many are, then how many match the
     armory's shown range, then how many it gives, then in its affix level window, then the first. 0
     when none can (never a row that cannot roll on the base or gives none of the item's stats). The
-    affix level window is not required: an older season's item may have rolled under other levels."""
+    affix level window is not required: an older season's item may have rolled under other levels, but
+    a row outside it must pass every other check (affix_ok stops at the first failing one)."""
     from . import affixmatch, forge  # forge (which affixmatch uses) imports this module
 
     best, best_key = 0, None
     for idx in rows:
+        row = t.magic_affix(suffix, idx) or {}
         why = forge.affix_ok(t, suffix, idx, code, ilvl, 4)
         off = why is not None and why.startswith(affixmatch._LEVEL_REASONS)
         if why is not None and not off:
             continue
-        try:
-            props = forge._affix_props(
-                t, t.magic_affix(suffix, idx) or {}, "m", "affix"
+        if (
+            off
+            and forge._affix_row_ok(
+                t, {**row, "level": "0", "maxlevel": ""}, code, ilvl, 4
             )
+            is not None
+        ):
+            continue
+        try:
+            props = forge._affix_props(t, row, "m", "affix")
         except forge.ForgeError:
             continue
         rng = affixmatch._ranges(t, props, bdef, is_weapon, ilvl)

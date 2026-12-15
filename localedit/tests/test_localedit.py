@@ -278,6 +278,16 @@ class MercBases(unittest.TestCase):
         self.assertTrue(merc_can_use(TABLES, 2, "uap"))    # a helm: every mercenary wears one
 
 
+class ArmoryMagicAffixes(unittest.TestCase):
+    def test_off_level_row_must_still_fit_the_base(self):
+        from pd2save.armory import _affix_names, _magic_row
+        rows = _affix_names(TABLES, True)["of Health"]   # 115: damage reduced by 1, affix level 7-47, no jewels
+        self.assertIn(115, rows)
+        for code, want in (("jew", 0), ("amu", 115)):   # item level 99: past 115's level window on both
+            got = _magic_row(TABLES, True, rows, code, 99, {(34, 0): 1}, TABLES.item(code), False, set(), {})
+            self.assertEqual(got, want, code)
+
+
 if __name__ == "__main__":
     unittest.main()
 
