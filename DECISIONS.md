@@ -2,6 +2,32 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: move items between the grids and the shared stash's counters on the Character tab
+
+- **Take** beside a shared-stash counter takes one of that item off the counter into the grid open now: a
+  character's inventory, stash or cube (`stash_take`, the character and the shared stash written in one step), or
+  a tab of that same shared stash (owner `shared` / `hc shared`, where `shared:<1-9>`: the one `SharedStash`
+  object gets the item in its tab and pays for it from its counter, one file written). A character takes only
+  from its own mode's shared stash, and a shared stash only fills its own tabs: the other mode is refused.
+- The item a take makes is a stack of **one**. Season 14's tables make runes, gems, keys, essences and maps
+  stackable (maxstack 50) and `build_item` with no quantity writes a full stack, so a take used to make 50 of an
+  item for a counter that dropped by one. Fixed in `op_stash_take` itself, so the chat's "move the ber from the
+  shared stash to my inventory" gives one Ber too.
+- **Shared counter** in a selected item's Move to row (`stash_put` with `key`) and **To counters** under a grid
+  (`stash_put` with `from_where`) put plain counted items back onto their counters, as PD2's currency tab takes
+  them (`ops.stash_counter_of`): a stored or belt item, not socketed, personalized, ethereal, a runeword or an
+  ear, compact or a normal identified item, and with **no stats**, so a magic, rare or corrupted map, a facet
+  or anything with rolled stats is never flattened into a number. A stack adds its whole quantity; an old rune
+  or gem stack item (`r01s`, `gpys`; ItemTypes `runs` / `gsm`) goes onto its single item's counter. A grid
+  sweep moves only those items; the rest stays where it is and is counted in the plan line.
+- All or nothing: every counter a put adds to is checked against the most it holds (`counter_max`: the game's
+  9,999 in a Season 14 stash) before anything changes, and a put that would pass it is refused naming the
+  counter, what it holds and what was being added, with no item moved. Not capped as `stash_currency add`
+  does: capping there would delete the part that does not fit.
+- The page offers these buttons only on what pd2save would take: `charview.view` marks each such item with
+  `counter` and `counter_qty`, and `describe` runs the same checks (`SaveManager.stash_put_files` /
+  `stash_put_plan`) as the write, so a refusal reads the same before and on Do it.
+
 ## Unreleased: one-press Perfect rolls and Min-max gear on the Character tab
 
 - A **Gear** row under the belt has **Perfect rolls** and **Min-max gear**. Both work without the model: the app

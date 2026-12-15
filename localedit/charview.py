@@ -27,6 +27,7 @@ from pd2save.ops import (
     Refused,
     SaveManager,
     attr_pools,
+    stash_counter_of,
     stash_owner,
 )
 from pd2save.tables import CLASSES
@@ -88,6 +89,10 @@ ALLOWED: dict[str, dict[str, tuple]] = {
     "stash_currency": {"code": (str, True), "count": (int, True), "hardcore": (bool, False)},
     # several shared-stash counters set at once: one write, one backup
     "stash_counters": {"counts": (dict, True), "hardcore": (bool, False)},
+    # one item off a shared-stash counter into the open grid (a character's, or a tab of that shared stash)
+    "stash_take": {"owner": (str, True), "code": (str, True), "where": (str, True), "hardcore": (bool, False)},
+    # plain counted items onto their shared-stash counters: one item (key) or every such item of a grid
+    "stash_put": {"owner": (str, True), "key": (str, False), "from_where": (str, False), "hardcore": (bool, False)},
 }
 DIFFS = ("normal", "nightmare", "hell")
 _CHANGE_KEYS = {"rolls", "perfect", "sockets", "ethereal", "corrupt", "fillers", "clear_runeword", "unsocket_to",
@@ -184,6 +189,11 @@ def check(raw) -> list[tuple[str, dict]] | str:
                 isinstance(k, str) and 1 <= len(k) <= 4 and _int(v) and 0 <= v <= 65535
                 for k, v in args["counts"].items())):
             return f"{op}: counts are counter codes with a number of 0 or more"
+        if op == "stash_take" and not (len(args["code"]) <= 4 and _PLACES.fullmatch(args["where"])):
+            return f"{op}: which counter, and where?"
+        if op == "stash_put" and (("key" in args) == ("from_where" in args) or (
+                "from_where" in args and not _PLACES.fullmatch(args["from_where"]))):
+            return f"{op}: one item or one grid"
         if op == "forge_item" and not _PLACES.fullmatch(args["where"]):
             return f"{op}: where?"
         if op == "item_add":
@@ -422,6 +432,37 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         if not said:
             raise Refused("nothing to change: the counters already hold those numbers")
         return f"{'Hardcore shared' if hc else 'Shared'} stash: " + ", ".join(said)
+    if op == "stash_take":
+        hc = bool(a.get("hardcore"))
+        st = mgr.load_stash(hc)[1]
+        name = _counter_name(mgr.tables, a["code"])
+        if not st.has_counter(a["code"]):
+            raise Refused(f"{name} has no counter in {_of(HC_SHARED if hc else 'shared')}")
+        old = st.currency().get(a["code"], 0)
+        if old < 1:
+            raise Refused(f"the {name} counter is 0: nothing to take")
+        dest = _to(a["where"], None, None)
+        return (f"Take 1 {name} from {_of(HC_SHARED if hc else 'shared')}'s counter ({old:,} -> {old - 1:,}) into "
+                + (dest if stash_owner(a["owner"]) is not None else f"{a['owner']}'s {dest}"))
+    if op == "stash_put":
+        hc = bool(a.get("hardcore"))
+        _, _, items, _, st = mgr.stash_put_files(a["owner"], hc)
+        matched, there, totals = mgr.stash_put_plan(st, items, a["owner"], a.get("key"), a.get("from_where"))
+        stash, cur = _of(HC_SHARED if hc else "shared"), st.currency()
+        if "key" in a:
+            _, code, qty = matched[0]
+            d, old = _item(mgr, a["owner"], a["key"]), cur.get(code, 0)
+            return (f"Put {_name(d)}" + (f" (x{qty:,})" if qty > 1 else "")
+                    + f" ({d.get('where', '?')}{_of_char(a['owner'])}) onto {stash}'s "
+                    f"{_counter_name(mgr.tables, code)} counter ({old:,} -> {old + qty:,})")
+        src = _to(a["from_where"], None, None)
+        kept = len(there) - len(matched)
+        said = [f"{_counter_name(mgr.tables, c)} {cur.get(c, 0):,} -> {cur.get(c, 0) + n:,}" for c, n in totals.items()]
+        return (f"Put {_items_n(len(matched))} from "
+                + (src if stash_owner(a["owner"]) is not None else f"{a['owner']}'s {src}")
+                + f" onto {stash}'s counters ("
+                + ", ".join(said[:6]) + (f", {len(said) - 6} more" if len(said) > 6 else "") + ")"
+                + (f" ({kept} other item{'s' if kept != 1 else ''} left in place)" if kept else ""))
     if op == "set_mercenary":
         merc = mgr.run("show", {"name": a["name"], "section": "mercenary"}).get("mercenary") or {}
         said = []
@@ -1054,6 +1095,23 @@ def sheet(mgr: SaveManager, name: str) -> dict:
     return out
 
 
+def _counter_marks(mgr: SaveManager, hc: bool, name: str, char_items: list[dict], stash_items: list[dict]) -> None:
+    """Mark each item that goes onto a counter of the character's shared stash (counter: its code, counter_qty: how
+    many it adds), the way pd2save's stash_put takes it: the page offers Shared counter / To counters for these."""
+    try:
+        st = mgr.load_stash(hc)[1]
+        ch = mgr.load_char(name)[1]
+    except (Refused, OSError):
+        return
+    for dicts, objs in ((char_items, ch.items.items), (stash_items, st.items.items)):
+        for d in dicts:
+            i = d.get("index")
+            if isinstance(i, int) and 0 <= i < len(objs):
+                code, qty = stash_counter_of(mgr.tables, st, objs[i])
+                if code is not None:
+                    d["counter"], d["counter_qty"] = code, qty
+
+
 def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     """Everything the Character tab draws for one character, and the shared stash of its mode. `stats`: with the
     advanced stats page's numbers (asked for while that window is open)."""
@@ -1086,6 +1144,8 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
     # the inventory's charms: with the worn items and the mercenary's, what Perfect rolls and Min-max gear change
     out["charms"] = sum(1 for i in out["items"] if i.get("mode") == MODE_STORED and i.get("page") == PAGE_INVENTORY
                         and mgr.tables.is_type(str(i.get("code") or ""), "char"))
+    if stash.get("writable") and stash.get("counters"):
+        _counter_marks(mgr, hc, sm["name"], out["items"], stash["items"])
     if s.get("corpse"):  # what it wore when it died, still lying on its corpse
         lying = s["corpse"]["items"]
         out["corpse"] = {"count": len(lying), "names": [_name(i) for i in lying[:12]]}

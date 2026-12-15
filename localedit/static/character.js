@@ -491,7 +491,11 @@ const CV = (() => {
     } }, "Move all");
     const del = h("button", { type: "button", class: "danger", onclick: () => push({ op: "items_remove_all", args: { owner, where: S.place } }),
       title: "Removes every item in this grid (a Horadric Cube and quest items stay). Nothing is written until Do it; Step back takes it back." }, "Delete all");
-    return h("div", { class: "act-row" }, h("span", { class: "seg-k", text: `All ${n} item${n === 1 ? "" : "s"} here` }), opts.length ? [to, move] : null, del);
+    // the plain runes, gems, keys... of this grid onto the shared stash's counters (the rest stays), as one change
+    const counters = v.stash && v.stash.writable !== false && v.stash.counters && placeItems(v, S.place).some((i) => i.counter)
+      ? h("button", { type: "button", title: "Puts every plain rune, gem, key, essence, potion and white map here onto the shared stash's counters; the other items stay",
+        onclick: () => push({ op: "stash_put", args: { owner, from_where: S.place, ...(v.summary.hardcore ? { hardcore: true } : {}) } }) }, "To counters") : null;
+    return h("div", { class: "act-row" }, h("span", { class: "seg-k", text: `All ${n} item${n === 1 ? "" : "s"} here` }), opts.length ? [to, move] : null, counters, del);
   }
   /* ---- a new item: search the game's items by name, a click makes it (perfect rolls) in the open grid */
   let addTimer = null;
@@ -873,6 +877,9 @@ const CV = (() => {
         btn("Stash", go("stash", v.name)),
         btn("Cube", go("cube", v.name)),
         it.beltable && (cp || it.mode !== 2) ? btn("Belt", go("belt", v.name)) : null,
+        !cp && it.counter && v.stash && v.stash.writable !== false && v.stash.counters
+          ? btn("Shared counter", { op: "stash_put", args: { owner, key: it.key, ...(v.summary.hardcore ? { hardcore: true } : {}) } },
+            it.counter_qty > 1 ? "Add all " + it.counter_qty + " to the shared stash's counter" : "Move onto the shared stash's counter") : null,
       );
       if (tabs) row("Shared tab", Array.from({ length: tabs }, (_, i) => btn(String(i + 1), go(`shared:${i + 1}`, stashOwner()), `Shared stash tab ${i + 1}`, "sq")));
       const slots = it.slots || [];
@@ -1318,11 +1325,17 @@ const CV = (() => {
     const st = v.stash || {}, c = st.counters;
     if (!c || !c.list.length) return null;
     const ro = st.writable === false;
+    // Take: one off the counter into the grid open now (a character's, or a tab of this shared stash), as one change
+    const open = !ro && placeDims(v, S.place);
+    const whereLabel = S.place.startsWith("shared:") ? `shared stash tab ${S.place.slice(7)}` : `${v.name}'s ${S.place}`;
+    const takeOwner = S.place.startsWith("shared:") ? stashOwner() : v.name;
     const rows = c.list.map((x) => {
       const inp = h("input", { type: "number", min: 0, max: c.max, value: x.count, "aria-label": x.name });
       inp.disabled = ro;
       draft(inp, `cnt:${v.summary.hardcore ? "hc" : ""}:${x.code}`, x.count);
-      return { x, inp, el: h("label", { class: "f" + (x.count ? " has" : "") }, h("span", { text: x.name }), inp) };
+      const take = open && x.count > 0 ? h("button", { type: "button", class: "cnt-take", title: `Take 1 ${x.name} off this counter into ${whereLabel}`,
+        onclick: () => push({ op: "stash_take", args: { owner: takeOwner, code: x.code, where: S.place, ...(v.summary.hardcore ? { hardcore: true } : {}) } }) }, "Take") : null;
+      return { x, inp, el: h("div", { class: "f" + (x.count ? " has" : "") }, h("div", { class: "cnt-h" }, h("span", { text: x.name }), take), inp) };
     });
     const box = h("div", { class: "fgrid cnt" }, rows.map((r) => r.el));
     const q = h("input", { type: "search", id: "cv-cnt-q", placeholder: "Find a counter: ber, skull, key…", autocomplete: "off", spellcheck: "false" });

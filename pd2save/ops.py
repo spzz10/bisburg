@@ -42,7 +42,8 @@ from typing import Callable
 from .bits import set_bits
 from . import gamecheck, pdblock
 from .d2s import D2S_MAGIC, DIFFICULTIES, VERSION_D2S, Character, SaveFormatError, SharedStash, validate_name
-from .items import (EQUIP_SLOTS, FLAG_EAR, FLAG_COMPACT, FLAG_IDENTIFIED, FLAG_QUEST, MODE_BELT, MODE_EQUIPPED, MODE_STORED,
+from .items import (EQUIP_SLOTS, FLAG_EAR, FLAG_COMPACT, FLAG_ETHEREAL, FLAG_IDENTIFIED, FLAG_QUEST, FLAG_RUNEWORD,
+                    MODE_BELT, MODE_EQUIPPED, MODE_STORED,
                     CUBE_CODE, PAGE_CUBE, PAGE_NONE,
                     PAGE_INVENTORY, PAGE_STASH, Item, ItemParseError, build_item, compact_raw, compact_socketed_gems)
 from . import export as exporter
@@ -94,6 +95,39 @@ def stash_owner(owner) -> bool | None:
     """None for a character, False for "shared" (the softcore shared stash), True for "hc shared" (D664.1)."""
     o = " ".join(owner.split()).lower() if isinstance(owner, str) else ""
     return {"shared": False, HC_SHARED: True}.get(o)
+
+
+def stash_counter_of(t: Tables, st: SharedStash, it: Item) -> tuple[str | None, int]:
+    """(counter code, how many) when `it` goes onto a counter of shared stash `st` as PD2's currency tab takes it,
+    else (None, 0). Only a plain stored or belt item: nothing socketed, personalized, ethereal, a runeword or an
+    ear, and no rolled stats (a magic, rare or corrupted map, a facet), so no roll is ever flattened into a number.
+    A legacy rune or gem stack (r01s, gpys...) goes onto its single item's counter."""
+    if not st.mapped or it.mode not in (MODE_STORED, MODE_BELT) or it.children or it.personalized or it.ear:
+        return None, 0
+    if it.flag(FLAG_ETHEREAL) or it.flag(FLAG_RUNEWORD) or it.stats:
+        return None, 0
+    if not (it.compact or (it.quality == 2 and it.flag(FLAG_IDENTIFIED))):
+        return None, 0
+    code = it.code.strip()
+    qty = it.quantity if it.quantity is not None else 1
+    if qty < 1:
+        return None, 0
+    if st.has_counter(code):
+        return code, qty
+    if (t.is_type(code, "runs") or t.is_type(code, "gsm")) and len(code) == 4 and code.endswith("s") \
+            and st.has_counter(code[:3]):
+        return code[:3], qty
+    return None, 0
+
+
+def _counter_label(t: Tables, code: str) -> str:
+    """A counter's item name in plain words (its code when the tables do not name it)."""
+    try:
+        return " ".join(clean(t.item_name(code)).split()) or code
+    except (KeyError, AttributeError):
+        return code
+
+
 BEST_BASE = "best"   # a runeword forge spec's base in a what-if: the best base the character can use (D935.1)
 SHARED_TABS = 9  # PD2 shared stash tabs (PD2Smithy); grid per tab = Big Bank Page 1
 WRITE_OPS = {
@@ -102,7 +136,7 @@ WRITE_OPS = {
     "stash_gold", "stash_currency", "stash_counters", "import_character", "set_mercenary", "merc_equip", "merc_unequip",
     "forge_item", "item_edit", "equip_item", "import_file", "minmax_apply", "new_character",
     "fix_socketed_gems", "respec", "stash_take", "revive_character", "corpse_take",
-    "items_move_all", "items_remove_all", "take_file_name", "set_hardcore",
+    "items_move_all", "items_remove_all", "take_file_name", "set_hardcore", "stash_put",
 }
 # Read-only game-data lookups (pd2save.gamedata): tables only, no save file is opened.
 GAME_DATA_OPS = ("game_item", "game_set", "cube_recipes", "skill_values", "monster_info", "area_info",
@@ -5065,27 +5099,125 @@ class SaveManager:
 
     def op_stash_take(self, owner: str, code: str, where: str = "inventory", hardcore: bool = False) -> dict:
         """One item off a shared-stash counter (a rune, gem, key... kept as a number) into a character's
-        inventory, stash or cube: the counter drops by one and a plain item is placed, both files written in
-        one step, so the item is never made without the counter paying for it."""
+        inventory, stash or cube, or into a tab of that same shared stash (owner "shared" / "hc shared", where
+        shared:<1-9>): the counter drops by one and a plain item is placed, in one write, so the item is never
+        made without the counter paying for it. A character takes only from its own mode's shared stash."""
         hc = _bool(hardcore, "hardcore")
-        if stash_owner(owner) is not None:
-            raise Refused("a counter's item goes to a character, not into a shared stash")
-        sp, st = self.load_stash(hc)
+        _want(owner=(owner, str), code=(code, str), where=(where, str))
+        into_stash = stash_owner(owner)
+        if into_stash is not None and into_stash != hc:
+            raise Refused("a shared stash's counter fills a tab of that same shared stash"
+                          + (" (this is the hardcore one)" if hc else " (this is the softcore one)"))
+        if into_stash is not None:   # one SharedStash: its tab gets the item, its counter pays for it
+            sp, st, items, cid = self._owner_for_write(owner)
+        else:
+            p, obj, items, cid = self._owner_for_write(owner)
+            if bool(obj.hardcore) != hc:
+                raise Refused("a hardcore character uses the hardcore shared stash" if obj.hardcore
+                              else "a softcore character uses the softcore shared stash")
+            sp, st = self.load_stash(hc)
         st.require_mapped()
         if not st.has_counter(code):
             raise Refused(f"{code!r} has no counter in this shared stash")
         old = st.currency().get(code, 0)
         if old < 1:
             raise Refused(f"the {'hardcore ' if hc else ''}shared stash's counter of that item is 0")
-        p, obj, items, cid = self._owner_for_write(owner)
+        d = self.tables.item(code)
+        # a stackable item (an S14 rune, gem, key, essence, map...) is built as a stack of ONE: the counter pays
+        # for one, never for build_item's default full stack
+        one = 1 if d is not None and d.stackable and not d.compactsave else None
         try:
-            it = build_item(self.tables, code, guid=random.getrandbits(32))
+            it = build_item(self.tables, code, quantity=one, guid=random.getrandbits(32))
         except ValueError as e:
             raise Refused(str(e)) from e
-        c = self._place_first(items, it, parse_places(where), cid, None, None, False)
+        c = self._place_first(items, it, parse_places(where), cid, None, None, into_stash is not None)
         items.append(it)
         st.set_currency(code, old - 1)
-        res = self._commit([(p, obj.to_bytes()), (sp, st.to_bytes())], "stash_take",
+        writes = [(sp, st.to_bytes())] if into_stash is not None else [(p, obj.to_bytes()), (sp, st.to_bytes())]
+        res = self._commit(writes, "stash_take",
                            {"owner": owner, "code": code, "where": where, **({"hardcore": True} if hc else {})})
         res.update(old=old, new=old - 1, item=item_keys(items)[items.index(it)], placed={c.label: 1})
+        return res
+
+    def stash_put_files(self, owner: str, hc: bool):
+        """What stash_put reads and writes: (owner's file, owner, its items, shared-stash file, shared stash). For a
+        shared-stash owner the owner IS the shared stash (one object: its tab items leave and its counters rise
+        in the same file). Refused for the other mode's stash, or a format that is not mapped."""
+        in_stash = stash_owner(owner)
+        if in_stash is not None and in_stash != hc:
+            raise Refused("a shared stash's tab items go onto that same shared stash's counters"
+                          + (" (this is the hardcore one)" if hc else " (this is the softcore one)"))
+        p, obj, items, _ = self._owner(owner)
+        if in_stash is not None:
+            sp, st = p, obj
+        else:
+            if bool(obj.hardcore) != hc:
+                raise Refused("a hardcore character uses the hardcore shared stash" if obj.hardcore
+                              else "a softcore character uses the softcore shared stash")
+            sp, st = self.load_stash(hc)
+        if not st.mapped:
+            raise Refused(f"shared stash format {st.version} is not mapped; it is read-only")
+        return p, obj, items, sp, st
+
+    def stash_put_plan(self, st: SharedStash, items: list[Item], owner: str, key: str | None,
+                       from_where: str | None) -> tuple[list[tuple[Item, str, int]], list[Item], dict[str, int]]:
+        """What stash_put would move: ([(item, counter, how many)], the items of the grid looked at, {counter: how
+        many added}). Refused, before anything changes, when nothing goes onto a counter or one would pass the most
+        it holds."""
+        if (key is None) == (from_where is None):
+            raise Refused("give one item (key) or one grid (from_where)")
+        t = self.tables
+        if key is not None:
+            it = self._find(items, key)
+            code, qty = stash_counter_of(t, st, it)
+            if code is None:
+                raise Refused("that item has no counter in the shared stash (only plain runes, gems, keys, "
+                              "essences, potions and white maps go on counters)")
+            matched, there = [(it, code, qty)], [it]
+        else:
+            src = self._bulk_place(owner, from_where)
+            there = self._stored_in(items, src)
+            if not there:
+                raise Refused(f"nothing to move: the {src.label} is empty")
+            matched = [(o, *stash_counter_of(t, st, o)) for o in there]
+            matched = [m for m in matched if m[1] is not None]
+            if not matched:
+                raise Refused("nothing there goes on a shared-stash counter")
+        totals: dict[str, int] = {}
+        for _, code, qty in matched:
+            totals[code] = totals.get(code, 0) + qty
+        cur, top = st.currency(), st.counter_max()
+        for code, n in totals.items():   # every counter checked before anything moves
+            if cur.get(code, 0) + n > top:
+                raise Refused(f"the {_counter_label(t, code)} counter holds {cur.get(code, 0):,} and stops at "
+                              f"{top:,} (adding {n:,} would pass the cap); nothing was moved")
+        return matched, there, totals
+
+    def op_stash_put(self, owner: str, key: str | None = None, from_where: str | None = None,
+                     hardcore: bool = False) -> dict:
+        """Plain counted items onto their shared-stash counters, as PD2's currency tab takes them: one item
+        (`key`; a stack adds its whole quantity) or every such item of one grid (`from_where`; the rest stays where
+        it is). The items leave their grid and the counters rise, in one write, so nothing is lost or made. All or
+        nothing: when a counter would pass the most it holds, nothing moves. A character puts only onto its own
+        mode's shared stash; a shared stash's own tab items go onto its own counters."""
+        hc = _bool(hardcore, "hardcore")
+        _want(owner=(owner, str), key=(key, (str, type(None))), from_where=(from_where, (str, type(None))))
+        p, obj, items, sp, st = self.stash_put_files(owner, hc)
+        matched, there, totals = self.stash_put_plan(st, items, owner, key, from_where)
+        cur = st.currency()
+        for o, _, _ in matched:
+            del items[next(i for i, x in enumerate(items) if x is o)]
+        changes = {}
+        for code, n in totals.items():
+            changes[code] = [cur.get(code, 0), cur.get(code, 0) + n]
+            st.set_currency(code, cur.get(code, 0) + n)
+        writes = [(sp, st.to_bytes())] if obj is st else [(p, obj.to_bytes()), (sp, st.to_bytes())]
+        res = self._commit(writes, "stash_put",
+                           {"owner": owner, **({"key": key} if key is not None else {"from_where": from_where}),
+                            **({"hardcore": True} if hc else {})})
+        res.update(changes=changes, deposited=len(matched))
+        if key is not None:
+            res["added"] = matched[0][2]
+        else:
+            res["kept"] = len(there) - len(matched)
         return res

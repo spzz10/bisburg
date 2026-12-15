@@ -211,6 +211,9 @@
 .cv .bld .card-foot .hint button { font-size:12.5px; padding:2px 8px; margin:0 2px; }
 .cv .cnt { margin:10px 0 6px; align-items:end; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:8px 12px; }
 .cv .cnt .f.has span { color:var(--text); }
+/* a counter's name with its Take button (one off the counter into the open grid) */
+.cv .cnt .cnt-h { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:20px; }
+.cv .cnt .cnt-take { font-size:11px; line-height:1.3; padding:1px 7px; border-radius:5px; }
 /* a counter that holds nothing stays quiet, one that holds some stands out */
 :is(.cv, #cv-tip) .cnt .f:not(.has) input:not(:focus) { background:transparent; border-color:var(--line-2); color:var(--text-4); }
 :is(.cv, #cv-tip) .cnt .f.has input { border-color:color-mix(in srgb, var(--gold) 45%, var(--line-3)); font-weight:600; }

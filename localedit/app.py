@@ -1302,7 +1302,8 @@ class App:
                  "take_file_name": "Character named after its file",
                  "items_move_all": "Items moved", "items_remove_all": "Items removed",
                  "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied",
-                 "minmax_apply": "Gear min-maxed"}
+                 "minmax_apply": "Gear min-maxed", "stash_take": "Taken from stash counter",
+                 "stash_put": "Moved to stash counter"}
 
     def _changes_path(self) -> Path:
         """changes.json of the Save folder open now, beside (never inside) its backups folder: data/changes.json for
