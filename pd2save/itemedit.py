@@ -76,24 +76,66 @@ from dataclasses import dataclass, field
 from . import forge as fg
 from . import tooltip
 from .bits import BitReader, BitWriter, get_bits, set_bits
-from .items import (FLAG_EAR, FLAG_ETHEREAL, FLAG_IDENTIFIED, FLAG_PERSONALIZED, FLAG_RUNEWORD,
-                    FLAG_SIMPLE, FLAG_SOCKETED, ITEM_HEADER, ITEM_VERSION, MODE_SOCKET, STAT_ARMORCLASS, STAT_DURABILITY,
-                    STAT_MAXDURABILITY, STAT_NUMSOCKETS, _GROUPS, Item, ItemParseError, _widths, build_item,
-                    base_max_durability, column_set, defense_before_ethereal, ethereal_defense, parse_item,
-                    has_unid_rolls, read_unid_rolls, stat_id_bits)
+from .items import (
+    FLAG_EAR,
+    FLAG_ETHEREAL,
+    FLAG_IDENTIFIED,
+    FLAG_PERSONALIZED,
+    FLAG_RUNEWORD,
+    FLAG_SIMPLE,
+    FLAG_SOCKETED,
+    ITEM_HEADER,
+    ITEM_VERSION,
+    MODE_SOCKET,
+    STAT_ARMORCLASS,
+    STAT_DURABILITY,
+    STAT_MAXDURABILITY,
+    STAT_NUMSOCKETS,
+    _GROUPS,
+    Item,
+    ItemParseError,
+    _widths,
+    build_item,
+    base_max_durability,
+    column_set,
+    defense_before_ethereal,
+    ethereal_defense,
+    parse_item,
+    has_unid_rolls,
+    read_unid_rolls,
+    stat_id_bits,
+)
 from .tables import Tables
 
 # Item flag bits from D2MOO D2Common/include/D2Items.h (IFLAG_BROKEN 0x100, IFLAG_NOSELL 0x1000).
 FLAG_BROKEN, FLAG_NOSELL = 8, 12
-OFF_CODE = 76         # the 4 x 8-bit item code, after the flags, version and position part
-OFF_NSOCKETED = 108   # after the 76-bit position part and the 32-bit code
-MAX_STACK = 511       # ITEMS_GetTotalMaxStack caps at 511 (and the quantity field has 9 bits)
-MAX_BRUTE = 4000      # roll ranges up to this many values are searched value by value
-MAX_PAIRS = 400_000   # two rolls sharing a stat: at most this many value pairs are tried
-MAX_SPLITS = 20_000   # three or more rolls sharing a stat: at most this many legal splits are compared
-CHANGE_KEYS = ("rolls", "perfect", "reroll", "sockets", "fillers", "clear_runeword", "unsocket_to", "ethereal",
-               "identify", "repair", "recharge", "quantity", "personalize", "rare_name", "corrupt", "desecrate",
-               "upgrade")
+OFF_CODE = 76  # the 4 x 8-bit item code, after the flags, version and position part
+OFF_NSOCKETED = 108  # after the 76-bit position part and the 32-bit code
+MAX_STACK = (
+    511  # ITEMS_GetTotalMaxStack caps at 511 (and the quantity field has 9 bits)
+)
+MAX_BRUTE = 4000  # roll ranges up to this many values are searched value by value
+MAX_PAIRS = 400_000  # two rolls sharing a stat: at most this many value pairs are tried
+MAX_SPLITS = 20_000  # three or more rolls sharing a stat: at most this many legal splits are compared
+CHANGE_KEYS = (
+    "rolls",
+    "perfect",
+    "reroll",
+    "sockets",
+    "fillers",
+    "clear_runeword",
+    "unsocket_to",
+    "ethereal",
+    "identify",
+    "repair",
+    "recharge",
+    "quantity",
+    "personalize",
+    "rare_name",
+    "corrupt",
+    "desecrate",
+    "upgrade",
+)
 
 
 class EditError(ValueError):
@@ -102,17 +144,19 @@ class EditError(ValueError):
 
 # ---------------------------------------------------------------------------------- codec
 
+
 @dataclass
 class Record:
     """One saved stat: its id and the group partners read after it without their own id.
     members = [[stat id, param or None, value], ...] in save order."""
+
     members: list
 
 
 @dataclass
 class Decoded:
     raw: bytes
-    end: int                      # bit after the last stat list's end marker
+    end: int  # bit after the last stat list's end marker
     version: int
     flags: int
     code: str
@@ -120,36 +164,43 @@ class Decoded:
     ilvl: int
     cols: int
     id_bits: int
-    name: str | None              # personalized name (None: not personalized)
-    name_at: tuple                # (start, end) bits of the name, or (pos, pos) where it would go
-    defense_at: int | None        # bit of the defense field (armour)
-    dur_at: int | None            # bit of max durability (armour, weapons)
+    name: str | None  # personalized name (None: not personalized)
+    name_at: tuple  # (start, end) bits of the name, or (pos, pos) where it would go
+    defense_at: int | None  # bit of the defense field (armour)
+    dur_at: int | None  # bit of max durability (armour, weapons)
     maxdur: int = 0
     dur: int | None = None
-    gold_after_dur: tuple = ()    # (start, end) of a gold item's count after durability, kept raw
+    gold_after_dur: tuple = ()  # (start, end) of a gold item's count after durability, kept raw
     qty_at: int | None = None
     quantity: int | None = None
-    sockets_at: int = 0           # where the socket count is, or would go
+    sockets_at: int = 0  # where the socket count is, or would go
     sockets: int = 0
-    lists_at: int = 0             # first bit of the set mask / first stat list
+    lists_at: int = 0  # first bit of the set mask / first stat list
     set_mask: int = 0
     main: list = field(default_factory=list)
-    bonus: list = field(default_factory=list)   # one list per set bit of the mask, in bit order
+    bonus: list = field(
+        default_factory=list
+    )  # one list per set bit of the mask, in bit order
     rw: list | None = None
     unique_id: int = -1
     set_id: int = -1
     runeword_id: int = -1
-    runes: tuple = ()             # the socketed items' codes, the runes the game names a runeword by
-    rw_at: tuple = (0, 0)         # (start, end) bits of the 16-bit runeword id, or (pos, pos) where it would go
+    runes: tuple = ()  # the socketed items' codes, the runes the game names a runeword by
+    rw_at: tuple = (
+        0,
+        0,
+    )  # (start, end) bits of the 16-bit runeword id, or (pos, pos) where it would go
     magic: tuple = (0, 0)
     rare_prefixes: list = field(default_factory=list)
     rare_suffixes: list = field(default_factory=list)
-    rare_name: tuple = ()         # rare / crafted: (prefix name id, suffix name id), 8 bits each
-    rare_name_at: int = 0         # bit of the rare name ids
-    automagic: int = 0            # saved automagic id (Tables.automagic_row), 0 = none
-    quality_row: int = -1         # superior: QualityItems.txt row; inferior: LowQualityItems.txt row
+    rare_name: tuple = ()  # rare / crafted: (prefix name id, suffix name id), 8 bits each
+    rare_name_at: int = 0  # bit of the rare name ids
+    automagic: int = 0  # saved automagic id (Tables.automagic_row), 0 = none
+    quality_row: int = (
+        -1
+    )  # superior: QualityItems.txt row; inferior: LowQualityItems.txt row
     defense: int | None = None
-    unid_at: tuple = ()           # (start, end) bits of the format-105 unidentified set/unique block (D444.1)
+    unid_at: tuple = ()  # (start, end) bits of the format-105 unidentified set/unique block (D444.1)
 
 
 def _read_name(r: BitReader) -> str:
@@ -184,7 +235,9 @@ def decode(it: Item, t: Tables) -> Decoded:
     """Every field of a full (not compact) item and where it sits."""
     raw = bytes(it.raw)
     if it.compact or it.flag(FLAG_SIMPLE):
-        raise EditError("a simple item (rune, gem, potion, key...) has nothing to change")
+        raise EditError(
+            "a simple item (rune, gem, potion, key...) has nothing to change"
+        )
     if it.flag(FLAG_EAR):
         raise EditError("ears are not changed")
     r = BitReader(raw, 16)
@@ -195,12 +248,28 @@ def decode(it: Item, t: Tables) -> Decoded:
     d = t.item(code)
     if d is None:
         raise EditError(f"unknown item code {code.strip()!r}")
-    cols, id_bits = column_set(version) if it.cols is None else it.cols, stat_id_bits(version)
+    cols, id_bits = (
+        column_set(version) if it.cols is None else it.cols,
+        stat_id_bits(version),
+    )
     r.skip(3 + 32)
     ilvl = r.read(7)
     q = r.read(4)
-    dec = Decoded(raw=raw, end=0, version=version, flags=flags, code=code.strip(), quality=q, ilvl=ilvl,
-                  cols=cols, id_bits=id_bits, name=None, name_at=(0, 0), defense_at=None, dur_at=None)
+    dec = Decoded(
+        raw=raw,
+        end=0,
+        version=version,
+        flags=flags,
+        code=code.strip(),
+        quality=q,
+        ilvl=ilvl,
+        cols=cols,
+        id_bits=id_bits,
+        name=None,
+        name_at=(0, 0),
+        defense_at=None,
+        dur_at=None,
+    )
     if r.read_bit():
         r.skip(3)
     if r.read_bit():
@@ -289,17 +358,22 @@ def _copy(w: BitWriter, data: bytes, a: int, b: int) -> None:
         pos += n
 
 
-def _write_records(w: BitWriter, t: Tables, recs: list, cols: int, id_bits: int) -> None:
+def _write_records(
+    w: BitWriter, t: Tables, recs: list, cols: int, id_bits: int
+) -> None:
     for rec in recs:
         w.write(rec.members[0][0], id_bits)
-        for (sid, param, value), (_cur, how) in zip(rec.members, _GROUPS.get(rec.members[0][0],
-                                                                             ((rec.members[0][0], "G"),))):
+        for (sid, param, value), (_cur, how) in zip(
+            rec.members, _GROUPS.get(rec.members[0][0], ((rec.members[0][0], "G"),))
+        ):
             bits, add, pbits = _widths(t, sid, cols)
             name = t.stat(sid).name
             if how == "G" and pbits > 0:
                 p = param or 0
                 if not 0 <= p < (1 << pbits):
-                    raise EditError(f"{name}: parameter {p} does not fit this item's save format")
+                    raise EditError(
+                        f"{name}: parameter {p} does not fit this item's save format"
+                    )
                 w.write(p, pbits)
             if not 0 <= value + add < (1 << bits):
                 raise EditError(f"{name} {value} does not fit this item's save format")
@@ -321,7 +395,9 @@ def encode(dec: Decoded, t: Tables) -> bytes:
     try:
         return _encode(dec, t, dec.version, dec.cols)
     except EditError:
-        if column_set(dec.version) != 3 or stat_id_bits(dec.version) != stat_id_bits(ITEM_VERSION):
+        if column_set(dec.version) != 3 or stat_id_bits(dec.version) != stat_id_bits(
+            ITEM_VERSION
+        ):
             raise
         return _encode(dec, t, ITEM_VERSION, column_set(ITEM_VERSION))
 
@@ -341,8 +417,11 @@ def _encode(dec: Decoded, t: Tables, version: int, cols: int) -> bytes:
         w.write(0, 7)
     nxt = dec.defense_at if dec.defense_at is not None else dec.dur_at
     if nxt is None:
-        nxt = dec.gold_after_dur[0] if dec.gold_after_dur else (dec.qty_at if dec.qty_at is not None
-                                                                 else dec.sockets_at)
+        nxt = (
+            dec.gold_after_dur[0]
+            if dec.gold_after_dur
+            else (dec.qty_at if dec.qty_at is not None else dec.sockets_at)
+        )
     if dec.unid_at:
         # the block goes only while the item stays unidentified: the game writes it for no other (D444.1)
         _copy(w, raw, dec.name_at[1], dec.unid_at[0])
@@ -354,7 +433,9 @@ def _encode(dec: Decoded, t: Tables, version: int, cols: int) -> bytes:
     if dec.defense_at is not None:
         bits, add, _ = _widths(t, STAT_ARMORCLASS, cols)
         if not 0 <= dec.defense + add < (1 << bits):
-            raise EditError(f"defense {dec.defense} does not fit this item's save format")
+            raise EditError(
+                f"defense {dec.defense} does not fit this item's save format"
+            )
         w.write(dec.defense + add, bits)
     if dec.dur_at is not None:
         bits, add, _ = _widths(t, STAT_MAXDURABILITY, cols)
@@ -362,7 +443,9 @@ def _encode(dec: Decoded, t: Tables, version: int, cols: int) -> bytes:
         if dec.maxdur:
             bits, add, _ = _widths(t, STAT_DURABILITY, cols)
             if not 0 <= (dec.dur or 0) + add < (1 << bits):
-                raise EditError(f"durability {dec.dur} does not fit this item's save format")
+                raise EditError(
+                    f"durability {dec.dur} does not fit this item's save format"
+                )
             w.write((dec.dur or 0) + add, bits)
     if dec.gold_after_dur:
         _copy(w, raw, *dec.gold_after_dur)
@@ -398,7 +481,10 @@ def set_stats(t: Tables, recs: list, new: dict, cols: int) -> list:
     pending = dict(new)
     out = []
     for rec in recs:
-        members = [[sid, param, pending.pop((sid, param or 0), 0)] for sid, param, _ in rec.members]
+        members = [
+            [sid, param, pending.pop((sid, param or 0), 0)]
+            for sid, param, _ in rec.members
+        ]
         if any(m[2] for m in members):
             out.append(Record(members))
     for k in sorted(pending):
@@ -410,7 +496,13 @@ def set_stats(t: Tables, recs: list, new: dict, cols: int) -> list:
             for cur, how in _GROUPS[sid]:
                 p = param if cur == sid else 0
                 pbits = _widths(t, cur, cols)[2]
-                members.append([cur, p if how == "G" and pbits > 0 else None, pending.pop((cur, p), 0)])
+                members.append(
+                    [
+                        cur,
+                        p if how == "G" and pbits > 0 else None,
+                        pending.pop((cur, p), 0),
+                    ]
+                )
             out.append(Record(members))
         else:
             pbits = _widths(t, sid, cols)[2]
@@ -420,18 +512,23 @@ def set_stats(t: Tables, recs: list, new: dict, cols: int) -> list:
 
 # ---------------------------------------------------------------------------------- rolls
 
+
 @dataclass
 class Roll:
     key: str
     source: str
-    prop: object                  # forge.Prop or _DefenseProp
-    list: str                     # "main", "bonus<n>", "rw", "defense"
-    value: int | None = None      # current value, None when it cannot be told
-    why: str = ""                 # why it cannot be changed
-    split: bool = False           # the saved total can be split between rolls more than one way
-    old: dict = field(default_factory=dict)   # what the roll adds to the stat list now
-    outside: bool = False         # saved outside its range; it can only be set to a value in range
-    shares: list = field(default_factory=list)   # other rolls' keys whose stats add up with this one's
+    prop: object  # forge.Prop or _DefenseProp
+    list: str  # "main", "bonus<n>", "rw", "defense"
+    value: int | None = None  # current value, None when it cannot be told
+    why: str = ""  # why it cannot be changed
+    split: bool = False  # the saved total can be split between rolls more than one way
+    old: dict = field(default_factory=dict)  # what the roll adds to the stat list now
+    outside: bool = (
+        False  # saved outside its range; it can only be set to a value in range
+    )
+    shares: list = field(
+        default_factory=list
+    )  # other rolls' keys whose stats add up with this one's
 
     @property
     def choice(self) -> bool:
@@ -457,11 +554,12 @@ class _Def:
     def __init__(self, bdef):
         self.lo, self.hi = min(bdef.minac, bdef.maxac), max(bdef.minac, bdef.maxac)
         self.min, self.max = self.lo, self.hi
-        self.perfect = self.hi   # more base defense is better
+        self.perfect = self.hi  # more base defense is better
 
 
 class _Dur:
     """An upgraded item's durability roll (forge.upgrade_durability, D762.1)."""
+
     code, funcs = "durability", ()
 
     def __init__(self, lo: int, hi: int):
@@ -469,7 +567,9 @@ class _Dur:
         self.perfect = hi
 
 
-def _contrib(t: Tables, p, bdef, weapon: bool, v, ilvl: int, throw: bool = True) -> dict:
+def _contrib(
+    t: Tables, p, bdef, weapon: bool, v, ilvl: int, throw: bool = True
+) -> dict:
     out: dict = {}
     p.stats(t, bdef, weapon, v, ilvl, out, {}, throw)
     return {k: x for k, x in out.items() if x}
@@ -494,10 +594,15 @@ def _state_only(p) -> bool:
 @dataclass
 class Source:
     """Where an item's stats come from: the props of each stat list, and what is not explained."""
-    lists: dict                   # "main" | "bonus<k>" | "rw" -> [Prop]
+
+    lists: dict  # "main" | "bonus<k>" | "rw" -> [Prop]
     label: str = ""
-    unknown: str = ""             # a part of the item the tables here do not describe (locks "main")
-    refused: str = ""             # the props cannot be read at all (a func the forge does not port)
+    unknown: str = (
+        ""  # a part of the item the tables here do not describe (locks "main")
+    )
+    refused: str = (
+        ""  # the props cannot be read at all (a func the forge does not port)
+    )
 
 
 def _corruption_rows(t: Tables, dec: Decoded, stats: dict) -> list:
@@ -507,8 +612,18 @@ def _corruption_rows(t: Tables, dec: Decoded, stats: dict) -> list:
         return []
     want = stats[(sd.id, 0)]
     eth = bool(dec.flags >> FLAG_ETHEREAL & 1)
-    key = ("_ie_corruption_rows", want, dec.code, dec.runeword_id >= 0, dec.quality, dec.ilvl, dec.sockets, eth,
-           dec.unique_id, dec.set_id)   # kept per Tables: everything the scan below reads (D357.1)
+    key = (
+        "_ie_corruption_rows",
+        want,
+        dec.code,
+        dec.runeword_id >= 0,
+        dec.quality,
+        dec.ilvl,
+        dec.sockets,
+        eth,
+        dec.unique_id,
+        dec.set_id,
+    )  # kept per Tables: everything the scan below reads (D357.1)
     if key not in t._extra:
         t._extra[key] = _corruption_rows_scan(t, dec, want, eth)
     return list(t._extra[key])
@@ -517,15 +632,31 @@ def _corruption_rows(t: Tables, dec: Decoded, stats: dict) -> list:
 def _corruption_rows_scan(t: Tables, dec: Decoded, want: int, eth: bool) -> list:
     out = []
     for i, r in enumerate(fg._cube(t)):
-        if r.get("enabled", "").strip() != "1" or r.get("op", "").strip() != "16" or not fg._is_shard_row(r):
+        if (
+            r.get("enabled", "").strip() != "1"
+            or r.get("op", "").strip() != "16"
+            or not fg._is_shard_row(r)
+        ):
             continue
-        ids = [fg._i(r.get(f"mod {n} min")) for n in range(1, 6) if r.get(f"mod {n}", "").strip() == "corrupt"]
+        ids = [
+            fg._i(r.get(f"mod {n} min"))
+            for n in range(1, 6)
+            if r.get(f"mod {n}", "").strip() == "corrupt"
+        ]
         if want not in ids:
             continue
-        q = dec.quality   # a runeword is its base's quality, normal or superior (D656.3)
+        q = dec.quality  # a runeword is its base's quality, normal or superior (D656.3)
         for socks in (0, dec.sockets):
-            probe = {"code": dec.code, "quality": q, "ilvl": dec.ilvl, "sockets": socks, "ethereal": eth,
-                     "runeword": False, "unique_id": dec.unique_id, "set_id": dec.set_id}
+            probe = {
+                "code": dec.code,
+                "quality": q,
+                "ilvl": dec.ilvl,
+                "sockets": socks,
+                "ethereal": eth,
+                "runeword": False,
+                "unique_id": dec.unique_id,
+                "set_id": dec.set_id,
+            }
             if fg._input_matches(t, r.get("input 1", ""), probe):
                 out.append(i)
                 break
@@ -538,7 +669,9 @@ def _desecration_rows(t: Tables, stats: dict) -> list:
     if sd is None or (sd.id, 0) not in stats:
         return []
     want = stats[(sd.id, 0)]
-    return [i for i in fg.desecration_rows(t) if fg._corrupt_value(fg._cube(t)[i]) == want]
+    return [
+        i for i in fg.desecration_rows(t) if fg._corrupt_value(fg._cube(t)[i]) == want
+    ]
 
 
 def _has(t: Tables, stats: dict, name: str) -> bool:
@@ -549,9 +682,16 @@ def _has(t: Tables, stats: dict, name: str) -> bool:
 def corruption_probe(t: Tables, dec: Decoded) -> dict:
     """The item as forge.corruption_outcomes and the cube's inputs see it: its own quality, a runeword's
     normal or superior as its base was made (PD2's input test 10364840 has no runeword case, D656.3)."""
-    return {"code": dec.code, "quality": dec.quality, "ilvl": dec.ilvl,
-            "sockets": dec.sockets, "ethereal": bool(dec.flags >> FLAG_ETHEREAL & 1),
-            "runeword": dec.runeword_id >= 0, "unique_id": dec.unique_id, "set_id": dec.set_id}
+    return {
+        "code": dec.code,
+        "quality": dec.quality,
+        "ilvl": dec.ilvl,
+        "sockets": dec.sockets,
+        "ethereal": bool(dec.flags >> FLAG_ETHEREAL & 1),
+        "runeword": dec.runeword_id >= 0,
+        "unique_id": dec.unique_id,
+        "set_id": dec.set_id,
+    }
 
 
 def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
@@ -560,8 +700,13 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
     q = dec.quality
     eth = bool(dec.flags >> FLAG_ETHEREAL & 1)
     if not fg.forgeable_base(t, dec.code):
-        return [Source({}, refused="only weapons, armour, quivers, rings, amulets, charms and jewels have rolls to "
-                                   "change here (a PD2 map's values also come from the game's own code)")]
+        return [
+            Source(
+                {},
+                refused="only weapons, armour, quivers, rings, amulets, charms and jewels have rolls to "
+                "change here (a PD2 map's values also come from the game's own code)",
+            )
+        ]
     try:
         main: list = []
         extra_lists: dict = {}
@@ -570,13 +715,17 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
         alternatives: list[list] = [[]]
         if q == 7:
             if not 0 <= dec.unique_id < len(t.uniques):
-                return [Source({}, refused="its unique row is not in the installed tables")]
+                return [
+                    Source({}, refused="its unique row is not in the installed tables")
+                ]
             row = t.uniques[dec.unique_id]
             label = fg._name_of(t, row.get("index", "").strip())
             main = fg._row_props(t, row, ("prop", "par", "min", "max"), 12, "u", label)
         elif q == 5:
             if not 0 <= dec.set_id < len(t.sets):
-                return [Source({}, refused="its set row is not in the installed tables")]
+                return [
+                    Source({}, refused="its set row is not in the installed tables")
+                ]
             row = t.sets[dec.set_id]
             label = fg._name_of(t, row.get("index", "").strip())
             main = fg._row_props(t, row, ("prop", "par", "min", "max"), 9, "s", label)
@@ -588,31 +737,58 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
                 for ab in ("a", "b"):
                     pc = row.get(f"aprop{n}{ab}", "").strip()
                     if pc:
-                        lst.append(fg.Prop(t, pc, row.get(f"apar{n}{ab}", ""), row.get(f"amin{n}{ab}"),
-                                           row.get(f"amax{n}{ab}"), f"b{n}{ab}", f"{label} (set bonus {n})"))
+                        lst.append(
+                            fg.Prop(
+                                t,
+                                pc,
+                                row.get(f"apar{n}{ab}", ""),
+                                row.get(f"amin{n}{ab}"),
+                                row.get(f"amax{n}{ab}"),
+                                f"b{n}{ab}",
+                                f"{label} (set bonus {n})",
+                            )
+                        )
                 extra_lists[f"bonus{k}"] = lst
                 k += 1
         elif q == 4:
-            for suffix, idx, slot in ((False, dec.magic[0], "p0"), (True, dec.magic[1], "s0")):
+            for suffix, idx, slot in (
+                (False, dec.magic[0], "p0"),
+                (True, dec.magic[1], "s0"),
+            ):
                 row = t.magic_affix(suffix, idx) if idx else None
                 if row:
                     name = tooltip.clean(t.magic_affix_name(suffix, idx)) or f"#{idx}"
-                    main += fg._affix_props(t, row, slot + ":", f"{'suffix' if suffix else 'prefix'} {name}")
+                    main += fg._affix_props(
+                        t, row, slot + ":", f"{'suffix' if suffix else 'prefix'} {name}"
+                    )
         elif q in (6, 8):
             for suffix, ids in ((False, dec.rare_prefixes), (True, dec.rare_suffixes)):
                 for n, idx in enumerate(ids):
                     row = t.magic_affix(suffix, idx)
                     if row:
-                        name = tooltip.clean(t.magic_affix_name(suffix, idx)) or f"#{idx}"
-                        main += fg._affix_props(t, row, f"{'s' if suffix else 'p'}{n}:",
-                                                f"{'suffix' if suffix else 'prefix'} {name}")
+                        name = (
+                            tooltip.clean(t.magic_affix_name(suffix, idx)) or f"#{idx}"
+                        )
+                        main += fg._affix_props(
+                            t,
+                            row,
+                            f"{'s' if suffix else 'p'}{n}:",
+                            f"{'suffix' if suffix else 'prefix'} {name}",
+                        )
             if q == 8:
                 alts = []
                 for rec in fg.craft_recipes(t, dec.code, eth):
                     r = fg._cube(t)[rec["id"]]
                     try:
-                        alts.append([p for p in fg._cube_props(t, r, "c", f"recipe {rec['label']}")
-                                     if not any(f == 23 for f, _, _ in p.funcs)])
+                        alts.append(
+                            [
+                                p
+                                for p in fg._cube_props(
+                                    t, r, "c", f"recipe {rec['label']}"
+                                )
+                                if not any(f == 23 for f, _, _ in p.funcs)
+                            ]
+                        )
                     except fg.ForgeError:
                         continue
                 alternatives = alts + [[]] if alts else [[]]
@@ -621,7 +797,7 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
             why = fg.superior_ok(t, dec.quality_row, dec.code)
             if row is None:
                 unknown = "its superior bonus (its QualityItems.txt row is not in the installed tables)"
-            elif why:   # e.g. "improved to hit" on a shield: not made by the game (hiimpd2 writes row 0)
+            elif why:  # e.g. "improved to hit" on a shield: not made by the game (hiimpd2 writes row 0)
                 unknown = f"a superior bonus the game never gives it ({fg.superior_label(t, dec.quality_row)}: {why})"
             else:
                 main += fg.superior_props(t, row)
@@ -630,7 +806,10 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
         if dec.automagic:
             row = t.automagic_row(dec.automagic)
             if row is None:
-                unknown = unknown or "its automagic affix (its AutoMagic.txt row is not in the installed tables)"
+                unknown = (
+                    unknown
+                    or "its automagic affix (its AutoMagic.txt row is not in the installed tables)"
+                )
             else:
                 main += fg.automagic_props(t, row)
         rw_alts: list = [None]
@@ -638,16 +817,30 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
             rw_alts = []
             # the row the game reads: by the socketed runes and the base, the saved id's when they spell
             # no complete row (forge.runeword_row_of_runes; a planner export saves another row's id)
-            want = fg.runeword_row_of_runes(t, list(dec.runes), dec.code) if dec.runes else None
+            want = (
+                fg.runeword_row_of_runes(t, list(dec.runes), dec.code)
+                if dec.runes
+                else None
+            )
             want = want if want is not None else t.runeword_row(dec.runeword_id)
             key = want.get("Name", "").strip() if want else None
-            for r in t.runes:   # rows with one Name key share its id (Spirit's sword and staff rows)
+            for r in (
+                t.runes
+            ):  # rows with one Name key share its id (Spirit's sword and staff rows)
                 if key is None or r.get("Name", "").strip() != key:
                     continue
                 if not fg.runeword_bases_ok(t, r, dec.code):
                     continue
-                rw_alts.append(fg._row_props(t, r, ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r",
-                                             fg.runeword_label(t, r)))
+                rw_alts.append(
+                    fg._row_props(
+                        t,
+                        r,
+                        ("T1Code", "T1Param", "T1Min", "T1Max"),
+                        7,
+                        "r",
+                        fg.runeword_label(t, r),
+                    )
+                )
                 label = label or fg.runeword_label(t, r)
             if not rw_alts:
                 rw_alts = [[]]
@@ -658,13 +851,19 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
             # upgraded before the build gave the recipe its mods)
             try:
                 probe = dict(corruption_probe(t, dec), code=own, sockets=0)
-                up = [p for st in fg.upgrade_steps(t, probe, dec.code) for p in st["props"]]
+                up = [
+                    p
+                    for st in fg.upgrade_steps(t, probe, dec.code)
+                    for p in st["props"]
+                ]
             except fg.ForgeError:
                 up = []
             if up:
                 alternatives = [up, []]
         corr = _corruption_rows(t, dec, stats)
-        corr_alts = [fg._cube_props(t, fg._cube(t)[i], "x", "corruption") for i in corr] or [[]]
+        corr_alts = [
+            fg._cube_props(t, fg._cube(t)[i], "x", "corruption") for i in corr
+        ] or [[]]
         des = _desecration_rows(t, stats)
         des_props = fg.desecration_props(t, des[0]) if des else []
     except fg.ForgeError as e:
@@ -680,8 +879,17 @@ def sources(t: Tables, dec: Decoded, stats: dict) -> list[Source]:
     return out
 
 
-def _solve_list(t: Tables, props: list, have: dict, bdef, weapon: bool, ilvl: int, lname: str,
-                locked: str, throw: bool = True) -> tuple[list[Roll], int]:
+def _solve_list(
+    t: Tables,
+    props: list,
+    have: dict,
+    bdef,
+    weapon: bool,
+    ilvl: int,
+    lname: str,
+    locked: str,
+    throw: bool = True,
+) -> tuple[list[Roll], int]:
     """Rolls of one stat list and a score of how badly the reading fits: 1000 per roll that cannot be
     told at all, 10 per roll saved outside its range, 1 per stat the item has that a fixed property
     gives with another value (0 = fully explained)."""
@@ -697,14 +905,19 @@ def _solve_list(t: Tables, props: list, have: dict, bdef, weapon: bool, ilvl: in
         else:
             for k, v in _contrib(t, p, bdef, weapon, None, ilvl, throw).items():
                 fixed_keys.add(k)
-                if k in rest:       # a fixed stat the item does not carry is not taken off (corruptor)
+                if (
+                    k in rest
+                ):  # a fixed stat the item does not carry is not taken off (corruptor)
                     rest[k] -= v
     tables = {}
     for p in rolling:
         n = p.hi - p.lo + 1
         vals = range(p.lo, p.hi + 1) if n <= MAX_BRUTE else None
-        if vals is None:   # a huge range: the value is read off the stats and checked
-            a, b = _contrib(t, p, bdef, weapon, p.lo, ilvl, throw), _contrib(t, p, bdef, weapon, p.hi, ilvl, throw)
+        if vals is None:  # a huge range: the value is read off the stats and checked
+            a, b = (
+                _contrib(t, p, bdef, weapon, p.lo, ilvl, throw),
+                _contrib(t, p, bdef, weapon, p.hi, ilvl, throw),
+            )
             cands = set()
             for k in set(a) | set(b):
                 da, db = a.get(k, 0), b.get(k, 0)
@@ -730,12 +943,18 @@ def _solve_list(t: Tables, props: list, have: dict, bdef, weapon: bool, ilvl: in
         merged = [p] + [q for g in hit for q in g]
         groups = [g for g in groups if g not in hit] + [merged]
     score = 0
-    rolling_keys = set().union(*(tables[p.key][2] for p in rolling)) if rolling else set()
-    score += sum(1 for k in (fixed_keys - rolling_keys) & set(have) if rest.get(k, 0) != 0)
+    rolling_keys = (
+        set().union(*(tables[p.key][2] for p in rolling)) if rolling else set()
+    )
+    score += sum(
+        1 for k in (fixed_keys - rolling_keys) & set(have) if rest.get(k, 0) != 0
+    )
     unsolved = []
     for g in groups:
         keys = set().union(*(tables[p.key][2] for p in g))
-        mine = [Roll(p.key, p.source, p, lname) for p in sorted(g, key=rolling.index)]   # in the item's order
+        mine = [
+            Roll(p.key, p.source, p, lname) for p in sorted(g, key=rolling.index)
+        ]  # in the item's order
         rolls += mine
         if locked:
             score += 1000 * len(g)
@@ -755,23 +974,34 @@ def _solve_list(t: Tables, props: list, have: dict, bdef, weapon: bool, ilvl: in
                 rest[k] = rest.get(k, 0) - v
     # a roll saved outside its range can still be set into it when nothing else gives its stats
     for g, mine, keys in unsolved:
-        others = fixed_keys | set().union(*(tables[p.key][2] for p in rolling if p not in g))
+        others = fixed_keys | set().union(
+            *(tables[p.key][2] for p in rolling if p not in g)
+        )
         if len(g) == 1 and not keys & others:
             r, p = mine[0], g[0]
             r.outside = True
             r.old = {k: rest[k] for k in keys if rest.get(k)}
             lo, hi = tables[p.key][1].get(p.lo, {}), tables[p.key][1].get(p.hi, {})
             seen = {rest.get(k, 0) for k in keys}
-            if keys and len(seen) == 1 and all(lo.get(k) == p.lo and hi.get(k) == p.hi for k in keys):
-                r.value = seen.pop()   # every stat of the roll is the roll itself (+x%, +x to all res)
+            if (
+                keys
+                and len(seen) == 1
+                and all(lo.get(k) == p.lo and hi.get(k) == p.hi for k in keys)
+            ):
+                r.value = (
+                    seen.pop()
+                )  # every stat of the roll is the roll itself (+x%, +x to all res)
             for k in r.old:
                 rest[k] = 0
             score += 10
         else:
             score += 1000 * len(g)
             for r in mine:
-                r.why = ("the saved stats do not match this roll's range" if len(g) == 1 else
-                         "the saved stats do not match these rolls' ranges")
+                r.why = (
+                    "the saved stats do not match this roll's range"
+                    if len(g) == 1
+                    else "the saved stats do not match these rolls' ranges"
+                )
     return rolls, score
 
 
@@ -868,8 +1098,17 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
             continue
         rolls, unknown = [], 0
         for lname, have in lists.items():
-            r, u = _solve_list(t, src.lists.get(lname, []), have, bdef, weapon, dec.ilvl, lname,
-                               src.unknown if lname == "main" else "", throw)
+            r, u = _solve_list(
+                t,
+                src.lists.get(lname, []),
+                have,
+                bdef,
+                weapon,
+                dec.ilvl,
+                lname,
+                src.unknown if lname == "main" else "",
+                throw,
+            )
             rolls += r
             unknown += u
         cand = Reading(src, rolls, unknown)
@@ -884,19 +1123,33 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
         # saves them there, so it is an older season's bonus (other stats) or the item was made elsewhere
         # (an armory import that could not split them off a runeword's list); setting it could add the
         # bonus a second time
-        if r.list == "main" and r.outside and not r.old and r.key.startswith(("q", "am")):
+        if (
+            r.list == "main"
+            and r.outside
+            and not r.old
+            and r.key.startswith(("q", "am"))
+        ):
             r.outside = False
-            r.why = ("its stats are not in the item's own list (an older season's bonus, or an item made "
-                     "elsewhere); not changed")
+            r.why = (
+                "its stats are not in the item's own list (an older season's bonus, or an item made "
+                "elsewhere); not changed"
+            )
     main_props = best.source.lists.get("main", [])
     upgraded = fg.upgraded_from(t, dec.quality, dec.unique_id, dec.set_id, dec.code)
     if upgraded:
         # an upgrade applied no property again: only a later corruption or desecration raised its defense
         main_props = [p for p in main_props if p.key.startswith(("x", "d"))]
     bumps = fg.defense_bumps(t, dec.code, main_props)
-    fixed_def = dec.defense is not None and bumps and _base_defense(dec) == bdef.maxac + bumps
-    if upgraded and dec.defense is not None and bdef and _base_defense(dec) > max(bdef.minac, bdef.maxac):
-        fixed_def = True   # the cube mapped an enhanced-defense armour above the new range: no roll (D595.1)
+    fixed_def = (
+        dec.defense is not None and bumps and _base_defense(dec) == bdef.maxac + bumps
+    )
+    if (
+        upgraded
+        and dec.defense is not None
+        and bdef
+        and _base_defense(dec) > max(bdef.minac, bdef.maxac)
+    ):
+        fixed_def = True  # the cube mapped an enhanced-defense armour above the new range: no roll (D595.1)
     if dec.defense is not None and bdef and bdef.minac != bdef.maxac and not fixed_def:
         # (an armour whose enhanced defense set its base defense, as the game does, has no defense roll)
         dp = _Def(bdef)
@@ -919,43 +1172,82 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
     weapon = t.is_type(dec.code, "weap")
     out = []
     for r in rolls:
-        e = {"key": r.key, "source": r.source, "property": r.prop.code, "min": r.lo, "max": r.hi,
-             "value": r.value, "perfect_value": r.prop.perfect,
-             "editable": r.editable}
+        e = {
+            "key": r.key,
+            "source": r.source,
+            "property": r.prop.code,
+            "min": r.lo,
+            "max": r.hi,
+            "value": r.value,
+            "perfect_value": r.prop.perfect,
+            "editable": r.editable,
+        }
         if r.choice:
             e["choice"] = True
-            e["note"] = "this roll picks " + ("a skill" if any(f == 12 for f, _, _ in r.prop.funcs) else
-                                              "a class") + "; no value is better than another"
+            e["note"] = (
+                "this roll picks "
+                + ("a skill" if any(f == 12 for f, _, _ in r.prop.funcs) else "a class")
+                + "; no value is better than another"
+            )
             e.pop("perfect_value")
         if r.outside:
             e["outside"] = True
-            e["note"] = (f"saved {'as ' + str(r.value) if r.value is not None else 'with a value'} outside its "
-                         f"range {r.lo}-{r.hi} (an older season's roll, or an edited item); it can be set to "
-                         "any value in range")
+            e["note"] = (
+                f"saved {'as ' + str(r.value) if r.value is not None else 'with a value'} outside its "
+                f"range {r.lo}-{r.hi} (an older season's roll, or an edited item); it can be set to "
+                "any value in range"
+            )
         elif r.value is not None and not r.choice:
             e["perfect"] = r.value == e["perfect_value"]
             span = r.hi - r.lo
             best = e["perfect_value"]
-            e["percent"] = 100 if span == 0 else round(100 * (span - abs(best - r.value)) / span)
+            e["percent"] = (
+                100 if span == 0 else round(100 * (span - abs(best - r.value)) / span)
+            )
         if r.list == "durability":
             e["line"] = f"Durability {r.value} of {dec.maxdur} (the cube's roll)"
         elif r.list == "defense":
             shown = r.value if r.value is not None else _base_defense(dec)
             eth = bool(dec.flags >> FLAG_ETHEREAL & 1)
-            e["line"] = f"Defense {ethereal_defense(shown) if eth else shown}" + (" (ethereal x5/4)" if eth else "")
+            e["line"] = f"Defense {ethereal_defense(shown) if eth else shown}" + (
+                " (ethereal x5/4)" if eth else ""
+            )
         else:
-            c = r.old if r.outside or r.value is None else _contrib(t, r.prop, bdef, weapon, r.value, dec.ilvl, _throw(dec, t))
-            lines = tooltip.stat_lines(t, [{"id": k[0], "stat": t.stat(k[0]).name, "value": x, "param": k[1] if t.stat(k[0]).param_bits else None}
-                                           for k, x in c.items()], level)
+            c = (
+                r.old
+                if r.outside or r.value is None
+                else _contrib(
+                    t, r.prop, bdef, weapon, r.value, dec.ilvl, _throw(dec, t)
+                )
+            )
+            lines = tooltip.stat_lines(
+                t,
+                [
+                    {
+                        "id": k[0],
+                        "stat": t.stat(k[0]).name,
+                        "value": x,
+                        "param": k[1] if t.stat(k[0]).param_bits else None,
+                    }
+                    for k, x in c.items()
+                ],
+                level,
+            )
             e["line"] = "; ".join(lines) or r.prop.code
         if r.why:
             e["why"] = r.why
         if r.shares:
             e["shares"] = list(r.shares)
         if r.split:
-            e["note"] = ("the save keeps only the total of this roll and " +
-                         ("the other roll" if len(r.shares) == 1 else f"the other {len(r.shares)} rolls") +
-                         " on the same stat; this is one legal split, and each can be set in its own range")
+            e["note"] = (
+                "the save keeps only the total of this roll and "
+                + (
+                    "the other roll"
+                    if len(r.shares) == 1
+                    else f"the other {len(r.shares)} rolls"
+                )
+                + " on the same stat; this is one legal split, and each can be set in its own range"
+            )
         if not r.editable and not r.why:
             e["why"] = "its value cannot be told"
         out.append(e)
@@ -963,6 +1255,7 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
 
 
 # ---------------------------------------------------------------------------------- legality
+
 
 def _effective_maxdur(t: Tables, dec: Decoded) -> int:
     """STATLIST_GetMaxDurabilityFromUnit: the saved max plus the item's flat maxdurability stats plus
@@ -983,20 +1276,31 @@ def _effective_maxdur(t: Tables, dec: Decoded) -> int:
 
 
 def _always_ethereal(t: Tables, src: Source) -> bool:
-    return any(any(f == 23 for f, _, _ in p.funcs) for lst in src.lists.values() for p in lst)
+    return any(
+        any(f == 23 for f, _, _ in p.funcs) for lst in src.lists.values() for p in lst
+    )
 
 
 def _total_max_stack(t: Tables, dec: Decoded) -> int:
     """ITEMS_GetTotalMaxStack: maxstack plus item_extra_stack, at most 511."""
     d = t.item(dec.code)
-    extra = sum(v for (sid, _), v in stat_dict(dec.main).items() if t.stat(sid).name == "item_extra_stack")
+    extra = sum(
+        v
+        for (sid, _), v in stat_dict(dec.main).items()
+        if t.stat(sid).name == "item_extra_stack"
+    )
     return min(MAX_STACK, max(0, d.maxstack + extra))
 
 
 def _charged(t: Tables, dec: Decoded) -> list:
     sd = t.stat("item_charged_skill")
-    return [m for lst in [dec.main] + dec.bonus + ([dec.rw] if dec.rw is not None else [])
-            for rec in lst for m in rec.members if sd and m[0] == sd.id]
+    return [
+        m
+        for lst in [dec.main] + dec.bonus + ([dec.rw] if dec.rw is not None else [])
+        for rec in lst
+        for m in rec.members
+        if sd and m[0] == sd.id
+    ]
 
 
 def personalize_why(t: Tables, dec: Decoded) -> str | None:
@@ -1027,6 +1331,7 @@ def ethereal_why(t: Tables, dec: Decoded, src: Source, want: bool) -> str | None
 
 # ---------------------------------------------------------------------------------- planning
 
+
 def _keys_arg(v, known: list, what: str) -> list:
     if v is True:
         return list(known)
@@ -1042,15 +1347,17 @@ def _keys_arg(v, known: list, what: str) -> list:
 
 @dataclass
 class Plan:
-    dec: Decoded                  # the changed fields (decode of the original, then changed)
-    children: list                # the new socketed items
-    removed: list                 # fillers taken out
-    taken: list                   # keys of stored items that went into a socket
-    changes: dict                 # normalised changes: replaying them gives the same item
-    rolls: list                   # roll views after the change
+    dec: Decoded  # the changed fields (decode of the original, then changed)
+    children: list  # the new socketed items
+    removed: list  # fillers taken out
+    taken: list  # keys of stored items that went into a socket
+    changes: dict  # normalised changes: replaying them gives the same item
+    rolls: list  # roll views after the change
     notes: list
     options: dict
-    unstacked: dict = field(default_factory=dict)   # {stack key: items taken off it} (fillers by key)
+    unstacked: dict = field(
+        default_factory=dict
+    )  # {stack key: items taken off it} (fillers by key)
 
 
 def stack_of(t: Tables, s: Item) -> tuple[str | None, int]:
@@ -1066,18 +1373,31 @@ def stack_of(t: Tables, s: Item) -> tuple[str | None, int]:
     except Exception:
         return None, 0
     q = d.quantity or 0
-    if d.quality != 2 or q < 2:   # quality 2 = normal (PD2's unstack splits normal quality only)
+    if (
+        d.quality != 2 or q < 2
+    ):  # quality 2 = normal (PD2's unstack splits normal quality only)
         return None, 0
     if code in t.gems:
         return code, q
-    if (t.is_type(code, "runs") or t.is_type(code, "gsm")) and code.endswith("s") and code[:3] in t.gems:
+    if (
+        (t.is_type(code, "runs") or t.is_type(code, "gsm"))
+        and code.endswith("s")
+        and code[:3] in t.gems
+    ):
         return code[:3], q - 1
     return None, 0
 
 
-def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
-         stored: dict | None = None, rnd: random.Random | None = None, view: bool = True,
-         reading: Reading | None = None) -> Plan:
+def plan(
+    t: Tables,
+    it: Item,
+    changes: dict | None,
+    level: int | None = None,
+    stored: dict | None = None,
+    rnd: random.Random | None = None,
+    view: bool = True,
+    reading: Reading | None = None,
+) -> Plan:
     """Check `changes` against the item and the tables and work out the edited item.
     stored: {key: Item} of the owner's stored items a {"key": ...} filler may take.
     view=False: the edited item and its normalised changes only, the same checks made; the Plan's `rolls` and
@@ -1087,11 +1407,13 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     bad = set(changes) - set(CHANGE_KEYS)
     if bad:
         raise EditError(f"unknown change(s): {', '.join(sorted(bad))}")
-    rnd = rnd or random.Random(random.getrandbits(64))   # from the module's generator: a seeded run repeats
+    rnd = rnd or random.Random(
+        random.getrandbits(64)
+    )  # from the module's generator: a seeded run repeats
     dec = decode(it, t)
     bdef = t.item(dec.code)
     weapon = t.is_type(dec.code, "weap")
-    throw = _throw(dec, t)   # new props follow the item's saved style too
+    throw = _throw(dec, t)  # new props follow the item's saved style too
     reading = reading if reading is not None else read_rolls(t, dec)
     src = reading.source
     editable = [r for r in reading.rolls if r.editable]
@@ -1127,9 +1449,16 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     if not isinstance(given, dict):
         raise EditError("rolls is an object {roll key: value}")
     stats_now = stat_dict(dec.main)
-    corrupted_now, desecrated_now = _has(t, stats_now, "corrupted"), _has(t, stats_now, "desecrated")
+    corrupted_now, desecrated_now = (
+        _has(t, stats_now, "corrupted"),
+        _has(t, stats_now, "desecrated"),
+    )
     probe = corruption_probe(t, dec)
-    upgrades = fg.upgrade_view(t, probe) if view and dec.quality in (5, 7) and dec.runeword_id < 0 else []
+    upgrades = (
+        fg.upgrade_view(t, probe)
+        if view and dec.quality in (5, 7) and dec.runeword_id < 0
+        else []
+    )
 
     # ---- upgrade the base in place (D308.1), before any corruption in the same change
     up = changes.get("upgrade")
@@ -1137,20 +1466,31 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     new_bdef = None
     if up is not None:
         if not isinstance(up, str) or not up.strip():
-            raise EditError("upgrade is the base code to upgrade to (see options.upgrades)")
+            raise EditError(
+                "upgrade is the base code to upgrade to (see options.upgrades)"
+            )
         if dec.quality not in (5, 7):
-            raise EditError("only unique and set items are upgraded here (the cube's upgrade recipes)")
+            raise EditError(
+                "only unique and set items are upgraded here (the cube's upgrade recipes)"
+            )
         try:
             up_steps = fg.upgrade_steps(t, probe, up.strip())
         except fg.ForgeError as e:
             raise EditError(str(e)) from None
         new_bdef = t.item(up_steps[-1]["to"])
         probe = dict(probe, code=up_steps[-1]["to"])
-        editable = [r for r in editable if r.key != "def"]   # the old base's defense roll is gone
+        editable = [
+            r for r in editable if r.key != "def"
+        ]  # the old base's defense roll is gone
         keys = [r.key for r in editable]
     # a candidate's plan (no view) only looks its outcome up, so it reads the kept list, not a copy (D976.7)
-    corr_outs = [] if corrupted_now or (not view and changes.get("corrupt") is None) else \
-        fg.corruption_outcomes(t, probe) if view else fg.kept_corruption_outcomes(t, probe)
+    corr_outs = (
+        []
+        if corrupted_now or (not view and changes.get("corrupt") is None)
+        else fg.corruption_outcomes(t, probe)
+        if view
+        else fg.kept_corruption_outcomes(t, probe)
+    )
     new_props: list = [p for st in up_steps for p in st["props"]]
     cid, did = changes.get("corrupt"), changes.get("desecrate")
     if cid is not None:
@@ -1159,13 +1499,29 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             raise EditError("the item is already corrupted (an item is corrupted once)")
         hit = next((o for o in corr_outs if o["id"] == cid), None)
         if hit is None:
-            raise EditError("that corruption outcome is not one this item can get (see options.corruptions)"
-                            if corr_outs else "no corruption outcome takes this item (CubeMain.txt)")
+            raise EditError(
+                "that corruption outcome is not one this item can get (see options.corruptions)"
+                if corr_outs
+                else "no corruption outcome takes this item (CubeMain.txt)"
+            )
         if not hit["forgeable"]:
-            raise EditError(f"that corruption outcome is not made here: {hit.get('result')}")
-        new_props += [p for p in fg._cube_props(t, fg._cube(t)[cid], "x", "corruption") if p.code != "corruptnum"]
-    des_why = fg.desecration_why(t, {"code": probe["code"], "corrupted": corrupted_now or cid is not None,
-                                     "desecrated": desecrated_now, "mirrored": _has(t, stats_now, "mirrored")})
+            raise EditError(
+                f"that corruption outcome is not made here: {hit.get('result')}"
+            )
+        new_props += [
+            p
+            for p in fg._cube_props(t, fg._cube(t)[cid], "x", "corruption")
+            if p.code != "corruptnum"
+        ]
+    des_why = fg.desecration_why(
+        t,
+        {
+            "code": probe["code"],
+            "corrupted": corrupted_now or cid is not None,
+            "desecrated": desecrated_now,
+            "mirrored": _has(t, stats_now, "mirrored"),
+        },
+    )
     if did is not None:
         did = fg._int_arg(did, "desecrate")
         if des_why:
@@ -1183,25 +1539,41 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         if p.key in given:
             v = fg._int_arg(given[p.key], f"roll {p.key}")
             if not p.lo <= v <= p.hi:
-                raise EditError(f"roll {p.key} ({p.code}): {v} is outside its range {p.lo}-{p.hi}")
+                raise EditError(
+                    f"roll {p.key} ({p.code}): {v} is outside its range {p.lo}-{p.hi}"
+                )
         new_rolls[p.key] = v
     up_def = None
-    if up_steps and dec.defense is not None:   # the defense keeps its place in the new base's range (D524.1)
+    if (
+        up_steps and dec.defense is not None
+    ):  # the defense keeps its place in the new base's range (D524.1)
         dp = _Def(new_bdef)
-        up_def = fg.upgrade_defense(t, up_steps, dec.defense, bool(dec.flags >> FLAG_ETHEREAL & 1))   # D633.1
+        up_def = fg.upgrade_defense(
+            t, up_steps, dec.defense, bool(dec.flags >> FLAG_ETHEREAL & 1)
+        )  # D633.1
         pf = changes.get("perfect")
-        if (pf is True or (isinstance(pf, list) and "def" in pf)) and dp.lo != dp.hi and up_def <= dp.hi:
-            up_def = dp.perfect   # perfect reaches the new base's defense roll; above its range is no roll (D595.1)
+        if (
+            (pf is True or (isinstance(pf, list) and "def" in pf))
+            and dp.lo != dp.hi
+            and up_def <= dp.hi
+        ):
+            up_def = dp.perfect  # perfect reaches the new base's defense roll; above its range is no roll (D595.1)
         if rr is True or (isinstance(rr, list) and "def" in rr):
             up_def = rnd.randint(dp.lo, dp.hi)
         if "def" in given:
             up_def = fg._int_arg(given["def"], "roll def")
             if not dp.lo <= up_def <= dp.hi:
-                raise EditError(f"roll def (defense): {up_def} is outside the new base's range {dp.lo}-{dp.hi}")
+                raise EditError(
+                    f"roll def (defense): {up_def} is outside the new base's range {dp.lo}-{dp.hi}"
+                )
         new_keys.append("def")
     up_dur = None
-    if up_steps and dec.dur_at is not None:   # the cube's durability roll on the new base, its top (D762.1)
-        dr = fg.upgrade_durability(base_max_durability(new_bdef, bool(dec.flags >> FLAG_ETHEREAL & 1)))
+    if (
+        up_steps and dec.dur_at is not None
+    ):  # the cube's durability roll on the new base, its top (D762.1)
+        dr = fg.upgrade_durability(
+            base_max_durability(new_bdef, bool(dec.flags >> FLAG_ETHEREAL & 1))
+        )
         if dr:
             up_dur = dr[1]
             if rr is True or (isinstance(rr, list) and "dur" in rr):
@@ -1209,7 +1581,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             if "dur" in given:
                 up_dur = fg._int_arg(given["dur"], "roll dur")
                 if not dr[0] <= up_dur <= dr[1]:
-                    raise EditError(f"roll dur (durability): {up_dur} is outside the cube's range {dr[0]}-{dr[1]}")
+                    raise EditError(
+                        f"roll dur (durability): {up_dur} is outside the cube's range {dr[0]}-{dr[1]}"
+                    )
             new_keys.append("dur")
 
     # ---- sockets, fillers and in-place runeword formation
@@ -1223,10 +1597,21 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         st_sock: dict = {}
         for p in new_props:
             if any(f == 14 for f, _, _ in p.funcs):
-                p.stats(t, new_bdef or bdef, weapon, new_rolls.get(p.key), dec.ilvl, {}, st_sock, throw)
+                p.stats(
+                    t,
+                    new_bdef or bdef,
+                    weapon,
+                    new_rolls.get(p.key),
+                    dec.ilvl,
+                    {},
+                    st_sock,
+                    throw,
+                )
         if "sockets" in st_sock:
             if "sockets" in changes:
-                raise EditError("this corruption sets the sockets itself; leave sockets out")
+                raise EditError(
+                    "this corruption sets the sockets itself; leave sockets out"
+                )
             cor_sockets = min(max(st_sock["sockets"], 1), mxs) if mxs else 0
             dec.sockets = cor_sockets
     kids = [] if clear_rw else list(it.children)
@@ -1235,12 +1620,16 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     unstacked: dict = {}
     if "sockets" in changes or "fillers" in changes:
         if dec.runeword_id >= 0:
-            raise EditError("a runeword's sockets and runes make the runeword; they are not changed")
+            raise EditError(
+                "a runeword's sockets and runes make the runeword; they are not changed"
+            )
     if "sockets" in changes:
         n = fg._int_arg(changes["sockets"], "sockets")
         if not 0 <= n <= eff_mxs:
-            raise EditError(f"a {tooltip.clean(t.item_name(eff_code))} of item level {dec.ilvl} can have "
-                            f"0-{eff_mxs} sockets (asked: {n})")
+            raise EditError(
+                f"a {tooltip.clean(t.item_name(eff_code))} of item level {dec.ilvl} can have "
+                f"0-{eff_mxs} sockets (asked: {n})"
+            )
         if n != dec.sockets:
             norm["sockets"] = n
         dec.sockets = n
@@ -1253,7 +1642,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             if isinstance(f, str):
                 code = f.strip()
                 if code not in t.gems or t.item(code) is None:
-                    raise EditError(f"socket filler {code!r} is not a gem or rune of this build")
+                    raise EditError(
+                        f"socket filler {code!r} is not a gem or rune of this build"
+                    )
                 new_kids.append(build_item(t, code, guid=rnd.getrandbits(32)))
             elif isinstance(f, dict) and "quality" in f:
                 # a jewel made new from a forge spec, as the forge's own fillers take it (D307.3)
@@ -1275,18 +1666,33 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 new_kids.append(kids[j])
             elif isinstance(f, dict) and set(f) == {"key"}:
                 k = f["key"]
-                if not isinstance(k, str) or not stored or k not in stored or k in taken:
-                    raise EditError(f"item {k} is not stored on this owner (list items again)")
+                if (
+                    not isinstance(k, str)
+                    or not stored
+                    or k not in stored
+                    or k in taken
+                ):
+                    raise EditError(
+                        f"item {k} is not stored on this owner (list items again)"
+                    )
                 s = stored[k]
                 one, most = stack_of(t, s)
                 if one is not None:
                     if unstacked.get(k, 0) >= most:
-                        raise EditError(f"the stack of {tooltip.clean(t.item_name(one))} gives at most {most} "
-                                        f"(it holds {decode(s, t).quantity}"
-                                        + ("; the game keeps a stack's last one" if most < decode(s, t).quantity
-                                           else "") + ")")
+                        raise EditError(
+                            f"the stack of {tooltip.clean(t.item_name(one))} gives at most {most} "
+                            f"(it holds {decode(s, t).quantity}"
+                            + (
+                                "; the game keeps a stack's last one"
+                                if most < decode(s, t).quantity
+                                else ""
+                            )
+                            + ")"
+                        )
                     unstacked[k] = unstacked.get(k, 0) + 1
-                    new_kids.append(build_item(t, one, quantity=1, guid=rnd.getrandbits(32)))
+                    new_kids.append(
+                        build_item(t, one, quantity=1, guid=rnd.getrandbits(32))
+                    )
                     continue
                 if not (s.code.strip() in t.gems or t.is_type(s.code, "jewl")):
                     raise EditError("only gems, runes and jewels go in sockets")
@@ -1295,21 +1701,27 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 taken.append(k)
                 new_kids.append(Item(raw=bytearray(s.raw), code=s.code, flags=s.flags))
             else:
-                raise EditError("a filler is a gem/rune code, a jewel spec, {\"from\": n} or {\"key\": item key}")
+                raise EditError(
+                    'a filler is a gem/rune code, a jewel spec, {"from": n} or {"key": item key}'
+                )
         removed = [c for j, c in enumerate(kids) if j not in used_from]
         if [id(c) for c in new_kids] != [id(c) for c in kids]:
             norm["fillers"] = norm_fl
         kids = new_kids
     if len(kids) > dec.sockets:
-        raise EditError(f"{len(kids)} socketed items for {dec.sockets} sockets: take fillers out first "
-                        "(fillers) or keep more sockets")
+        raise EditError(
+            f"{len(kids)} socketed items for {dec.sockets} sockets: take fillers out first "
+            "(fillers) or keep more sockets"
+        )
     if dec.sockets:
         dec.flags |= 1 << FLAG_SOCKETED
     else:
         dec.flags &= ~(1 << FLAG_SOCKETED)
     if "unsocket_to" in changes and changes["unsocket_to"] is not None:
         if not isinstance(changes["unsocket_to"], str):
-            raise EditError("unsocket_to is a place (inventory, stash, cube, shared:<tab>)")
+            raise EditError(
+                "unsocket_to is a place (inventory, stash, cube, shared:<tab>)"
+            )
         if removed:
             norm["unsocket_to"] = changes["unsocket_to"]
     for i, c in enumerate(kids):
@@ -1368,7 +1780,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
 
     given = {k: v for k, v in given.items() if k not in new_keys}
 
-    def _old_keys(arg):   # perfect / reroll lists may name the new outcome's rolls too
+    def _old_keys(arg):  # perfect / reroll lists may name the new outcome's rolls too
         return [k for k in arg if k not in new_keys] if isinstance(arg, list) else arg
 
     # ---- rolls
@@ -1378,7 +1790,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         r = next(x for x in editable if x.key == k)
         if r.choice:
             if changes.get("perfect") is not True:
-                raise EditError(f"roll {k} picks a skill or class; it has no perfect value")
+                raise EditError(
+                    f"roll {k} picks a skill or class; it has no perfect value"
+                )
             continue
         new_vals[k] = r.prop.perfect
         asked.add(k)
@@ -1393,14 +1807,22 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         if clear_rw and r.list == "rw":
             raise EditError(f"roll {k} cannot be changed when clearing the runeword")
         if not r.editable:
-            raise EditError(f"roll {k} cannot be changed: {r.why or 'its value cannot be told'}")
+            raise EditError(
+                f"roll {k} cannot be changed: {r.why or 'its value cannot be told'}"
+            )
         v = fg._int_arg(v, f"roll {k}")
         if not r.lo <= v <= r.hi:
-            raise EditError(f"roll {k} ({r.prop.code}): {v} is outside its range {r.lo}-{r.hi}")
+            raise EditError(
+                f"roll {k} ({r.prop.code}): {v} is outside its range {r.lo}-{r.hi}"
+            )
         new_vals[k] = v
         asked.add(k)
     was = {r.key: r for r in editable}
-    changed = {k: new_vals[k] for k in sorted(asked) if new_vals[k] != was[k].value or was[k].outside}
+    changed = {
+        k: new_vals[k]
+        for k in sorted(asked)
+        if new_vals[k] != was[k].value or was[k].outside
+    }
     if changed:
         norm["rolls"] = changed
     lists = {"main": dec.main, **{f"bonus{k}": b for k, b in enumerate(dec.bonus)}}
@@ -1413,7 +1835,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 continue
             for k, v in r.old.items():
                 delta[k] = delta.get(k, 0) - v
-            for k, v in _contrib(t, r.prop, bdef, weapon, changed[r.key], dec.ilvl, throw).items():
+            for k, v in _contrib(
+                t, r.prop, bdef, weapon, changed[r.key], dec.ilvl, throw
+            ).items():
                 delta[k] = delta.get(k, 0) + v
         if not any(delta.values()):
             continue
@@ -1427,9 +1851,19 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             dec.rw = new
         else:
             dec.bonus[int(lname[5:])] = new
-    if dec.maxdur and dec.dur is not None and any(
-            f == 13 for r in editable if r.key in changed for f, _, _ in getattr(r.prop, "funcs", ())):
-        dec.dur = _effective_maxdur(t, dec)   # a durability percent sets the durability to the new max
+    if (
+        dec.maxdur
+        and dec.dur is not None
+        and any(
+            f == 13
+            for r in editable
+            if r.key in changed
+            for f, _, _ in getattr(r.prop, "funcs", ())
+        )
+    ):
+        dec.dur = _effective_maxdur(
+            t, dec
+        )  # a durability percent sets the durability to the new max
     eth_now = bool(dec.flags >> FLAG_ETHEREAL & 1)
     if "def" in changed:
         dec.defense = ethereal_defense(changed["def"]) if eth_now else changed["def"]
@@ -1440,31 +1874,56 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         if up_def is not None:
             dec.defense = ethereal_defense(up_def) if eth_now else up_def
             if new_bdef.minac != new_bdef.maxac and up_def <= _Def(new_bdef).hi:
-                added_rolls.append(Roll("def", "base", _Def(new_bdef), "defense", up_def))
-        if dec.dur_at is not None:   # the new base's max durability, the cube's roll below it (D762.1)
+                added_rolls.append(
+                    Roll("def", "base", _Def(new_bdef), "defense", up_def)
+                )
+        if (
+            dec.dur_at is not None
+        ):  # the new base's max durability, the cube's roll below it (D762.1)
             dec.maxdur = base_max_durability(bdef, eth_now)
             dec.dur = up_dur if dec.maxdur else None
             if up_dur is not None:
                 lo, hi = fg.upgrade_durability(dec.maxdur)
                 if lo != hi:
-                    added_rolls.append(Roll("dur", "base", _Dur(lo, hi), "durability", up_dur))
-        if dec.qty_at is not None:   # what the cube gives a stackable unique or set item (D762.2)
+                    added_rolls.append(
+                        Roll("dur", "base", _Dur(lo, hi), "durability", up_dur)
+                    )
+        if (
+            dec.qty_at is not None
+        ):  # what the cube gives a stackable unique or set item (D762.2)
             dec.quantity = fg.upgrade_quantity(t, dec.code)
         norm["upgrade"] = dec.code
         for st in up_steps:
-            notes.append(f"upgraded {st['from']} -> {st['to']} by cube recipe {st['row']} ("
-                         + ", ".join(f"{g['qty']} x {g['name']}" if g["qty"] > 1 else g["name"]
-                                     for g in st["ingredients"]) + ")")
+            notes.append(
+                f"upgraded {st['from']} -> {st['to']} by cube recipe {st['row']} ("
+                + ", ".join(
+                    f"{g['qty']} x {g['name']}" if g["qty"] > 1 else g["name"]
+                    for g in st["ingredients"]
+                )
+                + ")"
+            )
     if new_props:
         add: dict = {}
         state: dict = {}
         for p in new_props:
             p.stats(t, bdef, weapon, new_rolls.get(p.key), dec.ilvl, add, state, throw)
             if p.rolls():
-                added_rolls.append(Roll(p.key, p.source, p, "main", new_rolls[p.key],
-                                        old=_contrib(t, p, bdef, weapon, new_rolls[p.key], dec.ilvl, throw)))
+                added_rolls.append(
+                    Roll(
+                        p.key,
+                        p.source,
+                        p,
+                        "main",
+                        new_rolls[p.key],
+                        old=_contrib(
+                            t, p, bdef, weapon, new_rolls[p.key], dec.ilvl, throw
+                        ),
+                    )
+                )
         if state.get("ethereal"):
-            raise EditError("a corruption that makes the item ethereal is not made here")
+            raise EditError(
+                "a corruption that makes the item ethereal is not made here"
+            )
         have = stat_dict(dec.main)
         for k, v in add.items():
             have[k] = have.get(k, 0) + v
@@ -1477,7 +1936,11 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             for _ in range(bumps):
                 base = max(base + 1, bdef.maxac + 1)
             dec.defense = ethereal_defense(base) if eth_now else base
-        if dec.maxdur and dec.dur is not None and any(f == 13 for p in new_props for f, _, _ in p.funcs):
+        if (
+            dec.maxdur
+            and dec.dur is not None
+            and any(f == 13 for p in new_props for f, _, _ in p.funcs)
+        ):
             dec.dur = _effective_maxdur(t, dec)
         if cid is not None:
             norm["corrupt"] = cid
@@ -1487,9 +1950,13 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             norm.setdefault("rolls", {}).update(new_rolls)
     if up_dur is not None and "dur" in new_keys:
         dr = fg.upgrade_durability(dec.maxdur)
-        if dr and up_dur != dr[1]:   # the top is the default, as the forge's
+        if dr and up_dur != dr[1]:  # the top is the default, as the forge's
             norm.setdefault("rolls", {})["dur"] = up_dur
-    if up_def is not None and new_bdef.minac != new_bdef.maxac and up_def <= _Def(new_bdef).hi:
+    if (
+        up_def is not None
+        and new_bdef.minac != new_bdef.maxac
+        and up_def <= _Def(new_bdef).hi
+    ):
         # (above the new range: an enhanced-defense armour's place mapped by the cube, not a roll, D595.1)
         norm.setdefault("rolls", {})["def"] = up_def
 
@@ -1536,7 +2003,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         dec.rw = set_stats(t, [], rw_add, dec.cols)
         dec.flags |= 1 << FLAG_RUNEWORD
         dec.runeword_id = rw_id
-        dec.runes = ()   # the id written is the game's; never the old fillers
+        dec.runes = ()  # the id written is the game's; never the old fillers
         if (
             dec.maxdur
             and dec.dur is not None
@@ -1554,8 +2021,10 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
             if dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4:
                 # values the game keeps for this unidentified set/unique; what it does with them when it
                 # identifies the item is not known, so it does that itself (D444.1)
-                raise EditError("identify this item in the game (Cain or a scroll): it holds values the game "
-                                "uses when it identifies it")
+                raise EditError(
+                    "identify this item in the game (Cain or a scroll): it holds values the game "
+                    "uses when it identifies it"
+                )
             dec.flags |= 1 << FLAG_IDENTIFIED
             norm["identify"] = True
     if changes.get("repair") is not None:
@@ -1566,7 +2035,9 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         if not dec.flags >> FLAG_IDENTIFIED & 1:
             raise EditError("the game repairs only identified items (identify it too)")
         if eth_now:
-            raise EditError("the game never repairs ethereal items (D2MOO ITEMS_IsRepairable)")
+            raise EditError(
+                "the game never repairs ethereal items (D2MOO ITEMS_IsRepairable)"
+            )
         full = _effective_maxdur(t, dec)
         if dec.dur != full or dec.flags >> FLAG_BROKEN & 1:
             dec.dur = full
@@ -1606,6 +2077,7 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
                 norm["personalize"] = None
         else:
             from .d2s import validate_name
+
             if not isinstance(name, str):
                 raise EditError("personalize is a character name or null")
             try:
@@ -1637,27 +2109,47 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
     unid_locked = unid and bool(dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4)
     broken = bool(dec.flags >> FLAG_BROKEN & 1)
     options = {
-        "sockets": {"current": dec.sockets, "max": 0 if runeword else eff_mxs,
-                    "changeable": not runeword and eff_mxs > 0,
-                    **({"why": "a runeword's sockets make the runeword"} if runeword else
-                       {} if eff_mxs > 0 else {"why": "this base cannot have sockets"})},
+        "sockets": {
+            "current": dec.sockets,
+            "max": 0 if runeword else eff_mxs,
+            "changeable": not runeword and eff_mxs > 0,
+            **(
+                {"why": "a runeword's sockets make the runeword"}
+                if runeword
+                else {}
+                if eff_mxs > 0
+                else {"why": "this base cannot have sockets"}
+            ),
+        },
         "clear_runeword": runeword,
-        "ethereal": {"current": eth_now, "can_set": ethereal_why(t, dec, src, True) is None and not eth_now,
-                     "can_clear": eth_now and ethereal_why(t, dec, src, False) is None},
+        "ethereal": {
+            "current": eth_now,
+            "can_set": ethereal_why(t, dec, src, True) is None and not eth_now,
+            "can_clear": eth_now and ethereal_why(t, dec, src, False) is None,
+        },
         "identify": unid and not unid_locked,
         "repair": bool(dec.maxdur) and not eth_now and not unid,
         "recharge": bool(_charged(t, dec)),
-        "needs_recharge": any((m[2] & 0xFF) != (m[2] >> 8 & 0xFF) for m in _charged(t, dec)),
+        "needs_recharge": any(
+            (m[2] & 0xFF) != (m[2] >> 8 & 0xFF) for m in _charged(t, dec)
+        ),
         "personalize": personalize_why(t, dec) is None,
         "fillers": [c.code.strip() for c in kids],
     }
     if unid_locked:
-        options["identify_why"] = ("identify this item in the game (Cain or a scroll): it holds values the game uses "
-                                   "when it identifies it")
+        options["identify_why"] = (
+            "identify this item in the game (Cain or a scroll): it holds values the game uses "
+            "when it identifies it"
+        )
     if dec.maxdur:
-        options["durability"] = {"current": dec.dur, "max": _effective_maxdur(t, dec),
-                                 **({"broken": True} if broken else {})}
-        options["needs_repair"] = options["repair"] and (dec.dur != options["durability"]["max"] or broken)
+        options["durability"] = {
+            "current": dec.dur,
+            "max": _effective_maxdur(t, dec),
+            **({"broken": True} if broken else {}),
+        }
+        options["needs_repair"] = options["repair"] and (
+            dec.dur != options["durability"]["max"] or broken
+        )
     if dec.qty_at is not None:
         options["quantity"] = {"current": dec.quantity, "max": _total_max_stack(t, dec)}
     if not options["ethereal"]["can_set"] and not eth_now:
@@ -1666,23 +2158,34 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         options["personalized"] = dec.name
     if dec.quality in (6, 8):
         pre, suf = fg.rare_names(t, dec.code)
-        options["rare_name"] = {"current": list(dec.rare_name), "name": _rare_label(t, dec.rare_name),
-                                "prefixes": [[i, tooltip.clean(t.rare_name(i))] for i in pre],
-                                "suffixes": [[i, tooltip.clean(t.rare_name(i))] for i in suf]}
+        options["rare_name"] = {
+            "current": list(dec.rare_name),
+            "name": _rare_label(t, dec.rare_name),
+            "prefixes": [[i, tooltip.clean(t.rare_name(i))] for i in pre],
+            "suffixes": [[i, tooltip.clean(t.rare_name(i))] for i in suf],
+        }
     if not corrupted_now:
         options["corruptions"] = corr_outs
         if not corr_outs:
-            options["corruption_why"] = "no corruption outcome in CubeMain.txt takes this item"
+            options["corruption_why"] = (
+                "no corruption outcome in CubeMain.txt takes this item"
+            )
     else:
         options["corruption_why"] = "it is already corrupted"
     if dec.quality in (5, 7) and dec.runeword_id < 0:
         options["upgrades"] = upgrades
         if not upgrades:
             tiers = list(t.item(it.code.strip()).tiers or ())
-            options["upgrade_why"] = ("it is on its highest base" if not tiers or tiers[-1] == it.code.strip()
-                                      else "no cube recipe of the installed build upgrades this item")
+            options["upgrade_why"] = (
+                "it is on its highest base"
+                if not tiers or tiers[-1] == it.code.strip()
+                else "no cube recipe of the installed build upgrades this item"
+            )
     if t.is_type(dec.code, fg.DESECRATION_TYPE):
-        options["desecration"] = {"can": des_why is None, **({"why": des_why} if des_why else {})}
+        options["desecration"] = {
+            "can": des_why is None,
+            **({"why": des_why} if des_why else {}),
+        }
         if not desecrated_now:
             options["desecrations"] = fg.desecration_outcomes(t, probe)
             options["desecration_odds"] = fg.DESECRATION_ODDS
@@ -1695,12 +2198,42 @@ def plan(t: Tables, it: Item, changes: dict | None, level: int | None = None,
         if clear_rw and r.list == "rw":
             continue
         if r.key in changed:
-            nr = Roll(r.key, r.source, r.prop, r.list, changed[r.key], r.why, False, shares=list(r.shares))
+            nr = Roll(
+                r.key,
+                r.source,
+                r.prop,
+                r.list,
+                changed[r.key],
+                r.why,
+                False,
+                shares=list(r.shares),
+            )
         else:
-            nr = Roll(r.key, r.source, r.prop, r.list, r.value, r.why, r.split, dict(r.old), r.outside, list(r.shares))
+            nr = Roll(
+                r.key,
+                r.source,
+                r.prop,
+                r.list,
+                r.value,
+                r.why,
+                r.split,
+                dict(r.old),
+                r.outside,
+                list(r.shares),
+            )
         after.append(nr)
     after += added_rolls
-    return Plan(dec, kids, removed, taken, norm, roll_view(t, after, dec, level), notes, options, unstacked)
+    return Plan(
+        dec,
+        kids,
+        removed,
+        taken,
+        norm,
+        roll_view(t, after, dec, level),
+        notes,
+        options,
+        unstacked,
+    )
 
 
 def _rare_label(t: Tables, ids) -> str:
@@ -1712,27 +2245,39 @@ def _rare_name_arg(t: Tables, code: str, v) -> tuple:
     pre, suf = fg.rare_names(t, code)
     if isinstance(v, str):
         want = " ".join(v.split()).lower()
-        hits = [(a, b) for a in pre for b in suf if _rare_label(t, (a, b)).lower() == want]
+        hits = [
+            (a, b) for a in pre for b in suf if _rare_label(t, (a, b)).lower() == want
+        ]
         if not hits:
             raise EditError(f"{v!r} is not a rare name this item can have")
         return hits[0]
     if not isinstance(v, (list, tuple)) or len(v) != 2:
-        raise EditError("rare_name is [prefix name id, suffix name id] or a name like \"Doom Gyre\"")
+        raise EditError(
+            'rare_name is [prefix name id, suffix name id] or a name like "Doom Gyre"'
+        )
     a, b = (fg._int_arg(x, "rare name id") for x in v)
     if a not in pre or b not in suf:
-        raise EditError("that rare name is not one this item can have (see forge_options kind rare_name)")
+        raise EditError(
+            "that rare name is not one this item can have (see forge_options kind rare_name)"
+        )
     return (a, b)
 
 
 def build(t: Tables, it: Item, p: Plan) -> Item:
     """The edited Item, in the original's position; reads back to its own bytes."""
     head = bytearray(encode(p.dec, t))
-    for k, ch in enumerate(p.dec.code.ljust(4)[:4].encode("latin-1")):   # copied bit for bit, so patched
+    for k, ch in enumerate(
+        p.dec.code.ljust(4)[:4].encode("latin-1")
+    ):  # copied bit for bit, so patched
         set_bits(head, OFF_CODE + 8 * k, 8, ch)
-    if p.dec.rare_name:   # inside the part encode copies bit for bit, so patched in place
+    if (
+        p.dec.rare_name
+    ):  # inside the part encode copies bit for bit, so patched in place
         set_bits(head, p.dec.rare_name_at, 8, p.dec.rare_name[0])
         set_bits(head, p.dec.rare_name_at + 8, 8, p.dec.rare_name[1])
-    set_bits(head, OFF_NSOCKETED, 3, len(p.children))   # number of socketed items, after the code
+    set_bits(
+        head, OFF_NSOCKETED, 3, len(p.children)
+    )  # number of socketed items, after the code
     data = bytes(head) + b"".join(c.to_bytes() for c in p.children)
     try:
         new, end = parse_item(data, 0, t)

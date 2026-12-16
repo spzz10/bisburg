@@ -29,7 +29,7 @@ from . import itemedit as ie
 from . import tooltip
 from .items import ethereal_defense
 
-_NUM = re.compile(r"(?<![\d])-?\d+")   # "-5%" keeps its sign, "1-185" is 1 and 185
+_NUM = re.compile(r"(?<![\d])-?\d+")  # "-5%" keeps its sign, "1-185" is 1 and 185
 DASH = "–"
 
 
@@ -79,7 +79,9 @@ def _variable(r) -> bool:
 
 
 def _pos(r) -> float:
-    if r.value is None:     # outside its range with no single value: nearest end unknown, count worst
+    if (
+        r.value is None
+    ):  # outside its range with no single value: nearest end unknown, count worst
         return 0.0
     return position(r.value, r.lo, r.hi, r.prop.perfect)
 
@@ -113,19 +115,29 @@ def _match(now: list[str], alt: list[str]) -> list[list[int] | None]:
     return [pool[_shape(ln)].pop(0) if pool.get(_shape(ln)) else None for ln in now]
 
 
-def _annotate(t, stats: list[dict], rolls: list, bdef, weapon: bool, ilvl: int, level, **item) -> list:
+def _annotate(
+    t, stats: list[dict], rolls: list, bdef, weapon: bool, ilvl: int, level, **item
+) -> list:
     """Per line of tooltip.stat_lines(stats): None or {"range": "10-20", "mark": ...}. `item`: the
     item's line context (Item.line_context)."""
     now = tooltip.stat_lines(t, stats, level, **item)
-    acc: list[dict] = [{} for _ in now]          # line -> {number position: [delta to lo, delta to hi]}
-    on: list[list] = [[] for _ in now]           # line -> rolls that move it
+    acc: list[dict] = [
+        {} for _ in now
+    ]  # line -> {number position: [delta to lo, delta to hi]}
+    on: list[list] = [[] for _ in now]  # line -> rolls that move it
     for r in rolls:
         old = r.old
         ends = []
         for v in (r.lo, r.hi):
             c = ie._contrib(t, r.prop, bdef, weapon, v, ilvl)
-            ends.append(tooltip.stat_lines(t, stats + _stat_entries(t, old, -1) + _stat_entries(t, c), level,
-                                           **item))
+            ends.append(
+                tooltip.stat_lines(
+                    t,
+                    stats + _stat_entries(t, old, -1) + _stat_entries(t, c),
+                    level,
+                    **item,
+                )
+            )
         lo_m, hi_m = _match(now, ends[0]), _match(now, ends[1])
         for i, ln in enumerate(now):
             n = _nums(ln)
@@ -150,7 +162,9 @@ def _annotate(t, stats: list[dict], rolls: list, bdef, weapon: bool, ilvl: int, 
         parts = []
         for p, x in enumerate(n):
             if p not in acc[i]:
-                parts.append(str(x))   # a number of the line that no roll moves, as shown
+                parts.append(
+                    str(x)
+                )  # a number of the line that no roll moves, as shown
                 continue
             a, b = sorted((x + acc[i][p][0], x + acc[i][p][1]))
             parts.append(f"{a} to {b}" if a < 0 or b < 0 else f"{a}{DASH}{b}")
@@ -169,8 +183,14 @@ def _mark(rolls: list) -> dict:
     return {}
 
 
-def item_rolls(t, it, own: list[dict], set_lists: list[list[dict]], level: int | None = None,
-               **item) -> dict | None:
+def item_rolls(
+    t,
+    it,
+    own: list[dict],
+    set_lists: list[list[dict]],
+    level: int | None = None,
+    **item,
+) -> dict | None:
     """Roll ranges for an item described with property lines tooltip.stat_lines(own) and set lines
     tooltip.stat_lines(set_lists[k]), as `Item.describe` draws them. None when the item has no
     variable roll this can read. Keys:
@@ -193,25 +213,36 @@ def item_rolls(t, it, own: list[dict], set_lists: list[list[dict]], level: int |
     bdef = t.item(dec.code)
     weapon = t.is_type(dec.code, "weap")
     ps = [_pos(r) for r in rolls]
-    out: dict = {"roll_quality": round(sum(ps) / len(ps), 4), "rolls_variable": len(rolls),
-                 "rolls_perfect": sum(1 for p in ps if p == 1.0),
-                 "rolls_worst": sum(1 for p in ps if p == 0.0)}
+    out: dict = {
+        "roll_quality": round(sum(ps) / len(ps), 4),
+        "rolls_variable": len(rolls),
+        "rolls_perfect": sum(1 for p in ps if p == 1.0),
+        "rolls_worst": sum(1 for p in ps if p == 0.0),
+    }
     own_rolls = [r for r in rolls if r.list in ("main", "rw")]
-    lines = _annotate(t, own, own_rolls, bdef, weapon, dec.ilvl, level, **item) if own_rolls else []
+    lines = (
+        _annotate(t, own, own_rolls, bdef, weapon, dec.ilvl, level, **item)
+        if own_rolls
+        else []
+    )
     if any(lines):
         out["line_rolls"] = lines
     if set_lists:
         per = []
         for k, lst in enumerate(set_lists):
             mine = [r for r in rolls if r.list == f"bonus{k}"]
-            per.append(_annotate(t, lst, mine, bdef, weapon, dec.ilvl, level, **item) if mine else
-                       [None] * len(tooltip.stat_lines(t, lst, level, **item)))
+            per.append(
+                _annotate(t, lst, mine, bdef, weapon, dec.ilvl, level, **item)
+                if mine
+                else [None] * len(tooltip.stat_lines(t, lst, level, **item))
+            )
         if any(any(x) for x in per):
             out["set_line_rolls"] = per
     d = next((r for r in rolls if r.list == "defense"), None)
     if d is not None:
         eth = bool(dec.flags >> ie.FLAG_ETHEREAL & 1)
-        lo, hi = (ethereal_defense(d.lo), ethereal_defense(d.hi)) if eth else (d.lo, d.hi)
+        lo, hi = (
+            (ethereal_defense(d.lo), ethereal_defense(d.hi)) if eth else (d.lo, d.hi)
+        )
         out["defense_roll"] = {"range": f"{lo}{DASH}{hi}", **_mark([d])}
     return out
-
