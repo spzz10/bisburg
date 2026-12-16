@@ -35,15 +35,38 @@ import struct
 
 from .bits import BitWriter
 from .d2s import DIFFICULTIES, NAME_RE, OFF_MERC, OFF_STATUS, Character
-from .items import (FLAG_ETHEREAL, FLAG_IDENTIFIED, FLAG_PERSONALIZED, FLAG_RUNEWORD, ITEM_HEADER,
-                    ITEM_VERSION, MODE_EQUIPPED, MODE_SOCKET, MODE_STORED, PAGE_INVENTORY, PAGE_STASH,
-                    STAT_ARMORCLASS, STAT_DURABILITY, STAT_MAXDURABILITY, STAT_NUMSOCKETS, _GROUPS,
-                    _template_flags, _widths, Item, ItemList, ItemParseError, base_max_durability, build_item,
-                    column_set, parse_item, stat_id_bits)
+from .items import (
+    FLAG_ETHEREAL,
+    FLAG_IDENTIFIED,
+    FLAG_PERSONALIZED,
+    FLAG_RUNEWORD,
+    ITEM_HEADER,
+    ITEM_VERSION,
+    MODE_EQUIPPED,
+    MODE_SOCKET,
+    MODE_STORED,
+    PAGE_INVENTORY,
+    PAGE_STASH,
+    STAT_ARMORCLASS,
+    STAT_DURABILITY,
+    STAT_MAXDURABILITY,
+    STAT_NUMSOCKETS,
+    _GROUPS,
+    _template_flags,
+    _widths,
+    Item,
+    ItemList,
+    ItemParseError,
+    base_max_durability,
+    build_item,
+    column_set,
+    parse_item,
+    stat_id_bits,
+)
 from .tables import CLASS_CODES, CLASSES, Tables
 from . import tooltip
 
-EQUIPPED, INVENTORY = 0, 1          # armory location.storage_id
+EQUIPPED, INVENTORY = 0, 1  # armory location.storage_id
 STATUS_EXPANSION, STATUS_HARDCORE, STATUS_DIED, STATUS_LADDER = 0x20, 0x04, 0x08, 0x40
 NOTES = [
     "The personal stash is not included: the armory does not show it.",
@@ -63,10 +86,13 @@ NOTES = [
 # D2MOO D2Game/src/ITEMS/ItemMode.cpp: drinking the Golden Bird's Potion of Life does
 # STATLIST_AddUnitStat(pUnit, STAT_MAXHP, 5120, 0): +20 base max life (raw, 8 fraction bits).
 POTION_OF_LIFE_RAW = 5120
-GOLDEN_BIRD, PRISON_OF_ICE = (2, 3), (4, 2)   # (act, quest) as d2s.QUEST_EXTRAS keys them
+GOLDEN_BIRD, PRISON_OF_ICE = (
+    (2, 3),
+    (4, 2),
+)  # (act, quest) as d2s.QUEST_EXTRAS keys them
 
 ARMORY = "PD2 armory"
-ARMORY_PT = "PD2 armory + pd2.tools"   # an item some of whose data came from pd2.tools' copy (D320.1)
+ARMORY_PT = "PD2 armory + pd2.tools"  # an item some of whose data came from pd2.tools' copy (D320.1)
 
 
 class ArmoryDataError(ValueError):
@@ -78,6 +104,7 @@ class Gap(Exception):
 
 
 # ---------------------------------------------------------------- names
+
 
 def legal_name(name: str) -> str:
     """The armory name as a single-player name: letters with at most one '-' or '_' in the middle,
@@ -95,7 +122,22 @@ def legal_name(name: str) -> str:
     return s
 
 
-_ROMAN = ["II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"]
+_ROMAN = [
+    "II",
+    "III",
+    "IV",
+    "V",
+    "VI",
+    "VII",
+    "VIII",
+    "IX",
+    "X",
+    "XI",
+    "XII",
+    "XIII",
+    "XIV",
+    "XV",
+]
 
 
 def free_name(name: str, taken: set[str]) -> str:
@@ -107,7 +149,7 @@ def free_name(name: str, taken: set[str]) -> str:
         return name
     sep = "" if ("-" in name or "_" in name) else "_"
     for numeral in _ROMAN + [a + b for a in "ABCDEFGHIJ" for b in "ABCDEFGHIJ"]:
-        stem = name[:15 - len(sep) - len(numeral)].rstrip("-_")
+        stem = name[: 15 - len(sep) - len(numeral)].rstrip("-_")
         cand = f"{stem}{sep}{numeral}"
         if NAME_RE.fullmatch(cand) and cand.lower() not in low:
             return cand
@@ -120,8 +162,13 @@ def _key(s: str) -> str:
 
 # ---------------------------------------------------------------- modifiers -> stats
 
+
 def _int(v, what: str) -> int:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or (isinstance(v, float) and not v.is_integer()):
+    if (
+        isinstance(v, bool)
+        or not isinstance(v, (int, float))
+        or (isinstance(v, float) and not v.is_integer())
+    ):
         raise Gap(f"{what}: value {v!r} is not a whole number")
     return int(v)
 
@@ -129,16 +176,25 @@ def _int(v, what: str) -> int:
 # Armory names that stand for a group of stats, with the stat the group is read from in the
 # installed tables (dgrp for all resistances / all attributes, tooltip's damage pairs for ranges).
 _DGRP = {"all_resist": "fireresist", "all_attributes": "strength"}
-_RANGE = {"firedam": "firemindam", "lightdam": "lightmindam", "magicdam": "magicmindam",
-          "colddam": "coldmindam", "poisondam": "poisonmindam"}
-_SUMMED_FIRST = set(_RANGE) | {"maxdamage_percent"}   # see _own_modifiers
+_RANGE = {
+    "firedam": "firemindam",
+    "lightdam": "lightmindam",
+    "magicdam": "magicmindam",
+    "colddam": "coldmindam",
+    "poisondam": "poisonmindam",
+}
+_SUMMED_FIRST = set(_RANGE) | {"maxdamage_percent"}  # see _own_modifiers
 
 
 def _dgrp_members(t: Tables, lead: str) -> list[str]:
     sd = t.stat(lead)
     if sd is None or not sd.dgrp:
         return []
-    return [s.name for s in sorted(t.stats_by_id.values(), key=lambda s: s.id) if s.dgrp == sd.dgrp]
+    return [
+        s.name
+        for s in sorted(t.stats_by_id.values(), key=lambda s: s.id)
+        if s.dgrp == sd.dgrp
+    ]
 
 
 def _add(out: dict, t: Tables, stat: str, value: int, param: int = 0) -> None:
@@ -176,15 +232,25 @@ def _perlevel_raw(t: Tables, sd, value, level: int | None, notes: list) -> int:
 
 # an old answer names a group by one of its stats (SchnullerMund's mercenary bow: secondary_maxdamage
 # [17] where today's armory says max_damage [17]); a name that still differs makes the item "changed"
-_PT_RANGE = {"firemindam": "firedam", "lightmindam": "lightdam", "magicmindam": "magicdam",
-             "coldmindam": "colddam", "mindamage": "min_damage", "secondary_mindamage": "min_damage",
-             "maxdamage": "max_damage", "secondary_maxdamage": "max_damage"}
-
+_PT_RANGE = {
+    "firemindam": "firedam",
+    "lightmindam": "lightdam",
+    "magicmindam": "magicdam",
+    "coldmindam": "colddam",
+    "mindamage": "min_damage",
+    "secondary_mindamage": "min_damage",
+    "maxdamage": "max_damage",
+    "secondary_maxdamage": "max_damage",
+}
 
 
 # an older answer's 1- and 2-value elemental damage (D330.1): the group under its first stat's name
-_OLD_GROUP = {"firemindam": ("firedam", "Fire"), "lightmindam": ("lightdam", "Lightning"),
-              "magicmindam": ("magicdam", "Magic"), "coldmindam": ("colddam", "Cold")}
+_OLD_GROUP = {
+    "firemindam": ("firedam", "Fire"),
+    "lightmindam": ("lightdam", "Lightning"),
+    "magicmindam": ("magicdam", "Magic"),
+    "coldmindam": ("colddam", "Cold"),
+}
 
 
 def _today_mod(m: dict) -> dict:
@@ -201,7 +267,9 @@ def _today_mod(m: dict) -> dict:
         return dict(m, name=today)
     if len(vals) == 1:
         # the older answer gives only the maximum; the minimum is in its label ("Adds 5-30 Fire Damage")
-        g = re.fullmatch(rf"Adds (\d+)-(\d+) {word} Damage", str(m.get("label") or "").strip())
+        g = re.fullmatch(
+            rf"Adds (\d+)-(\d+) {word} Damage", str(m.get("label") or "").strip()
+        )
         if g and int(g.group(2)) == vals[0] and int(g.group(1)) <= vals[0]:
             return dict(m, name=today, values=[int(g.group(1)), vals[0]])
     return m
@@ -220,6 +288,7 @@ def _today_names(data: dict) -> dict:
       [30], "Adds 5-30", today's `firedam [5, 30]`) is the group with the label's minimum. A single
       value whose label does not say so stays the one stat it names.
     Poison (`poisonmindam`, D320.1) is left as it is."""
+
     def mods(ms):
         if not isinstance(ms, list):
             return ms
@@ -231,12 +300,22 @@ def _today_names(data: dict) -> dict:
         out = []
         for a in its:
             if isinstance(a, dict):
-                a = dict(a, **{k: f(a[k]) for k, f in (("modifiers", mods), ("socketed", items)) if k in a})
+                a = dict(
+                    a,
+                    **{
+                        k: f(a[k])
+                        for k, f in (("modifiers", mods), ("socketed", items))
+                        if k in a
+                    },
+                )
             out.append(a)
         return out
+
     out = dict(data, items=items(data.get("items")))
     if isinstance(data.get("mercenary"), dict):
-        out["mercenary"] = dict(data["mercenary"], items=items(data["mercenary"].get("items")))
+        out["mercenary"] = dict(
+            data["mercenary"], items=items(data["mercenary"].get("items"))
+        )
     return out
 
 
@@ -256,7 +335,11 @@ def _pt_exact_poison(arm: list, pt: list) -> list | None:
         return None
     lo, hi, secs = arm
     mn, mx, frames = pt
-    if frames != secs * 25 or frames <= 0 or (_poison_total(mn, frames), _poison_total(mx, frames)) != (lo, hi):
+    if (
+        frames != secs * 25
+        or frames <= 0
+        or (_poison_total(mn, frames), _poison_total(mx, frames)) != (lo, hi)
+    ):
         return None
     return [mn, mx, frames]
 
@@ -264,6 +347,7 @@ def _pt_exact_poison(arm: list, pt: list) -> list | None:
 def _pt_mods_same(arm: list, pt: list) -> bool:
     """The armory's and the copy's modifiers are the same stats with the same values (the copy may give
     poison as stored and name a damage group by its first stat)."""
+
     def norm(mods, side):
         out = []
         for m in mods if isinstance(mods, list) else []:
@@ -276,24 +360,39 @@ def _pt_mods_same(arm: list, pt: list) -> bool:
                 name = _PT_RANGE[name]
             out.append((name, json.dumps(vals), bool(m.get("corrupted"))))
         return out
+
     a, p = norm(arm, "a"), norm(pt, "pt")
     if a is None or p is None:
         return False
     # the copy's `firemindam [max]` (its label, which held the minimum, is not sent: D330.1) is the
     # armory's `firedam [min, max]` when the armory has that group with the same maximum
-    groups = {g for g, _ in _OLD_GROUP.values()}   # (the copy's names are already today's here)
+    groups = {
+        g for g, _ in _OLD_GROUP.values()
+    }  # (the copy's names are already today's here)
     for i, (name, vals, cor) in enumerate(p):
         if name in groups and len(json.loads(vals)) == 1:
             mx = json.loads(vals)[0]
-            hit = next((x for x in a if x[0] == name and x[2] == cor and len(json.loads(x[1])) == 2
-                        and json.loads(x[1])[1] == mx), None)
+            hit = next(
+                (
+                    x
+                    for x in a
+                    if x[0] == name
+                    and x[2] == cor
+                    and len(json.loads(x[1])) == 2
+                    and json.loads(x[1])[1] == mx
+                ),
+                None,
+            )
             if hit is not None:
                 p[i] = hit
     pa = [x for x in a if x[0] == "poisondam"]
     pp = [x for x in p if x[0] == "poisonmindam"]
     if len(pa) != len(pp) or len(pa) > 1:
         return False
-    if pa and (pa[0][2] != pp[0][2] or _pt_exact_poison(json.loads(pa[0][1]), json.loads(pp[0][1])) is None):
+    if pa and (
+        pa[0][2] != pp[0][2]
+        or _pt_exact_poison(json.loads(pa[0][1]), json.loads(pp[0][1])) is None
+    ):
         return False
     rest_a = sorted(x for x in a if x[0] != "poisondam")
     rest_p = sorted(x for x in p if x[0] != "poisonmindam")
@@ -304,11 +403,14 @@ def _pt_same(a: dict, p: dict) -> bool:
     """The copy's item `p` is still the armory's item `a` (same id is checked by the caller)."""
     qa = a.get("quality") if isinstance(a.get("quality"), dict) else {}
     qp = p.get("quality") if isinstance(p.get("quality"), dict) else {}
-    return (a.get("base_code") == p.get("base_code") and qa.get("id") == qp.get("id")
-            and bool(a.get("is_ethereal")) == bool(p.get("is_ethereal"))
-            and a.get("socket_count") == p.get("socket_count")
-            and len(a.get("socketed") or []) == len(p.get("socketed") or [])
-            and _pt_mods_same(a.get("modifiers") or [], p.get("modifiers") or []))
+    return (
+        a.get("base_code") == p.get("base_code")
+        and qa.get("id") == qp.get("id")
+        and bool(a.get("is_ethereal")) == bool(p.get("is_ethereal"))
+        and a.get("socket_count") == p.get("socket_count")
+        and len(a.get("socketed") or []) == len(p.get("socketed") or [])
+        and _pt_mods_same(a.get("modifiers") or [], p.get("modifiers") or [])
+    )
 
 
 def _pt_index(pt) -> dict:
@@ -327,9 +429,14 @@ def _pt_index(pt) -> dict:
                     dup.add(i)
                 out[i] = it
             walk(it.get("socketed"))
+
     if isinstance(pt, dict):
         walk(pt.get("items"))
-        walk((pt.get("mercenary") or {}).get("items") if isinstance(pt.get("mercenary"), dict) else None)
+        walk(
+            (pt.get("mercenary") or {}).get("items")
+            if isinstance(pt.get("mercenary"), dict)
+            else None
+        )
     for i in dup:
         out.pop(i, None)
     return out
@@ -341,15 +448,27 @@ def _with_exact_poison(ctx: "Ctx", items: list) -> list[list]:
     taken apart with its children's, so both must be in the same units); else the armory's as they are."""
     out, exact_all, any_poison = [], True, False
     for it in items:
-        mods = [m for m in (it.get("modifiers") or []) if isinstance(m, dict)] if isinstance(it, dict) else []
+        mods = (
+            [m for m in (it.get("modifiers") or []) if isinstance(m, dict)]
+            if isinstance(it, dict)
+            else []
+        )
         p = ctx.pt_item(it) if isinstance(it, dict) else None
-        pmods = [m for m in (p.get("modifiers") or []) if isinstance(m, dict)] if p else []
-        pp = next((m.get("values") for m in pmods if m.get("name") == "poisonmindam"), None)
+        pmods = (
+            [m for m in (p.get("modifiers") or []) if isinstance(m, dict)] if p else []
+        )
+        pp = next(
+            (m.get("values") for m in pmods if m.get("name") == "poisonmindam"), None
+        )
         new = []
         for m in mods:
             if m.get("name") == "poisondam":
                 any_poison = True
-                ex = _pt_exact_poison(list(m.get("values") or []), list(pp)) if isinstance(pp, list) else None
+                ex = (
+                    _pt_exact_poison(list(m.get("values") or []), list(pp))
+                    if isinstance(pp, list)
+                    else None
+                )
                 if ex is None:
                     exact_all = False
                 else:
@@ -357,7 +476,9 @@ def _with_exact_poison(ctx: "Ctx", items: list) -> list[list]:
             new.append(m)
         out.append(new)
     if any_poison and not exact_all:
-        out = [[{k: v for k, v in m.items() if k != "exact"} for m in mods] for mods in out]
+        out = [
+            [{k: v for k, v in m.items() if k != "exact"} for m in mods] for mods in out
+        ]
     return out
 
 
@@ -373,18 +494,26 @@ def _hidden_twins(t: Tables) -> dict[str, tuple[str, int]]:
     if not cache:
         for row in t.properties.values():
             for i in range(1, 7):
-                work, shown = row.get(f"stat{i}", "").strip(), row.get(f"stat{i + 1}", "").strip()
-                if tooltip._int(row.get(f"func{i}", "")) != 21 or tooltip._int(row.get(f"func{i + 1}", "")) != 3:
+                work, shown = (
+                    row.get(f"stat{i}", "").strip(),
+                    row.get(f"stat{i + 1}", "").strip(),
+                )
+                if (
+                    tooltip._int(row.get(f"func{i}", "")) != 21
+                    or tooltip._int(row.get(f"func{i + 1}", "")) != 3
+                ):
                     continue
                 sd = t.stat(work)
                 if sd is None or t.stat(shown) is None or sd.descfunc or shown == work:
                     continue
                 cache.setdefault(shown, (work, tooltip._int(row.get(f"val{i}", ""))))
-        cache.setdefault("", ("", 0))   # an install without such rows is not read again
+        cache.setdefault("", ("", 0))  # an install without such rows is not read again
     return cache
 
 
-def _mod_stats(t: Tables, m: dict, bdef, is_weapon: bool, level: int | None, notes: list) -> dict:
+def _mod_stats(
+    t: Tables, m: dict, bdef, is_weapon: bool, level: int | None, notes: list
+) -> dict:
     """{(stat id, param): value} for one armory modifier."""
     name, vals = m.get("name"), m.get("values")
     if not isinstance(name, str) or not isinstance(vals, list) or not vals:
@@ -402,7 +531,10 @@ def _mod_stats(t: Tables, m: dict, bdef, is_weapon: bool, level: int | None, not
         if row is None:
             raise Gap(f"no damage pair for {name}")
         lo, hi, length = row[0], row[1], row[2]
-        vmin, vmax = _int(vals[0], name), _int(vals[1] if len(vals) > 1 else vals[0], name)
+        vmin, vmax = (
+            _int(vals[0], name),
+            _int(vals[1] if len(vals) > 1 else vals[0], name),
+        )
         ex = m.get("exact")
         if lo.startswith("poison") and isinstance(ex, list) and len(ex) == 3 and length:
             # as stored, from pd2.tools' copy of an older armory answer (D320.1): per frame, frames
@@ -422,7 +554,9 @@ def _mod_stats(t: Tables, m: dict, bdef, is_weapon: bool, level: int | None, not
                 if frames <= 0:
                     raise Gap("poison damage without a length")
                 vmin, vmax = (math.ceil(v * 256 / frames) for v in (vmin, vmax))
-                notes.append("poison damage rebuilt from the rounded total the armory shows")
+                notes.append(
+                    "poison damage rebuilt from the rounded total the armory shows"
+                )
                 n = frames
             _add(out, t, length, n)
         _add(out, t, lo, vmin)
@@ -435,42 +569,63 @@ def _mod_stats(t: Tables, m: dict, bdef, is_weapon: bool, level: int | None, not
         return out
     if name in ("min_damage", "max_damage"):
         tmp: list = []
-        one, two = ("mindamage", "secondary_mindamage") if name == "min_damage" else \
-            ("maxdamage", "secondary_maxdamage")
+        one, two = (
+            ("mindamage", "secondary_mindamage")
+            if name == "min_damage"
+            else ("maxdamage", "secondary_maxdamage")
+        )
         tooltip._damage(t, tmp, bdef, is_weapon, _int(vals[0], name), one, two)
-        if bdef is not None and (bdef.minmisdam or bdef.maxmisdam):  # throwing weapons: the throw copy
-            tooltip._add(t, tmp, "item_throw_" + one.split("_")[-1], _int(vals[0], name))
+        if bdef is not None and (
+            bdef.minmisdam or bdef.maxmisdam
+        ):  # throwing weapons: the throw copy
+            tooltip._add(
+                t, tmp, "item_throw_" + one.split("_")[-1], _int(vals[0], name)
+            )
         for e in tmp:
-            out[(e["id"], e.get("param", 0))] = out.get((e["id"], e.get("param", 0)), 0) + e["value"]
+            out[(e["id"], e.get("param", 0))] = (
+                out.get((e["id"], e.get("param", 0)), 0) + e["value"]
+            )
         return out
     sd = t.stat(name)
     if sd is None:
-        raise Gap(f"the installed build has no stat {name!r} (armory on another patch?)")
+        raise Gap(
+            f"the installed build has no stat {name!r} (armory on another patch?)"
+        )
     pbits = sd.sets[0][2]
     if 2 <= sd.op <= 5 and sd.op_base == "level" and len(vals) == 1:
         out[(sd.id, 0)] = _perlevel_raw(t, sd, vals[0], level, notes)
         return out
-    if sd.encode == 2 and len(vals) == 3:      # skill on event: level, skill, chance
+    if sd.encode == 2 and len(vals) == 3:  # skill on event: level, skill, chance
         lvl, skill, chance = (_int(v, name) for v in vals)
         out[(sd.id, (skill << 6) | lvl)] = chance
         return out
-    if sd.encode == 3 and len(vals) == 4:      # charges: level, skill, charges, max charges
+    if sd.encode == 3 and len(vals) == 4:  # charges: level, skill, charges, max charges
         lvl, skill, cur, mx = (_int(v, name) for v in vals)
         out[(sd.id, (skill << 6) | lvl)] = (mx << 8) | cur
         return out
     if len(vals) == 1:
         out[(sd.id, 0)] = _int(vals[0], name)
         return out
-    if len(vals) == 2:                          # param, value (a param-less stat ignores the first)
+    if len(vals) == 2:  # param, value (a param-less stat ignores the first)
         out[(sd.id, _int(vals[0], name) if pbits else 0)] = _int(vals[1], name)
         twin = _hidden_twins(t).get(name)
-        if twin:   # "+2 to Cold Skills": the stat that raises the skills is not shown (D355.2)
+        if (
+            twin
+        ):  # "+2 to Cold Skills": the stat that raises the skills is not shown (D355.2)
             _add(out, t, twin[0], _int(vals[1], name), twin[1])
         return out
     raise Gap(f"{name} with {len(vals)} values is not understood")
 
 
-def _own_stats(t: Tables, parent: list, children: list[list], bdef, is_weapon: bool, level, notes: list) -> dict:
+def _own_stats(
+    t: Tables,
+    parent: list,
+    children: list[list],
+    bdef,
+    is_weapon: bool,
+    level,
+    notes: list,
+) -> dict:
     """The parent's own stats: its modifiers without what its socketed items add.
 
     The armory merges an item's modifiers with its gems', runes' and jewels' (checked on the
@@ -480,6 +635,7 @@ def _own_stats(t: Tables, parent: list, children: list[list], bdef, is_weapon: b
     first value and shows the item's own for the others (three Rainbow Facets at "Adds 24-38 Cold
     Damage" make the helm read "Adds 72-38"; Call to Arms with Ohm's +45% reads [250, 205]), so the
     item keeps such a group only if its first value is above its children's, with its own others."""
+
     def stats_of(mods: list) -> dict:
         out: dict = {}
         for m in mods:
@@ -493,10 +649,12 @@ def _own_stats(t: Tables, parent: list, children: list[list], bdef, is_weapon: b
     for mods in children:
         for k, v in stats_of(mods).items():
             own[k] = own.get(k, 0) - v
+
     # pd2.tools' stored poison ("exact", D320.1) is merged the same way, so it is taken apart the same
     # way, in its own units (_with_exact_poison gives it to the parent and its children or to none)
     def vals_of(m: dict) -> list:
         return list(m.get("exact") or m.get("values") or [])
+
     first_sum: dict = {}
     for mods in children:
         for m in mods:
@@ -511,13 +669,18 @@ def _own_stats(t: Tables, parent: list, children: list[list], bdef, is_weapon: b
         if first > 0:
             part = {"name": m["name"], "values": [first] + vals[1:]}
             if m.get("exact"):
-                part = {"name": m["name"], "values": list(m.get("values") or []), "exact": [first] + vals[1:]}
+                part = {
+                    "name": m["name"],
+                    "values": list(m.get("values") or []),
+                    "exact": [first] + vals[1:],
+                }
             for k, v in _mod_stats(t, part, bdef, is_weapon, level, notes).items():
                 own[k] = own.get(k, 0) + v
     return {k: v for k, v in own.items() if v}
 
 
 # ---------------------------------------------------------------- stat list writing
+
 
 def _write_stats(w: BitWriter, t: Tables, stats: dict) -> None:
     """Write one stat list (format ITEM_VERSION): by stat id; a group's first stat is followed by its
@@ -550,8 +713,16 @@ def _write_stats(w: BitWriter, t: Tables, stats: dict) -> None:
 
 # ---------------------------------------------------------------- lookups by name
 
-def _row_score(t: Tables, row: dict, stats: dict, bdef, is_weapon: bool, cols: tuple,
-               corrupted: set = frozenset()) -> int:
+
+def _row_score(
+    t: Tables,
+    row: dict,
+    stats: dict,
+    bdef,
+    is_weapon: bool,
+    cols: tuple,
+    corrupted: set = frozenset(),
+) -> int:
     """How many of a UniqueItems/SetItems row's own properties the item has, with a value in range (a
     stat the armory marks corrupted: at least the row's minimum, the corruption adds to it)."""
     score = 0
@@ -574,8 +745,12 @@ def _row_score(t: Tables, row: dict, stats: dict, bdef, is_weapon: bool, cols: t
                 ok = any(sid == k[0] and p >> 6 == k[1] >> 6 for sid, p in stats)
             else:
                 v = stats.get(k)
-                ok = v is not None and (min(lo, hi) <= v <= max(lo, hi) or lo == hi == 0
-                                        or k in corrupted and v >= min(lo, hi))
+                ok = v is not None and (
+                    min(lo, hi) <= v <= max(lo, hi)
+                    or lo == hi == 0
+                    or k in corrupted
+                    and v >= min(lo, hi)
+                )
             if ok:
                 score += 1
                 break
@@ -588,11 +763,30 @@ def _par(t: Tables, raw) -> int | None:
     raw = str(raw or "").strip()
     if not raw or raw.lstrip("-").isdigit():
         return _int0(raw)
-    return next((sid for sid, r in t.skills.items() if r.get("skill", "").strip().lower() == raw.lower()), None)
+    return next(
+        (
+            sid
+            for sid, r in t.skills.items()
+            if r.get("skill", "").strip().lower() == raw.lower()
+        ),
+        None,
+    )
 
 
-def _table_id(t: Tables, a: dict, code: str, stats: dict, bdef, is_weapon: bool, notes: list,
-              rows: list, name_of, code_col: str, what: str, level: int | None = None) -> int:
+def _table_id(
+    t: Tables,
+    a: dict,
+    code: str,
+    stats: dict,
+    bdef,
+    is_weapon: bool,
+    notes: list,
+    rows: list,
+    name_of,
+    code_col: str,
+    what: str,
+    level: int | None = None,
+) -> int:
     """Row of a unique or set item: by its name (the shown string), preferring the row of its own item
     code, then one of the same base family (an upgraded item keeps the row of the base it was).
     Without a name match (an install whose string tables lack the name): the one row of the item's
@@ -605,31 +799,64 @@ def _table_id(t: Tables, a: dict, code: str, stats: dict, bdef, is_weapon: bool,
     if exact or fam or named:
         return (exact or fam or named)[0]
     from . import affixmatch
-    corrupted, _ = affixmatch.stat_hints(a.get("modifiers") or [],
-                                         lambda m: _mod_stats(t, m, bdef, is_weapon, level, []).keys())
+
+    corrupted, _ = affixmatch.stat_hints(
+        a.get("modifiers") or [],
+        lambda m: _mod_stats(t, m, bdef, is_weapon, level, []).keys(),
+    )
     scored = []
     for i in range(len(rows)):
         if rows[i].get(code_col, "").strip() not in family:
             continue
         n_props = sum(1 for n in range(1, 13) if rows[i].get(f"prop{n}", "").strip())
-        score = _row_score(t, rows[i], stats, bdef, is_weapon, ("prop", "par", "min", "max"), corrupted)
+        score = _row_score(
+            t, rows[i], stats, bdef, is_weapon, ("prop", "par", "min", "max"), corrupted
+        )
         if n_props and score >= max(2, math.ceil(0.75 * n_props)):
             scored.append((score, i))
     scored.sort(reverse=True)
     if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
         i = scored[0][1]
-        notes.append(f"matched to {what} row {tooltip.clean(name_of(i))!r} by its stats (the name is not "
-                     "in the installed string tables)")
+        notes.append(
+            f"matched to {what} row {tooltip.clean(name_of(i))!r} by its stats (the name is not "
+            "in the installed string tables)"
+        )
         return i
     raise Gap(f"this {what} is not in the installed build (armory on another patch?)")
 
 
-def _unique_id(t: Tables, a: dict, code: str, stats: dict, bdef, is_weapon, notes) -> int:
-    return _table_id(t, a, code, stats, bdef, is_weapon, notes, t.uniques, t.unique_name, "code", "unique")
+def _unique_id(
+    t: Tables, a: dict, code: str, stats: dict, bdef, is_weapon, notes
+) -> int:
+    return _table_id(
+        t,
+        a,
+        code,
+        stats,
+        bdef,
+        is_weapon,
+        notes,
+        t.uniques,
+        t.unique_name,
+        "code",
+        "unique",
+    )
 
 
 def _set_id(t: Tables, a: dict, code: str, stats: dict, bdef, is_weapon, notes) -> int:
-    return _table_id(t, a, code, stats, bdef, is_weapon, notes, t.sets, t.set_name, "item", "set item")
+    return _table_id(
+        t,
+        a,
+        code,
+        stats,
+        bdef,
+        is_weapon,
+        notes,
+        t.sets,
+        t.set_name,
+        "item",
+        "set item",
+    )
 
 
 def _runeword_id(t: Tables, a: dict, code: str) -> int:
@@ -637,24 +864,40 @@ def _runeword_id(t: Tables, a: dict, code: str) -> int:
     Runes.txt row of its runes that takes the base, by its Name key's string index), found from the
     armory's runeword key (the Runes.txt Name), else its shown name."""
     from . import forge as fg
+
     rw = a.get("runeword") if isinstance(a.get("runeword"), dict) else {}
     key = str(rw.get("key") or "").strip()
     rows = [r for r in t.runes if key and r.get("Name", "").strip() == key]
     if not rows:  # by the shown name
         want = _key(rw.get("name") or a.get("name"))
-        rows = [r for r in t.runes if want and _key(t.strings.get(r.get("Name", ""), "") or
-                                                    r.get("Rune Name", "")) == want]
+        rows = [
+            r
+            for r in t.runes
+            if want
+            and _key(t.strings.get(r.get("Name", ""), "") or r.get("Rune Name", ""))
+            == want
+        ]
     if not rows:
         raise Gap("this runeword is not in the installed build's Runes.txt")
     row = next((r for r in rows if fg.runeword_bases_ok(t, r, code)), rows[0])
     rid = fg.game_runeword_id(t, row, code)
     if rid is None:
-        raise Gap("this runeword's Runes.txt Name is in none of the installed string tables")
+        raise Gap(
+            "this runeword's Runes.txt Name is in none of the installed string tables"
+        )
     return rid
 
 
-def _base_part(t: Tables, a: dict, code: str, rw_id: int, merged: dict, bdef, is_weapon: bool,
-               notes: list) -> tuple[dict, dict]:
+def _base_part(
+    t: Tables,
+    a: dict,
+    code: str,
+    rw_id: int,
+    merged: dict,
+    bdef,
+    is_weapon: bool,
+    notes: list,
+) -> tuple[dict, dict]:
     """(own list, runeword list) of a runeword item from the armory's merged stats: the superior bonus
     (its QualityItems row, the armory's quality sub_id), the automagic affix (class_specifics) and the
     corruption (the CubeMain outcome its `corrupted` stat names: made on the base before the runes, so the
@@ -666,35 +909,86 @@ def _base_part(t: Tables, a: dict, code: str, rw_id: int, merged: dict, bdef, is
     from . import affixmatch
     from . import forge as fg
     from . import itemedit as ie
-    q = (a.get("quality") or {}).get("id") if isinstance(a.get("quality"), dict) else None
-    sub = (a.get("quality") or {}).get("sub_id") if isinstance(a.get("quality"), dict) else None
+
+    q = (
+        (a.get("quality") or {}).get("id")
+        if isinstance(a.get("quality"), dict)
+        else None
+    )
+    sub = (
+        (a.get("quality") or {}).get("sub_id")
+        if isinstance(a.get("quality"), dict)
+        else None
+    )
     auto = a.get("class_specifics")
     own_props: list = []
     ilvl = a.get("item_level") if isinstance(a.get("item_level"), int) else 99
     try:
-        if q == 3 and isinstance(sub, int) and t.quality_item(sub) and fg.superior_ok(t, sub, code) is None:
+        if (
+            q == 3
+            and isinstance(sub, int)
+            and t.quality_item(sub)
+            and fg.superior_ok(t, sub, code) is None
+        ):
             own_props += fg.superior_props(t, t.quality_item(sub))
-        if isinstance(auto, int) and not isinstance(auto, bool) and t.automagic_row(auto):
+        if (
+            isinstance(auto, int)
+            and not isinstance(auto, bool)
+            and t.automagic_row(auto)
+        ):
             own_props += fg.automagic_props(t, t.automagic_row(auto))
         sd = t.stat("corrupted")
-        corr = affixmatch.corruption_row(t, code, q if isinstance(q, int) else 2, ilvl, bool(a.get("is_ethereal")),
-                                         merged.get((sd.id, 0)) if sd is not None else None,
-                                         a.get("socket_count") if isinstance(a.get("socket_count"), int) else 0)
-        if corr is not None:   # sockets are no stat; corruptnum is the done marker, which the armory does not show
-            own_props += [p for p in fg._cube_props(t, corr, "x", "corruption")
-                          if p.code not in ("sock", "corruptnum")]
+        corr = affixmatch.corruption_row(
+            t,
+            code,
+            q if isinstance(q, int) else 2,
+            ilvl,
+            bool(a.get("is_ethereal")),
+            merged.get((sd.id, 0)) if sd is not None else None,
+            a.get("socket_count") if isinstance(a.get("socket_count"), int) else 0,
+        )
+        if (
+            corr is not None
+        ):  # sockets are no stat; corruptnum is the done marker, which the armory does not show
+            own_props += [
+                p
+                for p in fg._cube_props(t, corr, "x", "corruption")
+                if p.code not in ("sock", "corruptnum")
+            ]
         if not own_props:
             return {}, merged
-        rows = [r for r in t.runes if t.runeword_save_id(r) == rw_id and fg.runeword_bases_ok(t, r, code)]
-        rw_props = fg._row_props(t, rows[0], ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r", "") if rows else []
+        rows = [
+            r
+            for r in t.runes
+            if t.runeword_save_id(r) == rw_id and fg.runeword_bases_ok(t, r, code)
+        ]
+        rw_props = (
+            fg._row_props(
+                t, rows[0], ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r", ""
+            )
+            if rows
+            else []
+        )
     except fg.ForgeError:
         return {}, merged
-    ed_own, ed_rest, merged, skip = _enhanced_split(t, rw_props, own_props, merged, bdef, is_weapon, ilvl)
-    rolls, _ = ie._solve_list(t, [p for p in rw_props + own_props if p not in skip], merged, bdef, is_weapon,
-                              ilvl, "main", "")
+    ed_own, ed_rest, merged, skip = _enhanced_split(
+        t, rw_props, own_props, merged, bdef, is_weapon, ilvl
+    )
+    rolls, _ = ie._solve_list(
+        t,
+        [p for p in rw_props + own_props if p not in skip],
+        merged,
+        bdef,
+        is_weapon,
+        ilvl,
+        "main",
+        "",
+    )
     solved = {r.key: r for r in rolls}
     own: dict = {}
-    for p in own_props:   # each part that is read exactly moves; one that is not stays where it is
+    for p in (
+        own_props
+    ):  # each part that is read exactly moves; one that is not stays where it is
         if ie._state_only(p) or p in skip:
             continue
         if p.rolls():
@@ -704,7 +998,11 @@ def _base_part(t: Tables, a: dict, code: str, rw_id: int, merged: dict, bdef, is
             c = r.old
         else:
             c = ie._contrib(t, p, bdef, is_weapon, None, ilvl)
-            if any(merged.get(k, 0) * v <= 0 or abs(merged.get(k, 0) - own.get(k, 0)) < abs(v) for k, v in c.items()):
+            if any(
+                merged.get(k, 0) * v <= 0
+                or abs(merged.get(k, 0) - own.get(k, 0)) < abs(v)
+                for k, v in c.items()
+            ):
                 continue
         for k, v in c.items():
             own[k] = own.get(k, 0) + v
@@ -713,14 +1011,27 @@ def _base_part(t: Tables, a: dict, code: str, rw_id: int, merged: dict, bdef, is
         own[k] = own.get(k, 0) + v
     for k, v in ed_rest.items():
         rest[k] = rest.get(k, 0) + v
-    if any(solved.get(p.key) is not None and solved[p.key].split for p in own_props if p not in skip):
-        notes.append("its base's own bonus (superior, automagic or corruption) and its runeword share a total; "
-                     "it was split one legal way")
+    if any(
+        solved.get(p.key) is not None and solved[p.key].split
+        for p in own_props
+        if p not in skip
+    ):
+        notes.append(
+            "its base's own bonus (superior, automagic or corruption) and its runeword share a total; "
+            "it was split one legal way"
+        )
     return {k: v for k, v in own.items() if v}, {k: v for k, v in rest.items() if v}
 
 
-def _enhanced_split(t: Tables, rw_props: list, own_props: list, merged: dict, bdef, is_weapon: bool,
-                    ilvl: int) -> tuple[dict, dict, dict, list]:
+def _enhanced_split(
+    t: Tables,
+    rw_props: list,
+    own_props: list,
+    merged: dict,
+    bdef,
+    is_weapon: bool,
+    ilvl: int,
+) -> tuple[dict, dict, dict, list]:
     """The superior bonus's and the runeword's enhanced damage, told apart (D273.1).
 
     The armory shows enhanced damage as [max %, min %]: the first is summed over every stat list of the
@@ -731,6 +1042,7 @@ def _enhanced_split(t: Tables, rw_props: list, own_props: list, merged: dict, bd
     ranges; otherwise the superior dmg% stays in the runeword's list and its roll locked, as before.
     Returns (own stats, runeword stats, merged without them, the two props now dealt with)."""
     from . import itemedit as ie
+
     sup = [p for p in own_props if p.code.lower() == "dmg%"]
     rw = [p for p in rw_props if p.code.lower() == "dmg%"]
     if len(sup) != 1 or len(rw) != 1:
@@ -740,8 +1052,16 @@ def _enhanced_split(t: Tables, rw_props: list, own_props: list, merged: dict, bd
     total, second = merged.get(kx, 0), merged.get(kn, 0)
     s, r = second, total - second
     if not (sup[0].lo <= s <= sup[0].hi and rw[0].lo <= r <= rw[0].hi):
-        return {}, {}, merged, sup        # cannot be told apart: the superior's dmg% does not move
-    a, b = ie._contrib(t, sup[0], bdef, is_weapon, s, ilvl), ie._contrib(t, rw[0], bdef, is_weapon, r, ilvl)
+        return (
+            {},
+            {},
+            merged,
+            sup,
+        )  # cannot be told apart: the superior's dmg% does not move
+    a, b = (
+        ie._contrib(t, sup[0], bdef, is_weapon, s, ilvl),
+        ie._contrib(t, rw[0], bdef, is_weapon, r, ilvl),
+    )
     if set(a) != {kx, kn} or set(b) != {kx, kn}:
         return {}, {}, merged, sup
     return a, b, {k: v for k, v in merged.items() if k not in (kx, kn)}, sup + rw
@@ -922,11 +1242,21 @@ def _rare_names(t: Tables, code: str, p: dict | None = None) -> tuple[int, int, 
     have (the first rows overall, "Beast Bite", are for weapons and never on a ring). The item editor's
     `rare_name` change sets another one. (prefix id, suffix id, from pd2.tools)"""
     from . import forge as fg
+
     pre, suf = fg.rare_names(t, code)
-    rare = p.get("rare") if isinstance(p, dict) and isinstance(p.get("rare"), dict) else {}
+    rare = (
+        p.get("rare") if isinstance(p, dict) and isinstance(p.get("rare"), dict) else {}
+    )
     nm = rare.get("name") if isinstance(rare.get("name"), dict) else {}
     pi, si = nm.get("prefix_id"), nm.get("suffix_id")
-    if _isint(pi) and _isint(si) and pi in pre and si in suf and pi <= 255 and si <= 255:
+    if (
+        _isint(pi)
+        and _isint(si)
+        and pi in pre
+        and si in suf
+        and pi <= 255
+        and si <= 255
+    ):
         return pi, si, True
     if not pre or not suf or pre[0] > 255 or suf[0] > 255:
         raise Gap("the installed tables have no rare name for this base")
@@ -937,7 +1267,9 @@ def _pt_affix_ids(p: dict | None) -> tuple[list[int], list[int]] | None:
     """pd2.tools' six affix ids as (prefixes, suffixes): the save's order, prefix and suffix in turn
     (337 old-season rares, 2026-11-21: even places are MagicPrefix rows, odd MagicSuffix); an empty
     place is false or 0."""
-    rare = p.get("rare") if isinstance(p, dict) and isinstance(p.get("rare"), dict) else {}
+    rare = (
+        p.get("rare") if isinstance(p, dict) and isinstance(p.get("rare"), dict) else {}
+    )
     aff = rare.get("affixes")
     if not isinstance(aff, list) or len(aff) != 6:
         return None
@@ -948,58 +1280,119 @@ def _pt_affix_ids(p: dict | None) -> tuple[list[int], list[int]] | None:
     return pre, suf
 
 
-def _rare_affixes(ctx: "Ctx", a: dict, code: str, ilvl: int, q: int, stats: dict, children: list,
-                  bdef, is_weapon: bool, notes: list, p: dict | None = None) -> tuple[list[int], list[int], bool]:
+def _rare_affixes(
+    ctx: "Ctx",
+    a: dict,
+    code: str,
+    ilvl: int,
+    q: int,
+    stats: dict,
+    children: list,
+    bdef,
+    is_weapon: bool,
+    notes: list,
+    p: dict | None = None,
+) -> tuple[list[int], list[int], bool]:
     """A rare or crafted item's prefix and suffix ids. The game takes the level requirement from them.
     pd2.tools' ids (D320.1) when the installed rows confirm them (`affixmatch.check`); otherwise worked
     out from its stats (`affixmatch.match`, DECISIONS 61): the armory does not give them.
     (prefixes, suffixes, from pd2.tools)"""
-    from . import affixmatch   # forge (which affixmatch uses) imports this module
+    from . import affixmatch  # forge (which affixmatch uses) imports this module
+
     t = ctx.t
     mods = a.get("modifiers") or []
     corrupted, hints = affixmatch.stat_hints(
-        mods, lambda m: _mod_stats(t, m, bdef, is_weapon, ctx.level, []).keys())
+        mods, lambda m: _mod_stats(t, m, bdef, is_weapon, ctx.level, []).keys()
+    )
     req = a.get("requirements") if isinstance(a.get("requirements"), dict) else {}
-    want = req.get("level") if isinstance(req.get("level"), int) and not isinstance(req.get("level"), bool) \
+    want = (
+        req.get("level")
+        if isinstance(req.get("level"), int) and not isinstance(req.get("level"), bool)
         else None
-    cid = CLASS_CODES.index(ctx.player_class) if ctx.player_class in CLASS_CODES else None
+    )
+    cid = (
+        CLASS_CODES.index(ctx.player_class) if ctx.player_class in CLASS_CODES else None
+    )
     child_req = max([0] + [c.requirements(t, cid).get("level", 0) for c in children])
     other = affixmatch.other_requirement(t, code, stats, child_req, ctx.player_class)
     auto = a.get("class_specifics")
-    auto = auto if isinstance(auto, int) and not isinstance(auto, bool) and 0 < auto < 2048 else 0
+    auto = (
+        auto
+        if isinstance(auto, int) and not isinstance(auto, bool) and 0 < auto < 2048
+        else 0
+    )
     fixed = affixmatch.automagic_piece(t, auto, code, ilvl)
-    if fixed is not None and q == 6:   # rares count it, crafted items do not (ITEMS_GetRequiredLevel)
+    if (
+        fixed is not None and q == 6
+    ):  # rares count it, crafted items do not (ITEMS_GetRequiredLevel)
         other = (max(other[0], fixed.req(ctx.player_class)), other[1])
-    corr = affixmatch.corruption_piece(t, code, q, ilvl, bool(a.get("is_ethereal")), stats,
-                                       a.get("socket_count") if isinstance(a.get("socket_count"), int) else 0)
-    if corr is not None:   # what the corruption gives is not an affix's (its requirement is 0)
+    corr = affixmatch.corruption_piece(
+        t,
+        code,
+        q,
+        ilvl,
+        bool(a.get("is_ethereal")),
+        stats,
+        a.get("socket_count") if isinstance(a.get("socket_count"), int) else 0,
+    )
+    if (
+        corr is not None
+    ):  # what the corruption gives is not an affix's (its requirement is 0)
         fixed = corr if fixed is None else affixmatch.join(fixed, corr)
     des = affixmatch.desecration_piece(t, code, ilvl, stats)
-    if des is not None:    # nor what a desecration gives (D288.1)
+    if des is not None:  # nor what a desecration gives (D288.1)
         fixed = des if fixed is None else affixmatch.join(fixed, des)
     given = _pt_affix_ids(p)
     if given is not None:
         ok, ctx.last_affix_check = affixmatch.check(
-            t, code, ilvl, q, stats, given[0], given[1], ethereal=bool(a.get("is_ethereal")),
-            corrupted=corrupted, armory_req=want, other_req=other, player_class=ctx.player_class, fixed=fixed)
+            t,
+            code,
+            ilvl,
+            q,
+            stats,
+            given[0],
+            given[1],
+            ethereal=bool(a.get("is_ethereal")),
+            corrupted=corrupted,
+            armory_req=want,
+            other_req=other,
+            player_class=ctx.player_class,
+            fixed=fixed,
+        )
         if ok is not None:
             return ok.prefixes, ok.suffixes, True
-    r = affixmatch.match(t, code, ilvl, q, stats, ethereal=bool(a.get("is_ethereal")), corrupted=corrupted,
-                         hints=hints, armory_req=want, other_req=other, player_class=ctx.player_class,
-                         fixed=fixed)
+    r = affixmatch.match(
+        t,
+        code,
+        ilvl,
+        q,
+        stats,
+        ethereal=bool(a.get("is_ethereal")),
+        corrupted=corrupted,
+        hints=hints,
+        armory_req=want,
+        other_req=other,
+        player_class=ctx.player_class,
+        fixed=fixed,
+    )
     if r is None:
-        notes.append("its affix ids are not in the armory and no set of affixes in the installed tables "
-                     "explains its stats, so it has none and its level requirement comes from the base "
-                     "and the stats only")
+        notes.append(
+            "its affix ids are not in the armory and no set of affixes in the installed tables "
+            "explains its stats, so it has none and its level requirement comes from the base "
+            "and the stats only"
+        )
         return [], [], False
-    names = [tooltip.clean(t.magic_affix_name(False, i)) for i in r.prefixes] + \
-        [tooltip.clean(t.magic_affix_name(True, i)) for i in r.suffixes]
+    names = [tooltip.clean(t.magic_affix_name(False, i)) for i in r.prefixes] + [
+        tooltip.clean(t.magic_affix_name(True, i)) for i in r.suffixes
+    ]
     line = f"its affixes are not in the armory; worked out from its stats as {', '.join(names)}"
     if r.req_matches:
         line += f" (level requirement {r.levelreq}, as the armory shows)"
     elif want is not None:
-        line += (f"; no set of affixes in the installed tables gives the armory's level requirement "
-                 f"{want}, the closest gives {r.levelreq} (armory on another patch?)")
+        line += (
+            f"; no set of affixes in the installed tables gives the armory's level requirement "
+            f"{want}, the closest gives {r.levelreq} (armory on another patch?)"
+        )
     else:
         line += f" (level requirement {r.levelreq})"
     if r.unexplained:
@@ -1010,23 +1403,38 @@ def _rare_affixes(ctx: "Ctx", a: dict, code: str, ilvl: int, q: int, stats: dict
 
 # ---------------------------------------------------------------- one item
 
+
 class Ctx:
-    def __init__(self, t: Tables, rnd: random.Random, level: int | None, player_class: str = "",
-                 pt: dict | None = None):
+    def __init__(
+        self,
+        t: Tables,
+        rnd: random.Random,
+        level: int | None,
+        player_class: str = "",
+        pt: dict | None = None,
+    ):
         self.t, self.rnd, self.level = t, rnd, level
-        self.player_class = player_class   # CLASS_CODES code; "" for the mercenary
+        self.player_class = player_class  # CLASS_CODES code; "" for the mercenary
         self.changed: list[dict] = []
-        self.pt = pt if pt is not None else {}   # pd2.tools' items by id (_pt_index), D320.1
-        self.pt_used: list[dict] = []            # {item, where, took: [...]}
-        self.pt_stale: list[str] = []            # items whose copy is not the same item any more
+        self.pt = (
+            pt if pt is not None else {}
+        )  # pd2.tools' items by id (_pt_index), D320.1
+        self.pt_used: list[dict] = []  # {item, where, took: [...]}
+        self.pt_stale: list[str] = []  # items whose copy is not the same item any more
         self.last_affix_check = ""
 
     def note(self, a: dict, where: str, notes: list) -> None:
         """An item's caveats as one line (D320.1); several calls for one item are joined in `convert`."""
         notes = list(dict.fromkeys(n for n in notes if n))
         if notes:
-            self.changed.append({"item": _label(a), "where": where, "note": "; ".join(notes),
-                                 "_k": a.get("_k", id(a))})
+            self.changed.append(
+                {
+                    "item": _label(a),
+                    "where": where,
+                    "note": "; ".join(notes),
+                    "_k": a.get("_k", id(a)),
+                }
+            )
 
     def pt_item(self, a: dict) -> dict | None:
         """pd2.tools' copy of armory item `a`, if it has one and it is still the same item."""
@@ -1052,7 +1460,9 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
     code = str(a.get("base_code") or "").strip()
     bdef = t.item(code)
     if bdef is None:
-        raise Gap(f"item code {code!r} is not in the installed build (armory on another patch?)")
+        raise Gap(
+            f"item code {code!r} is not in the installed build (armory on another patch?)"
+        )
     notes: list[str] = []
     socketed = a.get("socketed") if isinstance(a.get("socketed"), list) else []
     if a.get("is_simple") or bdef.compactsave and not a.get("quality"):
@@ -1068,12 +1478,18 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         try:
             c = build(ctx, ch, f"socket {i + 1} of {_label(a)}")
         except Gap as e:
-            raise Gap(f"its socketed {_label(ch) if isinstance(ch, dict) else 'item'} cannot be "
-                      f"converted ({e})") from None
+            raise Gap(
+                f"its socketed {_label(ch) if isinstance(ch, dict) else 'item'} cannot be "
+                f"converted ({e})"
+            ) from None
         c.set_position(MODE_SOCKET, 0, i, 0, 0)
         children.append(c)
     is_weapon = t.is_type(code, "weap")
-    q = (a.get("quality") or {}).get("id") if isinstance(a.get("quality"), dict) else None
+    q = (
+        (a.get("quality") or {}).get("id")
+        if isinstance(a.get("quality"), dict)
+        else None
+    )
     if q not in (1, 2, 3, 4, 5, 6, 7, 8):
         raise Gap(f"item quality {a.get('quality')!r} is not understood")
     # a socketed item's stats as they stand in the parent: a jewel's own, a gem's or rune's as the
@@ -1087,7 +1503,9 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         took.append("poison")
     stats = _own_stats(t, fam[0], fam[1:], bdef, is_weapon, ctx.level, notes)
 
-    flags = _template_flags(False, socketed=bool(a.get("is_socketed") or a.get("socket_count")))
+    flags = _template_flags(
+        False, socketed=bool(a.get("is_socketed") or a.get("socket_count"))
+    )
     if a.get("is_identified") is False:
         flags &= ~(1 << FLAG_IDENTIFIED)
     if a.get("is_ethereal"):
@@ -1106,10 +1524,15 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
     if a.get("is_runeword"):
         rw_id = _runeword_id(t, a, code)
         flags |= 1 << FLAG_RUNEWORD
-        rw_stats, stats = stats, {}  # all of it in the runeword's list (the game adds both lists) ...
+        rw_stats, stats = (
+            stats,
+            {},
+        )  # all of it in the runeword's list (the game adds both lists) ...
         # ... except the base's own superior bonus and automagic affix, which the game keeps in the
         # item's own list (DECISIONS 61), and its corruption, made on the base first (D1149.1)
-        stats, rw_stats = _base_part(t, a, code, rw_id, rw_stats, bdef, is_weapon, notes)
+        stats, rw_stats = _base_part(
+            t, a, code, rw_id, rw_stats, bdef, is_weapon, notes
+        )
 
     cols = column_set(ITEM_VERSION)
     w = BitWriter()
@@ -1134,7 +1557,9 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
     if isinstance(gfx, int) and not isinstance(gfx, bool) and 0 <= gfx < 8:
         w.write(1, 1)
         w.write(gfx, 3)
-    elif ntype > 0:  # the game always writes a picture id for these types (rings, charms, jewels)
+    elif (
+        ntype > 0
+    ):  # the game always writes a picture id for these types (rings, charms, jewels)
         w.write(1, 1)
         w.write(0, 3)
     else:
@@ -1145,9 +1570,21 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         w.write(auto, 11)
     else:
         w.write(0, 1)
-    if q in (1, 3):   # the QualityItems / LowQualityItems row is the armory's quality sub_id
-        sub = (a.get("quality") or {}).get("sub_id") if isinstance(a.get("quality"), dict) else None
-        w.write(sub if isinstance(sub, int) and not isinstance(sub, bool) and 0 <= sub < 8 else 0, 3)
+    if q in (
+        1,
+        3,
+    ):  # the QualityItems / LowQualityItems row is the armory's quality sub_id
+        sub = (
+            (a.get("quality") or {}).get("sub_id")
+            if isinstance(a.get("quality"), dict)
+            else None
+        )
+        w.write(
+            sub
+            if isinstance(sub, int) and not isinstance(sub, bool) and 0 <= sub < 8
+            else 0,
+            3,
+        )
     elif q == 2:
         if t.is_type(code, "char"):
             raise Gap("a normal-quality charm")
@@ -1164,7 +1601,9 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         w.write(n1, 8)
         w.write(n2, 8)
         ctx.last_affix_check = ""
-        pre, suf, aff_pt = _rare_affixes(ctx, a, code, ilvl, q, stats, children, bdef, is_weapon, notes, pt)
+        pre, suf, aff_pt = _rare_affixes(
+            ctx, a, code, ilvl, q, stats, children, bdef, is_weapon, notes, pt
+        )
         if ctx.last_affix_check and not aff_pt:
             notes.append(f"pd2.tools' affix ids were not used: {ctx.last_affix_check}")
         took += (["rare name"] if name_pt else []) + (["affixes"] if aff_pt else [])
@@ -1176,9 +1615,11 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
                 else:
                     w.write(0, 1)
         if not name_pt:
-            notes.append(f"its {'crafted' if q == 8 else 'rare'} name is not in the armory, so it is named "
-                         f"\"{tooltip.clean(t.rare_name(n1))} {tooltip.clean(t.rare_name(n2))}\" (the first name "
-                         "its base can have; change it with the item editor's rare name)")
+            notes.append(
+                f"its {'crafted' if q == 8 else 'rare'} name is not in the armory, so it is named "
+                f'"{tooltip.clean(t.rare_name(n1))} {tooltip.clean(t.rare_name(n2))}" (the first name '
+                "its base can have; change it with the item editor's rare name)"
+            )
     elif q == 5:
         set_id = _set_id(t, a, code, stats, bdef, is_weapon, notes)
         w.write(set_id, 12)
@@ -1207,15 +1648,19 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         # makes the item (ethereal too: PD2 keeps it full, items.base_max_durability, D296.1), and the report
         # says so.
         dur = a.get("durability") if isinstance(a.get("durability"), dict) else {}
-        isint = lambda x: isinstance(x, int) and not isinstance(x, bool)   # noqa: E731
+        isint = lambda x: isinstance(x, int) and not isinstance(x, bool)  # noqa: E731
         mx, cur = dur.get("maximum"), dur.get("current")
         if not isint(mx):
             mx = base_max_durability(bdef, bool(a.get("is_ethereal")))
             if mx:
-                notes.append(f"no durability in the armory; set to the base's full {mx}")
+                notes.append(
+                    f"no durability in the armory; set to the base's full {mx}"
+                )
         if mx and not isint(cur):
             cur = mx
-            notes.append(f"no current durability in the armory; set to its maximum {mx}")
+            notes.append(
+                f"no current durability in the armory; set to its maximum {mx}"
+            )
         bits, add, _ = _widths(t, STAT_MAXDURABILITY, cols)
         if not 0 <= mx + add < (1 << bits):
             raise Gap(f"durability {mx} does not fit")
@@ -1265,16 +1710,21 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         raise Gap("the built item does not read back to its own length")
     ctx.note(a, where, notes)
     if took:
-        ctx.pt_used.append({"item": _label(a), "where": where, "took": took, "_k": a.get("_k", id(a))})
+        ctx.pt_used.append(
+            {"item": _label(a), "where": where, "took": took, "_k": a.get("_k", id(a))}
+        )
     return it
 
 
-def _set_bonuses(t: Tables, set_id: int, bdef, is_weapon: bool, notes: list) -> list[dict]:
+def _set_bonuses(
+    t: Tables, set_id: int, bdef, is_weapon: bool, notes: list
+) -> list[dict]:
     """A set item's own partial-set bonus lists (SetItems.txt aprop1-5 a/b). The armory does not show
     them (checked: Natalya's Totem's +20 energy and Trang-Oul's Claws' Meteor charges are missing from
     their armory modifiers), so they come from the table: fixed values as they are, a rolled range at
     its perfect value (the forge's default, DECISIONS 44), reported; the item editor can change it."""
     from . import forge as fg
+
     row = t.sets[set_id] if 0 <= set_id < len(t.sets) else {}
     out: list[dict] = []
     for n in range(1, 6):
@@ -1285,26 +1735,38 @@ def _set_bonuses(t: Tables, set_id: int, bdef, is_weapon: bool, notes: list) -> 
                 continue
             lo, hi = _int0(row.get(f"amin{n}{ab}")), _int0(row.get(f"amax{n}{ab}"))
             par_raw = row.get(f"apar{n}{ab}", "").strip()
-            par = _par(t, par_raw)   # a number or a skill given by name
+            par = _par(t, par_raw)  # a number or a skill given by name
             if par is None:
                 notes.append(f"set bonus {pc} ({par_raw}) left out: skill not found")
                 continue
             rolled = None
-            if lo != hi:   # a range only when the game rolls it (forge.Prop.rolls): dmg-norm's min and max
-                try:       # are two stats, func 11/19's chance/charges and level
+            if (
+                lo != hi
+            ):  # a range only when the game rolls it (forge.Prop.rolls): dmg-norm's min and max
+                try:  # are two stats, func 11/19's chance/charges and level
                     p = fg.Prop(t, pc, par_raw, lo, hi, f"b{n}{ab}", "set bonus")
                     rolled = p.perfect if p.rolls() else None
                 except fg.ForgeError as e:
                     notes.append(f"set bonus {pc} {lo}-{hi} left out: {e}")
                     continue
-            got = tooltip.property_stats(t, pc, par, *((rolled, rolled) if rolled is not None else (lo, hi)),
-                                         bdef, is_weapon)
+            got = tooltip.property_stats(
+                t,
+                pc,
+                par,
+                *((rolled, rolled) if rolled is not None else (lo, hi)),
+                bdef,
+                is_weapon,
+            )
             if not got:
-                notes.append(f"set bonus {pc} left out: this build's property is not understood here")
+                notes.append(
+                    f"set bonus {pc} left out: this build's property is not understood here"
+                )
                 continue
             if rolled is not None:
-                notes.append(f"set bonus {pc} {lo}-{hi}: the armory does not show its roll, so it is the perfect "
-                             f"{rolled} (the forge's default; the item editor can set it)")
+                notes.append(
+                    f"set bonus {pc} {lo}-{hi}: the armory does not show its roll, so it is the perfect "
+                    f"{rolled} (the forge's default; the item editor can set it)"
+                )
             for e in got:
                 k = (e["id"], e.get("param", 0))
                 lst[k] = lst.get(k, 0) + e["value"]
@@ -1313,6 +1775,7 @@ def _set_bonuses(t: Tables, set_id: int, bdef, is_weapon: bool, notes: list) -> 
 
 
 # ---------------------------------------------------------------- the character
+
 
 def _quest_rewards(ch: Character) -> None:
     """D381.1: the quest rewards that change the sheet and that the armory cannot show, in every
@@ -1327,8 +1790,14 @@ def _quest_rewards(ch: Character) -> None:
         ch._set_raw("hitpoints", raw)
 
 
-def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
-            pd2tools: dict | None = None) -> tuple[Character, dict]:
+def convert(
+    t: Tables,
+    data: dict,
+    base: Character,
+    name: str,
+    seed: str = "",
+    pd2tools: dict | None = None,
+) -> tuple[Character, dict]:
     """Fill `base` (a fresh level-1 character of the armory's class, from the template) with the
     armory character. Returns (character, report). `pd2tools`: what the bot host got from pd2.tools for
     the same name (D320.1: {"status", "message", "season", "updated", "items", "mercenary"}), or None;
@@ -1346,43 +1815,75 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
     if not isinstance(level, int) or not 1 <= level <= t.max_level():
         raise ArmoryDataError(f"level {level!r} is out of range")
     rnd = random.Random(_seed(data, seed))
-    data = _today_names(data)   # after the seed: other items roll as before
+    data = _today_names(data)  # after the seed: other items roll as before
     ch = base
     ch.name = name
-    report: dict = {"gaps": [], "changed": [], "notes": list(NOTES),
-                    "counts": {"equipped": 0, "inventory": 0, "stash": 0, "socketed": 0, "mercenary": 0,
-                               "skipped": 0}}
+    report: dict = {
+        "gaps": [],
+        "changed": [],
+        "notes": list(NOTES),
+        "counts": {
+            "equipped": 0,
+            "inventory": 0,
+            "stash": 0,
+            "socketed": 0,
+            "mercenary": 0,
+            "skipped": 0,
+        },
+    }
     st = src.get("status") if isinstance(src.get("status"), dict) else {}
-    report["source"] = {"name": src.get("name"), "class": CLASSES[cid], "level": level,
-                        "ladder": bool(st.get("is_ladder")), "hardcore": bool(st.get("is_hardcore"))}
-    ch.prefix[OFF_STATUS] = (ch.prefix[OFF_STATUS] & ~(STATUS_HARDCORE | STATUS_DIED | STATUS_LADDER)) \
-        | STATUS_EXPANSION
+    report["source"] = {
+        "name": src.get("name"),
+        "class": CLASSES[cid],
+        "level": level,
+        "ladder": bool(st.get("is_ladder")),
+        "hardcore": bool(st.get("is_hardcore")),
+    }
+    ch.prefix[OFF_STATUS] = (
+        ch.prefix[OFF_STATUS] & ~(STATUS_HARDCORE | STATUS_DIED | STATUS_LADDER)
+    ) | STATUS_EXPANSION
 
     # level, experience, attributes, points, gold
     ch.set_level(level, grant_points=True)
     exp = src.get("experience")
     if isinstance(exp, int) and not isinstance(exp, bool):
-        exp &= 0xFFFFFFFF   # the armory shows the 32-bit value signed (-1199648831 at level 97)
+        exp &= 0xFFFFFFFF  # the armory shows the 32-bit value signed (-1199648831 at level 97)
         lo = t.exp_for_level(level)
         hi = t.exp_for_level(level + 1) if level < t.max_level() else 1 << 32
         if lo <= exp < hi:
             ch.set_stat("experience", exp)
         else:
-            report["notes"].append(f"Experience {exp} is outside level {level}'s range in this build; "
-                                   "set to the start of the level.")
+            report["notes"].append(
+                f"Experience {exp} is outside level {level}'s range in this build; "
+                "set to the start of the level."
+            )
     cs = t.charstat(cid)
     attrs = src.get("attributes") if isinstance(src.get("attributes"), dict) else {}
-    per = {"vitality": (("maxhp", "hitpoints", "LifePerVitality"), ("maxstamina", "stamina", "StaminaPerVitality")),
-           "energy": (("maxmana", "mana", "ManaPerMagic"),)}
-    for stat, col in (("strength", "str"), ("dexterity", "dex"), ("vitality", "vit"), ("energy", "int")):
+    per = {
+        "vitality": (
+            ("maxhp", "hitpoints", "LifePerVitality"),
+            ("maxstamina", "stamina", "StaminaPerVitality"),
+        ),
+        "energy": (("maxmana", "mana", "ManaPerMagic"),),
+    }
+    for stat, col in (
+        ("strength", "str"),
+        ("dexterity", "dex"),
+        ("vitality", "vit"),
+        ("energy", "int"),
+    ):
         v = attrs.get(stat)
         if not isinstance(v, int) or isinstance(v, bool):
-            report["notes"].append(f"No {stat} in the armory; the class's base value is kept.")
+            report["notes"].append(
+                f"No {stat} in the armory; the class's base value is kept."
+            )
             continue
         try:
             ch.set_stat(stat, v)
         except ValueError:
-            report["notes"].append(f"{stat.capitalize()} {v} does not fit; the class's base value is kept.")
+            report["notes"].append(
+                f"{stat.capitalize()} {v} does not fit; the class's base value is kept."
+            )
             continue
         added = v - int(cs[col])
         for mx, cur, pcol in per.get(stat, ()):
@@ -1407,11 +1908,13 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
     # shared stash would overwrite the owner's own.
     v = gold.get("stash")
     if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-        report["notes"].append(f"Stash gold {v:,} left out: PD2 keeps stash gold in the shared stash, "
-                               "not in the character, so the character uses your shared stash's gold.")
+        report["notes"].append(
+            f"Stash gold {v:,} left out: PD2 keeps stash gold in the shared stash, "
+            "not in the character, so the character uses your shared stash's gold."
+        )
 
     # skills (hard points)
-    known = {sid for sid, _ in t.class_skills(cid)[:len(ch.skills)]}
+    known = {sid for sid, _ in t.class_skills(cid)[: len(ch.skills)]}
     for s in src.get("skills") or []:
         if not isinstance(s, dict):
             continue
@@ -1419,13 +1922,19 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
         if not isinstance(pts_, int) or isinstance(pts_, bool) or pts_ <= 0:
             continue
         if sid not in known:
-            report["notes"].append(f"Skill {s.get('name') or sid} ({pts_} points) is not a "
-                                   f"{CLASSES[cid]} skill in this build; left out.")
+            report["notes"].append(
+                f"Skill {s.get('name') or sid} ({pts_} points) is not a "
+                f"{CLASSES[cid]} skill in this build; left out."
+            )
             continue
         ch.set_skill(sid, min(pts_, 99))
 
     # items
-    pt_idx = _pt_index(pd2tools) if isinstance(pd2tools, dict) and pd2tools.get("status") == "ok" else {}
+    pt_idx = (
+        _pt_index(pd2tools)
+        if isinstance(pd2tools, dict) and pd2tools.get("status") == "ok"
+        else {}
+    )
     ctx = Ctx(t, rnd, level, CLASS_CODES[cid], pt_idx)
     items: list[Item] = []
     used_slots: set[int] = set()
@@ -1437,18 +1946,41 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
         try:
             it = build(ctx, a, where)
         except Gap as e:
-            report["gaps"].append({"item": _label(a) if isinstance(a, dict) else "item", "where": where,
-                                   "reason": str(e)})
+            report["gaps"].append(
+                {
+                    "item": _label(a) if isinstance(a, dict) else "item",
+                    "where": where,
+                    "reason": str(e),
+                }
+            )
             continue
         loc = a.get("location") or {}
         if loc.get("storage_id") == EQUIPPED and loc.get("zone") != "Stored":
             slot = loc.get("equipment_id")
             if not isinstance(slot, int) or not 1 <= slot <= 12 or slot in used_slots:
                 # never dropped: it goes where a stored item goes (gamecheck: one item per slot)
-                ctx.note(a, where, ["its equipment slot is unknown or taken twice; put in the "
-                                    "inventory (or the stash) instead"])
-                stored.append((it, dict({k: v for k, v in a.items() if k not in ("location", "position")},
-                                        _k=id(a)), where))
+                ctx.note(
+                    a,
+                    where,
+                    [
+                        "its equipment slot is unknown or taken twice; put in the "
+                        "inventory (or the stash) instead"
+                    ],
+                )
+                stored.append(
+                    (
+                        it,
+                        dict(
+                            {
+                                k: v
+                                for k, v in a.items()
+                                if k not in ("location", "position")
+                            },
+                            _k=id(a),
+                        ),
+                        where,
+                    )
+                )
                 report["counts"]["socketed"] += len(it.children)
                 continue
             used_slots.add(slot)
@@ -1465,10 +1997,20 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
         x, y = pos.get("column"), pos.get("row")
         d = t.item(it.code)
         w_, h_ = (d.width, d.height) if d else (1, 1)
-        cells = {(x + dx, y + dy) for dx in range(w_) for dy in range(h_)} \
-            if isinstance(x, int) and isinstance(y, int) else None
-        if (a.get("location") or {}).get("storage_id") == INVENTORY and cells is not None \
-                and x >= 0 and y >= 0 and x + w_ <= grid_w and y + h_ <= grid_h and not cells & taken:
+        cells = (
+            {(x + dx, y + dy) for dx in range(w_) for dy in range(h_)}
+            if isinstance(x, int) and isinstance(y, int)
+            else None
+        )
+        if (
+            (a.get("location") or {}).get("storage_id") == INVENTORY
+            and cells is not None
+            and x >= 0
+            and y >= 0
+            and x + w_ <= grid_w
+            and y + h_ <= grid_h
+            and not cells & taken
+        ):
             taken |= cells
             it.set_position(MODE_STORED, 0, x, y, PAGE_INVENTORY)
             items.append(it)
@@ -1480,28 +2022,51 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
         stash_w, stash_h = t.grid(PAGE_STASH, cid)
     except ValueError:
         stash_w = stash_h = 0
-    pages = [(PAGE_INVENTORY, "inventory", grid_w, grid_h, taken), (PAGE_STASH, "stash", stash_w, stash_h, set())]
+    pages = [
+        (PAGE_INVENTORY, "inventory", grid_w, grid_h, taken),
+        (PAGE_STASH, "stash", stash_w, stash_h, set()),
+    ]
 
     def place(it: Item, a: dict, where: str) -> None:
         """Into the first free cells of the inventory, then of the stash; a gap only when both are full."""
         d = t.item(it.code)
         w_, h_ = (d.width, d.height) if d else (1, 1)
         for page, pname, gw, gh, used in pages:
-            spot = next(((x, y) for y in range(gh) for x in range(gw)
-                         if x + w_ <= gw and y + h_ <= gh
-                         and not {(x + dx, y + dy) for dx in range(w_) for dy in range(h_)} & used), None)
+            spot = next(
+                (
+                    (x, y)
+                    for y in range(gh)
+                    for x in range(gw)
+                    if x + w_ <= gw
+                    and y + h_ <= gh
+                    and not {(x + dx, y + dy) for dx in range(w_) for dy in range(h_)}
+                    & used
+                ),
+                None,
+            )
             if spot is not None:
                 break
         else:
-            report["gaps"].append({"item": _label(a), "where": where,
-                                   "reason": "no room left in the inventory or the stash"})
+            report["gaps"].append(
+                {
+                    "item": _label(a),
+                    "where": where,
+                    "reason": "no room left in the inventory or the stash",
+                }
+            )
             return
         used |= {(spot[0] + dx, spot[1] + dy) for dx in range(w_) for dy in range(h_)}
         it.set_position(MODE_STORED, 0, spot[0], spot[1], page)
         items.append(it)
         report["counts"]["inventory" if page == PAGE_INVENTORY else "stash"] += 1
-        ctx.note(a, where, [f"placed at {pname} cell {spot[0]},{spot[1]} (its own place was "
-                            "not free or not in the inventory)"])
+        ctx.note(
+            a,
+            where,
+            [
+                f"placed at {pname} cell {spot[0]},{spot[1]} (its own place was "
+                "not free or not in the inventory)"
+            ],
+        )
 
     for it, a, where, _w, _h in later:
         place(it, a, where)
@@ -1511,11 +2076,20 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
     merc = data.get("mercenary") if isinstance(data.get("mercenary"), dict) else None
     merc_ok = False
     if merc and isinstance(merc.get("id"), int) and merc.get("id"):
-        mtype, mname, mexp = merc.get("type"), merc.get("name_id"), merc.get("experience")
+        mtype, mname, mexp = (
+            merc.get("type"),
+            merc.get("name_id"),
+            merc.get("experience"),
+        )
         problem = None
-        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (mtype, mname, mexp)):
+        if not all(
+            isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            for v in (mtype, mname, mexp)
+        ):
             problem = "its type, name or experience is missing"
-        elif t.hirelings and not any(_int0(r.get("Id")) == mtype for r in t.hirelings if r.get("Id", "").strip()):
+        elif t.hirelings and not any(
+            _int0(r.get("Id")) == mtype for r in t.hirelings if r.get("Id", "").strip()
+        ):
             problem = f"mercenary type {mtype} is not in this build's Hireling.txt"
         elif mtype > 0xFFFF or mname > 0xFFFF or mexp > 0xFFFFFFFF:
             problem = "its values do not fit"
@@ -1531,13 +2105,24 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
                 try:
                     it = build(mctx, a, where)
                 except Gap as e:
-                    report["gaps"].append({"item": _label(a) if isinstance(a, dict) else "item",
-                                           "where": where, "reason": str(e)})
+                    report["gaps"].append(
+                        {
+                            "item": _label(a) if isinstance(a, dict) else "item",
+                            "where": where,
+                            "reason": str(e),
+                        }
+                    )
                     continue
                 slot = (a.get("location") or {}).get("equipment_id")
                 if not isinstance(slot, int) or not 1 <= slot <= 12 or slot in mslots:
-                    mctx.note(a, where, ["its mercenary slot is unknown or taken twice; put in the "
-                                         "character's inventory (or stash) instead"])
+                    mctx.note(
+                        a,
+                        where,
+                        [
+                            "its mercenary slot is unknown or taken twice; put in the "
+                            "character's inventory (or stash) instead"
+                        ],
+                    )
                     place(it, a, where)
                     report["counts"]["socketed"] += len(it.children)
                     continue
@@ -1549,30 +2134,45 @@ def convert(t: Tables, data: dict, base: Character, name: str, seed: str = "",
             ctx.changed.extend(mctx.changed)
             ctx.pt_used.extend(mctx.pt_used)
             ctx.pt_stale.extend(mctx.pt_stale)
-            struct.pack_into("<HIHHI", ch.prefix, OFF_MERC, 0, merc["id"], mname, mtype, mexp)
+            struct.pack_into(
+                "<HIHHI", ch.prefix, OFF_MERC, 0, merc["id"], mname, mtype, mexp
+            )
             desc = merc.get("description") or merc.get("name") or "mercenary"
             if not t.hirelings:
-                report["notes"].append(f"Mercenary ({desc}) copied as the armory gives it; this build's "
-                                       "Hireling.txt was not available to check its type.")
-    ch.items = ItemList(b"JM", items)   # after the mercenary: its extra items may land in the grids
+                report["notes"].append(
+                    f"Mercenary ({desc}) copied as the armory gives it; this build's "
+                    "Hireling.txt was not available to check its type."
+                )
+    ch.items = ItemList(
+        b"JM", items
+    )  # after the mercenary: its extra items may land in the grids
     if not merc_ok:
         struct.pack_into("<HIHHI", ch.prefix, OFF_MERC, 0, 0, 0, 0, 0)
-    tail = bytearray(b"JM\x00\x00")       # no corpses
+    tail = bytearray(b"JM\x00\x00")  # no corpses
     if ch.expansion:
         tail += b"jf"
         if merc_ok:
             tail += ItemList(b"JM", merc_items).to_bytes()
-        tail += b"kf\x00"                 # no golem
+        tail += b"kf\x00"  # no golem
     tail += ch.pd_tail
     ch.after_items = bytes(tail)
     ch.merc_items = ItemList(b"JM", merc_items) if merc_ok else None
-    if ch.expansion:  # where set_merc_items finds the list: after "JM" 0 corpses and "jf"
+    if (
+        ch.expansion
+    ):  # where set_merc_items finds the list: after "JM" 0 corpses and "jf"
         ch.merc_span = (6, 6 + (len(ch.merc_items.to_bytes()) if merc_ok else 0))
     ch.corpses = ItemList(b"JM", [])
     if data.get("failed_items"):
         for f in data["failed_items"]:
-            report["gaps"].append({"item": str((f or {}).get("name") or "item") if isinstance(f, dict) else "item",
-                                   "where": "armory", "reason": "the armory itself could not read this item"})
+            report["gaps"].append(
+                {
+                    "item": str((f or {}).get("name") or "item")
+                    if isinstance(f, dict)
+                    else "item",
+                    "where": "armory",
+                    "reason": "the armory itself could not read this item",
+                }
+            )
     report["changed"] = _one_line_each(ctx)
     report["counts"]["skipped"] = len(report["gaps"])
     if isinstance(pd2tools, dict):
@@ -1591,8 +2191,12 @@ def _one_line_each(ctx: Ctx) -> list[dict]:
         if k in out:
             out[k]["note"] += "; " + c["note"]
         else:
-            out[k] = {"item": c["item"], "where": c["where"], "note": c["note"],
-                      "source": ARMORY_PT if k in from_pt else ARMORY}
+            out[k] = {
+                "item": c["item"],
+                "where": c["where"],
+                "note": c["note"],
+                "source": ARMORY_PT if k in from_pt else ARMORY,
+            }
     return list(out.values())
 
 
@@ -1603,40 +2207,86 @@ def _pt_report(pd2tools: dict, ctx: Ctx) -> dict:
     when = ""
     if _isint(upd) and upd > 0:
         import datetime as _dt
-        when = _dt.datetime.fromtimestamp(upd / 1000, _dt.timezone.utc).strftime("%Y-%m-%d")
-    about = ", ".join(x for x in (f"season {season}" if _isint(season) else "", f"saved {when}" if when else "") if x)
+
+        when = _dt.datetime.fromtimestamp(upd / 1000, _dt.timezone.utc).strftime(
+            "%Y-%m-%d"
+        )
+    about = ", ".join(
+        x
+        for x in (
+            f"season {season}" if _isint(season) else "",
+            f"saved {when}" if when else "",
+        )
+        if x
+    )
     copy = "pd2.tools' copy of the armory" + (f" ({about})" if about else "")
     if pd2tools.get("status") != "ok":
         note = f"pd2.tools: {pd2tools.get('message') or 'not used'}; every item is from the PD2 armory alone."
     elif used:
-        took = sorted({x for u in used for x in u["took"]}, key=["rare name", "affixes", "poison"].index)
-        note = (f"{copy} gave the stored {', '.join(took)} of {len(used)} item(s): "
-                + ", ".join(u["item"] for u in used) + "; every other item is from the PD2 armory alone.")
+        took = sorted(
+            {x for u in used for x in u["took"]},
+            key=["rare name", "affixes", "poison"].index,
+        )
+        note = (
+            f"{copy} gave the stored {', '.join(took)} of {len(used)} item(s): "
+            + ", ".join(u["item"] for u in used)
+            + "; every other item is from the PD2 armory alone."
+        )
     else:
-        note = f"{copy} had nothing to add (no rare ids or stored poison that check out); every item is " \
-               "from the PD2 armory alone."
+        note = (
+            f"{copy} had nothing to add (no rare ids or stored poison that check out); every item is "
+            "from the PD2 armory alone."
+        )
     if ctx.pt_stale:
         note += f" {len(ctx.pt_stale)} item(s) changed since that copy and were taken from the armory only."
-    return {"status": pd2tools.get("status"), "season": season if _isint(season) else None,
-            "updated": when or None, "items": used, "stale": len(ctx.pt_stale), "note": note}
+    return {
+        "status": pd2tools.get("status"),
+        "season": season if _isint(season) else None,
+        "updated": when or None,
+        "items": used,
+        "stale": len(ctx.pt_stale),
+        "note": note,
+    }
 
 
 def _seed(data: dict, extra: str) -> bytes:
     """Seed for the item GUIDs: the same armory character gives the same bytes (the preview's file is
     the one written), whether the bot host sent the full answer or its trimmed copy."""
+
     def items(lst):
-        return [[i.get("base_code"), i.get("name"), i.get("item_level"), items(i.get("socketed") or [])]
-                for i in lst or [] if isinstance(i, dict)]
+        return [
+            [
+                i.get("base_code"),
+                i.get("name"),
+                i.get("item_level"),
+                items(i.get("socketed") or []),
+            ]
+            for i in lst or []
+            if isinstance(i, dict)
+        ]
+
     merc = data.get("mercenary") if isinstance(data.get("mercenary"), dict) else {}
-    view = [extra, data["character"].get("name"), data["character"].get("level"),
-            items(data.get("items")), items(merc.get("items"))]
+    view = [
+        extra,
+        data["character"].get("name"),
+        data["character"].get("level"),
+        items(data.get("items")),
+        items(merc.get("items")),
+    ]
     return hashlib.sha256(json.dumps(view, default=str).encode()).digest()
 
 
 def _merc_level(t: Tables, mtype: int, exp: int) -> int | None:
     """The mercenary's level from its experience and Hireling.txt's Exp/Lvl (experience for level L =
     L*L*(L+1) * Exp/Lvl, as bug-free-eureka's rip2d2s.js writes it); None without the table."""
-    row = next((r for r in t.hirelings if r.get("Id", "").strip() and _int0(r.get("Id")) == mtype), None)
+    row = next(
+        (
+            r
+            for r in t.hirelings
+            if r.get("Id", "").strip() and _int0(r.get("Id")) == mtype
+        ),
+        None,
+    )
     k = _int0(row.get("Exp/Lvl")) if row else 0
     if k <= 0:
         return None
@@ -1653,8 +2303,12 @@ def _where(a) -> str:
     if loc.get("storage_id") == EQUIPPED and loc.get("zone") != "Stored":
         slot = loc.get("equipment_id")
         from .items import EQUIP_SLOTS
-        return "equipped " + (EQUIP_SLOTS[slot] if isinstance(slot, int) and 0 <= slot < len(EQUIP_SLOTS)
-                              else str(slot))
+
+        return "equipped " + (
+            EQUIP_SLOTS[slot]
+            if isinstance(slot, int) and 0 <= slot < len(EQUIP_SLOTS)
+            else str(slot)
+        )
     if loc.get("storage_id") == INVENTORY:
         return "inventory"
     return str(loc.get("storage") or loc.get("zone") or "?").lower()
