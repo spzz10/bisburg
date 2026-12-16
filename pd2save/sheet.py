@@ -464,11 +464,16 @@ def total(ctx: Ctx, stat: str, param: int = 0) -> int:
             if prev:
                 add = _ratio(prev, total(ctx, src), 100)
         elif op in (2, 3, 4, 5):
-            b = (
-                ctx.level
-                if op in (2, 3) and op_base == "level"
-                else total(ctx, op_base) >> _shift(ctx.t, op_base)
-            )
+            if op in (2, 3) and op_base == "level":
+                b = ctx.level
+            else:
+                sh = _shift(ctx.t, op_base)
+                raw_b = total(ctx, op_base)
+                # a mercenary's or shadow's list here holds no level stat (merc_base: the keys
+                # MONSTERAI_UpdateMercStatsAndSkills sets): its own level is the unit's level stat
+                if not raw_b and op_base == "level":
+                    raw_b = ctx.level << sh
+                b = raw_b >> sh
             if b > 0:
                 v = (b * total(ctx, src)) >> op_param
                 add = v if op in (2, 4) else _ratio(prev, v, 100)
@@ -2057,7 +2062,6 @@ def _merged(parts, stat: str, param: int = 0) -> list[tuple[str, str, int]]:
 
 
 def _sources(ctx: Ctx, stat: str, param: int = 0) -> list[dict]:
-    t = ctx.t
     out = []
     b = ctx.base.get((stat, param), 0)
     if b:
@@ -2069,28 +2073,35 @@ def _sources(ctx: Ctx, stat: str, param: int = 0) -> list[dict]:
     if not param:
         total(ctx, stat)
         for src, op, raw in ctx.op_parts.get(stat, ()):
-            sv = total(ctx, src)
-            names = sorted({p.source for p in ctx.parts if p.stat == src})
-            by = (
-                f": {', '.join(names[:3])}{' ...' if len(names) > 3 else ''}"
-                if names
-                else ""
+            out.append(
+                {
+                    "from": _op_what(ctx, src, op),
+                    "kind": "op",
+                    "value": display(ctx, stat, raw),
+                }
             )
-            # a percent stat's label ends in " %" where the tables have its string ("Increase Maximum
-            # Mana %"): the line already says "+90%" (D434.2)
-            name = label(t, src)
-            pct = f"+{display(ctx, src, sv)}% {name[:-2] if name.endswith(' %') else name}{by}"
-            what = {
-                1: pct,
-                11: pct,
-                8: f"+{display(ctx, src, sv - ctx.base.get((src, 0), 0))} energy from items/skills",
-                9: f"+{display(ctx, src, sv - ctx.base.get((src, 0), 0))} vitality from items/skills",
-            }.get(
-                op,
-                f"{label(t, src)} (per {'character level' if op in (2, 3) else op_base_word(t, src)}){by}",
-            )
-            out.append({"from": what, "kind": "op", "value": display(ctx, stat, raw)})
     return out
+
+
+def _op_what(ctx: Ctx, src: str, op: int) -> str:
+    """The source line of what stat `src` adds to another stat through ItemStatCost.txt `op`."""
+    t = ctx.t
+    sv = total(ctx, src)
+    names = sorted({p.source for p in ctx.parts if p.stat == src})
+    by = f": {', '.join(names[:3])}{' ...' if len(names) > 3 else ''}" if names else ""
+    # a percent stat's label ends in " %" where the tables have its string ("Increase Maximum
+    # Mana %"): the line already says "+90%" (D434.2)
+    name = label(t, src)
+    pct = f"+{display(ctx, src, sv)}% {name[:-2] if name.endswith(' %') else name}{by}"
+    return {
+        1: pct,
+        11: pct,
+        8: f"+{display(ctx, src, sv - ctx.base.get((src, 0), 0))} energy from items/skills",
+        9: f"+{display(ctx, src, sv - ctx.base.get((src, 0), 0))} vitality from items/skills",
+    }.get(
+        op,
+        f"{label(t, src)} (per {'character level' if op in (2, 3) else op_base_word(t, src)}){by}",
+    )
 
 
 def op_base_word(t: Tables, stat: str) -> str:
@@ -4164,7 +4175,9 @@ def _unit_damage(
 ) -> dict:
     """The unit's mindamage / maxdamage (21, 22) and secondary_mindamage / secondary_maxdamage (23, 24) as the game
     holds them, which BH's "Base Damage: 1h: 2h:" line reads: the worn weapon's own damage (weapon_damage: base,
-    ethereal, its enhanced damage and its own flat damage) + the flat damage of every other item, charm and skill."""
+    ethereal, its enhanced damage and its own flat damage) + the flat damage of every other item, charm and skill
+    + the unit's base list (a mercenary's Hireling.txt damage on 23-24) + the ops onto these stats (per-level
+    and per-energy damage, which weapon_damage leaves out)."""
     wd = (weapon_damage(t, weapon_w, worn) or {}) if weapon_w else {}
     own = weapon_w.name if weapon_w else None
     own_origins = (
@@ -4190,7 +4203,6 @@ def _unit_damage(
         ("two_handed", "secondary_mindamage", "secondary_maxdamage"),
     ):
         w = wd.get(key) or [0, 0]
-        out[key] = [w[0] + other(mn), w[1] + other(mx)]
         hand = "1h" if key == "one_handed" else "2h"
         if w[0] or w[1]:
             src.append(
@@ -4200,16 +4212,44 @@ def _unit_damage(
                     "value": f"{w[0]}-{w[1]}",
                 }
             )
-        for stat, word in ((mn, "minimum"), (mx, "maximum")):
-            for label, kind, raw in _merged(other_parts, stat, 0):
-                if raw >> _shift(t, stat):
+        ends = []
+        for i, (stat, word) in enumerate(((mn, "minimum"), (mx, "maximum"))):
+            sh = _shift(t, stat)
+            total(ctx, stat)  # fills ctx.op_parts[stat]
+            ops = ctx.op_parts.get(stat, ())
+            base = ctx.base.get((stat, 0), 0) >> sh
+            ends.append(
+                w[i] + other(stat) + base + (sum(raw for _s, _o, raw in ops) >> sh)
+            )
+            if ctx.lean:
+                continue
+            if base:
+                src.append(
+                    {
+                        "from": f"{hand} {word}: {ctx.base_label}",
+                        "kind": "base",
+                        "value": base,
+                    }
+                )
+            for lbl, kind, raw in _merged(other_parts, stat, 0):
+                if raw >> sh:
                     src.append(
                         {
-                            "from": f"{hand} {word}: {label}",
+                            "from": f"{hand} {word}: {lbl}",
                             "kind": kind,
-                            "value": raw >> _shift(t, stat),
+                            "value": raw >> sh,
                         }
                     )
+            for s, op, raw in ops:
+                if raw >> sh:
+                    src.append(
+                        {
+                            "from": f"{hand} {word}: {_op_what(ctx, s, op)}",
+                            "kind": "op",
+                            "value": raw >> sh,
+                        }
+                    )
+        out[key] = ends
     if not ctx.lean:
         out["sources"] = src
     return out
@@ -4680,6 +4720,8 @@ def compute_merc(
         bh_skill_stats(t, levels, own, None, None, lambda: None, False, ctx.level, ctx)
     )
     out["advanced"]["bh_breakpoints"] = bh_merc_breakpoints(ctx.mon_class)  # D1063.5
+    # BH's "Base Damage: 1h: 2h:" for the mercenary: its weapon, its Hireling.txt damage on 23-24 and its ops
+    out["advanced"]["base_damage"] = _unit_damage(t, ctx, weapon_w, worn)
     # Base AR with the player's ToHitFactor, not the mercenary's own attack rating (D1069.2)
     out["advanced"]["bh_base_ar"] = (
         bh_base_ar(t, o.player_class, dex, total(ctx, "tohit"), _sources(ctx, "tohit"))
