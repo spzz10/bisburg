@@ -4,6 +4,7 @@ An unsaved stash gold or hardcore change shows on it at once, and its line lists
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -13,9 +14,9 @@ from pd2save.d2s import SharedStash
 from pd2save.ops import HC_STASH_FILE
 
 try:
-    from localedit.tests.support import STASH, TABLES, Sandbox
+    from localedit.tests.support import FIX, STASH, TABLES, Sandbox
 except unittest.SkipTest as e:
-    STASH, TABLES, Sandbox, NO_DATA = None, None, unittest.TestCase, str(e)
+    FIX, STASH, TABLES, Sandbox, NO_DATA = None, None, None, unittest.TestCase, str(e)
 else:
     NO_DATA = ""
 
@@ -77,6 +78,18 @@ class SheetStashGold(Sandbox):
                     "value": 4321,
                 }
             ],
+        )
+
+    def test_an_online_character_never_shows_the_local_shared_stash_gold(self):
+        self.stash(self.save / STASH.name, 987654)
+        data = json.loads(
+            (FIX / "armory" / "critBarb.json").read_text(encoding="utf-8")
+        )
+        b = self.mgr.run("review", {"armory": data})["sheet"]["advanced"]["goldbank"]
+        self.assertNotEqual(b["value"], 987654)
+        self.assertEqual(b["value"], 0)
+        self.assertFalse(
+            any(STASH.name in str(s.get("from")) for s in b.get("sources") or []), b
         )
 
     def test_an_unreadable_shared_stash_shows_0_and_does_not_break_the_sheet(self):

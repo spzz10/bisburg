@@ -5815,19 +5815,26 @@ class SaveManager:
         res = sheetmod.compute(ch, self.tables, party=party[0], **kw)
         if party[1]:
             res["notes"].insert(0, party[1])
-        if "advanced" in res:
-            # Stats (8)'s Stash Gold: the shared stash's gold PD2 loads, not the .d2s goldbank it ignores (D598.1)
-            try:
-                gold, note = self._stash_gold_view(ch.hardcore)
-            except OSError as e:
-                gold, note = None, str(e)
-            bank = {"value": 0, "label": "Stash gold", "sources": []}
-            if gold is not None:
-                where = f"{'hardcore ' if ch.hardcore else ''}shared stash ({self._stash_path(ch.hardcore).name})"
-                bank["value"] = gold
-                if not note:
-                    bank["sources"] = [{"from": where, "kind": "stash", "value": gold}]
-            res["advanced"]["goldbank"] = bank
+        return res
+
+    def _with_stash_gold(self, ch: Character, res: dict) -> dict:
+        """A local save's sheet with Stats (8)'s Stash Gold as PD2 loads it: its shared stash's gold
+        (pd2_hc_shared.stash's for a hardcore one, 0 with no such file), not the .d2s goldbank PD2 ignores
+        (D598.1); 0 without sources when that stash cannot be read. Only op_sheet calls this: an online
+        (armory) character or a what-if sheet never reads this Save folder's shared stash."""
+        if "advanced" not in res:
+            return res
+        try:
+            gold, note = self._stash_gold_view(ch.hardcore)
+        except OSError as e:
+            gold, note = None, str(e)
+        bank = {"value": 0, "label": "Stash gold", "sources": []}
+        if gold is not None:
+            where = f"{'hardcore ' if ch.hardcore else ''}shared stash ({self._stash_path(ch.hardcore).name})"
+            bank["value"] = gold
+            if not note:
+                bank["sources"] = [{"from": where, "kind": "stash", "value": gold}]
+        res["advanced"]["goldbank"] = bank
         return res
 
     def op_sheet(
@@ -5861,7 +5868,9 @@ class SaveManager:
             corpse_level,
         )
         try:
-            return self._sheet_with_party(ch, self._merc_party(ch), options=opts)
+            return self._with_stash_gold(
+                ch, self._sheet_with_party(ch, self._merc_party(ch), options=opts)
+            )
         except sheetmod.SheetError as e:
             raise Refused(str(e)) from e
 
