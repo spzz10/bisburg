@@ -442,6 +442,20 @@ def _sum(ctx: Ctx, stat: str, param: int = 0) -> int:
     return ctx.base.get((stat, param), 0) + ctx.sums.get((stat, param), 0)
 
 
+def _op_base(ctx: Ctx, op: int, op_base: str) -> int:
+    """The base value b of ops 2-5 (b x source >> op param): the unit's level for ops 2/3 on "level",
+    else the op base stat's total, shifted down by its ValShift."""
+    if op in (2, 3) and op_base == "level":
+        return ctx.level
+    sh = _shift(ctx.t, op_base)
+    raw_b = total(ctx, op_base)
+    # a mercenary's or shadow's list here holds no level stat (merc_base: the keys
+    # MONSTERAI_UpdateMercStatsAndSkills sets): its own level is the unit's level stat
+    if not raw_b and op_base == "level":
+        raw_b = ctx.level << sh
+    return raw_b >> sh
+
+
 def total(ctx: Ctx, stat: str, param: int = 0) -> int:
     """sub_6FDB5830 for a player: base list + attached lists, then the ops onto this stat."""
     k = (stat, param)
@@ -464,16 +478,7 @@ def total(ctx: Ctx, stat: str, param: int = 0) -> int:
             if prev:
                 add = _ratio(prev, total(ctx, src), 100)
         elif op in (2, 3, 4, 5):
-            if op in (2, 3) and op_base == "level":
-                b = ctx.level
-            else:
-                sh = _shift(ctx.t, op_base)
-                raw_b = total(ctx, op_base)
-                # a mercenary's or shadow's list here holds no level stat (merc_base: the keys
-                # MONSTERAI_UpdateMercStatsAndSkills sets): its own level is the unit's level stat
-                if not raw_b and op_base == "level":
-                    raw_b = ctx.level << sh
-                b = raw_b >> sh
+            b = _op_base(ctx, op, op_base)
             if b > 0:
                 v = (b * total(ctx, src)) >> op_param
                 add = v if op in (2, 4) else _ratio(prev, v, 100)
@@ -4216,11 +4221,22 @@ def _unit_damage(
         for i, (stat, word) in enumerate(((mn, "minimum"), (mx, "maximum"))):
             sh = _shift(t, stat)
             total(ctx, stat)  # fills ctx.op_parts[stat]
-            ops = ctx.op_parts.get(stat, ())
             base = ctx.base.get((stat, 0), 0) >> sh
-            ends.append(
-                w[i] + other(stat) + base + (sum(raw for _s, _o, raw in ops) >> sh)
-            )
+            pre = w[i] + other(stat) + base
+            # (source stat, op, value): the ops as total() gives them, but a percent op (3, 5) takes its
+            # share of this whole pre-op end, which holds the weapon's own damage that total()'s prev
+            # leaves out; each one reads the same pre-op value, as in total()
+            ops = [
+                (s, op, raw >> sh)
+                for s, op, raw in ctx.op_parts.get(stat, ())
+                if op not in (3, 5)
+            ]
+            for s, op, op_param, op_base in ctx.ops.get(stat, ()):
+                if op in (3, 5):
+                    b = _op_base(ctx, op, op_base)
+                    v = (b * total(ctx, s)) >> op_param if b > 0 else 0
+                    ops.append((s, op, _ratio(pre << sh, v, 100) >> sh))
+            ends.append(pre + sum(x for _s, _o, x in ops))
             if ctx.lean:
                 continue
             if base:
@@ -4240,13 +4256,13 @@ def _unit_damage(
                             "value": raw >> sh,
                         }
                     )
-            for s, op, raw in ops:
-                if raw >> sh:
+            for s, op, x in ops:
+                if x:
                     src.append(
                         {
                             "from": f"{hand} {word}: {_op_what(ctx, s, op)}",
                             "kind": "op",
-                            "value": raw >> sh,
+                            "value": x,
                         }
                     )
         out[key] = ends
