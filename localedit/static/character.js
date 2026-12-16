@@ -1855,7 +1855,7 @@ const CV = (() => {
     L.push(bhAddedDamage(v, src("item_normaldamage", "magicmindam", "magicmaxdam", "firemindam", "firemaxdam", "coldmindam", "coldmaxdam",
       "lightmindam", "lightmaxdam", "poisonmindam", "poisonmaxdam", "poisonlength", "skill_poison_override_length", ...ADD_MASTERY)));
     L.push(bhPair(bhLine([[4, "Magic Find:"], [3, ` ${v("item_magicbonus")}`]], src("item_magicbonus")), bhLine([[4, "Gold Find:"], [9, ` ${v("item_goldbonus")}`]], src("item_goldbonus"))));
-    if (!merc) L.push(bhLine([[4, "Stash Gold:"], [9, ` ${v("goldbank")}`]]));
+    if (!merc) L.push(bhLine([[4, "Stash Gold:"], [9, ` ${v("goldbank")}`]], src("goldbank")));
     return h("div", { class: "bh" }, L.flat(Infinity).filter(Boolean));
   }
   const DIFFS3 = ["normal", "nightmare", "hell"];

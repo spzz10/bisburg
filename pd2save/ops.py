@@ -5815,6 +5815,19 @@ class SaveManager:
         res = sheetmod.compute(ch, self.tables, party=party[0], **kw)
         if party[1]:
             res["notes"].insert(0, party[1])
+        if "advanced" in res:
+            # Stats (8)'s Stash Gold: the shared stash's gold PD2 loads, not the .d2s goldbank it ignores (D598.1)
+            try:
+                gold, note = self._stash_gold_view(ch.hardcore)
+            except OSError as e:
+                gold, note = None, str(e)
+            bank = {"value": 0, "label": "Stash gold", "sources": []}
+            if gold is not None:
+                where = f"{'hardcore ' if ch.hardcore else ''}shared stash ({self._stash_path(ch.hardcore).name})"
+                bank["value"] = gold
+                if not note:
+                    bank["sources"] = [{"from": where, "kind": "stash", "value": gold}]
+            res["advanced"]["goldbank"] = bank
         return res
 
     def op_sheet(
