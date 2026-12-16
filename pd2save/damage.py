@@ -633,15 +633,17 @@ DUAL_WIELD_CLASS_IDS = (4, 6)
 
 
 class _Local:
-    """One weapon's local stats: its own lists and sockets, with its per-level stats
-    (ItemStatCost op 2/4 on the character level) turned into the stat they raise."""
+    """One weapon's local stats: its own lists, sockets, and active partial-set bonuses, with its
+    per-level stats (ItemStatCost op 2/4 on the character level) turned into the stat they raise."""
 
-    def __init__(self, t, sh, w, level: int):
+    def __init__(self, t, sh, w, level: int, worn=()):
         self.v: dict[str, int] = {}
         if w is None:
             return
         ops = _level_ops(t)
-        for _label, _kind, st in sh._own_lists(t, w):
+        for st in [st for _label, _kind, st in sh._own_lists(t, w)] + sh.item_set_lists(
+            t, w, worn
+        ):
             for x in st:
                 if x.get("param"):
                     continue
@@ -731,8 +733,8 @@ class Damage:
         )  # save order, not the right hand (D885.1)
         self.offhand_item = next((w for w in hands if w is not self.weapon), None)
         self.worn_all = list(worn)
-        self.loc = _Local(t, sh, self.weapon, ctx.level)
-        self.oloc = _Local(t, sh, self.other, ctx.level)
+        self.loc = _Local(t, sh, self.weapon, ctx.level, self.worn_all)
+        self.oloc = _Local(t, sh, self.other, ctx.level, self.worn_all)
         self.notes: list[str] = []
         self.merc = False  # a mercenary's hits (merc_compute): its skills need no weapon type (D333.1)
         self.merc_class = (
@@ -1404,7 +1406,7 @@ class Damage:
         +damage (item_normaldamage) and floors neither end; `own_phys`, the skill's own physical damage in
         256ths, joins after the SrcDam share and is raised by the % with it."""
         t, sh, w = self.t, self.sh, self.weapon
-        own = sh.weapon_damage(t, sh.Worn(w.item, w.slot, w.name))
+        own = sh.weapon_damage(t, w, self.worn_all)
         if not own or "throw" not in own:
             raise _NotThrowable(
                 f"needs a throwing weapon ({w.name} has no throwing damage)"

@@ -682,11 +682,13 @@ def _gem_stats(t: Tables, code: str, apply_type: int, d, weapon: bool) -> list[d
     return copied(memo[key])
 
 
-def item_defense(t: Tables, w: Worn) -> dict | None:
+def item_defense(
+    t: Tables, w: Worn, worn: list[Worn] | tuple[Worn, ...] = ()
+) -> dict | None:
     """One worn item's defense as its tooltip shows it: the saved base defense, plus its enhanced
     defense applied to that base (op 13 on the item, D2StatList.cpp), plus its flat defense (own
-    lists and sockets). None for an item with neither."""
-    lists = [st for _l, _k, st in _own_lists(t, w)]
+    lists, sockets, and active partial-set bonus lists when `worn` is given). None for an item with neither."""
+    lists = [st for _l, _k, st in _own_lists(t, w)] + item_set_lists(t, w, worn)
     ed = sum(
         x["value"] for st in lists for x in st if x["stat"] == "item_armor_percent"
     )
@@ -704,18 +706,21 @@ def item_defense(t: Tables, w: Worn) -> dict | None:
     }
 
 
-def weapon_damage(t: Tables, w: Worn) -> dict | None:
+def weapon_damage(
+    t: Tables, w: Worn, worn: list[Worn] | tuple[Worn, ...] = ()
+) -> dict | None:
     """One weapon's own damage per way of using it: one_handed / two_handed / throw, each [min, max] =
-    ethereal-raised base + base x enhanced damage / 100 (truncated) + the item's flat damage (own lists
-    and sockets). As op 13 gives it (brain stat-total-itemstatcost-ops-1-to-13, D707.4) the max end takes
-    item_maxdamage_percent and the min end item_mindamage_percent; the tooltip shows one "Enhanced Damage"
-    (item_maxdamage_percent), so a min that differs is reported. Per-level damage is a character stat
-    (op 4), not on the tooltip range. None for an item that is not a weapon."""
+    ethereal-raised base + base x enhanced damage / 100 (truncated) + the item's flat damage (own lists,
+    sockets, and active partial-set bonus lists when `worn` is given). As op 13 gives it (brain
+    stat-total-itemstatcost-ops-1-to-13, D707.4) the max end takes item_maxdamage_percent and the min
+    end item_mindamage_percent; the tooltip shows one "Enhanced Damage" (item_maxdamage_percent), so a
+    min that differs is reported. Per-level damage is a character stat (op 4), not on the tooltip range.
+    None for an item that is not a weapon."""
     d = t.item(w.item.code)
     if d is None or not t.is_type(w.item.code, "weap"):
         return None
     agg: dict[str, int] = {}
-    for _l, _k, st in _own_lists(t, w):
+    for st in [st for _l, _k, st in _own_lists(t, w)] + item_set_lists(t, w, worn):
         for x in st:
             if not x.get("param"):
                 agg[x["stat"]] = agg.get(x["stat"], 0) + x["value"]
@@ -776,9 +781,59 @@ def _set_rows(t: Tables) -> dict:
     return pos, counts
 
 
-def set_lists(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict]]]:
-    """The set bonus lists that are on: each set item's own lists, then each set's partial and
-    full bonuses (Sets.txt), once per set."""
+def item_set_lists(
+    t: Tables, w: Worn | None, worn: list[Worn] | tuple[Worn, ...] = ()
+) -> list[list[dict]]:
+    """Active partial-set bonus lists of one worn set item `w` given all `worn` items, using the
+    SetItems.txt `add func` rules (D2Common Items.cpp sub_6FDA4380)."""
+    if (
+        w is None
+        or not worn
+        or not w.active
+        or w.slot == "charm"
+        or w.item.quality != 5
+        or not w.item.set_bonus_stats
+    ):
+        return []
+    pos, _counts = _set_rows(t)
+    if w.item.set_id not in pos:
+        return []
+    skey, mine = pos[w.item.set_id]
+    mask = 0
+    for o in worn:
+        if (
+            o.active
+            and o.slot != "charm"
+            and o.item.quality == 5
+            and o.item.set_id in pos
+        ):
+            oskey, opos = pos[o.item.set_id]
+            if oskey == skey:
+                mask |= 1 << opos
+    row = t.sets[w.item.set_id]
+    func = _int(row.get("add func", ""))
+    on: set[int] = set()
+    if func == 2:
+        n = bin(mask).count("1")
+        on = set(range(n - 1))
+    elif func == 1:
+        for i in range(6):
+            if i != mine and mask & (1 << i):
+                on.add(i - 1 if i > mine else i)
+    elif (
+        func == 0
+    ):  # no add func: every saved list is always on (D2MOO ItemMods.cpp PROPMODE_SET)
+        on = set(w.item.set_bonus_slots)
+    return [
+        lst
+        for slot, lst in zip(w.item.set_bonus_slots, w.item.set_bonus_stats)
+        if slot in on
+    ]
+
+
+def _set_entries(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict], int]]:
+    """Like set_lists, with each entry's `origin` (`id(w.item)` for a set item's own partial-set
+    bonus lists, 0 for Sets.txt partial/full bonuses and notes)."""
     pos, counts = _set_rows(t)
     active = [
         w
@@ -798,23 +853,8 @@ def set_lists(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict]]]:
             mask |= 1 << pos[w.item.set_id][1]
         n = bin(mask).count("1")
         for w in members:
-            row = t.sets[w.item.set_id]
-            func = _int(row.get("add func", ""))
-            mine = pos[w.item.set_id][1]
-            on = set()
-            if func == 2:
-                on = set(range(n - 1))
-            elif func == 1:
-                for i in range(6):
-                    if i != mine and mask & (1 << i):
-                        on.add(i - 1 if i > mine else i)
-            elif (
-                func == 0
-            ):  # no add func: every saved list is always on (D2MOO ItemMods.cpp PROPMODE_SET)
-                on = set(w.item.set_bonus_slots)
-            for slot, lst in zip(w.item.set_bonus_slots, w.item.set_bonus_stats):
-                if slot in on:
-                    out.append((f"{w.name}: set bonus", "set", lst))
+            for lst in item_set_lists(t, w, worn):
+                out.append((f"{w.name}: set bonus", "set", lst, id(w.item)))
         srow = next(
             (r for r in t.extra("Sets.txt") if r.get("index", "").strip() == skey), None
         )
@@ -837,7 +877,7 @@ def set_lists(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict]]]:
             )
             ranged |= _ranged(srow, f"PMin{num}{ab}", f"PMax{num}{ab}")
         if stats:
-            out.append((f"{name} ({n} items)", "set", stats))
+            out.append((f"{name} ({n} items)", "set", stats, 0))
         if n >= size > 0:
             full: list[dict] = []
             for i in range(1, 9):
@@ -846,12 +886,18 @@ def set_lists(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict]]]:
                 )
                 ranged |= _ranged(srow, f"FMin{i}", f"FMax{i}")
             if full:
-                out.append((f"{name} (full set)", "set", full))
+                out.append((f"{name} (full set)", "set", full, 0))
         if ranged:
             out.append(
-                (f"{name}: a ranged set bonus counts at its minimum", "note", [])
+                (f"{name}: a ranged set bonus counts at its minimum", "note", [], 0)
             )
     return out
+
+
+def set_lists(t: Tables, worn: list[Worn]) -> list[tuple[str, str, list[dict]]]:
+    """The set bonus lists that are on: each set item's own lists, then each set's partial and
+    full bonuses (Sets.txt), once per set."""
+    return [(label, kind, st) for label, kind, st, _origin in _set_entries(t, worn)]
 
 
 def _prop(t: Tables, row: dict, code: str, par: str, lo: str, hi: str) -> list[dict]:
@@ -1078,18 +1124,24 @@ def aura_parts(
 
 
 # ---------------------------------------------------------------- the sheet
-def _add_list(t: Tables, ctx: Ctx, label: str, kind: str, stats: list[dict]) -> None:
-    ctx.parts.extend(_list_parts(t, label, kind, stats))
+def _add_list(
+    t: Tables, ctx: Ctx, label: str, kind: str, stats: list[dict], origin: int = 0
+) -> None:
+    ctx.parts.extend(_list_parts(t, label, kind, stats, origin))
 
 
-def _list_parts(t: Tables, label: str, kind: str, stats: list[dict]) -> list[Part]:
+def _list_parts(
+    t: Tables, label: str, kind: str, stats: list[dict], origin: int = 0
+) -> list[Part]:
     out = []
     for s in stats:
         sd = t.stat(s.get("stat", ""))
         if sd is None or sd.encode in ENCODED:
             continue
         p = int(s.get("param") or 0)
-        out.append(Part(label, kind, sd.name, p, int(s["value"]) << sd.val_shift))
+        out.append(
+            Part(label, kind, sd.name, p, int(s["value"]) << sd.val_shift, origin)
+        )
     return out
 
 
@@ -1103,9 +1155,8 @@ def _own_parts(t: Tables, w: Worn) -> list[Part]:
         ]  # _own_lists: the item's own list, then one per socket, in that order
         out = []
         for n, (label, kind, st) in enumerate(_own_lists(t, w)):
-            for p in _list_parts(t, label, kind, st):
-                p.origin = id(owners[n]) if n < len(owners) else 0
-                out.append(p)
+            origin = id(owners[n]) if n < len(owners) else 0
+            out.extend(_list_parts(t, label, kind, st, origin))
         return out
 
     return _kept("parts", t, w.item, (w.name, w.slot == "charm"), make)
@@ -1287,12 +1338,12 @@ def _build_parts(
     for w in worn:
         if w.active:
             ctx.parts.extend(_own_parts(t, w))
-    for label, kind, st in set_lists(t, worn):
+    for label, kind, st, origin in _set_entries(t, worn):
         if kind == "note":
             if notes is not None and label not in notes:
                 notes.append(label)
             continue
-        _add_list(t, ctx, label, kind, st)
+        _add_list(t, ctx, label, kind, st, origin)
     for w in worn:
         if w.active and t.is_type(w.item.code, "armo"):
             # D2Common Items.cpp ITEMS_ReadStats: every armour gets Armor.txt block as toblock
@@ -1988,15 +2039,13 @@ def _party_who(p: dict, cap: bool | None = None) -> str:
 
 
 # ---------------------------------------------------------------- output
-def _merged(
-    parts, stat: str, param: int = 0, skip: str | None = None
-) -> list[tuple[str, str, int]]:
+def _merged(parts, stat: str, param: int = 0) -> list[tuple[str, str, int]]:
     """(label, kind, raw) of the parts of one stat, one row per label. Two items of one name (seven magic Small
     Charms, the two Ber Runes of a runeword) are one row that says how many: "7 x Small Charm"."""
     merged: dict[tuple[str, str], int] = {}
     items: dict[tuple[str, str], set] = {}
     for p in parts:
-        if p.stat == stat and p.param == param and p.source != skip:
+        if p.stat == stat and p.param == param:
             k = (p.source, p.kind)
             merged[k] = merged.get(k, 0) + p.raw
             if p.origin:
@@ -2204,16 +2253,17 @@ def _bp_uncached(
     return out
 
 
-def weapon_own_ias(t: Tables, w: Worn | None) -> int:
-    """IAS on the weapon itself, its sockets included: a shapeshifted attack is timed by it
-    (D2Common_11043 through ITEMS_GetWeaponAttackSpeed reads the weapon's own stat list)."""
+def weapon_own_ias(
+    t: Tables, w: Worn | None, worn: list[Worn] | tuple[Worn, ...] = ()
+) -> int:
+    """IAS on the weapon itself, its sockets and active partial-set bonuses included: a shapeshifted
+    attack is timed by it (D2Common_11043 through ITEMS_GetWeaponAttackSpeed reads the weapon's own
+    stat list)."""
     if w is None:
         return 0
+    lists = [st for _n, _k, st in _own_lists(t, w)] + item_set_lists(t, w, worn)
     return sum(
-        x["value"]
-        for _n, _k, st in _own_lists(t, w)
-        for x in st
-        if x["stat"] == "item_fasterattackrate"
+        x["value"] for st in lists for x in st if x["stat"] == "item_fasterattackrate"
     )
 
 
@@ -2324,7 +2374,7 @@ def _defense(
     for w in worn:
         if not w.active or w.slot == "charm":
             continue
-        d = item_defense(t, w)
+        d = item_defense(t, w, worn)
         if d is None:
             continue
         item_def += d["base"] + d["from_enhanced"]
@@ -2458,12 +2508,17 @@ def holy_shield_percent(
     )
 
 
-def _weapon(t: Tables, weapon_w: Worn | None, notes: list[str]) -> dict | None:
+def _weapon(
+    t: Tables,
+    weapon_w: Worn | None,
+    notes: list[str],
+    worn: list[Worn] | tuple[Worn, ...] = (),
+) -> dict | None:
     """The worn weapon's own damage (weapon_damage, Forge #260), for the character and the merc."""
     if not weapon_w:
         return None
     weapon_code = weapon_w.item.code.strip()
-    wd = weapon_damage(t, weapon_w) or {}
+    wd = weapon_damage(t, weapon_w, worn) or {}
     d = t.item(weapon_code)
     two = bool(d and d.twohanded) or bool(d and not d.maxdam and d.twohandmaxdam)
     use = "two_handed" if two and "two_handed" in wd else "one_handed"
@@ -2555,14 +2610,14 @@ def _assemble(
         None,
     )
     form = t.skill_name(form_sid) if form_sid is not None else None
-    w_ias = weapon_own_ias(t, weapon_w)
+    w_ias = weapon_own_ias(t, weapon_w, worn)
     other = left if weapon_w is right else right  # the other hand's item, weapon or not
     offhand_code = (
         other.item.code.strip()
         if other and t.is_type(other.item.code, "weap")
         else None
     )
-    off_ias = weapon_own_ias(t, other) if offhand_code else 0
+    off_ias = weapon_own_ias(t, other, worn) if offhand_code else 0
     if (
         o.keep is not None
     ):  # the same breakpoint inputs, for the damage simulator's rates
@@ -2679,7 +2734,7 @@ def _assemble(
 
     # damage and defense
     dmg = _damage(ctx)
-    weapon = _weapon(t, weapon_w, notes)
+    weapon = _weapon(t, weapon_w, notes, worn)
     dex = total(ctx, "dexterity")
     defense = _defense(t, ctx, worn, holy_shield_percent(t, ctx, worn, levels, hard))
     cs = t.charstat(ch.class_id)
@@ -2808,7 +2863,7 @@ def _assemble(
         total(ctx, "tohit"),  # D1069.2
         _sources(ctx, "tohit"),
     )
-    out["advanced"]["base_damage"] = _unit_damage(t, ctx, weapon_w)
+    out["advanced"]["base_damage"] = _unit_damage(t, ctx, weapon_w, worn)
     btn = _buttons(ch, ws)
     out["advanced"]["ias_frames"] = _ias_frames(
         t,
@@ -3800,16 +3855,21 @@ def _lists_off(t: Tables, ctx: Ctx, worn, off: list) -> Ctx:
     for w in off:
         if w is None or not w.active:
             continue
-        for label, kind, st in _own_lists(t, w):
-            _add_list(t, gone, label, kind, related(st))
-    bonus = {f"{w.name}: set bonus" for w in off if w is not None and w.active}
-    for label, kind, st in set_lists(t, worn):
-        if label in bonus:
-            _add_list(t, gone, label, kind, related(st))
+        owners = [w.item, *w.item.children]
+        for n, (label, kind, st) in enumerate(_own_lists(t, w)):
+            origin = id(owners[n]) if n < len(owners) else 0
+            _add_list(t, gone, label, kind, related(st), origin)
+        for st in item_set_lists(t, w, worn):
+            _add_list(t, gone, f"{w.name}: set bonus", "set", related(st), id(w.item))
     left = list(ctx.parts)
     for part in gone.parts:
         if part in left:
             left.remove(part)
+        elif part.origin:
+            plain = copy.copy(part)
+            plain.origin = 0
+            if plain in left:
+                left.remove(plain)
     out = copy.copy(ctx)
     out.parts = left
     _rebuild(out)
@@ -4099,18 +4159,29 @@ ADVANCED_STATS = (
 )
 
 
-def _unit_damage(t: Tables, ctx: Ctx, weapon_w) -> dict:
+def _unit_damage(
+    t: Tables, ctx: Ctx, weapon_w, worn: list[Worn] | tuple[Worn, ...] = ()
+) -> dict:
     """The unit's mindamage / maxdamage (21, 22) and secondary_mindamage / secondary_maxdamage (23, 24) as the game
     holds them, which BH's "Base Damage: 1h: 2h:" line reads: the worn weapon's own damage (weapon_damage: base,
     ethereal, its enhanced damage and its own flat damage) + the flat damage of every other item, charm and skill."""
-    wd = (weapon_damage(t, weapon_w) or {}) if weapon_w else {}
+    wd = (weapon_damage(t, weapon_w, worn) or {}) if weapon_w else {}
     own = weapon_w.name if weapon_w else None
+    own_origins = (
+        {id(weapon_w.item), *(id(c) for c in weapon_w.item.children)}
+        if weapon_w
+        else set()
+    )
+    own_sources = {own, f"{own}: set bonus"} if weapon_w else set()
+    other_parts = [
+        p
+        for p in ctx.parts
+        if not (p.origin in own_origins if p.origin else p.source in own_sources)
+    ]
 
     def other(stat: str) -> int:
         return sum(
-            p.raw
-            for p in ctx.parts
-            if p.stat == stat and not p.param and p.source != own
+            p.raw for p in other_parts if p.stat == stat and not p.param
         ) >> _shift(t, stat)
 
     out, src = {}, []
@@ -4130,7 +4201,7 @@ def _unit_damage(t: Tables, ctx: Ctx, weapon_w) -> dict:
                 }
             )
         for stat, word in ((mn, "minimum"), (mx, "maximum")):
-            for label, kind, raw in _merged(ctx.parts, stat, 0, skip=own):
+            for label, kind, raw in _merged(other_parts, stat, 0):
                 if raw >> _shift(t, stat):
                     src.append(
                         {
@@ -4307,12 +4378,12 @@ def compute_merc(
         for w in worn:
             if w.active:
                 ctx.parts.extend(_own_parts(t, w))
-        for lbl, kind, st in set_lists(t, worn):
+        for lbl, kind, st, origin in _set_entries(t, worn):
             if kind == "note":
                 if lbl not in notes:
                     notes.append(lbl)
                 continue
-            _add_list(t, ctx, lbl, kind, st)
+            _add_list(t, ctx, lbl, kind, st, origin)
         for w in worn:
             if w.active and t.is_type(w.item.code, "armo"):
                 row = _armor_row(t, w.item.code)
@@ -4507,7 +4578,7 @@ def compute_merc(
                 "mod 19, which PD2 keeps; every merc but Act 1's): the weapon damage below is the "
                 "weapon's own, its damage per hit counts it twice (D791.1)."
             )
-    weapon = _weapon(t, weapon_w, notes)
+    weapon = _weapon(t, weapon_w, notes, worn)
     from . import damage  # the merc's damage per hit (Forge #326, D326.1)
 
     dph = damage.merc_compute(
