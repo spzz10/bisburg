@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 
+from .. import forge
 from ..sheet import _ratio
 from ..tables import CLASSES, ItemDef, Tables
 from ..tooltip import (
@@ -259,6 +260,21 @@ def _random_class_line(val: int, mn: int, mx: int) -> str:
     return f"+{val} to the skills of one random class: {', '.join(names) or f'class #{lo}-{hi}'}"
 
 
+def _sorc_random_skill_line(t: Tables, par: int, mn: int, mx: int) -> str:
+    """PD2's func 25 (Ormus' Robes): +par to one of 20 Sorceress skills (forge.SORC_RANDOM_SKILLS) and a
+    chance to cast it when casting, at the chance (min) and level (max) the skill sets
+    (forge.sorc_random_skill_ctc: 67% of the chance with a cooldown, a lower level the later it is learnt)."""
+    head = (
+        f"+{par} to one random Sorceress skill" if par else "One random Sorceress skill"
+    )
+    each = []
+    for sid in forge.SORC_RANDOM_SKILLS:
+        chance, lvl = forge.sorc_random_skill_ctc(t, sid, mn, mx)
+        name = (_skill_name(t, sid) if sid in t.skills else "") or f"Skill {sid}"
+        each.append(f"{name} ({chance}% level {lvl})" if chance else name)
+    return f"{head}, with a chance to cast it when casting a skill: {', '.join(each)}"
+
+
 def _render_props(c: _Ctx, props: list[tuple[str, str, int, int]]) -> _Rendered:
     t, R = c.t, _Rendered()
     for code, par_raw, mn, mx in props:
@@ -284,6 +300,9 @@ def _render_props(c: _Ctx, props: list[tuple[str, str, int, int]]) -> _Rendered:
             continue
         if fset == {36}:
             R.text.append(_random_class_line(funcs[0][2], mn, mx))
+            continue
+        if fset == {25}:
+            R.text.append(_sorc_random_skill_line(t, par, mn, mx))
             continue
         if fset == {23}:  # PropertyFunc23: makes the item ethereal
             R.text.append("Ethereal")

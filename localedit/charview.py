@@ -1331,6 +1331,17 @@ def _choice_options(t, r: dict) -> list[dict] | None:
     funcs = {(row.get(f"func{i}") or "").strip() for i in range(1, 8)}
     if "36" in funcs and hi < len(CLASSES):
         return [{"value": v, "label": CLASSES[v]} for v in range(lo, hi + 1)]
+    if "25" in funcs and hi < len(forge.SORC_RANDOM_SKILLS):
+        # Ormus' Robes: the roll is an index into PD2's 20 random Sorceress skills
+        return [
+            {
+                "value": v,
+                "label": (tooltip.clean(t.skill_name(sid)) if sid in t.skills else "")
+                or f"Skill {sid}",
+            }
+            for v in range(lo, hi + 1)
+            for sid in (forge.SORC_RANDOM_SKILLS[v],)
+        ]
     if "12" in funcs:
         return [
             {

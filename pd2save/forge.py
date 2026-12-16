@@ -150,9 +150,9 @@ def perfect(lo: int, hi: int) -> int:
 
 
 # Funcs whose min/max columns are not a signed value (skill on event: chance and level; charges: count and
-# level, a negative count being a formula; random skill or class: the roll picks one), so they say nothing
-# about which way a property is better.
-_NO_SIGN = {11, 12, 19, 36}
+# level, a negative count being a formula; random skill or class: the roll picks one; a random Sorceress
+# skill with its cast chance and level), so they say nothing about which way a property is better.
+_NO_SIGN = {11, 12, 19, 25, 36}
 
 
 def better_direction(t: Tables, code: str) -> int:
@@ -214,9 +214,37 @@ def better_direction(t: Tables, code: str) -> int:
 
 # funcs whose value comes from min..max (13 = a durability percent: its stat, and the item's durability is
 # set to its new maximum, ITEMMODS_PropertyFunc13)
-ROLLING = {1, 2, 3, 5, 6, 7, 8, 10, 12, 13, 14, 17, 21, 22, 24, 36}
+ROLLING = {1, 2, 3, 5, 6, 7, 8, 10, 12, 13, 14, 17, 21, 22, 24, 25, 36}
 FIXED = {11, 15, 16, 19, 20, 23}  # funcs whose min/max are not a roll
 SUPPORTED = ROLLING | FIXED
+
+# PD2's func 25 (Properties.txt sorc-skill-rand-ctc, Ormus' Robes): the roll is an index into these 20
+# Sorceress attack skills; the item gets +par to that skill and a chance to cast it when casting
+# (`sorc_random_skill_ctc`). Ice Bolt, Ice Blast, Frost Nova, Glacial Spike, Blizzard, Ice Barrage, Frozen
+# Orb, Charged Bolt, Lightning, Nova, Chain Lightning, Telekinesis, Fire Bolt, Fire Ball, Blaze, Fire Wall,
+# Meteor, Lesser Hydra, Hydra, Combustion.
+SORC_RANDOM_SKILLS = (
+    39,
+    45,
+    44,
+    55,
+    59,
+    369,
+    64,
+    38,
+    49,
+    48,
+    53,
+    43,
+    36,
+    47,
+    46,
+    51,
+    56,
+    383,
+    62,
+    376,
+)
 
 
 def _skill_param(t: Tables, raw: str) -> int:
@@ -235,6 +263,21 @@ def _cdiv(a: int, b: int) -> int:
     """a / b as the game's C code divides: toward zero."""
     q = abs(a) // abs(b)
     return q if (a < 0) == (b < 0) else -q
+
+
+def sorc_random_skill_ctc(
+    t: Tables, skill_id: int, base_chance: int, base_level: int
+) -> tuple[int, int]:
+    """(chance, level) of func 25's cast-on-cast skill: a skill with a cooldown (Skills.txt delay: Blaze, Fire
+    Wall, Blizzard, Meteor, Combustion) casts at 67% of the chance (min column), and the level (max column)
+    drops by one for every 6 required levels past 6, each division toward zero: Ormus' Robes (12, 26) casts
+    Frozen Orb (required level 30) at 12% and level 22, Meteor (24, delay) at 8% and level 23."""
+    row = t.skills.get(skill_id)
+    if row is None:
+        return base_chance, base_level
+    chance = _cdiv(base_chance * 67, 100) if _i(row.get("delay")) > 0 else base_chance
+    lvl = base_level + _cdiv(_i(row.get("reqlevel")) - 6, -6)
+    return chance, lvl
 
 
 def _skill_level_from_ilvl(t: Tables, skill: int, mx: int, ilvl: int) -> int:
@@ -289,6 +332,9 @@ class Prop:
         # (Baranar's Star's and Winter's cold length stop at 255: coldlength is 8 bits). min and max
         # stay as they are: funcs 15 and 16 save them (Adds 50-300 cold damage).
         lo, hi = min(self.min, self.max), max(self.min, self.max)
+        if any(f == 25 for f, _, _ in self.funcs):
+            # func 25: min and max are the cast chance and level; the roll is the skill's index
+            lo, hi = 0, len(SORC_RANDOM_SKILLS) - 1
         self._lo, self._hi = lo, hi
         if not self.par:
             for f, stat, _ in self.funcs:
@@ -392,6 +438,18 @@ class Prop:
                 tooltip._add(t, tmp, stat, chance, (self.par << 6) | (lvl & 0x3F))
             elif func == 12:  # random skill: the roll picks the skill, par is its level
                 tooltip._add(t, tmp, stat, self.par, v)
+            elif (
+                func == 25
+            ):  # random Sorceress skill: the roll picks it (SORC_RANDOM_SKILLS), +par
+                # to it and a chance to cast it on casting
+                sid = SORC_RANDOM_SKILLS[v]
+                chance, lvl = sorc_random_skill_ctc(t, sid, self.min, self.max)
+                if self.par:
+                    tooltip._add(t, tmp, "item_singleskill", self.par, sid)
+                if chance:
+                    tooltip._add(
+                        t, tmp, "item_skilloncast", chance, (sid << 6) | (lvl & 0x3F)
+                    )
             elif func == 14:  # sockets
                 state["sockets"] = v if v > 0 else self.par
             elif func == 15:

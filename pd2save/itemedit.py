@@ -532,8 +532,8 @@ class Roll:
 
     @property
     def choice(self) -> bool:
-        """The roll picks a skill or a class (funcs 12, 36), so no end of it is better."""
-        return any(f in (12, 36) for f, _, _ in getattr(self.prop, "funcs", ()))
+        """The roll picks a skill or a class (funcs 12, 25, 36), so no end of it is better."""
+        return any(f in (12, 25, 36) for f, _, _ in getattr(self.prop, "funcs", ()))
 
     @property
     def editable(self) -> bool:
@@ -1186,7 +1186,11 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
             e["choice"] = True
             e["note"] = (
                 "this roll picks "
-                + ("a skill" if any(f == 12 for f, _, _ in r.prop.funcs) else "a class")
+                + (
+                    "a skill"
+                    if any(f in (12, 25) for f, _, _ in r.prop.funcs)
+                    else "a class"
+                )
                 + "; no value is better than another"
             )
             e.pop("perfect_value")

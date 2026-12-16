@@ -2888,13 +2888,14 @@ class Resolver:
         return spec, named + said
 
     def _choice(self, r: dict) -> bool:
-        """A roll that picks a skill or a class (funcs 12, 36: Spiritkeeper, Hellfire Torch): no end of it is
-        the lowest. The edit preview marks it; a forge preview's roll is known by its property."""
+        """A roll that picks a skill or a class (funcs 12, 25, 36: Spiritkeeper, Ormus' Robes, Hellfire Torch):
+        no end of it is the lowest. The edit preview marks it; a forge preview's roll is known by its property."""
         if r.get("choice"):
             return True
         row = self.t.properties.get(str(r.get("property", "")).strip().lower()) or {}
         return any(
-            str(row.get(f"func{i}", "")).strip() in ("12", "36") for i in range(1, 8)
+            str(row.get(f"func{i}", "")).strip() in ("12", "25", "36")
+            for i in range(1, 8)
         )
 
     def _class_keys(self, spec: dict) -> set:
@@ -3011,13 +3012,10 @@ class Resolver:
         """{roll key: value} for the stats the player chose on a new item, each matched to the item's own rolls
         as the edit command matches them (itemwords.pick). A stat the item does not roll, a tie, or a number
         out of the roll's range is an Ask naming what it can be, with one choice: the same request at the range's
-        end (_to_range); nothing is clamped without that click. A class-skill roll (the
-        Hellfire Torch's class) is not a number a player chooses."""
-        rolls = [
-            r
-            for r in rolls
-            if not str(r.get("property", "")).startswith("randclassskill")
-        ]
+        end (_to_range); nothing is clamped without that click. A roll that picks a skill or a class (the
+        Hellfire Torch's class, Ormus' Robes' Sorceress skill) is not a number a player chooses: "with 15 fire"
+        on Ormus' Robes is its Fire Skill Damage, not a rolled Fire Bolt."""
+        rolls = [r for r in rolls if not self._choice(r)]
         fixed: dict = {}
         out: list = []
         for s in chosen:

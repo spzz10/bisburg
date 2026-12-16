@@ -67,7 +67,7 @@ def roll_range(prop) -> tuple[int, int, int] | None:
     is not a variable roll (fixed, a single value, or a pick of a skill or class)."""
     if hasattr(prop, "rolls") and not prop.rolls():
         return None
-    if any(f in (12, 36) for f, _, _ in getattr(prop, "funcs", ())):
+    if any(f in (12, 25, 36) for f, _, _ in getattr(prop, "funcs", ())):
         return None
     if prop.lo == prop.hi:
         return None
