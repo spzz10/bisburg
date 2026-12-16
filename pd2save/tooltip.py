@@ -729,7 +729,7 @@ def line_marks(
 # A gem or rune in a socket carries no stats in the save: the game gives the item the mods
 # of its Gems.txt row for the item's `gemapplytype` (0 weapon, 1 helm/armor, 2 shield),
 # each a Properties.txt code turned into stats by the property's func columns. The funcs
-# below follow D2MOO D2Common/src/Items/ItemMods.cpp (ITEMMODS_PropertyFunc01-21).
+# below follow D2MOO D2Common/src/Items/ItemMods.cpp (ITEMMODS_PropertyFunc01-24).
 
 GEM_SLOTS = ("weapon", "helm", "shield")
 
@@ -752,19 +752,35 @@ def _damage(
     value: int,
     one: str,
     two: str,
+    throw: bool = True,
 ) -> None:
     """PropertyFunc05/06: +min or +max damage goes to the one-hand stat unless the item is a
-    weapon with two-hand damage only, and to the two-hand stat unless it is a weapon with
-    one-hand damage only (the throw-damage copy has no tooltip line and is left out). A value that would
+    weapon with two-hand damage only, to the two-hand stat unless it is a weapon with
+    one-hand damage only, and to the throw-damage stat on non-weapons and throwing weapons
+    (omitted when `throw=False` for legacy items saved without it). A value that would
     take a base damage below 0 is that damage's minus (D2Common 6FD98630, D691.6)."""
     mind, twod = (d.mindam, d.twohandmindam) if d else (0, 0)
     if one == "maxdamage" and d:
         mind, twod = d.maxdam, d.twohandmaxdam
-    floor = lambda base: -base if base > 0 and base + value <= 0 else value
+
+    def floor(base: int) -> int:
+        return -base if base > 0 and base + value <= 0 else value
+
     if not is_weapon or mind or not twod:
         _add(t, out, one, floor(mind))
     if not is_weapon or twod or not mind:
         _add(t, out, two, floor(twod))
+    if throw and (
+        not is_weapon
+        or (
+            d is not None
+            and _int(t.type_row.get(d.type.strip(), {}).get("Throwable", "")) == 1
+        )
+    ):
+        misd = (
+            (d.minmisdam if one == "mindamage" else d.maxmisdam) if d is not None else 0
+        )
+        _add(t, out, "item_throw_" + one, floor(misd))
 
 
 def property_stats(
@@ -790,8 +806,8 @@ def property_stats(
         stat = row.get(f"stat{i}", "").strip()
         if not func:
             continue
-        if func in (1, 2, 8):
-            _add(t, out, stat, lo, param)
+        if func in (1, 2, 8, 13):  # param 0: D2Common does not pass par (D691.6)
+            _add(t, out, stat, lo)
             prev = lo
         elif (
             func == 21
@@ -810,10 +826,14 @@ def property_stats(
         elif func == 22:  # +level to one skill (oskill): par = skill
             _add(t, out, stat, lo, param)
             prev = lo
+        elif func == 24:  # reanimate / state: value prev or lo, param = par
+            _add(t, out, stat, prev if i > 1 and prev else lo, param)
+            prev = prev or lo
         elif (
             func == 3
         ):  # the previous func's value again (res-all: fire, then the others)
-            _add(t, out, stat, prev or lo, param)
+            _add(t, out, stat, prev or lo)
+            prev = prev or lo
         elif func == 5:
             _damage(t, out, item, is_weapon, lo, "mindamage", "secondary_mindamage")
             prev = lo

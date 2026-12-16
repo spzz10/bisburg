@@ -575,12 +575,6 @@ def _mod_stats(
             else ("maxdamage", "secondary_maxdamage")
         )
         tooltip._damage(t, tmp, bdef, is_weapon, _int(vals[0], name), one, two)
-        if bdef is not None and (
-            bdef.minmisdam or bdef.maxmisdam
-        ):  # throwing weapons: the throw copy
-            tooltip._add(
-                t, tmp, "item_throw_" + one.split("_")[-1], _int(vals[0], name)
-            )
         for e in tmp:
             out[(e["id"], e.get("param", 0))] = (
                 out.get((e["id"], e.get("param", 0)), 0) + e["value"]

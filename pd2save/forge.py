@@ -388,11 +388,6 @@ class Prop:
         v = self.perfect if value is None else value
         prev = v
         tmp: list[dict] = []
-        throw = throw and (
-            not is_weapon
-            or bdef is not None
-            and _i(t.type_row.get(bdef.type.strip(), {}).get("Throwable")) == 1
-        )
 
         def damage(value: int, one: str, two: str) -> None:
             # funcs 5 and 6 (6FD987C0, 6FD98630) also add the throw damage 159/160, floored by the base's
@@ -400,19 +395,7 @@ class Prop:
             # (6FD74C30): the same add as 160 at 6FD9879D, which the S14 game saved on its Throwing Axe of
             # Gore (22 = 160 = 8, D737.5), so on a charm or jewel too (D804.2). `throw=False` leaves them out
             # for an item saved without them (an older writer's, D691.7).
-            tooltip._damage(t, tmp, bdef, is_weapon, value, one, two)
-            if throw:
-                base = (
-                    (bdef.minmisdam if one == "mindamage" else bdef.maxmisdam)
-                    if bdef is not None
-                    else 0
-                )
-                tooltip._add(
-                    t,
-                    tmp,
-                    "item_throw_" + one,
-                    -base if base > 0 and base + value <= 0 else value,
-                )
+            tooltip._damage(t, tmp, bdef, is_weapon, value, one, two, throw=throw)
 
         for func, stat, val in self.funcs:
             if func in (1, 2, 8, 13):  # param 0: the game does not pass par (D691.6)
