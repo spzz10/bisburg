@@ -1309,6 +1309,69 @@ class SaveManager:
                 pass
         return out
 
+    def _worn_set_lists(
+        self,
+        items: list[Item],
+        owner: Character | None = None,
+        merc_info: dict | None = None,
+        merc_level: int | None = None,
+    ) -> dict[int, list[list[dict]]]:
+        """{id(item): its partial-set bonus lists that are on} for each worn set item of `items`, as the
+        sheet counts them (sheet.item_set_lists after the requirement check): the character `owner`'s
+        weapon set in use, and the other set's hands against that set; or the mercenary of type
+        `merc_info` at `merc_level` (sheet.compute_merc). Empty when nothing worn is a set item or the
+        sheet cannot be worked out (the item list must never fail on it)."""
+        if not any(
+            it.mode == MODE_EQUIPPED and it.quality == 5 and it.set_bonus_stats
+            for it in items
+        ):
+            return {}
+        t = self.tables
+        out: dict[int, list[list[dict]]] = {}
+        try:
+            if owner is not None:
+                ws_active = 2 if sheetmod._active_set(owner) == 1 else 1
+                _, worn_active = sheetmod._eval_worn_reqs(owner, t, items, ws_active)
+                for w in worn_active:
+                    if w.slot != "charm" and w.reason != sheetmod.OTHER_SET:
+                        out[id(w.item)] = sheetmod.item_set_lists(t, w, worn_active)
+                other = sheetmod.HANDS[3 - ws_active]
+                if any(
+                    it.mode == MODE_EQUIPPED
+                    and it.quality == 5
+                    and it.set_bonus_stats
+                    and it.location in other
+                    for it in items
+                ):
+                    _, worn_other = sheetmod._eval_worn_reqs(
+                        owner, t, items, 3 - ws_active
+                    )
+                    for w in worn_other:
+                        if w.slot != "charm" and w.item.location in other:
+                            out[id(w.item)] = sheetmod.item_set_lists(t, w, worn_other)
+            elif merc_info is not None and merc_level is not None:
+                ctx = sheetmod.Ctx(
+                    t=t,
+                    level=merc_level,
+                    class_id=0,
+                    ops=sheetmod._op_table(t),
+                    player=False,
+                    mon_class=int(merc_info.get("class", -1)),
+                    base=sheetmod.merc_base(t, merc_info, merc_level),
+                    lean=True,
+                )
+                worn = sheetmod.gather(t, items, 1)
+                sheetmod._build_parts(t, ctx, worn, 0)
+                sheetmod.check_requirements(
+                    t, ctx, worn, lambda: sheetmod._build_parts(t, ctx, worn, 0)
+                )
+                for w in worn:
+                    if w.slot != "charm":
+                        out[id(w.item)] = sheetmod.item_set_lists(t, w, worn)
+        except Exception:  # noqa: BLE001 - a sheet that cannot be worked out must not stop the item list
+            return {}
+        return out
+
     def _items_view(
         self,
         items: list[Item],
@@ -1316,12 +1379,15 @@ class SaveManager:
         level: int | None = None,
         owner: Character | None = None,
         class_id: int | None = None,
+        merc_info: dict | None = None,
     ) -> list[dict]:
         """Items as described for display; `level` = the owning character's level (per-level
         stats read as in game), None for the shared stash. `owner`: the character whose inventory
         they are in, whose missing life % the missing-life radius line shows (D1195.1); None (the
         shared stash, a mercenary) shows the stored value. `class_id`: the class for the level requirement when
-        there is no `owner` (a corpse's items); None is the game's non-player case."""
+        there is no `owner` (a corpse's items); None is the game's non-player case. `merc_info`: the
+        mercenary type (merc.types) whose gear `items` is, at `level`. A worn set item's header values
+        count the partial-set bonus lists that are on for its wearer (_worn_set_lists)."""
         t = self.tables
         keys = item_keys(items)
         missing = None
@@ -1331,9 +1397,18 @@ class SaveManager:
             except Exception:  # noqa: BLE001 - a sheet that cannot be worked out must not stop the item list
                 missing = None
         cls = owner.class_id if owner is not None else class_id
+        active_sets = self._worn_set_lists(
+            items, owner=owner, merc_info=merc_info, merc_level=level
+        )
         out = [
             dict(
-                it.describe(t, level, missing_life=missing, class_id=cls),
+                it.describe(
+                    t,
+                    level,
+                    missing_life=missing,
+                    class_id=cls,
+                    active_set_lists=active_sets.get(id(it)),
+                ),
                 index=i,
                 key=keys[i],
             )
@@ -4838,6 +4913,35 @@ class SaveManager:
             )
         return parse_item(bytes(ch.raw), 0, t)[0]
 
+    def _edit_set_lists(
+        self, obj, merc: bool, items: list[Item], it: Item, new: Item
+    ) -> tuple[list[list[dict]] | None, list[list[dict]] | None]:
+        """The partial-set bonus lists that are on for an edited worn set item of a character or its
+        mercenary, before (`it` among `items`) and after (`new` in its place) the edit (_worn_set_lists);
+        (None, None) for any other item, which describe then reads as nobody's."""
+        if not (
+            isinstance(obj, Character)
+            and it.mode == MODE_EQUIPPED
+            and it.quality == 5
+            and it.set_bonus_stats
+        ):
+            return None, None
+        if merc:
+            try:
+                st = self._merc_state(obj, self._merc_types())
+            except Refused:
+                st = None
+            if st is None:
+                return None, None
+            kw: dict = {"merc_info": st["info"], "merc_level": st["level"]}
+        else:
+            kw = {"owner": obj}
+        after = [new if o is it else o for o in items]
+        return (
+            self._worn_set_lists(items, **kw).get(id(it)),
+            self._worn_set_lists(after, **kw).get(id(new)),
+        )
+
     def _edit_result(
         self,
         it: Item,
@@ -4846,13 +4950,19 @@ class SaveManager:
         level: int | None,
         placed_removed: list[tuple[Item, str]] = (),
         class_id: int | None = None,
+        set_lists: tuple = (None, None),
     ) -> dict:
         """`class_id`: the owning character's class for the level requirement (None for an item of the
-        mercenary or the shared stash, the game's non-player case)."""
+        mercenary or the shared stash, the game's non-player case). `set_lists`: the partial-set bonus
+        lists that are on for the item before and after the edit (_edit_set_lists)."""
         t = self.tables
         return {
-            "before": it.describe(t, level, class_id=class_id),
-            "after": new.describe(t, level, class_id=class_id),
+            "before": it.describe(
+                t, level, class_id=class_id, active_set_lists=set_lists[0]
+            ),
+            "after": new.describe(
+                t, level, class_id=class_id, active_set_lists=set_lists[1]
+            ),
             "changes": pl.changes,
             "rolls": pl.rolls,
             "options": pl.options,
@@ -4867,7 +4977,7 @@ class SaveManager:
     ) -> dict:
         """The item as it is and as `changes` would make it, its rolls (range, value, perfect, editable)
         and what else can be changed. Writes nothing; `changes` in the answer is what item_edit takes."""
-        _, obj, _, _, _, it, pl, new, level, _, _, placed_removed = self._edit(
+        _, obj, items, _, _, it, pl, new, level, _, _, placed_removed = self._edit(
             owner, key, changes, merc, write=False
         )
         cls = (
@@ -4875,7 +4985,8 @@ class SaveManager:
             if _bool(merc, "merc") or isinstance(obj, SharedStash)
             else obj.class_id
         )
-        res = self._edit_result(it, pl, new, level, placed_removed, cls)
+        sets = self._edit_set_lists(obj, _bool(merc, "merc"), items, it, new)
+        res = self._edit_result(it, pl, new, level, placed_removed, cls, sets)
         res["key"] = key
         return res
 
@@ -4957,7 +5068,8 @@ class SaveManager:
             if _bool(merc, "merc") or isinstance(obj, SharedStash)
             else obj.class_id
         )
-        res.update(self._edit_result(it, pl, new, level, placed_removed, cls))
+        sets = self._edit_set_lists(obj, _bool(merc, "merc"), old_items, it, new)
+        res.update(self._edit_result(it, pl, new, level, placed_removed, cls, sets))
         res["key"] = item_keys(items)[items.index(new)]
         return res
 
@@ -5370,7 +5482,7 @@ class SaveManager:
                 ),
                 "stats": st["stats"],
                 "skills": mercmod.skills(t, info, level),
-                "items": self._items_view(items, level=level),
+                "items": self._items_view(items, level=level, merc_info=info),
             }
         )
         return out

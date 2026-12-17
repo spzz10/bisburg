@@ -632,12 +632,16 @@ class Item:
         rolls: bool = True,
         missing_life: int | None = None,
         class_id: int | None = None,
+        active_set_lists: list[list[dict]] | None = None,
     ) -> dict:
         """Display data. `level`: the owning character's level, for per-level stats (None
         for the shared stash and the mercenary). `class_id`: the owning character's class, for
         the level requirement only (None for the shared stash and the mercenary). `rolls`: add each variable roll's legal range
         (rollquality.item_rolls; False when only the name is wanted). `missing_life`: the owner's
-        missing life %, for the missing-life radius line (None: the stored value, as for no owner)."""
+        missing life %, for the missing-life radius line (None: the stored value, as for no owner).
+        `active_set_lists`: the item's partial-set bonus lists that are on where it is worn
+        (sheet.item_set_lists), counted in the header values; None for an item nobody wears, where
+        only a set row without `add func` has its lists on (_active_set_lists)."""
         base = tooltip.clean(t.item_name(self.code)) if self.code else ""
         name = self._name(t, base)
         bdef = t.item(self.code) if self.code else None
@@ -697,7 +701,10 @@ class Item:
                 tooltip.clean(t.automagic_name(self.automagic)) or f"#{self.automagic}"
             )
         own = self.tooltip_stats(t)
-        d.update(self._header(t, bdef, own))
+        active = (
+            self._active_set_lists(t) if active_set_lists is None else active_set_lists
+        )
+        d.update(self._header(t, bdef, own, active))
         ctx = self.line_context(missing_life)
         if self.set_bonus_stats:
             d["set_lines"] = [
@@ -735,9 +742,24 @@ class Item:
                 ]
         return d
 
-    def _header(self, t: Tables, bdef, own: list[dict]) -> dict:
+    def _active_set_lists(self, t: Tables) -> list[list[dict]]:
+        """The partial-set bonus lists of a set item nobody wears that are on anyway: all of them for a
+        SetItems.txt row without `add func` (D2MOO ItemMods.cpp PROPMODE_SET, as sheet.item_set_lists
+        reads it), none otherwise (an `add func` 1 or 2 list needs other pieces of the set worn)."""
+        if (
+            self.quality != 5
+            or not self.set_bonus_stats
+            or not 0 <= self.set_id < len(t.sets)
+        ):
+            return []
+        if _int0(t.sets[self.set_id].get("add func", "")) != 0:
+            return []
+        return list(self.set_bonus_stats)
+
+    def _header(self, t: Tables, bdef, own: list[dict], active_set=()) -> dict:
         """The tooltip's header values with the item's stats counted in (`own`: tooltip_stats,
-        its own lists and what its sockets add), as the game draws them.
+        its own lists and what its sockets add; `active_set`: its partial-set bonus lists that are
+        on, as describe works them out), as the game draws them.
 
         `damage`, per way of using a weapon ("one", "two", "throw"): the base (x 5/4 when
         ethereal), plus enhanced damage of that base (truncated toward zero), plus the flat
@@ -746,12 +768,14 @@ class Item:
         sheet.item_defense, only when they change it (`defense` stays the saved value).
         `durability`: the current value against STATLIST_GetMaxDurabilityFromUnit, as
         itemedit._effective_maxdur reads it, the sockets counted in (a Superior item's 69/69,
-        not 69/60); the saved pair stays on the item. `indestructible`: the item has the
-        stat (the game then draws no durability)."""
+        not 69/60) and of the partial-set bonus lists only those that are on; the saved pair
+        stays on the item. `indestructible`: the item has the stat (the game then draws no
+        durability). Every value counts the partial-set bonus lists that are on (`active_set`)."""
         from .sheet import ETHEREAL_DAMAGE, _ratio  # sheet imports this module
 
+        counted = own + [s for lst in active_set for s in lst]
         agg: dict[str, int] = {}
-        for x in own:
+        for x in counted:
             if not x.get("param"):
                 agg[x["stat"]] = agg.get(x["stat"], 0) + x["value"]
         out: dict = {}
@@ -781,11 +805,10 @@ class Item:
             if total != base:
                 out["total_defense"] = total
         if self.durability:
-            # the lists itemedit._effective_maxdur reads (all of `stats`: main, set bonus,
-            # runeword), and what the sockets add
-            bonus = [s for lst in self.set_bonus_stats for s in lst]
+            # the lists STATLIST_GetMaxDurabilityFromUnit reads: main, runeword, the partial-set
+            # bonus lists that are on, and what the sockets add
             flat = pct = 0
-            for x in own + bonus:
+            for x in counted:
                 if x["stat"] == "maxdurability":
                     flat += x["value"]
                 elif x["stat"] == "item_maxdurability_percent":
