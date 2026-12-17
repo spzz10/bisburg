@@ -1531,6 +1531,12 @@ def plan(
         if des_why:
             raise EditError(des_why)
         new_props += fg.desecration_props(t, did)
+    eff_code = up_steps[-1]["to"] if up_steps else dec.code
+    # an enhanced-defense property the edit adds sets the base defense to max(defense + 1, maxac + 1)
+    # (sub_6FD92CF0, see forge.defense_bumps): every roll in the base's range ends the same, so none is kept
+    def_bumped = bool(
+        dec.defense is not None and fg.defense_bumps(t, eff_code, new_props)
+    )
     new_keys = [p.key for p in new_props if p.rolls()]
     new_rolls: dict = {}
     rr = changes.get("reroll")
@@ -1555,21 +1561,33 @@ def plan(
         up_def = fg.upgrade_defense(
             t, up_steps, dec.defense, bool(dec.flags >> FLAG_ETHEREAL & 1)
         )  # D633.1
-        pf = changes.get("perfect")
-        if (
-            (pf is True or (isinstance(pf, list) and "def" in pf))
-            and dp.lo != dp.hi
-            and up_def <= dp.hi
-        ):
-            up_def = dp.perfect  # perfect reaches the new base's defense roll; above its range is no roll (D595.1)
-        if rr is True or (isinstance(rr, list) and "def" in rr):
-            up_def = rnd.randint(dp.lo, dp.hi)
-        if "def" in given:
-            up_def = fg._int_arg(given["def"], "roll def")
-            if not dp.lo <= up_def <= dp.hi:
-                raise EditError(
-                    f"roll def (defense): {up_def} is outside the new base's range {dp.lo}-{dp.hi}"
-                )
+        if def_bumped:
+            # the enhanced defense fixes the new base's defense: a roll asked for is checked, not kept
+            # (above the new range, D595.1, the cube's mapped defense is what the bump raises)
+            if "def" in given:
+                v = fg._int_arg(given["def"], "roll def")
+                if dp.lo == dp.hi or up_def > dp.hi:
+                    raise EditError("no roll def on this item (see the rolls list)")
+                if not dp.lo <= v <= dp.hi:
+                    raise EditError(
+                        f"roll def (defense): {v} is outside the new base's range {dp.lo}-{dp.hi}"
+                    )
+        else:
+            pf = changes.get("perfect")
+            if (
+                (pf is True or (isinstance(pf, list) and "def" in pf))
+                and dp.lo != dp.hi
+                and up_def <= dp.hi
+            ):
+                up_def = dp.perfect  # perfect reaches the new base's defense roll; above its range is no roll (D595.1)
+            if rr is True or (isinstance(rr, list) and "def" in rr):
+                up_def = rnd.randint(dp.lo, dp.hi)
+            if "def" in given:
+                up_def = fg._int_arg(given["def"], "roll def")
+                if not dp.lo <= up_def <= dp.hi:
+                    raise EditError(
+                        f"roll def (defense): {up_def} is outside the new base's range {dp.lo}-{dp.hi}"
+                    )
         new_keys.append("def")
     up_dur = None
     if (
@@ -1591,7 +1609,6 @@ def plan(
             new_keys.append("dur")
 
     # ---- sockets, fillers and in-place runeword formation
-    eff_code = up_steps[-1]["to"] if up_steps else dec.code
     mxs = fg.max_sockets(t, eff_code, dec.ilvl)
     # an un-upgraded item that already has more sockets than its item level allows (a low-ilvl base an older
     # build or another tool made) keeps them and their runewords; a corruption still rolls by the game's cap
@@ -1791,6 +1808,8 @@ def plan(
     new_vals = {r.key: r.value for r in editable}
     asked: set = set()
     for k in _keys_arg(_old_keys(changes.get("perfect")), keys, "perfect"):
+        if def_bumped and k == "def":
+            continue  # the enhanced defense sets the base defense whatever its roll
         r = next(x for x in editable if x.key == k)
         if r.choice:
             if changes.get("perfect") is not True:
@@ -1801,6 +1820,8 @@ def plan(
         new_vals[k] = r.prop.perfect
         asked.add(k)
     for k in _keys_arg(_old_keys(changes.get("reroll")), keys, "reroll"):
+        if def_bumped and k == "def":
+            continue
         r = next(x for x in editable if x.key == k)
         new_vals[k] = rnd.randint(r.lo, r.hi)
         asked.add(k)
@@ -1819,6 +1840,8 @@ def plan(
             raise EditError(
                 f"roll {k} ({r.prop.code}): {v} is outside its range {r.lo}-{r.hi}"
             )
+        if def_bumped and k == "def":
+            continue  # checked, but the enhanced defense sets the base defense whatever its roll
         new_vals[k] = v
         asked.add(k)
     was = {r.key: r for r in editable}
@@ -1877,7 +1900,11 @@ def plan(
         bdef = new_bdef
         if up_def is not None:
             dec.defense = ethereal_defense(up_def) if eth_now else up_def
-            if new_bdef.minac != new_bdef.maxac and up_def <= _Def(new_bdef).hi:
+            if (
+                new_bdef.minac != new_bdef.maxac
+                and up_def <= _Def(new_bdef).hi
+                and not def_bumped
+            ):
                 added_rolls.append(
                     Roll("def", "base", _Def(new_bdef), "defense", up_def)
                 )
@@ -1960,8 +1987,10 @@ def plan(
         up_def is not None
         and new_bdef.minac != new_bdef.maxac
         and up_def <= _Def(new_bdef).hi
+        and not def_bumped
     ):
-        # (above the new range: an enhanced-defense armour's place mapped by the cube, not a roll, D595.1)
+        # (above the new range: an enhanced-defense armour's place mapped by the cube, not a roll, D595.1;
+        # an enhanced defense the edit adds fixes it, not a roll either)
         norm.setdefault("rolls", {})["def"] = up_def
 
     # ---- ethereal
@@ -2197,7 +2226,7 @@ def plan(
     # roll views after the change
     after = []
     for r in reading.rolls:
-        if up_steps and r.key == "def":
+        if (up_steps or def_bumped) and r.key == "def":
             continue
         if clear_rw and r.list == "rw":
             continue
