@@ -287,6 +287,32 @@ class ArmoryMagicAffixes(unittest.TestCase):
             got = _magic_row(TABLES, True, rows, code, 99, {(34, 0): 1}, TABLES.item(code), False, set(), {})
             self.assertEqual(got, want, code)
 
+    def test_affix_named_by_its_table_key_is_kept(self):
+        # The armory names a magic affix by its Name key; an installed expansionstring.tbl shows some
+        # keys as other text ("of Substinence" as "of Sustenance"), which tables_s14 does not have.
+        import copy
+        import random
+        from pd2save import armory
+        from pd2save.tables import CLASS_CODES
+        from .support import FIX
+        t = copy.copy(TABLES)
+        t.strings = dict(TABLES.strings, **{"of Substinence": "of Sustenance", "Nature's": "Natural"})
+        t.__dict__.pop("_armory_affix_names", None)
+        sufs = armory._affix_names(t, True)
+        self.assertIsNot(t.__dict__["_armory_affix_names"], TABLES.__dict__.get("_armory_affix_names"))
+        self.assertTrue(sufs["of Substinence"])
+        self.assertTrue(set(sufs["of Substinence"]) <= set(sufs["of Sustenance"]))
+        self.assertTrue(armory._affix_names(t, False)["Nature's"])
+        data = json.loads((FIX / "armory" / "PRIMA.json").read_text(encoding="utf-8"))   # an Assassin
+        a = next(i for i in data["items"] if i.get("name") == "Entrapping Grand Charm of Substinence")
+        ctx = armory.Ctx(t, random.Random(1), data["character"]["level"], CLASS_CODES[6])
+        item = armory.build(ctx, a, "x")
+        self.assertNotEqual(item.magic_suffix, 0)
+        self.assertTrue(item.describe(t)["name"].endswith("of Sustenance"))
+        self.assertEqual(item.requirements(t, 6)["level"], a["requirements"]["level"])
+        self.assertEqual(a["requirements"]["level"], 53)
+        self.assertEqual(ctx.changed, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1062,15 +1062,21 @@ def _enhanced_split(
 
 
 def _affix_names(t: Tables, suffix: bool) -> dict[str, list[int]]:
-    """{shown name: row ids} of the magic prefixes or suffixes, made once per Tables."""
+    """{shown name and Name key: row ids} of the magic prefixes or suffixes, made once per Tables.
+    The armory names a magic affix by its MagicPrefix/MagicSuffix Name key ("of Substinence"),
+    which the string tables can show as other text ("of Sustenance"), so both find the id."""
     cache = t.__dict__.setdefault("_armory_affix_names", {})
     if suffix not in cache:
         rows = t.magic_suffixes if suffix else t.magic_prefixes
         out: dict[str, list[int]] = {}
         for i in range(1, len(rows)):
-            n = tooltip.clean(t.magic_affix_name(suffix, i))
-            if n:
-                out.setdefault(n, []).append(i)
+            row = t.magic_affix(suffix, i)
+            keys = [tooltip.clean(t.magic_affix_name(suffix, i))]
+            if row is not None:
+                keys.append(tooltip.clean(row["Name"].strip()))
+            for n in keys:
+                if n and i not in out.setdefault(n, []):
+                    out[n].append(i)
         cache[suffix] = out
     return cache[suffix]
 

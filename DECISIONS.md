@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: an imported magic item keeps an affix the armory names by its table key
+
+- The PD2 armory names a magic item's prefix and suffix by their MagicPrefix/MagicSuffix.txt `Name` key ("Trainer's
+  Grand Charm of Substinence", "Accursed Amulet of the Wolf"), and the game shows 92 of those keys as other text
+  ("of Sustenance", "Cursing"). The import looked affixes up only by the shown text, so it found no row for such a
+  name and saved the affix as 0: the imported item lost it from its name, got a wrong level requirement in BISburg and
+  in the game (a Fungal Grand Charm of Substinence needed 42, not 53; an Accursed Amulet of the Wolf 11, not 45), and
+  the report said the affix was not in the installed tables. Each affix id is now listed under its key as well as its
+  shown text, and a name that is one row's key and another row's text is still settled by the item's stats. Items
+  whose affixes were already matched get the same ids as before.
+
 ## Unreleased: a runeword is named by its socketed runes, as the game does
 
 - A runeword item was named, and its rolls read, by the 16-bit id in its save. A planner export (hiimpd2) saves other
