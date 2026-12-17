@@ -54,7 +54,7 @@ def base_max_durability(d, ethereal: bool = False) -> int:
     ITEMMODS_ApplyEthereality), but PD2's wiki (General Changes > Item Bases: "Ethereal items no longer have
     half durability"), all 236 ethereal items in the recorded armory and the ethereal items of real saves keep
     their base's full max durability (D296.1). `ethereal` is taken so every caller states it."""
-    del ethereal   # same either way in PD2 (D296.1)
+    del ethereal  # same either way in PD2 (D296.1)
     return 0 if d.nodurability else min(d.durability, 255)
 
 
@@ -82,32 +82,89 @@ MODE_STORED, MODE_EQUIPPED, MODE_BELT, MODE_CURSOR, MODE_SOCKET = 0, 1, 2, 4, 6
 # shared tab number (1-9) in the location field.
 PAGE_NONE, PAGE_INVENTORY, PAGE_CUBE, PAGE_STASH = 0, 1, 4, 6
 PAGE_NAMES = {PAGE_INVENTORY: "inventory", PAGE_CUBE: "cube", PAGE_STASH: "stash"}
-MODE_NAMES = {MODE_STORED: "stored", MODE_EQUIPPED: "equipped", MODE_BELT: "belt",
-              MODE_CURSOR: "cursor", MODE_SOCKET: "socketed"}
-EQUIP_SLOTS = ["none", "head", "neck", "torso", "right hand", "left hand", "right ring",
-               "left ring", "belt", "feet", "gloves", "swap right", "swap left"]
-QUALITY = {1: "inferior", 2: "normal", 3: "superior", 4: "magic", 5: "set", 6: "rare",
-           7: "unique", 8: "crafted", 9: "tempered"}
+MODE_NAMES = {
+    MODE_STORED: "stored",
+    MODE_EQUIPPED: "equipped",
+    MODE_BELT: "belt",
+    MODE_CURSOR: "cursor",
+    MODE_SOCKET: "socketed",
+}
+EQUIP_SLOTS = [
+    "none",
+    "head",
+    "neck",
+    "torso",
+    "right hand",
+    "left hand",
+    "right ring",
+    "left ring",
+    "belt",
+    "feet",
+    "gloves",
+    "swap right",
+    "swap left",
+]
+QUALITY = {
+    1: "inferior",
+    2: "normal",
+    3: "superior",
+    4: "magic",
+    5: "set",
+    6: "rare",
+    7: "unique",
+    8: "crafted",
+    9: "tempered",
+}
 
 
 # Stats that are saved as a group: reading the first id is followed by the others
 # without their own id. "G" = read the param (if the stat has one) and the value,
 # "V" = value only. From hiimpd2.com's Season 14 save reader, which mirrors the game.
 _GROUPS = {
-    17: ((17, "G"), (18, "G")), 48: ((48, "V"), (49, "V")), 50: ((50, "G"), (51, "V")),
-    52: ((52, "G"), (53, "G")), 54: ((54, "G"), (55, "V"), (56, "G")),
+    17: ((17, "G"), (18, "G")),
+    48: ((48, "V"), (49, "V")),
+    50: ((50, "G"), (51, "V")),
+    52: ((52, "G"), (53, "G")),
+    54: ((54, "G"), (55, "V"), (56, "G")),
     57: ((57, "V"), (58, "V"), (59, "G")),
 }
 # PD2's table of shiny uniques (map 105DB588, built from constants by 100CDC60, build d966904eb5022c2e; brain
 # worn-item-dye-and-shiny-unique-colors, D1196.5): its 23 UniqueItems rows. PD2's item color 102FB080 gives a unique
 # item with item_shiny_appearance above 0 whose row is here the row's color for the trans type, and every row's color
 # for trans type 1 (the item picture) is -1, so such a picture has no tint at all.
-SHINY_UNIQUE_ROWS = frozenset({104, 184, 198, 209, 215, 218, 232, 240, 242, 248, 253, 254, 261, 264, 285, 304, 322,
-                               349, 358, 379, 385, 390, 450})
-DYE_TOP_COLOUR = 20       # 102FB070: transform_dye's Colors.txt row is value - 1, 0 when that is above 20
-FLAG_SIMPLE = 25          # item stops right after its code (hiimpd2 reader: "flag_bit25")
+SHINY_UNIQUE_ROWS = frozenset(
+    {
+        104,
+        184,
+        198,
+        209,
+        215,
+        218,
+        232,
+        240,
+        242,
+        248,
+        253,
+        254,
+        261,
+        264,
+        285,
+        304,
+        322,
+        349,
+        358,
+        379,
+        385,
+        390,
+        450,
+    }
+)
+DYE_TOP_COLOUR = (
+    20  # 102FB070: transform_dye's Colors.txt row is value - 1, 0 when that is above 20
+)
+FLAG_SIMPLE = 25  # item stops right after its code (hiimpd2 reader: "flag_bit25")
 SAVE_VERSION = 0x60
-CUBE_CODE = "box"         # the Horadric Cube: the one quest item build_item makes (a character needs it to cube)
+CUBE_CODE = "box"  # the Horadric Cube: the one quest item build_item makes (a character needs it to cube)
 STAT_ARMORCLASS, STAT_DURABILITY, STAT_MAXDURABILITY = 31, 72, 73
 # the flat min / max damage stats of each way of using a weapon (sheet.weapon_damage)
 _FLAT_DAMAGE = {
@@ -124,7 +181,11 @@ UNID_ROLLS_VERSION, UNID_ROLLS_MAX = 105, 8
 
 def has_unid_rolls(version: int, quality: int, flags: int) -> bool:
     """Whether the item carries the format-105 block of an unidentified set or unique (D444.1)."""
-    return version >= UNID_ROLLS_VERSION and quality in (5, 7) and not flags >> FLAG_IDENTIFIED & 1
+    return (
+        version >= UNID_ROLLS_VERSION
+        and quality in (5, 7)
+        and not flags >> FLAG_IDENTIFIED & 1
+    )
 
 
 def read_unid_rolls(r) -> list[int]:
@@ -171,7 +232,7 @@ class Item:
     set_id: int = -1
     runeword_id: int = -1
     personalized: str = ""
-    unid_rolls: list[int] | None = None   # format 105, unidentified set/unique (D444.1)
+    unid_rolls: list[int] | None = None  # format 105, unidentified set/unique (D444.1)
     # The column set its stats were read with: column_set(version), except for a format-103 item
     # pd2save wrote with the current widths before D632.1 (0 there; D632.4).
     cols: int | None = None
@@ -261,10 +322,14 @@ class Item:
     def where(self) -> str:
         m = self.mode
         if m == MODE_STORED:
-            return f"{PAGE_NAMES.get(self.page, f'page {self.page}')} ({self.x},{self.y})"
+            return (
+                f"{PAGE_NAMES.get(self.page, f'page {self.page}')} ({self.x},{self.y})"
+            )
         if m == MODE_EQUIPPED:
             loc = self.location
-            return "equipped " + (EQUIP_SLOTS[loc] if loc < len(EQUIP_SLOTS) else str(loc))
+            return "equipped " + (
+                EQUIP_SLOTS[loc] if loc < len(EQUIP_SLOTS) else str(loc)
+            )
         if m == MODE_BELT:
             return f"belt slot {self.x}"
         return MODE_NAMES.get(m, f"mode {m}")
@@ -296,12 +361,17 @@ class Item:
             if r is None:
                 return f"{c(t.runeword_name(self.runeword_id))} ({base})"
             n = r.get("Name", "")
-            return f"{c(t.strings.get(n) or r.get('Rune Name', '').strip() or n)} ({base})"
+            return (
+                f"{c(t.strings.get(n) or r.get('Rune Name', '').strip() or n)} ({base})"
+            )
         if self.compact:
             return base
         if self.quality == 4:
-            parts = [c(t.magic_affix_name(False, self.magic_prefix)), base,
-                     c(t.magic_affix_name(True, self.magic_suffix))]
+            parts = [
+                c(t.magic_affix_name(False, self.magic_prefix)),
+                base,
+                c(t.magic_affix_name(True, self.magic_suffix)),
+            ]
             return " ".join(p for p in parts if p)
         if self.quality in (6, 8) and self.rare_names:
             words = [c(t.rare_name(i)) for i in self.rare_names]
@@ -335,12 +405,20 @@ class Item:
             lvl = max(lvl, _int0(t.sets[self.set_id].get("lvl req", "")))
         affixes = []
         if self.quality == 4:
-            affixes = [t.magic_affix(False, self.magic_prefix), t.magic_affix(True, self.magic_suffix)]
+            affixes = [
+                t.magic_affix(False, self.magic_prefix),
+                t.magic_affix(True, self.magic_suffix),
+            ]
         elif self.quality in (6, 8):
             affixes = [t.magic_affix(False, i) for i in self.rare_prefixes]
             affixes += [t.magic_affix(True, i) for i in self.rare_suffixes]
-        if self.quality in (4, 6):   # the automagic affix counts for magic and rare items only (D2MOO
-            affixes.append(t.automagic_row(self.automagic))   # D2Common ITEMS_GetLevelRequirement)
+        if self.quality in (
+            4,
+            6,
+        ):  # the automagic affix counts for magic and rare items only (D2MOO
+            affixes.append(
+                t.automagic_row(self.automagic)
+            )  # D2Common ITEMS_GetLevelRequirement)
         code = (
             CLASS_CODES[class_id]
             if class_id is not None and 0 <= class_id < len(CLASS_CODES)
@@ -349,7 +427,10 @@ class Item:
         for row in affixes:
             if row:
                 own_class = code is not None and row.get("class", "").strip() == code
-                lvl = max(lvl, _int0(row.get("classlevelreq" if own_class else "levelreq", "")))
+                lvl = max(
+                    lvl,
+                    _int0(row.get("classlevelreq" if own_class else "levelreq", "")),
+                )
         for ch in self.children:
             lvl = max(lvl, ch.requirements(t, class_id).get("level", 0))
         own = self.own_stats()
@@ -357,14 +438,20 @@ class Item:
             if s["stat"] in ("item_singleskill", "item_nonclassskill"):
                 row = t.skills.get(s.get("param"), {}) or {}
                 req = _int0(row.get("reqlevel", "") or "")
-                if s["stat"] == "item_nonclassskill" and not (code and row.get("charclass", "").strip() == code):
+                if s["stat"] == "item_nonclassskill" and not (
+                    code and row.get("charclass", "").strip() == code
+                ):
                     req += 6
                 lvl = max(lvl, req)
         lvl = max(lvl + sum(s["value"] for s in own if s["stat"] == "item_levelreq"), 0)
         out = {"level": lvl}
         if d:
             # socketed runes count too (Hel: -15% requirements), as the game sums the stat on the item
-            pct = sum(s["value"] for s in self.stats + self.socket_stats(t) if s["stat"] == "item_req_percent")
+            pct = sum(
+                s["value"]
+                for s in self.stats + self.socket_stats(t)
+                if s["stat"] == "item_req_percent"
+            )
             for key, base in (("str", d.reqstr), ("dex", d.reqdex)):
                 v = base + _ratio(base, pct, 100) if base else 0
                 if v and self.flag(FLAG_ETHEREAL):
@@ -386,14 +473,18 @@ class Item:
             return ""
         name = ""
         if self.quality == 7 and 0 <= self.unique_id < len(t.uniques):
-            name = t.uniques[self.unique_id].get("invfile", "").strip() or d.uniqueinvfile
+            name = (
+                t.uniques[self.unique_id].get("invfile", "").strip() or d.uniqueinvfile
+            )
         elif self.quality == 5 and 0 <= self.set_id < len(t.sets):
             name = t.sets[self.set_id].get("invfile", "").strip() or d.setinvfile
         if not name:
             row = t.type_row.get(d.type.strip(), {})
             n = _int0(row.get("VarInvGfx", ""))
             if n > 0:  # an item saved without a picture id has id 0, as in the game
-                name = row.get(f"InvGfx{min(max(self.gfx or 0, 0), n - 1) + 1}", "").strip()
+                name = row.get(
+                    f"InvGfx{min(max(self.gfx or 0, 0), n - 1) + 1}", ""
+                ).strip()
         return (name or d.invfile).lower()
 
     def inv_tint(self, t: Tables) -> tuple[int, int] | None:
@@ -409,7 +500,11 @@ class Item:
         d = t.item(self.code) if self.code else None
         if d is None or self.compact or not 1 <= d.invtrans <= 8:
             return None
-        if self.quality == 7 and self.unique_id in SHINY_UNIQUE_ROWS and self._stat("item_shiny_appearance") > 0:
+        if (
+            self.quality == 7
+            and self.unique_id in SHINY_UNIQUE_ROWS
+            and self._stat("item_shiny_appearance") > 0
+        ):
             return None
         colour = -1
         dye = self._stat("transform_dye")
@@ -417,7 +512,9 @@ class Item:
             colour = dye - 1 if dye - 1 <= DYE_TOP_COLOUR else 0
         elif self.quality == 7:
             if 0 <= self.unique_id < len(t.uniques):
-                colour = t.color_index(t.uniques[self.unique_id].get("invtransform", ""))
+                colour = t.color_index(
+                    t.uniques[self.unique_id].get("invtransform", "")
+                )
         elif self.quality == 5:
             if 0 <= self.set_id < len(t.sets):
                 colour = t.color_index(t.sets[self.set_id].get("invtransform", ""))
@@ -425,7 +522,9 @@ class Item:
             if self.quality == 4:
                 order = [(True, self.magic_suffix), (False, self.magic_prefix)]
             else:
-                order = [(True, i) for i in self.rare_suffixes] + [(False, i) for i in self.rare_prefixes]
+                order = [(True, i) for i in self.rare_suffixes] + [
+                    (False, i) for i in self.rare_prefixes
+                ]
             for suffix, idx in order:
                 row = t.magic_affix(suffix, idx) if idx else None
                 c = t.color_index(row.get("transformcolor", "")) if row else -1
@@ -433,7 +532,9 @@ class Item:
                     colour = c
                     break
         elif self.children and t.is_type(self.children[0].code, "gem"):
-            colour = _int0(t.gems.get(self.children[0].code.strip(), {}).get("transform", ""), -1)
+            colour = _int0(
+                t.gems.get(self.children[0].code.strip(), {}).get("transform", ""), -1
+            )
         if not 0 <= colour < min(len(t.colors) or 21, 21):
             return None
         return d.invtrans, colour
@@ -456,8 +557,12 @@ class Item:
         if d is None:
             return [[] for _ in self.children]
         weapon = t.is_type(self.code, "weap")
-        return [tooltip.gem_stats(t, ch.code, d.gemapplytype, d, weapon)
-                if ch.code and ch.code.strip() in t.gems else ch.stats for ch in self.children]
+        return [
+            tooltip.gem_stats(t, ch.code, d.gemapplytype, d, weapon)
+            if ch.code and ch.code.strip() in t.gems
+            else ch.stats
+            for ch in self.children
+        ]
 
     def socket_stats(self, t: Tables) -> list[dict]:
         """Stats the socketed items add, all together (socket_stats_each, flattened)."""
@@ -479,19 +584,40 @@ class Item:
         """What PD2's own property lines need of the item beyond its stats (tooltip.stat_line_info): its
         unique or set row (the item data's file index the Anniversary Edition line looks up, D1191.1) and
         its owner's missing life % (the missing-life radius line; None for no owner)."""
-        row = self.unique_id if self.quality == 7 else self.set_id if self.quality == 5 else None
-        return {"row": row if row is not None and row >= 0 else None, "missing_life": missing_life}
+        row = (
+            self.unique_id
+            if self.quality == 7
+            else self.set_id
+            if self.quality == 5
+            else None
+        )
+        return {
+            "row": row if row is not None and row >= 0 else None,
+            "missing_life": missing_life,
+        }
 
-    def roll_ranges(self, t: Tables, level: int | None = None, own: list[dict] | None = None,
-                    missing_life: int | None = None) -> dict | None:
+    def roll_ranges(
+        self,
+        t: Tables,
+        level: int | None = None,
+        own: list[dict] | None = None,
+        missing_life: int | None = None,
+    ) -> dict | None:
         """Each variable roll's legal range per tooltip line, and the roll quality behind the scenes
         (rollquality.item_rolls); None for items without a roll that can be read, or unidentified."""
         if self.compact or not self.flag(FLAG_IDENTIFIED):
             return None
-        from . import rollquality   # imports itemedit, which imports this module
+        from . import rollquality  # imports itemedit, which imports this module
+
         try:
-            return rollquality.item_rolls(t, self, self.tooltip_stats(t) if own is None else own,
-                                          self.set_bonus_stats, level, **self.line_context(missing_life))
+            return rollquality.item_rolls(
+                t,
+                self,
+                self.tooltip_stats(t) if own is None else own,
+                self.set_bonus_stats,
+                level,
+                **self.line_context(missing_life),
+            )
         except Exception:  # noqa: BLE001 - a roll reading must never stop a tooltip
             return None
 
@@ -499,8 +625,14 @@ class Item:
         """The item's name alone, as describe() gives it, without working out its tooltip lines."""
         return self._name(t, tooltip.clean(t.item_name(self.code)) if self.code else "")
 
-    def describe(self, t: Tables, level: int | None = None, rolls: bool = True,
-                 missing_life: int | None = None, class_id: int | None = None) -> dict:
+    def describe(
+        self,
+        t: Tables,
+        level: int | None = None,
+        rolls: bool = True,
+        missing_life: int | None = None,
+        class_id: int | None = None,
+    ) -> dict:
         """Display data. `level`: the owning character's level, for per-level stats (None
         for the shared stash and the mercenary). `class_id`: the owning character's class, for
         the level requirement only (None for the shared stash and the mercenary). `rolls`: add each variable roll's legal range
@@ -514,11 +646,16 @@ class Item:
             "name": name,
             "quality": QUALITY.get(self.quality, "") if not self.compact else "normal",
             "where": self.where(),
-            "mode": self.mode, "page": self.page, "x": self.x, "y": self.y,
+            "mode": self.mode,
+            "page": self.page,
+            "x": self.x,
+            "y": self.y,
             "location": self.location,
         }
         if self.quality == 7 and self.unique_id >= 0:
-            d["unique_id"] = self.unique_id   # the UniqueItems row: names with several rows (Rainbow Facet) tell apart
+            d["unique_id"] = (
+                self.unique_id
+            )  # the UniqueItems row: names with several rows (Rainbow Facet) tell apart
         if not self.compact:
             d["ilvl"] = self.ilvl
         if self.flag(FLAG_ETHEREAL):
@@ -546,28 +683,44 @@ class Item:
             d["runeword"] = True
         if self.quality == 3 and not self.compact:
             row = t.quality_item(self.quality_row)
-            if row:   # the QualityItems row's effect names ("improved damage, improved durability")
-                d["superior"] = ", ".join(e for e in (row.get("effect1", "").strip(),
-                                                      row.get("effect2", "").strip()) if e)
+            if row:  # the QualityItems row's effect names ("improved damage, improved durability")
+                d["superior"] = ", ".join(
+                    e
+                    for e in (
+                        row.get("effect1", "").strip(),
+                        row.get("effect2", "").strip(),
+                    )
+                    if e
+                )
         if self.automagic:
-            d["automagic"] = tooltip.clean(t.automagic_name(self.automagic)) or f"#{self.automagic}"
+            d["automagic"] = (
+                tooltip.clean(t.automagic_name(self.automagic)) or f"#{self.automagic}"
+            )
         own = self.tooltip_stats(t)
         d.update(self._header(t, bdef, own))
         ctx = self.line_context(missing_life)
         if self.set_bonus_stats:
-            d["set_lines"] = [tooltip.stat_lines(t, lst, level, **ctx) for lst in self.set_bonus_stats]
+            d["set_lines"] = [
+                tooltip.stat_lines(t, lst, level, **ctx) for lst in self.set_bonus_stats
+            ]
             d["set_requires"] = self._set_requires(t)
         d["lines"] = tooltip.stat_lines(t, own, level, **ctx)
-        marks = tooltip.line_marks(t, own, level, **ctx)   # the game's red "Corrupted" and BH's stars (D843.1)
+        marks = tooltip.line_marks(
+            t, own, level, **ctx
+        )  # the game's red "Corrupted" and BH's stars (D843.1)
         if marks:
             d["line_marks"] = marks
         if rolls:
             d.update(self.roll_ranges(t, level, own, missing_life) or {})
         if self.children and not self.flag(FLAG_RUNEWORD) and not self.compact:
             d.update(self._socket_apart(t, level, ctx, rolls, missing_life))
-        if self.code and self.code.strip() in t.gems:  # a gem or rune: what it gives where
-            gl = {slot: tooltip.stat_lines(t, tooltip.gem_stats(t, self.code, i))
-                  for i, slot in enumerate(tooltip.GEM_SLOTS)}
+        if (
+            self.code and self.code.strip() in t.gems
+        ):  # a gem or rune: what it gives where
+            gl = {
+                slot: tooltip.stat_lines(t, tooltip.gem_stats(t, self.code, i))
+                for i, slot in enumerate(tooltip.GEM_SLOTS)
+            }
             d["gem_lines"] = {k: v for k, v in gl.items() if v}
         d["req"] = self.requirements(t, class_id)
         # the tables decide, not flag bit 0: it is also set on gear a hireling wore (merc.check_item)
@@ -655,7 +808,11 @@ class Item:
         members = []
         if func == 1:
             key = row.get("set", "").strip()
-            members = [i for i, r in enumerate(t.sets) if r.get("set", "").strip() == key] if key else []
+            members = (
+                [i for i, r in enumerate(t.sets) if r.get("set", "").strip() == key]
+                if key
+                else []
+            )
         out = []
         for k in range(len(self.set_bonus_stats)):
             slot = self.set_bonus_slots[k] if k < len(self.set_bonus_slots) else -1
@@ -665,14 +822,26 @@ class Item:
                 out.append(f"({slot + 2} Items)")
             elif func == 1 and self.set_id in members:
                 mine = members.index(self.set_id)
-                oi = slot if slot < mine else slot + 1   # the list's bit skips the item's own place in the set
-                out.append(f"({tooltip.clean(t.set_name(members[oi]))})" if 0 <= oi < len(members) else "")
+                oi = (
+                    slot if slot < mine else slot + 1
+                )  # the list's bit skips the item's own place in the set
+                out.append(
+                    f"({tooltip.clean(t.set_name(members[oi]))})"
+                    if 0 <= oi < len(members)
+                    else ""
+                )
             else:
                 out.append("")
         return out
 
-    def _socket_apart(self, t: Tables, level: int | None, ctx: dict, rolls: bool,
-                      missing_life: int | None) -> dict:
+    def _socket_apart(
+        self,
+        t: Tables,
+        level: int | None,
+        ctx: dict,
+        rolls: bool,
+        missing_life: int | None,
+    ) -> dict:
         """A socketed item's lines with its sockets apart (owner 2026-12-03: "display socketed items stats
         seperately from the items stats so i can tell what stats the socketed jewels have"): `own_lines`
         (with `own_line_rolls` / `own_line_marks`, as `lines` has them) are the item's own, and
@@ -691,9 +860,20 @@ class Item:
         socks = []
         for ch, stats in zip(self.children, self.socket_stats_each(t)):
             gem = bool(ch.code) and ch.code.strip() in t.gems
-            socks.append({"name": ch.name(t),
-                          "quality": "normal" if gem or ch.compact else QUALITY.get(ch.quality, ""),
-                          "lines": tooltip.stat_lines(t, stats, level, **({} if gem else ch.line_context(missing_life)))})
+            socks.append(
+                {
+                    "name": ch.name(t),
+                    "quality": "normal"
+                    if gem or ch.compact
+                    else QUALITY.get(ch.quality, ""),
+                    "lines": tooltip.stat_lines(
+                        t,
+                        stats,
+                        level,
+                        **({} if gem else ch.line_context(missing_life)),
+                    ),
+                }
+            )
         out["socket_lines"] = socks
         return out
 
@@ -721,7 +901,9 @@ def _widths(t: Tables, sid: int, cols: int) -> tuple[int, int, int]:
     if sd is None:
         raise ItemParseError(f"stat id {sid} is not in ItemStatCost.txt")
     if cols not in sd.sets:
-        raise ItemParseError(f"ItemStatCost.txt has no width columns for item format set {cols}")
+        raise ItemParseError(
+            f"ItemStatCost.txt has no width columns for item format set {cols}"
+        )
     return sd.sets[cols]
 
 
@@ -735,7 +917,9 @@ def _read_stat_list(r: BitReader, t: Tables, cols: int, id_bits: int) -> list[di
         for cur, how in _GROUPS.get(sid, ((sid, "G"),)):
             bits, add, param_bits = _widths(t, cur, cols)
             if bits <= 0:
-                raise ItemParseError(f"stat {cur} has no save width (bit {r.pos}): out of step")
+                raise ItemParseError(
+                    f"stat {cur} has no save width (bit {r.pos}): out of step"
+                )
             entry: dict = {"id": cur, "stat": t.stat(cur).name}
             if how == "G" and param_bits > 0:
                 entry["param"] = r.read(param_bits)
@@ -749,15 +933,20 @@ def parse_item(data: bytes, byte_off: int, t: Tables) -> tuple[Item, int]:
     Field order follows the game as mirrored by hiimpd2.com's Season 14 reader (and
     D2SLib/PD2Smithy for the older parts).
     """
-    if data[byte_off:byte_off + 2] != ITEM_HEADER:
+    if data[byte_off : byte_off + 2] != ITEM_HEADER:
         raise ItemParseError(f"expected item header 'JM' at byte {byte_off}")
     r = BitReader(data, byte_off * 8 + 16)
     it = Item(raw=bytearray())
     it.flags = r.read(32)
     it.version = r.read(10)
     mode = r.read(3)
-    if mode in (3, 5):  # on the ground / being dropped: 16-bit coordinates, never in a save
-        raise ItemParseError(f"item at byte {byte_off} has mode {mode}, not expected in a save file")
+    if mode in (
+        3,
+        5,
+    ):  # on the ground / being dropped: 16-bit coordinates, never in a save
+        raise ItemParseError(
+            f"item at byte {byte_off} has mode {mode}, not expected in a save file"
+        )
     r.read(4 + 4 + 4 + 3)
     n_socketed = 0
     if it.compact:
@@ -785,7 +974,9 @@ def parse_item(data: bytes, byte_off: int, t: Tables) -> tuple[Item, int]:
                     raise
                 # D632.4: a format-103 item pd2save itself wrote before D632.1, in the current widths
                 # (a desecrated amulet: desecrator 1001 does not fit S13's 1 bit). Read it as written.
-                it = Item(raw=bytearray(), flags=it.flags, version=it.version, code=it.code)
+                it = Item(
+                    raw=bytearray(), flags=it.flags, version=it.version, code=it.code
+                )
                 r.pos = start
                 n_socketed = _read_full(r, it, t, 0)
     _padding(r, data, byte_off)
@@ -796,7 +987,9 @@ def parse_item(data: bytes, byte_off: int, t: Tables) -> tuple[Item, int]:
     for _ in range(n_socketed):
         child, off = parse_item(data, off, t)
         if child.mode != MODE_SOCKET:
-            raise ItemParseError(f"socketed item at byte {off} is not marked as socketed")
+            raise ItemParseError(
+                f"socketed item at byte {off} is not marked as socketed"
+            )
         it.children.append(child)
     return it, off
 
@@ -906,14 +1099,20 @@ class ItemList:
     items: list[Item]
 
     def to_bytes(self) -> bytes:
-        return self.header + len(self.items).to_bytes(2, "little") + b"".join(i.to_bytes() for i in self.items)
+        return (
+            self.header
+            + len(self.items).to_bytes(2, "little")
+            + b"".join(i.to_bytes() for i in self.items)
+        )
 
 
 def parse_item_list(data: bytes, byte_off: int, t: Tables) -> tuple[ItemList, int]:
-    header = data[byte_off:byte_off + 2]
+    header = data[byte_off : byte_off + 2]
     if header != ITEM_HEADER:
-        raise ItemParseError(f"expected item list header 'JM' at byte {byte_off}, got {header!r}")
-    count = int.from_bytes(data[byte_off + 2:byte_off + 4], "little")
+        raise ItemParseError(
+            f"expected item list header 'JM' at byte {byte_off}, got {header!r}"
+        )
+    count = int.from_bytes(data[byte_off + 2 : byte_off + 4], "little")
     off = byte_off + 4
     items = []
     for _ in range(count):
@@ -932,11 +1131,15 @@ def parse_item_list(data: bytes, byte_off: int, t: Tables) -> tuple[ItemList, in
 ITEM_VERSION = 104
 
 
-def _template_flags(compact: bool, socketed: bool = False, starter: bool = False) -> int:
+def _template_flags(
+    compact: bool, socketed: bool = False, starter: bool = False
+) -> int:
     # identified + bits 23 and 27: what every item has in characters exported by
     # hiimpd2.com's Season 14 planner and kept by the Season 14 game when it re-saved them
     flags = (1 << FLAG_IDENTIFIED) | (1 << 23) | (1 << 27)
-    if starter:  # starting gear in a game-made level-1 character has "new" and "starter" set
+    if (
+        starter
+    ):  # starting gear in a game-made level-1 character has "new" and "starter" set
         flags |= (1 << FLAG_NEW) | (1 << FLAG_STARTER)
     if compact:
         flags |= 1 << FLAG_COMPACT
@@ -954,12 +1157,22 @@ def max_sockets(t: Tables, code: str, ilvl: int) -> int:
     row = t.type_row.get(d.type.strip(), {})
     col = "MaxSock1" if ilvl <= 25 else "MaxSock25" if ilvl <= 40 else "MaxSock40"
     v = row.get(col)
-    return max(0, min(_int0(str(v) if v is not None else ""), d.gemsockets, d.width * d.height))
+    return max(
+        0, min(_int0(str(v) if v is not None else ""), d.gemsockets, d.width * d.height)
+    )
 
 
-def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: int = 0,
-               ilvl: int | None = None, ethereal: bool = False, guid: int = 0,
-               starter: bool = False) -> Item:
+def build_item(
+    t: Tables,
+    code: str,
+    *,
+    quantity: int | None = None,
+    sockets: int = 0,
+    ilvl: int | None = None,
+    ethereal: bool = False,
+    guid: int = 0,
+    starter: bool = False,
+) -> Item:
     """Build a plain (normal quality, no stats) item of `code` in the current item format.
 
     Runes, gems, potions, keys and other simple items, and normal weapons/armour with
@@ -981,16 +1194,22 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
     for ty in (d.type, d.type2):
         row = t.type_row.get(ty, {})
         if row.get("Magic", "").strip() == "1" or t.is_type(code, "char"):
-            raise ValueError(f"{t.item_name(code)} only exists as a magic item; copy an existing one")
+            raise ValueError(
+                f"{t.item_name(code)} only exists as a magic item; copy an existing one"
+            )
     if d.quest and code != CUBE_CODE:
         raise ValueError("quest items are not created")
     eff_ilvl = (1 if starter else 99) if ilvl is None else max(1, min(int(ilvl), 99))
     max_sock = max_sockets(t, code, eff_ilvl) if gear else 0
     if sockets < 0 or (sockets and sockets > max_sock):
-        raise ValueError(f"{t.item_name(code)} of item level {eff_ilvl} can have at most {max_sock} sockets")
+        raise ValueError(
+            f"{t.item_name(code)} of item level {eff_ilvl} can have at most {max_sock} sockets"
+        )
     if ethereal and (not gear or d.nodurability):
         raise ValueError("only weapons and armour with durability can be ethereal")
-    if quantity is not None and (not d.stackable or not 1 <= quantity <= min(d.maxstack or 511, 511)):
+    if quantity is not None and (
+        not d.stackable or not 1 <= quantity <= min(d.maxstack or 511, 511)
+    ):
         raise ValueError(f"{t.item_name(code)} does not stack to {quantity}")
     compact = d.compactsave
     if compact and (sockets or ethereal or quantity is not None or gear):
@@ -1037,7 +1256,9 @@ def build_item(t: Tables, code: str, *, quantity: int | None = None, sockets: in
                 bits, add, _ = _widths(t, STAT_DURABILITY, cols)
                 w.write(maxd + add, bits)
         if d.stackable:
-            if quantity is None:  # a rune, gem or shard is made as 1; a quiver or tome full
+            if (
+                quantity is None
+            ):  # a rune, gem or shard is made as 1; a quiver or tome full
                 quantity = 1 if d.spawnstack == 1 else d.maxstack
             w.write(quantity, 9)
         if sockets:
@@ -1062,7 +1283,14 @@ def compact_raw(it: Item) -> bytes:
     w = BitWriter()
     w.write_bytes(ITEM_HEADER)
     w.write(it.flags | (1 << FLAG_COMPACT), 32)
-    for off, n in ((OFF_VERSION, 10), (OFF_MODE, 3), (OFF_LOCATION, 4), (OFF_X, 4), (OFF_Y, 4), (OFF_PAGE, 3)):
+    for off, n in (
+        (OFF_VERSION, 10),
+        (OFF_MODE, 3),
+        (OFF_LOCATION, 4),
+        (OFF_X, 4),
+        (OFF_Y, 4),
+        (OFF_PAGE, 3),
+    ):
         w.write(get_bits(it.raw, off, n), n)
     w.write_bytes(it.code.encode("latin-1"))
     w.write(0, 1)  # no realm data
