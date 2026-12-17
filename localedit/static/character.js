@@ -15,9 +15,10 @@ const CV = (() => {
   const SWAP_OF = { "right hand": "swap right", "left hand": "swap left" };
   const QLABEL = { inferior: "Inferior", normal: "Normal", superior: "Superior", magic: "Magic", set: "Set", rare: "Rare",
     unique: "Unique", crafted: "Crafted", runeword: "Runeword", tempered: "Tempered" };
-  const S = { copy: false, name: null, view: null, pending: [], groups: [], plan: null, sel: null, doll: "char", swap: 1, place: "inventory",
+  const S = { copy: false, name: null, view: null, pending: [], groups: [], plan: null, sel: null, doll: "char", swap: 1, swapFor: null, place: "inventory",
     skillTab: null, drag: null, busy: false, note: null, stale: true, skillEdit: null, skT: null, grant: true,
     stats: false, statsPos: null, diff: null, sheetRetry: false, progOpen: null,
+    // swap: the doll's I/II tab (1 or 2); swapFor: the character it was set for (null: open it on its saved active set).
     // busy: false, or what runs ("try", "read", "save", "plan"). queue: the push()es made meanwhile, each tried next as its
     // own Step back. skillEdit: {name, pts} untried skill clicks and the character they were made on. gen: bumped when
     // another character is picked or the files change; drop: bumped by Discard all. folded: skill clicks were put
@@ -49,6 +50,7 @@ const CV = (() => {
   let gen = null;       // the last st.tables_gen tick() saw (null until the first poll): a change is a new read
   let reread = false;   // Diablo II was closed, or the app read the game's new tables: a re-read of the files is owed
   let why = "";         // what the owed re-read says when nothing is pending ("" says nothing)
+  let closed = false;   // the owed re-read is for a Diablo II close: it opens I/II on the set the game saved in use
   let forget = false;   // the next render() does not carry drafts over (another character, saved, discarded)
   let switching = false;   // another Save folder was opened: its first read of the tables is not a PD2 update
   const clean = (s) => String(s ?? "").replace(/(?:Ã¿|ÿ)c./g, "");
@@ -123,10 +125,16 @@ const CV = (() => {
     if (S.gen !== g) return refresh();   // another character was picked, or the files changed, meanwhile: not drawn
     S.stale = false;
     if (r.error) { S.view = null; S.note = { text: r.error, cls: "err", read: S.name }; render(); return; }
-    S.view = r.view;
+    S.view = r.view; syncSwap(r.view);
     if (S.note && S.note.read) S.note = null;
     if (wantSheet()) return load();
     render();
+  }
+  // a character shown the first time opens its I/II tab on the weapon set it was saved with; after that the tab
+  // stays where it was put (I/II clicks, Find in saves) through the trials and saves on that character
+  function syncSwap(v) {
+    if (!v || S.swapFor === v.name) return;
+    S.swap = v.weapon_set === 2 ? 2 : 1; S.swapFor = v.name;
   }
   // the stats window was opened while an answer without its numbers was on the way: ask once more
   function wantSheet() {
@@ -218,7 +226,7 @@ const CV = (() => {
     // the steps name their characters: tried again for the one picked now, or on the files as they are now, and drawn then
     if (moved) return redo(S.note !== note0 ? S.note : null);
     const prevView = S.view;
-    S.view = r.view; S.sel = reselect(r.view, prevView, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
+    S.view = r.view; syncSwap(r.view); S.sel = reselect(r.view, prevView, sel0, was, steps.slice(kept)); if (!S.sel) S.copy = false;
     S.edit = null; S.note = null;
     if (wantSheet()) return replan(steps, steps.length);
     render();
@@ -781,7 +789,7 @@ const CV = (() => {
         kids.push(h("div", { class: "swap", style: { left: px(x * k), top: px(y * k + TABS - 22), width: px(w * k) } }, [1, 2].map((n) =>
           h("button", { type: "button", class: (S.swap === n ? "on" : "") + (n === 2 && used ? " used" : "") + ((n === 1 ? bad1 : bad2) ? " bad" : ""),
             title: (n === 1 ? "Weapon set I" : `Weapon set II${used ? "" : " (empty)"}`) + ((n === 1 ? bad1 : bad2) ? " — inactive item" : ""),
-            onclick: () => { S.swap = n; render(); } }, n === 1 ? "I" : "II"))));
+            onclick: () => { S.swap = n; S.swapFor = S.view ? S.view.name : null; render(); } }, n === 1 ? "I" : "II"))));
       }
     }
     const box = h("div", { class: "doll", style: { width: px(lay.width * k), height: px(lay.height * k + TABS) } }, kids);
@@ -1884,13 +1892,14 @@ const CV = (() => {
   }
   function statsWin(v) {
     const merc = S.doll === "merc", diff = statsDiff(v), pos = statsPos();
-    const sh = (v.sheet || {})[merc ? "mercenary" : "character"];
+    const sheets = v.sheet || {}, set2 = !merc && S.swap === 2;
+    const sh = merc ? sheets.mercenary : (set2 && sheets.character_set2) || sheets.character;   // the I/II tab's set
     const body = !v.sheet ? h("div", { class: "hint", text: "Working out the numbers…" })
       : !sh || !sh.advanced ? h("div", { class: "hint", text: merc && !(v.mercenary || {}).present ? "No mercenary hired." : (sh && sh.note) || "No numbers for this one." })
         : bhPage(sh, diff, merc);
     return h("div", { class: "bhwin", id: "cv-stats", role: "dialog", "aria-label": "Advanced stats", style: { left: `${pos.x}px`, top: `${pos.y}px` } },
       h("div", { class: "bhwin-bar", title: "Drag to move", onpointerdown: moveStats },
-        h("span", { class: "bhwin-t", text: merc ? "Mercenary stats" : "Character stats" }),
+        h("span", { class: "bhwin-t", text: merc ? "Mercenary stats" : set2 ? "Character stats (II)" : "Character stats" }),
         h("div", { class: "bhwin-d", title: "The game shows the resistances of the difficulty you are in" }, DIFFS3.map((d) =>
           h("button", { type: "button", class: d === diff ? "on" : "", onclick: () => { S.diff = d; render(); } }, d[0].toUpperCase() + d.slice(1)))),
         h("button", { type: "button", class: "bhwin-x", title: "Close (8 or Esc)", "aria-label": "Close", onclick: () => toggleStats(false) }, "×")),
@@ -2100,7 +2109,7 @@ const CV = (() => {
     S.edit = null; S.copy = false;
     if (c === "shared") { S.place = `shared:${hit.tab}`; S.sel = sel; }
     else if (c === "inventory" || c === "stash" || c === "cube") { S.place = c; S.sel = sel; }
-    else if (c === "equipped" || c === "belt") { S.doll = "char"; if (c === "equipped") S.swap = /^swap /.test(hit.slot || "") ? 2 : 1; S.sel = sel; }
+    else if (c === "equipped" || c === "belt") { S.doll = "char"; if (c === "equipped") { S.swap = /^swap /.test(hit.slot || "") ? 2 : 1; S.swapFor = v.name; } S.sel = sel; }
     else if (c === "mercenary") {
       const its = (v.mercenary || {}).items || [], f = its.find((i) => i.where === `equipped ${hit.slot}`) || its.find((i) => i.name === hit.name);
       S.doll = "merc"; S.sel = f ? { owner: "merc", key: f.key } : null;
@@ -2160,6 +2169,7 @@ const CV = (() => {
     if (!S.pending.length && S.busy !== "try") unqueue();   // it ends in a fresh read: what waited on the old view goes
     foldSkills();   // untried skill clicks stay with the character they were made on: a step of theirs in the plan
     forget = true; S.copy = false; S.name = name; S.sel = null; S.bk = null; S.copyOpen = false; S.stale = true; S.gen++;
+    S.swap = 1; S.swapFor = null;   // its first read opens I/II on its saved active set
     if (S.note && S.note.read && S.note.read !== name) S.note = null;
     if (!S.pending.length) S.view = null;
   }
@@ -2178,13 +2188,14 @@ const CV = (() => {
     clearTimeout(S.skT); S.skillEdit = null; unqueue();
     S.pending = []; S.groups = []; S.plan = null; S.folded = false; S.sel = null; S.edit = null; S.build = null;
     S.bk = null; S.copyOpen = false; S.note = null; S.copy = false; S.name = null; S.view = null; S.jump = null;
-    forget = true; S.stale = true; S.gen++; reread = false; why = ""; switching = true;
+    S.swap = 1; S.swapFor = null;
+    forget = true; S.stale = true; S.gen++; reread = false; why = ""; closed = false; switching = true;
     render();
   }
   function tick() {
     const g = $("#cv-game"); if (g && st) g.hidden = !st.game_running;
     const on = !!(st && st.game_running);
-    if (ran === true && !on) { reread = true; why = "Diablo II was closed: the tab now shows the character as the game saved it."; }
+    if (ran === true && !on) { reread = true; closed = true; why = "Diablo II was closed: the tab now shows the character as the game saved it."; }
     ran = on;
     if (switching) {   // the new folder's characters are read once its tables are: then its selected one is shown
       if (!st || st.tables === "loading") return;
@@ -2201,9 +2212,12 @@ const CV = (() => {
       gen = st.tables_gen;
     }
     if (!reread) return;
-    if (!S.name) { reread = false; return; }
+    if (!S.name) { reread = false; closed = false; return; }
     if (S.busy || S.queue.length || clicks() || (S.bk && S.bk.busy)) return;   // each clears by itself: a later tick retries
     reread = false;
+    // a weapon swap (W) made in the game shows: nothing unsaved, so the re-read opens I/II on the set it saved in use
+    if (closed && S.pending.length === 0) { S.swap = 1; S.swapFor = null; }
+    closed = false;
     stale(S.pending.length === 0 && why ? { text: why, cls: "done" } : undefined);
     if (S.bk && !S.bk.busy && S.bk.name === S.name) toggleBackups(true, S.bk.stash);
   }

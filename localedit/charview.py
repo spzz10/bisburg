@@ -1805,11 +1805,16 @@ _SHEET_KEYS = (
 
 def sheet(mgr: SaveManager, name: str) -> dict:
     """What the game's advanced stats page (the 8 key) shows, worked out by pd2save's sheet from the save as it
-    is: the character's, and the mercenary's (the game shows that one while the mercenary panel is open)."""
+    is: the character's on weapon set I ("character") and on set II ("character_set2"), whichever the tab's I/II
+    shows, and the mercenary's (the game shows that one while the mercenary panel is open)."""
     out = {}
-    for who, op in (("character", "sheet"), ("mercenary", "merc_sheet")):
+    for who, op, args in (
+        ("character", "sheet", {"weapon_set": 1}),
+        ("character_set2", "sheet", {"weapon_set": 2}),
+        ("mercenary", "merc_sheet", {}),
+    ):
         try:
-            s = mgr.run(op, {"name": name})
+            s = mgr.run(op, {"name": name, **args})
             out[who] = {k: s[k] for k in _SHEET_KEYS if k in s}
         except Exception as e:  # the stat page must never take the tab down with it
             out[who] = {"note": str(e) or type(e).__name__}
@@ -2116,6 +2121,8 @@ def view(mgr: SaveManager, name: str, stats: bool = False) -> dict:
         ch = mgr.load_char(sm["name"])[1]
     except (Refused, OSError):
         ch = None
+    # the weapon set in use when it was saved: the tab's I/II opens on it
+    out["weapon_set"] = 2 if ch is not None and sheetmod._active_set(ch) == 1 else 1
     if ch is not None:
         _gear_marks(mgr, ch, merc, out)
     if stash.get("writable") and stash.get("counters"):
