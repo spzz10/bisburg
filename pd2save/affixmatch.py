@@ -368,9 +368,10 @@ def other_requirement(
         if name in ("item_singleskill", "item_nonclassskill"):
             row = t.skills.get(par) or {}
             req = _int(row.get("reqlevel"))
-            if (
-                name == "item_nonclassskill"
-                and row.get("charclass", "").strip() != player_class
+            # +6 unless the skill is the player's own class: a mercenary (no class) and a
+            # classless skill always take it (Item.requirements)
+            if name == "item_nonclassskill" and not (
+                player_class and row.get("charclass", "").strip() == player_class
             ):
                 req += 6
             lvl = max(lvl, req)
