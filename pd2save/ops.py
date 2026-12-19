@@ -59,7 +59,6 @@ from .items import (
     FLAG_COMPACT,
     FLAG_ETHEREAL,
     FLAG_IDENTIFIED,
-    FLAG_QUEST,
     FLAG_RUNEWORD,
     MODE_BELT,
     MODE_EQUIPPED,
@@ -5232,7 +5231,8 @@ class SaveManager:
     def bulk_keeps(self, it: Item) -> bool:
         """An item Delete all leaves where it is: the Horadric Cube, or a quest item (as equip_item tells one)."""
         d = self.tables.item(it.code)
-        return it.code.strip() == "box" or bool(it.flag(FLAG_QUEST) or (d and d.quest))
+        # the tables decide, not flag bit 0: it is also set on gear a hireling wore
+        return it.code.strip() == CUBE_CODE or bool(d and d.quest)
 
     def _item_name(self, it: Item) -> str:
         return it.describe(self.tables, rolls=False).get("name") or it.code.strip()
@@ -5303,12 +5303,9 @@ class SaveManager:
         moved: list[Item] = []
         placed: dict[str, int] = {}
         for it in go:
-            new = Item(
-                raw=bytearray(it.raw),
-                children=it.children,
-                code=it.code,
-                flags=it.flags,
-            )
+            # its own raw (placement writes to it; the original stays intact if nothing moves),
+            # with every decoded field kept for the charm notes and later readers
+            new = it.copy()
             del items[next(i for i, o in enumerate(items) if o is it)]
             try:
                 c = self._place_first(
