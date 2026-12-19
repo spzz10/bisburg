@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import pdblock
@@ -557,6 +558,44 @@ class Character:
         self.corpses = ItemList(b"JM", items)
         if self.merc_span is not None:
             self.merc_span = (self.merc_span[0] + by, self.merc_span[1] + by)
+
+    def rewrite_tail_items(self, fn: Callable[[Item], None]) -> None:
+        """Run `fn` on every item kept raw after the character's own list (each corpse's items, and the item
+        an Iron Golem was made from) and write them back in place; Clone gives them new ids this way. A save
+        with no corpse and no golem keeps every byte. The corpse block is written again from what was read, so
+        a length change moves the mercenary span and the golem section with it."""
+        t = self.tables
+        data = self.after_items
+        n = int.from_bytes(data[2:4], "little")
+        if n:
+            block = bytearray(data[:4])
+            p = 4
+            items: list[Item] = []
+            for _ in range(n):
+                block += data[p : p + 12]
+                p += 12
+                lst, p = parse_item_list(data, p, t)
+                for it in lst.items:
+                    fn(it)
+                block += lst.to_bytes()
+                items.extend(lst.items)
+            by = len(block) - p
+            self.after_items = bytes(block) + data[p:]
+            self.corpse_end = len(block)
+            self.corpses = ItemList(b"JM", items)
+            if self.merc_span is not None:
+                self.merc_span = (self.merc_span[0] + by, self.merc_span[1] + by)
+        if not self.expansion or self.merc_span is None:
+            return
+        data = self.after_items
+        g_off = self.merc_span[1]
+        if data[g_off : g_off + 2] != b"kf":
+            raise SaveFormatError("golem section 'kf' missing")
+        if not data[g_off + 2]:
+            return
+        golem_it, g_end = parse_item(data, g_off + 3, t)
+        fn(golem_it)
+        self.after_items = data[: g_off + 3] + golem_it.to_bytes() + data[g_end:]
 
     # ------------------------------------------------------------- stats
     def get_stat(self, ident: int | str) -> int:

@@ -3553,13 +3553,15 @@ class SaveManager:
 
     def op_clone(self, name: str, new_name: str) -> dict:
         """A second character made from `name` under `new_name`: everything copied as is
-        (corpse, mercenary, died marks), but its own and its mercenary's items get new ids,
-        as Copy to gives one item. The .key/.ma0-.ma3/.map files are not copied: the game
+        (corpse, mercenary, golem, died marks), but every item in it gets a new id, as Copy to
+        gives one item: its own, its mercenary's, its corpses' and the Iron Golem's item, with
+        the jewels socketed in them. The .key/.ma0-.ma3/.map files are not copied: the game
         makes them again for the new name."""
         _, ch = self.load_char(name)
         dst = self._new_char_path(new_name)
         for it in ch.items.items:
             self._new_guid(it)
+        ch.rewrite_tail_items(self._new_guid)
         if ch.merc_items is not None:
             merc = ch.merc_items.items
             for it in merc:
@@ -5101,11 +5103,14 @@ class SaveManager:
         return res
 
     def _new_guid(self, it: Item) -> None:
-        if it.flag(FLAG_COMPACT) or it.flag(FLAG_EAR) or it.flag(25):
-            return
-        set_bits(
-            it.raw, 111, 32, random.getrandbits(32)
-        )  # GUID follows the 111-bit compact part
+        """A fresh 32-bit id for `it` and every full item socketed in it (a jewel); compact items (runes,
+        gems), ears and bit-25 items carry none. Callers hand in copies: `raw` is written in place."""
+        if not (it.flag(FLAG_COMPACT) or it.flag(FLAG_EAR) or it.flag(25)):
+            set_bits(
+                it.raw, 111, 32, random.getrandbits(32)
+            )  # GUID follows the 111-bit compact part
+        for c in it.children:
+            self._new_guid(c)
 
     def op_item_move(
         self,
