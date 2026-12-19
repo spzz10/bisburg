@@ -23,7 +23,13 @@ VERSION_D2S = 0x60
 
 OFF_NAME, OFF_STATUS, OFF_PROGRESSION, OFF_CLASS, OFF_LEVEL = 20, 36, 37, 40, 43
 OFF_SKILL_COUNT = 42
-OFF_ASSIGNED, OFF_LEFT, OFF_RIGHT, OFF_LEFT_SWAP, OFF_RIGHT_SWAP = 56, 120, 124, 128, 132
+OFF_ASSIGNED, OFF_LEFT, OFF_RIGHT, OFF_LEFT_SWAP, OFF_RIGHT_SWAP = (
+    56,
+    120,
+    124,
+    128,
+    132,
+)
 OFF_APPEARANCE, OFF_LOCATION, OFF_MERC = 136, 168, 177
 OFF_QUESTS, OFF_WAYPOINTS, OFF_NPC, OFF_ATTRS = 335, 633, 714, 765
 QUESTS_DATA = OFF_QUESTS + 10
@@ -33,10 +39,24 @@ WP_PER_DIFF = 24
 
 DIFFICULTIES = ["normal", "nightmare", "hell"]
 
-STAT_NAMES = {0: "strength", 1: "energy", 2: "dexterity", 3: "vitality", 4: "statpts",
-              5: "newskills", 6: "hitpoints", 7: "maxhp", 8: "mana", 9: "maxmana",
-              10: "stamina", 11: "maxstamina", 12: "level", 13: "experience", 14: "gold",
-              15: "goldbank"}
+STAT_NAMES = {
+    0: "strength",
+    1: "energy",
+    2: "dexterity",
+    3: "vitality",
+    4: "statpts",
+    5: "newskills",
+    6: "hitpoints",
+    7: "maxhp",
+    8: "mana",
+    9: "maxmana",
+    10: "stamina",
+    11: "maxstamina",
+    12: "level",
+    13: "experience",
+    14: "gold",
+    15: "goldbank",
+}
 
 # Quest record layout, from the game code (D2MOO D2Game/include/QUESTS/Quests.h,
 # enum D2QuestStateFlagIds): one 16-bit word per quest state, 48 words per
@@ -55,24 +75,70 @@ ACTS = [
 # sits in (0-2 the top row, 3-5 the bottom, left to right). Act IV's files cross its words: Terror's End (26) is
 # a4q3, Hell's Forge (27) a4q2. Acts I and III are shown in another order than the save's.
 QUEST_LOG = {
-    1: ("a1q1", 0), 2: ("a1q2", 1), 3: ("a1q3", 4), 4: ("a1q4", 2), 5: ("a1q5", 3), 6: ("a1q6", 5),
-    9: ("a2q1", 0), 10: ("a2q2", 1), 11: ("a2q3", 2), 12: ("a2q4", 3), 13: ("a2q5", 4), 14: ("a2q6", 5),
-    17: ("a3q1", 3), 18: ("a3q2", 2), 19: ("a3q3", 1), 20: ("a3q4", 0), 21: ("a3q5", 4), 22: ("a3q6", 5),
-    25: ("a4q1", 0), 26: ("a4q3", 2), 27: ("a4q2", 1),
-    35: ("a5q1", 0), 36: ("a5q2", 1), 37: ("a5q3", 2), 38: ("a5q4", 3), 39: ("a5q5", 4), 40: ("a5q6", 5),
+    1: ("a1q1", 0),
+    2: ("a1q2", 1),
+    3: ("a1q3", 4),
+    4: ("a1q4", 2),
+    5: ("a1q5", 3),
+    6: ("a1q6", 5),
+    9: ("a2q1", 0),
+    10: ("a2q2", 1),
+    11: ("a2q3", 2),
+    12: ("a2q4", 3),
+    13: ("a2q5", 4),
+    14: ("a2q6", 5),
+    17: ("a3q1", 3),
+    18: ("a3q2", 2),
+    19: ("a3q3", 1),
+    20: ("a3q4", 0),
+    21: ("a3q5", 4),
+    22: ("a3q6", 5),
+    25: ("a4q1", 0),
+    26: ("a4q3", 2),
+    27: ("a4q2", 1),
+    35: ("a5q1", 0),
+    36: ("a5q2", 1),
+    37: ("a5q3", 2),
+    38: ("a5q4", 3),
+    39: ("a5q5", 4),
+    40: ("a5q6", 5),
 }
 # Display names only (the game's own names live in string.tbl; this list never
 # changes what is written).
 QUEST_NAMES = [
-    ["Den of Evil", "Sisters' Burial Grounds", "Tools of the Trade", "The Search for Cain",
-     "The Forgotten Tower", "Sisters to the Slaughter"],
-    ["Radament's Lair", "The Horadric Staff", "Tainted Sun", "Arcane Sanctuary", "The Summoner",
-     "The Seven Tombs"],
-    ["Lam Esen's Tome", "Khalim's Will", "Blade of the Old Religion", "The Golden Bird",
-     "The Blackened Temple", "The Guardian"],
+    [
+        "Den of Evil",
+        "Sisters' Burial Grounds",
+        "Tools of the Trade",
+        "The Search for Cain",
+        "The Forgotten Tower",
+        "Sisters to the Slaughter",
+    ],
+    [
+        "Radament's Lair",
+        "The Horadric Staff",
+        "Tainted Sun",
+        "Arcane Sanctuary",
+        "The Summoner",
+        "The Seven Tombs",
+    ],
+    [
+        "Lam Esen's Tome",
+        "Khalim's Will",
+        "Blade of the Old Religion",
+        "The Golden Bird",
+        "The Blackened Temple",
+        "The Guardian",
+    ],
     ["The Fallen Angel", "Terror's End", "Hell's Forge"],
-    ["Siege on Harrogath", "Rescue on Mount Arreat", "Prison of Ice", "Betrayal of Harrogath",
-     "Rite of Passage", "Eve of Destruction"],
+    [
+        "Siege on Harrogath",
+        "Rescue on Mount Arreat",
+        "Prison of Ice",
+        "Betrayal of Harrogath",
+        "Rite of Passage",
+        "Eve of Destruction",
+    ],
 ]
 # Quest state bits (D2MOO D2CommonDefinitions/include/D2Constants.h): 0 REWARDGRANTED,
 # 1 REWARDPENDING, 2 STARTED, 3 LEAVETOWN, 4 ENTERAREA, 5-11 CUSTOM1-7,
@@ -95,23 +161,35 @@ QUEST_PENDING = QF_PENDING | QF_STARTED | QF_COMPLETEDBEFORE
 # text is for display only. Quests not listed here never set REWARDPENDING themselves, so they
 # are only "not started" or "done".
 QUEST_PENDING_REWARD = {
-    (0, 0): "+1 skill point from Akara",        # A1Q1.cpp: STAT_SKILLPTS +1, then REWARDGRANTED
-    (0, 1): "mercenary from Kashya",            # A1Q2.cpp
-    (0, 2): "imbue at Charsi",                  # SUnitNpc.cpp: imbue needs A1Q3 REWARDPENDING
-    (0, 3): "reward from Akara",                # A1Q4.cpp
-    (0, 5): "talk to Warriv or Cain",           # A1Q6.cpp
-    (1, 0): "talk to Atma",                     # A2Q1.cpp (the skill point is the book, below)
-    (1, 2): "talk to Drognan",                  # A2Q3.cpp
-    (1, 3): "reward waiting",                   # A2Q4.cpp
-    (1, 4): "reward waiting",                   # A2Q5.cpp
-    (2, 0): "+5 stat points from Alkor",        # A3Q1.cpp: STAT_STATPTS +5, then REWARDGRANTED
-    (2, 3): "Potion of Life from Alkor",        # A3Q4.cpp: REWARDGRANTED + CUSTOM1, creates 'xyz'
-    (3, 0): "+2 skill points from Tyrael",      # A4Q1.cpp: STAT_SKILLPTS +2, then REWARDGRANTED
-    (3, 2): "reward waiting",                   # A4Q3.cpp
-    (4, 0): "socket at Larzuk",                 # SUnitNpc.cpp: socketing needs A5Q1 REWARDPENDING
-    (4, 1): "runes from Qual-Kehk",             # A5Q2.cpp
-    (4, 2): "scroll from Malah",                # A5Q3.cpp: creates 'tr2', sets CUSTOM4
-    (4, 3): "personalize at Anya",              # SUnitNpc.cpp: needs A5Q4 REWARDPENDING
+    (
+        0,
+        0,
+    ): "+1 skill point from Akara",  # A1Q1.cpp: STAT_SKILLPTS +1, then REWARDGRANTED
+    (0, 1): "mercenary from Kashya",  # A1Q2.cpp
+    (0, 2): "imbue at Charsi",  # SUnitNpc.cpp: imbue needs A1Q3 REWARDPENDING
+    (0, 3): "reward from Akara",  # A1Q4.cpp
+    (0, 5): "talk to Warriv or Cain",  # A1Q6.cpp
+    (1, 0): "talk to Atma",  # A2Q1.cpp (the skill point is the book, below)
+    (1, 2): "talk to Drognan",  # A2Q3.cpp
+    (1, 3): "reward waiting",  # A2Q4.cpp
+    (1, 4): "reward waiting",  # A2Q5.cpp
+    (
+        2,
+        0,
+    ): "+5 stat points from Alkor",  # A3Q1.cpp: STAT_STATPTS +5, then REWARDGRANTED
+    (
+        2,
+        3,
+    ): "Potion of Life from Alkor",  # A3Q4.cpp: REWARDGRANTED + CUSTOM1, creates 'xyz'
+    (
+        3,
+        0,
+    ): "+2 skill points from Tyrael",  # A4Q1.cpp: STAT_SKILLPTS +2, then REWARDGRANTED
+    (3, 2): "reward waiting",  # A4Q3.cpp
+    (4, 0): "socket at Larzuk",  # SUnitNpc.cpp: socketing needs A5Q1 REWARDPENDING
+    (4, 1): "runes from Qual-Kehk",  # A5Q2.cpp
+    (4, 2): "scroll from Malah",  # A5Q3.cpp: creates 'tr2', sets CUSTOM4
+    (4, 3): "personalize at Anya",  # SUnitNpc.cpp: needs A5Q4 REWARDPENDING
 }
 # Reward items the game tracks with their own bits after the quest is done. Only the ones the
 # game repairs by itself when the item is missing are writable:
@@ -126,13 +204,31 @@ QUEST_PENDING_REWARD = {
 #   potion (Golden Bird, A3Q4 CUSTOM1 = Potion of Life not drunk yet): read-only. The game makes
 #     the potion only when it grants the quest, so set the quest to "pending" to get one again.
 QUEST_EXTRAS = {
-    (1, 0): {"book": {"mask": QF_CUSTOM1, "values": {"read": 0, "unread": QF_CUSTOM1},
-                      "writable": True}},
-    (2, 3): {"potion": {"mask": QF_CUSTOM1, "values": {"drunk": 0, "undrunk": QF_CUSTOM1},
-                        "writable": False}},
-    (4, 2): {"scroll": {"mask": QF_CUSTOM4 | QF_CUSTOM3,
-                        "values": {"none": 0, "unread": QF_CUSTOM4, "read": QF_CUSTOM4 | QF_CUSTOM3},
-                        "writable": True}},
+    (1, 0): {
+        "book": {
+            "mask": QF_CUSTOM1,
+            "values": {"read": 0, "unread": QF_CUSTOM1},
+            "writable": True,
+        }
+    },
+    (2, 3): {
+        "potion": {
+            "mask": QF_CUSTOM1,
+            "values": {"drunk": 0, "undrunk": QF_CUSTOM1},
+            "writable": False,
+        }
+    },
+    (4, 2): {
+        "scroll": {
+            "mask": QF_CUSTOM4 | QF_CUSTOM3,
+            "values": {
+                "none": 0,
+                "unread": QF_CUSTOM4,
+                "read": QF_CUSTOM4 | QF_CUSTOM3,
+            },
+            "writable": True,
+        }
+    },
 }
 QUEST_STATES = ("not_started", "pending", "done")
 
@@ -147,13 +243,19 @@ def quest_rewards() -> dict:
     if _REWARDS is None:
         from .gamedata.brain_values import VALUES
         from .gamedata.quests import POINTS
+
         _REWARDS = {}
         for _key, act, quest, _who, entry, unit, _how in POINTS:
-            _REWARDS[(act - 1, QUEST_NAMES[act - 1].index(quest))] = (unit, int(VALUES[entry][unit]))
+            _REWARDS[(act - 1, QUEST_NAMES[act - 1].index(quest))] = (
+                unit,
+                int(VALUES[entry][unit]),
+            )
     return _REWARDS
 
 
-SCROLL_READ = QF_CUSTOM4 | QF_CUSTOM3   # Prison of Ice: Malah's Scroll of Resistance read (QUEST_EXTRAS)
+SCROLL_READ = (
+    QF_CUSTOM4 | QF_CUSTOM3
+)  # Prison of Ice: Malah's Scroll of Resistance read (QUEST_EXTRAS)
 
 NAME_RE = re.compile(r"^[A-Za-z]+([-_][A-Za-z]+)?$")
 
@@ -180,8 +282,14 @@ def finalize(buf: bytearray) -> bytes:
 
 
 def validate_name(name: str) -> str:
-    if not isinstance(name, str) or not (2 <= len(name) <= 15) or not NAME_RE.fullmatch(name):
-        raise ValueError("name must be 2-15 letters, with at most one '-' or '_' in the middle")
+    if (
+        not isinstance(name, str)
+        or not (2 <= len(name) <= 15)
+        or not NAME_RE.fullmatch(name)
+    ):
+        raise ValueError(
+            "name must be 2-15 letters, with at most one '-' or '_' in the middle"
+        )
     return name
 
 
@@ -201,18 +309,18 @@ def header_check(data: bytes, magic: int) -> dict:
 
 @dataclass
 class Character:
-    prefix: bytearray            # bytes 0..765 (header .. NPC section)
-    attrs: list[list[int]]       # [[stat_id, raw_value], ...] in file order
+    prefix: bytearray  # bytes 0..765 (header .. NPC section)
+    attrs: list[list[int]]  # [[stat_id, raw_value], ...] in file order
     attrs_header: bytes
     skills_header: bytes
     skills: bytearray
     items: ItemList
-    after_items: bytes           # corpses, mercenary, golem, PD2 tail: kept raw
+    after_items: bytes  # corpses, mercenary, golem, PD2 tail: kept raw
     corpses: ItemList | None = None
     merc_items: ItemList | None = None
     tables: Tables | None = field(default=None, repr=False)
-    golem: bool = False          # a golem item follows "kf"
-    pd_tail: bytes = b""         # the PD2 "pd" block at the end (kept raw)
+    golem: bool = False  # a golem item follows "kf"
+    pd_tail: bytes = b""  # the PD2 "pd" block at the end (kept raw)
     # where the merc item list sits in after_items ([start, end); start == end: no list)
     merc_span: tuple[int, int] | None = None
     # the corpse block, at offset 0 of after_items: each corpse's 12 header bytes, and where the block ends
@@ -227,8 +335,12 @@ class Character:
             raise SaveFormatError(f"unsupported save version {info['version']:#x}")
         if info["problems"]:
             raise SaveFormatError("; ".join(info["problems"]))
-        if data[OFF_QUESTS:OFF_QUESTS + 4] != b"Woo!" or data[OFF_WAYPOINTS:OFF_WAYPOINTS + 2] != b"WS" \
-                or data[OFF_NPC:OFF_NPC + 2] != b"w4" or data[OFF_ATTRS:OFF_ATTRS + 2] != b"gf":
+        if (
+            data[OFF_QUESTS : OFF_QUESTS + 4] != b"Woo!"
+            or data[OFF_WAYPOINTS : OFF_WAYPOINTS + 2] != b"WS"
+            or data[OFF_NPC : OFF_NPC + 2] != b"w4"
+            or data[OFF_ATTRS : OFF_ATTRS + 2] != b"gf"
+        ):
             raise SaveFormatError("section markers not where a 0x60 save has them")
         r = BitReader(data, (OFF_ATTRS + 2) * 8)
         attrs = []
@@ -242,7 +354,7 @@ class Character:
             attrs.append([sid, r.read(s.csv_bits)])
         r.align()
         off = r.byte_pos
-        if data[off:off + 2] != b"if":
+        if data[off : off + 2] != b"if":
             raise SaveFormatError(f"skills marker 'if' not found at {off}")
         # Header byte 42 is the number of class skill bytes (33 in PD2; hiimpd2's S14
         # planner writes it from the class skill list, and the real saves agree).
@@ -250,16 +362,25 @@ class Character:
             raise SaveFormatError(f"unknown class id {data[OFF_CLASS]}")
         n_skills = data[OFF_SKILL_COUNT]
         if n_skills != len(t.class_skills(data[OFF_CLASS])):
-            raise SaveFormatError(f"save has {n_skills} class skills, the installed tables have "
-                                  f"{len(t.class_skills(data[OFF_CLASS]))}")
-        if data[off + 2 + n_skills:off + 4 + n_skills] != b"JM":
+            raise SaveFormatError(
+                f"save has {n_skills} class skills, the installed tables have "
+                f"{len(t.class_skills(data[OFF_CLASS]))}"
+            )
+        if data[off + 2 + n_skills : off + 4 + n_skills] != b"JM":
             raise SaveFormatError("item list not found after the skills section")
-        skills = bytearray(data[off + 2:off + 2 + n_skills])
+        skills = bytearray(data[off + 2 : off + 2 + n_skills])
         off += 2 + n_skills
         items, off = parse_item_list(data, off, t)
-        ch = cls(prefix=bytearray(data[:OFF_ATTRS]), attrs=attrs, attrs_header=b"gf",
-                 skills_header=b"if", skills=skills, items=items, after_items=bytes(data[off:]),
-                 tables=t)
+        ch = cls(
+            prefix=bytearray(data[:OFF_ATTRS]),
+            attrs=attrs,
+            attrs_header=b"gf",
+            skills_header=b"if",
+            skills=skills,
+            items=items,
+            after_items=bytes(data[off:]),
+            tables=t,
+        )
         ch._parse_tail(data, off, t)
         return ch
 
@@ -269,28 +390,28 @@ class Character:
         self.corpses = None
         self.merc_items = None
         self.merc_span = None
-        if data[off:off + 2] != b"JM":
+        if data[off : off + 2] != b"JM":
             raise SaveFormatError("corpse list header missing")
-        n = int.from_bytes(data[off + 2:off + 4], "little")
+        n = int.from_bytes(data[off + 2 : off + 4], "little")
         p = off + 4
         corpse_items: list[Item] = []
         self.corpse_heads = []
         for _ in range(n):
-            self.corpse_heads.append(bytes(data[p:p + 12]))
+            self.corpse_heads.append(bytes(data[p : p + 12]))
             p += 12
             lst, p = parse_item_list(data, p, t)
             corpse_items.extend(lst.items)
         self.corpses = ItemList(b"JM", corpse_items)
         self.corpse_end = p - off
         if self.expansion:
-            if data[p:p + 2] != b"jf":
+            if data[p : p + 2] != b"jf":
                 raise SaveFormatError("mercenary section 'jf' missing")
             p += 2
             start = p
             if self.merc_id:
                 self.merc_items, p = parse_item_list(data, p, t)
             self.merc_span = (start - off, p - off)
-            if data[p:p + 2] != b"kf":
+            if data[p : p + 2] != b"kf":
                 raise SaveFormatError("golem section 'kf' missing")
             p += 2
             self.golem = bool(data[p])
@@ -301,7 +422,9 @@ class Character:
         rest = data[p:]
         self.pd_tail = bytes(rest)
         if rest and rest[:2] != b"pd":
-            raise SaveFormatError(f"unexpected {len(rest)} trailing bytes (no 'pd' block)")
+            raise SaveFormatError(
+                f"unexpected {len(rest)} trailing bytes (no 'pd' block)"
+            )
 
     # ------------------------------------------------------------- serialize
     def to_bytes(self) -> bytes:
@@ -332,12 +455,16 @@ class Character:
     # ------------------------------------------------------------ header bits
     @property
     def name(self) -> str:
-        return bytes(self.prefix[OFF_NAME:OFF_NAME + 16]).split(b"\0", 1)[0].decode("latin-1")
+        return (
+            bytes(self.prefix[OFF_NAME : OFF_NAME + 16])
+            .split(b"\0", 1)[0]
+            .decode("latin-1")
+        )
 
     @name.setter
     def name(self, value: str) -> None:
         validate_name(value)
-        self.prefix[OFF_NAME:OFF_NAME + 16] = value.encode("latin-1").ljust(16, b"\0")
+        self.prefix[OFF_NAME : OFF_NAME + 16] = value.encode("latin-1").ljust(16, b"\0")
 
     @property
     def class_id(self) -> int:
@@ -401,7 +528,9 @@ class Character:
     def set_merc_items(self, items: list[Item] | None) -> None:
         """Replace the merc item list in the file (None = no list: the character has no merc)."""
         if self.merc_span is None:
-            raise ValueError("this character has no mercenary section (not an expansion character)")
+            raise ValueError(
+                "this character has no mercenary section (not an expansion character)"
+            )
         a, b = self.merc_span
         new = ItemList(b"JM", list(items)).to_bytes() if items is not None else b""
         self.after_items = self.after_items[:a] + new + self.after_items[b:]
@@ -467,7 +596,10 @@ class Character:
         return s.id
 
     def stats_view(self) -> dict:
-        return {STAT_NAMES.get(sid, self.tables.stat(sid).name): self.get_stat(sid) for sid, _ in self.attrs}
+        return {
+            STAT_NAMES.get(sid, self.tables.stat(sid).name): self.get_stat(sid)
+            for sid, _ in self.attrs
+        }
 
     def set_level(self, level: int, grant_points: bool = True) -> None:
         t = self.tables
@@ -477,12 +609,19 @@ class Character:
         if grant_points and level > old:
             gained = level - old
             cs = t.charstat(self.class_id)
-            for mx, col, word in (("maxhp", "LifePerLevel", "life"), ("maxmana", "ManaPerLevel", "mana"),
-                                  ("maxstamina", "StaminaPerLevel", "stamina")):
+            for mx, col, word in (
+                ("maxhp", "LifePerLevel", "life"),
+                ("maxmana", "ManaPerLevel", "mana"),
+                ("maxstamina", "StaminaPerLevel", "stamina"),
+            ):
                 sdef = t.stat(mx)
-                if self._raw(mx) + ((gained * int(cs[col])) << 6) >= (1 << sdef.csv_bits):
+                if self._raw(mx) + ((gained * int(cs[col])) << 6) >= (
+                    1 << sdef.csv_bits
+                ):
                     top = ((1 << sdef.csv_bits) - 1) >> sdef.val_shift
-                    raise ValueError(f"Level {level} would give more max {word} than a save can hold ({top:,})")
+                    raise ValueError(
+                        f"Level {level} would give more max {word} than a save can hold ({top:,})"
+                    )
         self.prefix[OFF_LEVEL] = level
         self.set_stat("level", level)
         self.set_stat("experience", t.exp_for_level(level))
@@ -492,14 +631,25 @@ class Character:
             # stat points += levels * CharStats.StatPerLevel, skill points += levels.
             top_st = (1 << t.stat("statpts").csv_bits) - 1
             top_sk = (1 << t.stat("newskills").csv_bits) - 1
-            self.set_stat("statpts", min(self.get_stat("statpts") + int(cs["StatPerLevel"]) * gained, top_st))
+            self.set_stat(
+                "statpts",
+                min(
+                    self.get_stat("statpts") + int(cs["StatPerLevel"]) * gained, top_st
+                ),
+            )
             self.set_stat("newskills", min(self.get_stat("newskills") + gained, top_sk))
-            for cur, mx, col in (("hitpoints", "maxhp", "LifePerLevel"), ("mana", "maxmana", "ManaPerLevel"),
-                                 ("stamina", "maxstamina", "StaminaPerLevel")):
+            for cur, mx, col in (
+                ("hitpoints", "maxhp", "LifePerLevel"),
+                ("mana", "maxmana", "ManaPerLevel"),
+                ("stamina", "maxstamina", "StaminaPerLevel"),
+            ):
                 delta = (gained * int(cs[col])) << 6
                 self._set_raw(mx, self._raw(mx) + delta)
                 cur_raw = self._raw(cur)
-                self._set_raw(cur, max(cur_raw, min(cur_raw + delta, (1 << t.stat(cur).csv_bits) - 1)))
+                self._set_raw(
+                    cur,
+                    max(cur_raw, min(cur_raw + delta, (1 << t.stat(cur).csv_bits) - 1)),
+                )
 
     def _raw(self, ident: int | str) -> int:
         sid = self._sid(ident)
@@ -524,7 +674,9 @@ class Character:
         out = []
         for i, (sid, name) in enumerate(self.tables.class_skills(self.class_id)):
             if i < len(self.skills):
-                out.append({"id": sid, "name": name, "points": self.skills[i], **tree[sid]})
+                out.append(
+                    {"id": sid, "name": name, "points": self.skills[i], **tree[sid]}
+                )
         return out
 
     def set_skill(self, ident: int | str, points: int) -> None:
@@ -532,13 +684,18 @@ class Character:
         name this tool used before it read SkillDesc.txt, e.g. "Wearwolf")."""
         if not 0 <= points <= 99:
             raise ValueError("skill points must be 0-99")
-        known = self.tables.class_skills(self.class_id)[:len(self.skills)]
+        known = self.tables.class_skills(self.class_id)[: len(self.skills)]
         if isinstance(ident, int):
             tests = [lambda sid, name: sid == ident]
         else:
             low = ident.lower()
-            tests = [lambda sid, name: name.lower() == low,
-                     lambda sid, name: self.tables.skills.get(sid, {}).get("skill", "").strip().lower() == low]
+            tests = [
+                lambda sid, name: name.lower() == low,
+                lambda sid, name: (
+                    self.tables.skills.get(sid, {}).get("skill", "").strip().lower()
+                    == low
+                ),
+            ]
         for test in tests:  # the shown name wins over another skill's internal name
             for i, (sid, name) in enumerate(known):
                 if test(sid, name):
@@ -576,14 +733,28 @@ class Character:
             state = "not_started"
         extras = {}
         for key, ex in QUEST_EXTRAS.get((ai, qi), {}).items():
-            cur = next((n for n, b in ex["values"].items() if v & ex["mask"] == b), "other")
-            extras[key] = {"value": cur, "options": list(ex["values"]), "writable": ex["writable"]}
-        return {"name": QUEST_NAMES[ai][qi], "quest": qi + 1, "done": bool(v & 1), "flags": v,
-                "state": state, "log_slot": QUEST_LOG[ACTS[ai]["quests"][qi]][1], "pending_reward": QUEST_PENDING_REWARD.get((ai, qi)),
-                "extras": extras}
+            cur = next(
+                (n for n, b in ex["values"].items() if v & ex["mask"] == b), "other"
+            )
+            extras[key] = {
+                "value": cur,
+                "options": list(ex["values"]),
+                "writable": ex["writable"],
+            }
+        return {
+            "name": QUEST_NAMES[ai][qi],
+            "quest": qi + 1,
+            "done": bool(v & 1),
+            "flags": v,
+            "state": state,
+            "log_slot": QUEST_LOG[ACTS[ai]["quests"][qi]][1],
+            "pending_reward": QUEST_PENDING_REWARD.get((ai, qi)),
+            "extras": extras,
+        }
 
-    def set_quest_state(self, diff: int, act: int, quest: int, state: str,
-                        extras: dict | None = None) -> int:
+    def set_quest_state(
+        self, diff: int, act: int, quest: int, state: str, extras: dict | None = None
+    ) -> int:
         """Set one quest (act 0-4, quest index 0-5) to not_started, pending or done.
 
         not_started clears the word. pending writes what the game saves for a quest whose
@@ -596,13 +767,19 @@ class Character:
         self._check_diff(diff)
         if not isinstance(act, int) or isinstance(act, bool) or not 0 <= act <= 4:
             raise ValueError("act must be 1-5")
-        if not isinstance(quest, int) or isinstance(quest, bool) or not 0 <= quest < len(ACTS[act]["quests"]):
+        if (
+            not isinstance(quest, int)
+            or isinstance(quest, bool)
+            or not 0 <= quest < len(ACTS[act]["quests"])
+        ):
             raise ValueError(f"act {act + 1} has quests 1-{len(ACTS[act]['quests'])}")
         if state not in QUEST_STATES:
             raise ValueError("quest state must be not_started, pending or done")
         name = QUEST_NAMES[act][quest]
         if state == "pending" and (act, quest) not in QUEST_PENDING_REWARD:
-            raise ValueError(f"{name} has no reward that can wait (it is not started or done)")
+            raise ValueError(
+                f"{name} has no reward that can wait (it is not started or done)"
+            )
         known = QUEST_EXTRAS.get((act, quest), {})
         if extras is None:
             extras = {}
@@ -612,9 +789,13 @@ class Character:
             if key not in known:
                 raise ValueError(f"{name} has no reward item {key!r}")
             if not known[key]["writable"]:
-                raise ValueError(f"{name}: {key} cannot be set (set the quest to pending instead)")
+                raise ValueError(
+                    f"{name}: {key} cannot be set (set the quest to pending instead)"
+                )
             if val not in known[key]["values"]:
-                raise ValueError(f"{name}: {key} must be one of {', '.join(known[key]['values'])}")
+                raise ValueError(
+                    f"{name}: {key} must be one of {', '.join(known[key]['values'])}"
+                )
             if state == "not_started":
                 raise ValueError(f"{name}: a quest that is not started has no {key}")
         off = self._qword(diff, ACTS[act]["quests"][quest])
@@ -641,7 +822,9 @@ class Character:
         if not isinstance(diff, int) or isinstance(diff, bool) or not 0 <= diff <= 2:
             raise ValueError("difficulty must be normal, nightmare or hell")
 
-    def _quest_reward(self, ai: int, qi: int, word: int, sign: int, tally: dict) -> None:
+    def _quest_reward(
+        self, ai: int, qi: int, word: int, sign: int, tally: dict
+    ) -> None:
         """Add (sign 1) or take back (sign -1) what finishing quest (ai, qi) gave the character, as the game
         leaves it: skill and stat points to spend, the Potion of Life drunk (+20 base life), Malah's scroll
         read (the resistances follow from the quest word itself). `word` is the quest word with the reward:
@@ -652,7 +835,7 @@ class Character:
         kind, amount = r
         if kind in ("skill_points", "stat_points"):
             if (ai, qi) == (1, 0) and word & QF_CUSTOM1:
-                return   # Radament's book not read yet
+                return  # Radament's book not read yet
             stat = "newskills" if kind == "skill_points" else "statpts"
             have = self.get_stat(stat)
             top = (1 << self.tables.stat(stat).csv_bits) - 1
@@ -660,16 +843,22 @@ class Character:
             self.set_stat(stat, have + got)
         elif kind == "life":
             if word & QF_CUSTOM1:
-                return   # the potion not drunk
+                return  # the potion not drunk
             mx = self._raw("maxhp")
             top_raw = (1 << self.tables.stat("maxhp").csv_bits) - 1
-            got = min(amount, max((top_raw - mx) >> 8, 0)) if sign > 0 else -min(amount, max((mx >> 8) - 1, 0))
+            got = (
+                min(amount, max((top_raw - mx) >> 8, 0))
+                if sign > 0
+                else -min(amount, max((mx >> 8) - 1, 0))
+            )
             new_mx = mx + (got << 8)
             self._set_raw("maxhp", new_mx)
             cur_hp = self._raw("hitpoints")
             if sign > 0:
                 hp_top = (1 << self.tables.stat("hitpoints").csv_bits) - 1
-                self._set_raw("hitpoints", max(cur_hp, min(cur_hp + (got << 8), hp_top)))
+                self._set_raw(
+                    "hitpoints", max(cur_hp, min(cur_hp + (got << 8), hp_top))
+                )
             else:
                 self._set_raw("hitpoints", max(min(cur_hp + (got << 8), new_mx), 0))
         else:
@@ -678,8 +867,13 @@ class Character:
             got = amount * sign
         tally[kind] = tally.get(kind, 0) + got
 
-    def set_quests(self, diff: int, acts: list[int], done: bool,
-                   only: list[tuple[int, int]] | None = None) -> dict:
+    def set_quests(
+        self,
+        diff: int,
+        acts: list[int],
+        done: bool,
+        only: list[tuple[int, int]] | None = None,
+    ) -> dict:
         """Every quest of `acts` done or not done in difficulty `diff`; with `only` ((act 0-4, quest index)
         pairs), just those quests, and the act's intro and completed words are left as they are. A quest this
         finishes gets its reward as the game leaves it (points to spend, the Potion of Life drunk, Malah's
@@ -691,8 +885,14 @@ class Character:
             for ai, qi in only:
                 if not isinstance(ai, int) or isinstance(ai, bool) or not 0 <= ai <= 4:
                     raise ValueError("acts are 1-5")
-                if not isinstance(qi, int) or isinstance(qi, bool) or not 0 <= qi < len(ACTS[ai]["quests"]):
-                    raise ValueError(f"act {ai + 1} has quests 1-{len(ACTS[ai]['quests'])}")
+                if (
+                    not isinstance(qi, int)
+                    or isinstance(qi, bool)
+                    or not 0 <= qi < len(ACTS[ai]["quests"])
+                ):
+                    raise ValueError(
+                        f"act {ai + 1} has quests 1-{len(ACTS[ai]['quests'])}"
+                    )
             acts = sorted({ai for ai, _ in only})
         if any(not isinstance(a, int) or not 0 <= a <= 4 for a in acts):
             raise ValueError("acts are 1-5")
@@ -721,7 +921,9 @@ class Character:
                         off = self._qword(diff, a[key])
                         cur = struct.unpack_from("<H", self.prefix, off)[0]
                         struct.pack_into("<H", self.prefix, off, cur | 1)
-                if ai > 0 and ACTS[ai - 1]["done"] is not None:  # reaching an act = previous act completed
+                if (
+                    ai > 0 and ACTS[ai - 1]["done"] is not None
+                ):  # reaching an act = previous act completed
                     off = self._qword(diff, ACTS[ai - 1]["done"])
                     cur = struct.unpack_from("<H", self.prefix, off)[0]
                     struct.pack_into("<H", self.prefix, off, cur | 1)
@@ -737,9 +939,15 @@ class Character:
     def waypoints_view(self) -> dict:
         out = {}
         for d, dname in enumerate(DIFFICULTIES):
-            out[dname] = [{"no": no, "act": act + 1, "name": self.tables.strings.get(name) or name,
-                           "on": bool(get_bits(self.prefix, self._wp_bit(d, no), 1))}
-                          for no, act, name in self.tables.waypoints]
+            out[dname] = [
+                {
+                    "no": no,
+                    "act": act + 1,
+                    "name": self.tables.strings.get(name) or name,
+                    "on": bool(get_bits(self.prefix, self._wp_bit(d, no), 1)),
+                }
+                for no, act, name in self.tables.waypoints
+            ]
         return out
 
     def waypoint_numbers(self) -> list[int]:
@@ -766,20 +974,34 @@ class Character:
                 tally[k] = tally.get(k, 0) + v
             self.set_waypoints(d, self.waypoint_numbers(), True)
         if self.expansion:
-            self.progression = max(self.progression, [0, 5, 10, 15][target]) if target else self.progression
+            self.progression = (
+                max(self.progression, [0, 5, 10, 15][target])
+                if target
+                else self.progression
+            )
         else:
-            self.progression = max(self.progression, [0, 4, 8, 12][target]) if target else self.progression
+            self.progression = (
+                max(self.progression, [0, 4, 8, 12][target])
+                if target
+                else self.progression
+            )
         return {k: v for k, v in tally.items() if v}
 
     # -------------------------------------------------------------- views
     def summary(self) -> dict:
         return {
-            "name": self.name, "class": self.class_name, "level": self.level,
-            "expansion": self.expansion, "hardcore": self.hardcore, "died": self.died,
+            "name": self.name,
+            "class": self.class_name,
+            "level": self.level,
+            "expansion": self.expansion,
+            "hardcore": self.hardcore,
+            "died": self.died,
             "progression": self.progression,
             "difficulty_unlocked": self.difficulty_unlocked(),
-            "gold": self.get_stat("gold"), "stash_gold": self.get_stat("goldbank"),
-            "items": len(self.items.items), "mercenary": bool(self.merc_id),
+            "gold": self.get_stat("gold"),
+            "stash_gold": self.get_stat("goldbank"),
+            "items": len(self.items.items),
+            "mercenary": bool(self.merc_id),
         }
 
     def difficulty_unlocked(self) -> str:
@@ -796,18 +1018,77 @@ STASH_CURRENCY_COUNT = 98
 STASH_GOLD_OFF = STASH_CURRENCY_OFF + STASH_CURRENCY_COUNT * 2 + 20  # 298
 STASH_ITEMS_OFF = STASH_GOLD_OFF + 4  # 302
 
-CURRENCY_CODES = (
-    [f"r{i:02d}" for i in range(1, 34)]
-    + ["gly", "glw", "gzv", "glb", "glg", "glr", "skl", "gpy", "gpw", "gpv", "gpb", "gpg", "gpr", "skz",
-       "crfu", "crfp", "crfc", "crfh", "crfs", "crfb", "crfv", "pk1", "pk2", "pk3", "mbr", "bey", "dhn",
-       "ubaa", "ubab", "ubac", "dcbl", "dcso", "dcho", "rtmo", "rtmv", "cm2f", "lucb", "lucc", "lucd",
-       "rvs", "rvl", "imrn", "jewf", "cwss", "wss", "lbox", "lpp", "tes", "ceh", "bet", "fed", "std",
-       "iwss", "upmp", "imma", "urma", "irra", "rrra", "scrb", "fort", "scou", "irma", "upma", "imra", "rera"]
-)
+CURRENCY_CODES = [f"r{i:02d}" for i in range(1, 34)] + [
+    "gly",
+    "glw",
+    "gzv",
+    "glb",
+    "glg",
+    "glr",
+    "skl",
+    "gpy",
+    "gpw",
+    "gpv",
+    "gpb",
+    "gpg",
+    "gpr",
+    "skz",
+    "crfu",
+    "crfp",
+    "crfc",
+    "crfh",
+    "crfs",
+    "crfb",
+    "crfv",
+    "pk1",
+    "pk2",
+    "pk3",
+    "mbr",
+    "bey",
+    "dhn",
+    "ubaa",
+    "ubab",
+    "ubac",
+    "dcbl",
+    "dcso",
+    "dcho",
+    "rtmo",
+    "rtmv",
+    "cm2f",
+    "lucb",
+    "lucc",
+    "lucd",
+    "rvs",
+    "rvl",
+    "imrn",
+    "jewf",
+    "cwss",
+    "wss",
+    "lbox",
+    "lpp",
+    "tes",
+    "ceh",
+    "bet",
+    "fed",
+    "std",
+    "iwss",
+    "upmp",
+    "imma",
+    "urma",
+    "irra",
+    "rrra",
+    "scrb",
+    "fort",
+    "scou",
+    "irma",
+    "upma",
+    "imra",
+    "rera",
+]
 assert len(CURRENCY_CODES) == STASH_CURRENCY_COUNT
 
 
-STASH_V3_GH_OFF = 474      # Season 14 stash (version 3): a new "gh" block after "cu"
+STASH_V3_GH_OFF = 474  # Season 14 stash (version 3): a new "gh" block after "cu"
 STASH_V3_ITEMS_OFF = 860
 # Version 3 "cu" block (82-474), mapped from the owner's Season 14 stash (DECISIONS 23): the same 98 counters as
 # version 2 at 82, 30 bytes not understood (kept as they are), gold as a u32 at 308, then one u16 counter per
@@ -815,9 +1096,37 @@ STASH_V3_ITEMS_OFF = 860
 # offset 0x433ad0). The rest of the block (370-474) and the "gh" block are kept as they are.
 STASH_V3_GOLD_OFF = 308
 STASH_V3_MAPS_OFF = 312
-STASH_V3_MAP_CODES = ["t11", "t21", "t22", "t24", "t33", "t34", "t36", "t26", "t12", "t25", "t32", "t37", "t38",
-                      "t14", "t16", "t3a", "t17", "t13", "t23", "t31", "t35", "t39", "t15", "t28", "t27", "t3b",
-                      "t29", "t18", "t2a"]
+STASH_V3_MAP_CODES = [
+    "t11",
+    "t21",
+    "t22",
+    "t24",
+    "t33",
+    "t34",
+    "t36",
+    "t26",
+    "t12",
+    "t25",
+    "t32",
+    "t37",
+    "t38",
+    "t14",
+    "t16",
+    "t3a",
+    "t17",
+    "t13",
+    "t23",
+    "t31",
+    "t35",
+    "t39",
+    "t15",
+    "t28",
+    "t27",
+    "t3b",
+    "t29",
+    "t18",
+    "t2a",
+]
 assert STASH_V3_MAPS_OFF + 2 * len(STASH_V3_MAP_CODES) <= STASH_V3_GH_OFF
 # Version 3 counters (D444.2), as the Season 14 game itself numbers them: the u16 at 82 + 2 * index holds the
 # count of that Misc.txt code. Read from the game's own "item -> stash counter" switch (ProjectDiablo.dll
@@ -825,21 +1134,116 @@ assert STASH_V3_MAPS_OFF + 2 * len(STASH_V3_MAP_CODES) <= STASH_V3_GH_OFF
 # switched on the Misc.txt row), and the same offsets in the stash page's drawing code (0x102a7927 ...). It is
 # not version 2's list: Season 14 put five map counters (ubtm, uba, dcma, rtma, luca) after lucd, so every
 # counter from the Rejuvenation Potions on is five later, and it added essences, tokens and lesser gems.
-_V3_RUN = (
-    [f"r{i:02d}" for i in range(1, 34)]
-    + ["gly", "glw", "gzv", "glb", "glg", "glr", "skl", "gpy", "gpw", "gpv", "gpb", "gpg", "gpr", "skz",
-       "crfu", "crfp", "crfc", "crfh", "crfs", "crfb", "crfv", "pk1", "pk2", "pk3", "mbr", "bey", "dhn",
-       "ubaa", "ubab", "ubac", "dcbl", "dcso", "dcho", "rtmo", "rtmv", "cm2f", "lucb", "lucc", "lucd",
-       "ubtm", "uba", "dcma", "rtma", "luca", "rvs", "rvl", "imrn", "jewf", "cwss", "wss", "lbox", "lpp",
-       "tes", "ceh", "bet", "fed", "std", "iwss", "upmp", "irma", "urma", "irra", "rrra", "scrb", "fort",
-       "scou", "imma", "upma", "imra", "rera", "ivea", "ivez", "iveb", "ived", "iven", "ivep", "ives", "toa",
-       "llmr", "lsvl"]
-)
-_V3_GEMS = ["gcy", "gcw", "gcv", "gcb", "gcg", "gcr", "skc", "gfy", "gfw", "gfv", "gfb", "gfg", "gfr", "skf",
-            "gsy", "gsw", "gsv", "gsb", "gsg", "gsr", "sku"]     # indexes 175-195
+_V3_RUN = [f"r{i:02d}" for i in range(1, 34)] + [
+    "gly",
+    "glw",
+    "gzv",
+    "glb",
+    "glg",
+    "glr",
+    "skl",
+    "gpy",
+    "gpw",
+    "gpv",
+    "gpb",
+    "gpg",
+    "gpr",
+    "skz",
+    "crfu",
+    "crfp",
+    "crfc",
+    "crfh",
+    "crfs",
+    "crfb",
+    "crfv",
+    "pk1",
+    "pk2",
+    "pk3",
+    "mbr",
+    "bey",
+    "dhn",
+    "ubaa",
+    "ubab",
+    "ubac",
+    "dcbl",
+    "dcso",
+    "dcho",
+    "rtmo",
+    "rtmv",
+    "cm2f",
+    "lucb",
+    "lucc",
+    "lucd",
+    "ubtm",
+    "uba",
+    "dcma",
+    "rtma",
+    "luca",
+    "rvs",
+    "rvl",
+    "imrn",
+    "jewf",
+    "cwss",
+    "wss",
+    "lbox",
+    "lpp",
+    "tes",
+    "ceh",
+    "bet",
+    "fed",
+    "std",
+    "iwss",
+    "upmp",
+    "irma",
+    "urma",
+    "irra",
+    "rrra",
+    "scrb",
+    "fort",
+    "scou",
+    "imma",
+    "upma",
+    "imra",
+    "rera",
+    "ivea",
+    "ivez",
+    "iveb",
+    "ived",
+    "iven",
+    "ivep",
+    "ives",
+    "toa",
+    "llmr",
+    "lsvl",
+]
+_V3_GEMS = [
+    "gcy",
+    "gcw",
+    "gcv",
+    "gcb",
+    "gcg",
+    "gcr",
+    "skc",
+    "gfy",
+    "gfw",
+    "gfv",
+    "gfb",
+    "gfg",
+    "gfr",
+    "skf",
+    "gsy",
+    "gsw",
+    "gsv",
+    "gsb",
+    "gsg",
+    "gsr",
+    "sku",
+]  # indexes 175-195
 STASH_V3_COUNTERS = {c: i for i, c in enumerate(_V3_RUN)}
 STASH_V3_COUNTERS.update({c: 175 + i for i, c in enumerate(_V3_GEMS)})
-assert len(_V3_RUN) == 113 and STASH_CURRENCY_OFF + 2 * len(_V3_RUN) == STASH_V3_GOLD_OFF
+assert (
+    len(_V3_RUN) == 113 and STASH_CURRENCY_OFF + 2 * len(_V3_RUN) == STASH_V3_GOLD_OFF
+)
 assert STASH_CURRENCY_OFF + 2 * 196 == STASH_V3_GH_OFF
 # The most the game keeps in one counter: its deposit adds to a counter only up to 9999 (ProjectDiablo.dll,
 # 0x1037e4c1 and 0x1037e5b1: cmp 0x270f), and its 3-into-1 potion upgrade stops there too (0x10395d65).
@@ -854,7 +1258,8 @@ class SharedStash:
     counters, items. Version 3 (written by the Season 14 game) keeps those 98 counters, moves gold to 308 and
     adds 29 map counters; see STASH_V3_*. Bytes not understood are written back unchanged.
     """
-    head: bytearray        # everything before the item list, kept as is
+
+    head: bytearray  # everything before the item list, kept as is
     items: ItemList
     version: int = 2
     tables: Tables | None = field(default=None, repr=False)
@@ -870,16 +1275,20 @@ class SharedStash:
         if ver == 2:
             items_off = STASH_ITEMS_OFF
         elif ver == 3:
-            if data[STASH_V3_GH_OFF:STASH_V3_GH_OFF + 2] != b"gh":
-                raise SaveFormatError("version-3 shared stash without the 'gh' block at 474")
+            if data[STASH_V3_GH_OFF : STASH_V3_GH_OFF + 2] != b"gh":
+                raise SaveFormatError(
+                    "version-3 shared stash without the 'gh' block at 474"
+                )
             items_off = STASH_V3_ITEMS_OFF
         else:
             raise SaveFormatError(f"unsupported shared stash version {ver}")
-        if len(data) < items_off + 4 or data[items_off:items_off + 2] != b"JM":
+        if len(data) < items_off + 4 or data[items_off : items_off + 2] != b"JM":
             raise SaveFormatError("shared stash item list not at the expected offset")
         items, end = parse_item_list(data, items_off, t)
         if end != len(data):
-            raise SaveFormatError(f"{len(data) - end} unparsed bytes after shared stash items")
+            raise SaveFormatError(
+                f"{len(data) - end} unparsed bytes after shared stash items"
+            )
         return cls(head=bytearray(data[:items_off]), items=items, version=ver, tables=t)
 
     def to_bytes(self) -> bytes:
@@ -892,7 +1301,9 @@ class SharedStash:
 
     def require_mapped(self) -> None:
         if not self.mapped:
-            raise ValueError(f"shared stash format {self.version} is not mapped; it is read-only")
+            raise ValueError(
+                f"shared stash format {self.version} is not mapped; it is read-only"
+            )
 
     def _gold_off(self) -> int:
         return STASH_V3_GOLD_OFF if self.version == 3 else STASH_GOLD_OFF
@@ -901,7 +1312,9 @@ class SharedStash:
         """Currency code -> byte offset of its u16 counter in this version."""
         if self.version == 3:
             offs = {c: STASH_CURRENCY_OFF + 2 * i for c, i in STASH_V3_COUNTERS.items()}
-            offs.update({c: STASH_V3_MAPS_OFF + 2 * i for i, c in enumerate(STASH_V3_MAP_CODES)})
+            offs.update(
+                {c: STASH_V3_MAPS_OFF + 2 * i for i, c in enumerate(STASH_V3_MAP_CODES)}
+            )
             return offs
         return {c: STASH_CURRENCY_OFF + 2 * i for i, c in enumerate(CURRENCY_CODES)}
 
@@ -929,7 +1342,10 @@ class SharedStash:
     def currency(self) -> dict[str, int]:
         if not self.mapped:
             return {}
-        return {c: struct.unpack_from("<H", self.head, o)[0] for c, o in self._counters().items()}
+        return {
+            c: struct.unpack_from("<H", self.head, o)[0]
+            for c, o in self._counters().items()
+        }
 
     def set_currency(self, code: str, count: int) -> None:
         self.require_mapped()
@@ -938,12 +1354,22 @@ class SharedStash:
             raise ValueError(f"{code!r} is not a shared-stash currency item")
         top = self.counter_max()
         if not 0 <= count <= top:
-            raise ValueError(f"count must be 0-{top}" + (" (the game keeps at most 9999 of one item in the "
-                                                          "stash)" if top == STASH_COUNTER_MAX else ""))
+            raise ValueError(
+                f"count must be 0-{top}"
+                + (
+                    " (the game keeps at most 9999 of one item in the stash)"
+                    if top == STASH_COUNTER_MAX
+                    else ""
+                )
+            )
         struct.pack_into("<H", self.head, offs[code], count)
 
     def summary(self) -> dict:
-        out = {"format": self.version, "items": len(self.items.items), "writable": self.mapped}
+        out = {
+            "format": self.version,
+            "items": len(self.items.items),
+            "writable": self.mapped,
+        }
         if self.mapped:
             out["gold"] = self.gold
             out["currency"] = {k: v for k, v in self.currency().items() if v}
