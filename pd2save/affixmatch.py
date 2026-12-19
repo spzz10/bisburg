@@ -50,11 +50,26 @@ _MAX_STEPS = 300_000
 class Piece:
     """One affix row or recipe: the stat ranges it gives {(stat id, param): (lo, hi)}."""
 
-    def __init__(self, kind: str, idx: int, ranges: dict, levelreq: int = 0, group: int | None = None,
-                 cls: str = "", classlevelreq: int = 0, label: str = "", off_level: bool = False):
+    def __init__(
+        self,
+        kind: str,
+        idx: int,
+        ranges: dict,
+        levelreq: int = 0,
+        group: int | None = None,
+        cls: str = "",
+        classlevelreq: int = 0,
+        label: str = "",
+        off_level: bool = False,
+    ):
         self.kind, self.idx, self.ranges = kind, idx, ranges
         self.off_level = off_level
-        self.levelreq, self.group, self.cls, self.classlevelreq = levelreq, group, cls, classlevelreq
+        self.levelreq, self.group, self.cls, self.classlevelreq = (
+            levelreq,
+            group,
+            cls,
+            classlevelreq,
+        )
         self.label = label
 
     def req(self, player_class: str) -> int:
@@ -80,7 +95,11 @@ def _ranges(t: Tables, props: list, bdef, is_weapon: bool, ilvl: int) -> dict:
 def _lacks(t: Tables, rng: dict, stats: dict) -> list:
     """The stats of `rng` the item does not have. A throw-damage copy (159/160) of min/max damage is not
     required: the armory and older writers leave it out (D691.7), the game's funcs add it (D804.2)."""
-    throw = {sd.id for sd in (t.stat("item_throw_mindamage"), t.stat("item_throw_maxdamage")) if sd is not None}
+    throw = {
+        sd.id
+        for sd in (t.stat("item_throw_mindamage"), t.stat("item_throw_maxdamage"))
+        if sd is not None
+    }
     return [k for k in rng if k not in stats and k[0] not in throw]
 
 
@@ -91,7 +110,9 @@ def _int(v) -> int:
         return 0
 
 
-def affix_pieces(t: Tables, code: str, ilvl: int, quality: int, stats: dict) -> list[Piece]:
+def affix_pieces(
+    t: Tables, code: str, ilvl: int, quality: int, stats: dict
+) -> list[Piece]:
     """Every affix that can roll on this item and whose stats the item all has."""
     bdef, is_weapon = t.item(code), t.is_type(code, "weap")
     out = []
@@ -111,13 +132,25 @@ def affix_pieces(t: Tables, code: str, ilvl: int, quality: int, stats: dict) -> 
             if not rng or _lacks(t, rng, stats):
                 continue
             grp = row.get("group", "").strip()
-            out.append(Piece("suffix" if suffix else "prefix", idx, rng, _int(row.get("levelreq")),
-                             _int(grp) if grp else None, row.get("class", "").strip(),
-                             _int(row.get("classlevelreq")), row.get("Name", "").strip(), off))
+            out.append(
+                Piece(
+                    "suffix" if suffix else "prefix",
+                    idx,
+                    rng,
+                    _int(row.get("levelreq")),
+                    _int(grp) if grp else None,
+                    row.get("class", "").strip(),
+                    _int(row.get("classlevelreq")),
+                    row.get("Name", "").strip(),
+                    off,
+                )
+            )
     return out
 
 
-def recipe_pieces(t: Tables, code: str, ilvl: int, ethereal: bool, stats: dict) -> list[Piece]:
+def recipe_pieces(
+    t: Tables, code: str, ilvl: int, ethereal: bool, stats: dict
+) -> list[Piece]:
     """The crafting recipes that take this base and whose every fixed mod the item has."""
     bdef, is_weapon = t.item(code), t.is_type(code, "weap")
     cube = forge._cube(t)
@@ -155,8 +188,15 @@ def automagic_piece(t: Tables, auto: int, code: str, ilvl: int) -> Piece | None:
     )
 
 
-def corruption_piece(t: Tables, code: str, quality: int, ilvl: int, ethereal: bool, stats: dict,
-                     sockets: int = 0) -> Piece | None:
+def corruption_piece(
+    t: Tables,
+    code: str,
+    quality: int,
+    ilvl: int,
+    ethereal: bool,
+    stats: dict,
+    sockets: int = 0,
+) -> Piece | None:
     """The corruption outcome the item's `corrupted` stat names (CubeMain's Worldstone Shard rows that
     set it and take the item, the first in file order) as a fixed piece. The armory marks a modifier
     `corrupted` only where the corruption adds to an affix's stat; a stat only the corruption gives
@@ -174,21 +214,47 @@ def corruption_piece(t: Tables, code: str, quality: int, ilvl: int, ethereal: bo
     return Piece("corruption", want, rng, label="corruption")
 
 
-def corruption_row(t: Tables, code: str, quality: int, ilvl: int, ethereal: bool, want,
-                   sockets: int = 0) -> dict | None:
+def corruption_row(
+    t: Tables,
+    code: str,
+    quality: int,
+    ilvl: int,
+    ethereal: bool,
+    want,
+    sockets: int = 0,
+) -> dict | None:
     """The CubeMain row of corruption outcome `want` (the `corrupted` stat's value) that takes this item as
     it was before the corruption (no runeword, with no sockets or the ones it has), the first in file order.
     A runeword's base is looked up so too: no corruption row takes a finished runeword (D1143.7)."""
     if not want:
         return None
     for r in forge._cube(t):
-        if r.get("enabled", "").strip() != "1" or r.get("op", "").strip() != "16" or not forge._is_shard_row(r):
+        if (
+            r.get("enabled", "").strip() != "1"
+            or r.get("op", "").strip() != "16"
+            or not forge._is_shard_row(r)
+        ):
             continue
-        ids = [forge._i(r.get(f"mod {n} min")) for n in range(1, 6) if r.get(f"mod {n}", "").strip() == "corrupt"]
+        ids = [
+            forge._i(r.get(f"mod {n} min"))
+            for n in range(1, 6)
+            if r.get(f"mod {n}", "").strip() == "corrupt"
+        ]
         if want not in ids:
             continue
-        probes = [{"code": code, "quality": quality, "ilvl": ilvl, "sockets": n, "ethereal": ethereal,
-                   "runeword": False, "unique_id": None, "set_id": None} for n in sorted({0, sockets})]
+        probes = [
+            {
+                "code": code,
+                "quality": quality,
+                "ilvl": ilvl,
+                "sockets": n,
+                "ethereal": ethereal,
+                "runeword": False,
+                "unique_id": None,
+                "set_id": None,
+            }
+            for n in sorted({0, sockets})
+        ]
         if any(forge._input_matches(t, r.get("input 1", ""), p) for p in probes):
             return r
     return None
@@ -209,8 +275,12 @@ def desecration_piece(t: Tables, code: str, ilvl: int, stats: dict) -> Piece | N
             props = forge.desecration_props(t, i)
         except ForgeError:
             return None
-        return Piece("desecration", want, _ranges(t, props, t.item(code), t.is_type(code, "weap"), ilvl),
-                     label="desecration")
+        return Piece(
+            "desecration",
+            want,
+            _ranges(t, props, t.item(code), t.is_type(code, "weap"), ilvl),
+            label="desecration",
+        )
     return None
 
 
@@ -234,32 +304,58 @@ def stat_hints(mods: list, keys_of) -> tuple[set, dict]:
             continue
         try:
             keys = list(keys_of(m))
-        except Exception:   # a modifier the converter cannot read is its own gap, reported there
+        except (
+            Exception
+        ):  # a modifier the converter cannot read is its own gap, reported there
             continue
         if m.get("corrupted"):
             corrupted.update(keys)
         lo, hi = m.get("min"), m.get("max")
-        if isinstance(lo, int) and isinstance(hi, int) and not isinstance(lo, bool) and keys:
+        if (
+            isinstance(lo, int)
+            and isinstance(hi, int)
+            and not isinstance(lo, bool)
+            and keys
+        ):
             ranges[keys[0]] = (min(lo, hi), max(lo, hi))
     return corrupted, ranges
 
 
 class Result:
-    def __init__(self, prefixes: list[int], suffixes: list[int], recipe: int | None, unexplained: list,
-                 levelreq: int, req_matches: bool | None, pieces: list[Piece], alternatives: int):
+    def __init__(
+        self,
+        prefixes: list[int],
+        suffixes: list[int],
+        recipe: int | None,
+        unexplained: list,
+        levelreq: int,
+        req_matches: bool | None,
+        pieces: list[Piece],
+        alternatives: int,
+    ):
         self.prefixes, self.suffixes, self.recipe = prefixes, suffixes, recipe
-        self.unexplained, self.levelreq, self.req_matches = unexplained, levelreq, req_matches
+        self.unexplained, self.levelreq, self.req_matches = (
+            unexplained,
+            levelreq,
+            req_matches,
+        )
         self.pieces, self.alternatives = pieces, alternatives
 
 
-def level_requirement(pieces: list[Piece], player_class: str, other: tuple[int, int] = (0, 0)) -> int:
+def level_requirement(
+    pieces: list[Piece], player_class: str, other: tuple[int, int] = (0, 0)
+) -> int:
     """ITEMS_GetRequiredLevel (D2MOO D2Common Items.cpp) for a rare or crafted item, PD2's rule (no
     crafted bonus): the highest affix requirement, at least other[0], plus other[1] (`other_requirement`)."""
-    lvl = max([0] + [p.req(player_class) for p in pieces if p.kind in ("prefix", "suffix")])
+    lvl = max(
+        [0] + [p.req(player_class) for p in pieces if p.kind in ("prefix", "suffix")]
+    )
     return max(0, max(lvl, other[0]) + other[1])
 
 
-def other_requirement(t: Tables, code: str, stats: dict, children_req: int, player_class: str) -> tuple[int, int]:
+def other_requirement(
+    t: Tables, code: str, stats: dict, children_req: int, player_class: str
+) -> tuple[int, int]:
     """The parts of ITEMS_GetRequiredLevel that are not the affixes: (the highest of the base's
     `levelreq`, the socketed items' and each +single-skill's / +non-class-skill's Skills.txt `reqlevel`,
     the latter +6 unless the skill is the player's class; the `item_levelreq` stat to add)."""
@@ -272,7 +368,10 @@ def other_requirement(t: Tables, code: str, stats: dict, children_req: int, play
         if name in ("item_singleskill", "item_nonclassskill"):
             row = t.skills.get(par) or {}
             req = _int(row.get("reqlevel"))
-            if name == "item_nonclassskill" and row.get("charclass", "").strip() != player_class:
+            if (
+                name == "item_nonclassskill"
+                and row.get("charclass", "").strip() != player_class
+            ):
                 req += 6
             lvl = max(lvl, req)
         elif name == "item_levelreq":
@@ -280,9 +379,21 @@ def other_requirement(t: Tables, code: str, stats: dict, children_req: int, play
     return lvl, add
 
 
-def match(t: Tables, code: str, ilvl: int, quality: int, stats: dict, *, ethereal: bool = False,
-          corrupted: set = frozenset(), hints: dict | None = None, armory_req: int | None = None,
-          other_req: tuple[int, int] = (0, 0), player_class: str = "", fixed: Piece | None = None) -> Result | None:
+def match(
+    t: Tables,
+    code: str,
+    ilvl: int,
+    quality: int,
+    stats: dict,
+    *,
+    ethereal: bool = False,
+    corrupted: set = frozenset(),
+    hints: dict | None = None,
+    armory_req: int | None = None,
+    other_req: tuple[int, int] = (0, 0),
+    player_class: str = "",
+    fixed: Piece | None = None,
+) -> Result | None:
     """The affix ids (and for a crafted item the recipe) that best explain `stats`
     {(stat id, param): value}. other_req: `other_requirement`, so that a selection's level
     requirement can be compared with armory_req, the armory's own. fixed: stats the item has from
@@ -298,10 +409,14 @@ def match(t: Tables, code: str, ilvl: int, quality: int, stats: dict, *, etherea
         lo_n, hi_n = forge.rare_affix_range(t, code, ilvl)
     if fixed is not None:
         recipes = [join(r, fixed) for r in recipes]
-    targets = {k: v for k, v in stats.items() if t.stat(k[0]) is None or t.stat(k[0]).name not in _MARKERS}
+    targets = {
+        k: v
+        for k, v in stats.items()
+        if t.stat(k[0]) is None or t.stat(k[0]).name not in _MARKERS
+    }
     order = sorted(targets, key=lambda k: (sum(1 for p in affixes if k in p.ranges), k))
     by_key = {k: [i for i, p in enumerate(affixes) if k in p.ranges] for k in order}
-    best: list = []   # [(rank, prefixes, suffixes, recipe, unexplained, req, pieces)]
+    best: list = []  # [(rank, prefixes, suffixes, recipe, unexplained, req, pieces)]
     steps = [0]
 
     def fits(k, lo, hi) -> bool:
@@ -315,7 +430,9 @@ def match(t: Tables, code: str, ilvl: int, quality: int, stats: dict, *, etherea
         suf = [p for p in chosen if p.kind == "suffix"]
         if len(chosen) > hi_n or len(pre) > 3 or len(suf) > 3:
             return
-        short = max(0, lo_n - len(chosen))   # fewer affixes than the game rolls: rows of another patch
+        short = max(
+            0, lo_n - len(chosen)
+        )  # fewer affixes than the game rolls: rows of another patch
         pieces = chosen + ([recipe] if recipe else [])
         sums: dict = {}
         for p in pieces:
@@ -329,16 +446,34 @@ def match(t: Tables, code: str, ilvl: int, quality: int, stats: dict, *, etherea
                 if k not in corrupted:
                     unexplained.append(k)
             elif not fits(k, a, b):
-                unexplained.append(k)   # another patch's ranges, or a stat the pieces cannot reach
+                unexplained.append(
+                    k
+                )  # another patch's ranges, or a stat the pieces cannot reach
         req = level_requirement(pieces, player_class, other_req)
         req_ok = None if armory_req is None else req == armory_req
         hint_hits = 0
         for k, rng in hints.items():
             if any(p.ranges.get(k) == rng for p in chosen):
                 hint_hits += 1
-        rank = (0 if req_ok in (None, True) else 1, len(unexplained) + short, -hint_hits,
-                sum(1 for p in chosen if p.off_level), len(chosen), sorted((p.kind, p.idx) for p in chosen))
-        best.append((rank, [p.idx for p in pre], [p.idx for p in suf], recipe, unexplained, req, pieces))
+        rank = (
+            0 if req_ok in (None, True) else 1,
+            len(unexplained) + short,
+            -hint_hits,
+            sum(1 for p in chosen if p.off_level),
+            len(chosen),
+            sorted((p.kind, p.idx) for p in chosen),
+        )
+        best.append(
+            (
+                rank,
+                [p.idx for p in pre],
+                [p.idx for p in suf],
+                recipe,
+                unexplained,
+                req,
+                pieces,
+            )
+        )
 
     def over(chosen: list[Piece], recipe, p: Piece) -> bool:
         """True if adding p puts a stat's smallest sum above what the item shows (no corruption on it)."""
@@ -391,7 +526,9 @@ def match(t: Tables, code: str, ilvl: int, quality: int, stats: dict, *, etherea
             p = affixes[j]
             if p in chosen or (p.group is not None and p.group in groups):
                 continue
-            if sum(1 for c in chosen if c.kind == p.kind) >= 3 or over(chosen, recipe, p):
+            if sum(1 for c in chosen if c.kind == p.kind) >= 3 or over(
+                chosen, recipe, p
+            ):
                 continue
             chosen.append(p)
             if p.group is not None:
@@ -409,27 +546,48 @@ def match(t: Tables, code: str, ilvl: int, quality: int, stats: dict, *, etherea
                 walk(0, [], set(), rec, -1, skips)
             if any(b[0][0] == 0 for b in best):
                 break
-    except _TooMany:   # keep the best selection found so far (a stat no row of this build explains
-        pass           # makes every round search wider; the earlier rounds' answers still hold)
+    except (
+        _TooMany
+    ):  # keep the best selection found so far (a stat no row of this build explains
+        pass  # makes every round search wider; the earlier rounds' answers still hold)
     if not best:
         return None
     best.sort(key=lambda b: b[0])
     rank, pre, suf, rec, unexplained, req, pieces = best[0]
     if not pre and not suf:
         return None
-    return Result(pre, suf, rec.idx if rec is not None and rec.kind == "recipe" else None, unexplained, req,
-                  None if armory_req is None else req == armory_req, pieces,
-                  sum(1 for b in best if b[0][:3] == rank[:3]) - 1)
+    return Result(
+        pre,
+        suf,
+        rec.idx if rec is not None and rec.kind == "recipe" else None,
+        unexplained,
+        req,
+        None if armory_req is None else req == armory_req,
+        pieces,
+        sum(1 for b in best if b[0][:3] == rank[:3]) - 1,
+    )
 
 
 class _TooMany(Exception):
     pass
 
 
-def check(t: Tables, code: str, ilvl: int, quality: int, stats: dict, prefixes: list[int], suffixes: list[int],
-          *, ethereal: bool = False, corrupted: set = frozenset(), armory_req: int | None = None,
-          other_req: tuple[int, int] = (0, 0), player_class: str = "",
-          fixed: Piece | None = None) -> tuple[Result | None, str]:
+def check(
+    t: Tables,
+    code: str,
+    ilvl: int,
+    quality: int,
+    stats: dict,
+    prefixes: list[int],
+    suffixes: list[int],
+    *,
+    ethereal: bool = False,
+    corrupted: set = frozenset(),
+    armory_req: int | None = None,
+    other_req: tuple[int, int] = (0, 0),
+    player_class: str = "",
+    fixed: Piece | None = None,
+) -> tuple[Result | None, str]:
     """Given affix ids (pd2.tools' copy of an older armory answer, D320.1): (Result, "") if the installed
     rows confirm them, else (None, why not). Confirmed means every row exists and can roll on this base at
     this quality (the affix level window aside, as in `affix_pieces`: real items break it), no two share a
@@ -440,9 +598,16 @@ def check(t: Tables, code: str, ilvl: int, quality: int, stats: dict, prefixes: 
         return None, "no affix ids"
     if len(prefixes) > 3 or len(suffixes) > 3:
         return None, "more than 3 prefixes or suffixes"
-    lo_n, hi_n = forge.crafted_affix_range(ilvl) if quality == 8 else forge.rare_affix_range(t, code, ilvl)
+    lo_n, hi_n = (
+        forge.crafted_affix_range(ilvl)
+        if quality == 8
+        else forge.rare_affix_range(t, code, ilvl)
+    )
     if len(prefixes) + len(suffixes) > hi_n:
-        return None, f"{len(prefixes) + len(suffixes)} affixes, more than the game rolls"
+        return (
+            None,
+            f"{len(prefixes) + len(suffixes)} affixes, more than the game rolls",
+        )
     bdef, is_weapon = t.item(code), t.is_type(code, "weap")
     chosen: list[Piece] = []
     groups: set = set()
@@ -460,16 +625,33 @@ def check(t: Tables, code: str, ilvl: int, quality: int, stats: dict, prefixes: 
             rng = _ranges(t, props, bdef, is_weapon, ilvl)
             missing = _lacks(t, rng, stats)
             if missing:
-                return None, f"{kind} {idx} ({row.get('Name', '').strip()}) gives a stat the item does not have"
+                return (
+                    None,
+                    f"{kind} {idx} ({row.get('Name', '').strip()}) gives a stat the item does not have",
+                )
             grp = row.get("group", "").strip()
             if grp and grp in groups:
                 return None, f"{kind} {idx}: two affixes of group {grp}"
             if grp:
                 groups.add(grp)
-            chosen.append(Piece(kind, idx, rng, _int(row.get("levelreq")), _int(grp) if grp else None,
-                                row.get("class", "").strip(), _int(row.get("classlevelreq")),
-                                row.get("Name", "").strip(), why is not None))
-    recipes = (recipe_pieces(t, code, ilvl, ethereal, stats) or [None]) if quality == 8 else [None]
+            chosen.append(
+                Piece(
+                    kind,
+                    idx,
+                    rng,
+                    _int(row.get("levelreq")),
+                    _int(grp) if grp else None,
+                    row.get("class", "").strip(),
+                    _int(row.get("classlevelreq")),
+                    row.get("Name", "").strip(),
+                    why is not None,
+                )
+            )
+    recipes = (
+        (recipe_pieces(t, code, ilvl, ethereal, stats) or [None])
+        if quality == 8
+        else [None]
+    )
     if fixed is not None:
         recipes = [join(r, fixed) for r in recipes]
     # a stat no affix that can roll here gives (Feral Claws' +2 to one skill) is not the ids' to explain:
@@ -477,8 +659,11 @@ def check(t: Tables, code: str, ilvl: int, quality: int, stats: dict, prefixes: 
     can = {k for p in affix_pieces(t, code, ilvl, quality, stats) for k in p.ranges}
     for r in recipes:
         can |= set(r.ranges) if r is not None else set()
-    targets = {k: v for k, v in stats.items() if (t.stat(k[0]) is None or t.stat(k[0]).name not in _MARKERS)
-               and k in can}
+    targets = {
+        k: v
+        for k, v in stats.items()
+        if (t.stat(k[0]) is None or t.stat(k[0]).name not in _MARKERS) and k in can
+    }
     why = "its rows do not explain its stats"
     for recipe in recipes:
         pieces = chosen + ([recipe] if recipe else [])
@@ -499,10 +684,20 @@ def check(t: Tables, code: str, ilvl: int, quality: int, stats: dict, prefixes: 
             continue
         req = level_requirement(pieces, player_class, other_req)
         if armory_req is not None and req != armory_req:
-            why = f"its rows give level requirement {req}, the armory shows {armory_req}"
+            why = (
+                f"its rows give level requirement {req}, the armory shows {armory_req}"
+            )
             continue
         pre = [p.idx for p in chosen if p.kind == "prefix"]
         suf = [p.idx for p in chosen if p.kind == "suffix"]
-        return Result(pre, suf, recipe.idx if recipe is not None and recipe.kind == "recipe" else None, [], req,
-                      None if armory_req is None else True, pieces, 0), ""
+        return Result(
+            pre,
+            suf,
+            recipe.idx if recipe is not None and recipe.kind == "recipe" else None,
+            [],
+            req,
+            None if armory_req is None else True,
+            pieces,
+            0,
+        ), ""
     return None, why
