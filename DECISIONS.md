@@ -246,9 +246,10 @@ press is off while there are unsaved changes). It is refused, with nothing writt
 allow, for one a save in the folder already has in any letter case, for CON, PRN, AUX and NUL (Windows keeps those
 names for itself), and for the name of a deleted character BISburg still keeps copies of: its Backups would list those
 copies, and Put back could write one over the new character. The copy has everything the character has (level, stats,
-skills, quests, waypoints, gold, hardcore and died marks, corpse, mercenary), but every item in its own list and on
-its mercenary gets a new id, as **Copy to** gives one item; the corpse items and the golem are copied byte for byte.
-It is not an Undo step: Undo never deletes a save, and an earlier Undo kept would undo a change the player did not
+skills, quests, waypoints, gold, hardcore and died marks, corpse, mercenary, Iron Golem), but every item gets a new
+id, as **Copy to** gives one item: its own, its mercenary's, every corpse's items and the Iron Golem's item, including
+the full items (jewels) socketed in them. Compact runes and gems, ears and bit-25 items keep their bytes.
+**Copy to** and the what-if copy now renew the ids of socketed jewels too. It is not an Undo step: Undo never deletes a save, and an earlier Undo kept would undo a change the player did not
 just make. The `.key`/`.ma0`-`.ma3`/`.map` files are not copied: the game makes them again for the new name.
 
 ## Unreleased: a character that died shows the items on its corpse, and one press takes them back

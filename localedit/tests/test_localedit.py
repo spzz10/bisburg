@@ -20,7 +20,7 @@ from localedit.charview import describe
 from localedit.resolve import Resolver, merc_can_use
 from pd2save import gamecheck, itemedit
 from pd2save.bits import get_bits, set_bits
-from pd2save.d2s import OFF_STATUS, Character, SharedStash
+from pd2save.d2s import OFF_STATUS, Character, SharedStash, finalize
 from pd2save.items import (FLAG_ETHEREAL, FLAG_IDENTIFIED, MODE_EQUIPPED, MODE_SOCKET, MODE_STORED, OFF_FLAGS, PAGE_INVENTORY,
                            ItemList, build_item, parse_item)
 from pd2save.ops import MINMAX_MAX_STEPS, HC_STASH_FILE, PartlyWritten, Refused, SaveManager, item_key, item_keys
@@ -467,11 +467,79 @@ class LocalPage(Sandbox):
         for x, y in ((a.items, b.items), (a.merc_items, b.merc_items)):
             self.assertTrue(ids(x.items))
             self.assertFalse([i for i, j in zip(ids(x.items), ids(y.items)) if i == j])
-        self.assertEqual(b.after_items[: b.corpse_end], a.after_items[: a.corpse_end])
+        # no corpse and no golem: the empty corpse block, golem section and PD2 tail are kept byte for byte
+        self.assertEqual((a.corpse_heads, a.golem), ([], False))
+        self.assertEqual(b.after_items[: b.corpse_end], b"JM\x00\x00")
+        self.assertEqual(
+            b.after_items[b.merc_span[1] :], a.after_items[a.merc_span[1] :]
+        )
         self.assertEqual((self.save / f"{src}.d2s").read_bytes(), orig)
         st = json.loads(self.req("/api/state")[1])
         self.assertIn("Other", [c["name"] for c in st["characters"] if c["editable"]])
         self.assertEqual((st["can_undo"], st["selected"]), (False, "Other"))
+
+    def test_copy_character_gives_corpse_golem_and_jewel_items_new_ids(self):
+        src = "PaladinHammerdi"
+        path = self.save / f"{src}.d2s"
+        a = self.char(src)
+        runes = next(it for it in a.items.items if it.children)  # compact runes in it
+        plain = next(it for it in a.items.items if not (it.compact or it.children))
+        jewels = next(  # a full item holding full (non-compact) jewels
+            it
+            for it in self.char("Phasinghydravid").items.items
+            if any(not c.compact for c in it.children)
+        )
+        old, ce, kf = a.after_items, a.corpse_end, a.merc_span[1]
+        self.assertEqual((old[:ce], old[kf : kf + 3]), (b"JM\x00\x00", b"kf\x00"))
+        heads = (bytes(4) + bytes([7]) + bytes(7), bytes(4) + bytes([9]) + bytes(7))
+        corpses = (
+            b"JM\x02\x00"
+            + heads[0]
+            + ItemList(b"JM", [runes]).to_bytes()
+            + heads[1]
+            + ItemList(b"JM", [plain, jewels]).to_bytes()
+        )
+        tail = corpses + old[ce:kf] + b"kf\x01" + jewels.to_bytes() + old[kf + 3 :]
+        data = path.read_bytes()
+        path.write_bytes(finalize(bytearray(data[: len(data) - len(old)] + tail)))
+        a = self.char(src)
+        self.assertEqual((a.corpse_heads, a.golem), (list(heads), True))
+        orig = path.read_bytes()
+
+        self.mgr.run("clone", {"name": src, "new_name": "Other"})
+        b = self.char("Other")
+        self.assertEqual(path.read_bytes(), orig)
+        self.assertEqual(
+            (b.corpse_end, b.merc_span, b.pd_tail, b.corpse_heads, b.golem),
+            (a.corpse_end, a.merc_span, a.pd_tail, a.corpse_heads, a.golem),
+        )
+        ga, _ = parse_item(a.after_items, a.merc_span[1] + 3, TABLES)
+        gb, _ = parse_item(b.after_items, b.merc_span[1] + 3, TABLES)
+
+        def pairs(x, y):  # an item and its copy, then their socketed children
+            self.assertEqual((x.code, len(x.children)), (y.code, len(y.children)))
+            yield x, y
+            for cx, cy in zip(x.children, y.children):
+                yield from pairs(cx, cy)
+
+        seen = {"kept": 0, "new": 0, "new child": 0}
+        for top_a, top_b in zip(a.corpses.items + [ga], b.corpses.items + [gb]):
+            for x, y in pairs(top_a, top_b):
+                if x.compact or x.flag(16) or x.flag(25):  # no id: bytes kept
+                    self.assertEqual(y.raw, x.raw, x.code)
+                    seen["kept"] += 1
+                    continue
+                self.assertNotEqual(
+                    get_bits(y.raw, 111, 32), get_bits(x.raw, 111, 32), x.code
+                )
+                # nothing but the id changed
+                rx, ry = bytearray(x.raw), bytearray(y.raw)
+                set_bits(rx, 111, 32, 0)
+                set_bits(ry, 111, 32, 0)
+                self.assertEqual(ry, rx, x.code)
+                seen["new child" if x.mode == MODE_SOCKET else "new"] += 1
+        # corpse 1: 1 item + 2 runes; corpse 2: 2 items + 2 jewels; golem: 1 item + 2 jewels
+        self.assertEqual(seen, {"kept": 2, "new": 4, "new child": 4})
 
     def test_copy_character_refusals_write_nothing(self):
         self.mgr.run("clone", {"name": self.name, "new_name": "Gone"})
