@@ -46,30 +46,61 @@ from pathlib import Path
 from pd2save import forge, itemedit, merc as mercmod
 from pd2save.d2s import validate_name
 from pd2save.items import CUBE_CODE, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY
-from pd2save.ops import (HC_SHARED, HC_STASH_FILE, MINMAX_MAX_STEPS, NOTHING_BACK, STASH_FILE, STASH_FILES,
-                         GameRunning, PartlyWritten, Refused, SaveManager, item_keys)
+from pd2save.ops import (
+    HC_SHARED,
+    HC_STASH_FILE,
+    MINMAX_MAX_STEPS,
+    NOTHING_BACK,
+    STASH_FILE,
+    STASH_FILES,
+    GameRunning,
+    PartlyWritten,
+    Refused,
+    SaveManager,
+    item_keys,
+)
 
-from . import __version__, affixes, armory, catalog, charview, commands, engine, rehearse, winsys
+from . import (
+    __version__,
+    affixes,
+    armory,
+    catalog,
+    charview,
+    commands,
+    engine,
+    rehearse,
+    winsys,
+)
 from .modelsrv import ModelServer, reserved_ports_help
 from .resolve import Ask, Resolver
 from .update import Updates
 
 PORT = 18572
-PORTS_TRIED = 10     # 18572 taken by another program or reserved by Windows (Hyper-V, WSL): the next free one
+PORTS_TRIED = 10  # 18572 taken by another program or reserved by Windows (Hyper-V, WSL): the next free one
 ISSUES = "https://github.com/spzz10/bisburg/issues"
 HERE = Path(__file__).resolve().parent
 MAX_BODY = 64 * 1024
-STATIC = {"character.js": "text/javascript; charset=utf-8", "character.css": "text/css; charset=utf-8",
-          "logo.svg": "image/svg+xml", "favicon.svg": "image/svg+xml",
-          "fonts/inter.woff2": "font/woff2", "fonts/bricolage.woff2": "font/woff2"}
-TAB_STALE = 150      # seconds without a poll: the tab is gone (a hidden tab still polls once a minute)
-GRACE = 8            # seconds after the last tab left before the app stops (a reload is back by then)
-PATCH_POLL = 10      # seconds between looks at the install's game data (a PD2 update made while the app is open)
-FIRST_TAB = 300      # seconds to wait for the first tab (the browser did not open the page): then stop
+STATIC = {
+    "character.js": "text/javascript; charset=utf-8",
+    "character.css": "text/css; charset=utf-8",
+    "logo.svg": "image/svg+xml",
+    "favicon.svg": "image/svg+xml",
+    "fonts/inter.woff2": "font/woff2",
+    "fonts/bricolage.woff2": "font/woff2",
+}
+TAB_STALE = 150  # seconds without a poll: the tab is gone (a hidden tab still polls once a minute)
+GRACE = (
+    8  # seconds after the last tab left before the app stops (a reload is back by then)
+)
+PATCH_POLL = 10  # seconds between looks at the install's game data (a PD2 update made while the app is open)
+FIRST_TAB = 300  # seconds to wait for the first tab (the browser did not open the page): then stop
 
 
 def _template_source() -> Path | None:
-    for p in (HERE / "templates" / "level1.d2s", HERE.parent / "deploy" / "bisburg" / "templates" / "level1.d2s"):
+    for p in (
+        HERE / "templates" / "level1.d2s",
+        HERE.parent / "deploy" / "bisburg" / "templates" / "level1.d2s",
+    ):
         if p.exists():
             return p
     return None
@@ -80,36 +111,49 @@ def _why_not(c: dict) -> dict:
     if c.get("editable") is not False:
         return {}
     err = str(c.get("error") or "")
-    if c.get("renamed"):   # the fix is a name (the file's, or its old one), not a backup
+    if c.get("renamed"):  # the fix is a name (the file's, or its old one), not a backup
         internal, stem = c.get("name"), Path(str(c.get("file") or "")).stem
         out = {"detail": err[:300], "backups": False, "file": c.get("file")}
         try:
             validate_name(stem)
         except ValueError:
-            return {**out, "error": f"The name inside this save is {internal}, not its file name, and {stem!r} is not a "
-                                    "name the game allows (2 to 15 letters, at most one - or _ in the middle). Rename "
-                                    f"the file to such a name, or back to {internal}."}
-        return {**out, "rename": stem, "error": f"The name inside this save is {internal}, not its file name {stem} (was "
-                                                f"the file renamed?). Name it {stem} to open it, or give the file back its old name."}
-    why = ("This save could not be read: it is damaged or cut short, or it is from a game version "
-           "the app does not know.")
+            return {
+                **out,
+                "error": f"The name inside this save is {internal}, not its file name, and {stem!r} is not a "
+                "name the game allows (2 to 15 letters, at most one - or _ in the middle). Rename "
+                f"the file to such a name, or back to {internal}.",
+            }
+        return {
+            **out,
+            "rename": stem,
+            "error": f"The name inside this save is {internal}, not its file name {stem} (was "
+            f"the file renamed?). Name it {stem} to open it, or give the file back its old name.",
+        }
+    why = (
+        "This save could not be read: it is damaged or cut short, or it is from a game version "
+        "the app does not know."
+    )
     return {"error": why, "detail": err[:300], "backups": True}
-
 
 
 def _os_reason(e: OSError) -> str:
     """A Windows file error in plain words, never "PermissionError: [WinError 32] ..."."""
     win, no = getattr(e, "winerror", None), e.errno
-    if win in (32, 33) or no == errno.EBUSY:   # sharing / lock violation
-        return ("a save file is in use by another program (antivirus, OneDrive or a backup tool?). "
-                "Wait a moment or pause that program, then try again")
+    if win in (32, 33) or no == errno.EBUSY:  # sharing / lock violation
+        return (
+            "a save file is in use by another program (antivirus, OneDrive or a backup tool?). "
+            "Wait a moment or pause that program, then try again"
+        )
     if no == errno.ENOSPC or win in (39, 112):
         return "the disk is full. Free some space, then try again"
     if win == 5 or no in (errno.EACCES, errno.EPERM):
-        return ("Windows refused access to a save file (antivirus, OneDrive, or a read-only file or folder?). "
-                "Allow BISburg or pause that program, then try again")
+        return (
+            "Windows refused access to a save file (antivirus, OneDrive, or a read-only file or folder?). "
+            "Allow BISburg or pause that program, then try again"
+        )
     what = e.strerror or "an error"
     return f"Windows could not write a save file ({what}). Try again"
+
 
 def _unsaved(s) -> dict:
     """The Character tab's step the stop left unwritten (its page index), so the tab keeps that change and those after."""
@@ -119,8 +163,14 @@ def _unsaved(s) -> dict:
 
 def _find_where(r: dict) -> str:
     """Where a Find in saves hit is, in words: "Paladin · equipped head", "Shared stash · tab 3 (0,0)"."""
-    who = {"shared": "Shared stash", HC_SHARED: "Hardcore shared stash"}.get(r.get("owner"), str(r.get("owner")))
-    c, slot, at = r.get("container"), r.get("slot") or "", f"({r.get('x')},{r.get('y')})"
+    who = {"shared": "Shared stash", HC_SHARED: "Hardcore shared stash"}.get(
+        r.get("owner"), str(r.get("owner"))
+    )
+    c, slot, at = (
+        r.get("container"),
+        r.get("slot") or "",
+        f"({r.get('x')},{r.get('y')})",
+    )
     if c == "equipped":
         c = slot if slot.startswith("swap ") else f"equipped {slot}"
     elif c == "mercenary":
@@ -143,10 +193,18 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
     t = mgr.tables
     _, ch = mgr.load_char(name)
     groups = [(ch.items.items, False, ch.level)]
-    if ch.expansion and ch.merc_span is not None and ch.merc_items and ch.merc_items.items:
+    if (
+        ch.expansion
+        and ch.merc_span is not None
+        and ch.merc_items
+        and ch.merc_items.items
+    ):
         try:
             hired = mgr._merc_state(ch, mgr._merc_types()) is not None
-        except (Refused, mercmod.MercError):   # its type is not in this build's tables: minmax_apply refuses it too
+        except (
+            Refused,
+            mercmod.MercError,
+        ):  # its type is not in this build's tables: minmax_apply refuses it too
             hired = False
         if hired:
             groups.append((ch.merc_items.items, True, None))
@@ -154,21 +212,47 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
     seen = 0
     for items, merc, level in groups:
         for k, it in zip(item_keys(items), items):
-            if not (it.mode == MODE_EQUIPPED or (not merc and it.mode == MODE_STORED and it.page == PAGE_INVENTORY
-                                                 and t.is_type(it.code, "char"))):
+            if not (
+                it.mode == MODE_EQUIPPED
+                or (
+                    not merc
+                    and it.mode == MODE_STORED
+                    and it.page == PAGE_INVENTORY
+                    and t.is_type(it.code, "char")
+                )
+            ):
                 continue
             seen += 1
             try:
                 reading = itemedit.read_rolls(t, itemedit.decode(it, t))
-                keys = [r.key for r in reading.rolls if r.editable and itemedit.below_best(r)]
+                keys = [
+                    r.key
+                    for r in reading.rolls
+                    if r.editable and itemedit.below_best(r)
+                ]
                 if not keys:
                     continue
-                pl = itemedit.plan(t, it, {"perfect": keys}, level, view=False, reading=reading)
-            except (itemedit.EditError, forge.ForgeError):   # an item the editor cannot change: left as it is
+                pl = itemedit.plan(
+                    t, it, {"perfect": keys}, level, view=False, reading=reading
+                )
+            except (
+                itemedit.EditError,
+                forge.ForgeError,
+            ):  # an item the editor cannot change: left as it is
                 continue
             if pl.changes:
-                out.append({"key": k, "changes": pl.changes, **({"merc": True} if merc else {})})
-    return ch.name, out[:MINMAX_MAX_STEPS], seen   # (a full inventory of charms: a second press does the rest)
+                out.append(
+                    {
+                        "key": k,
+                        "changes": pl.changes,
+                        **({"merc": True} if merc else {}),
+                    }
+                )
+    return (
+        ch.name,
+        out[:MINMAX_MAX_STEPS],
+        seen,
+    )  # (a full inventory of charms: a second press does the rest)
 
 
 def _save_key(p: Path) -> str:
@@ -177,22 +261,43 @@ def _save_key(p: Path) -> str:
 
 
 class App:
-    def __init__(self, port: int = PORT, save_dir: str | None = None, game_dir: str | None = None,
-                 llama_dir: str | None = None, model_url: str | None = None, data_dir: str | None = None,
-                 tables_dir: str | None = None):
+    def __init__(
+        self,
+        port: int = PORT,
+        save_dir: str | None = None,
+        game_dir: str | None = None,
+        llama_dir: str | None = None,
+        model_url: str | None = None,
+        data_dir: str | None = None,
+        tables_dir: str | None = None,
+    ):
         self.port = port
         self.data = Path(data_dir) if data_dir else winsys.data_dir()
         self.data.mkdir(parents=True, exist_ok=True)
         self.cfg_path = self.data / "config.json"
-        self.cfg_error = ""                  # config.json is there but unreadable: said, never overwritten
+        self.cfg_error = (
+            ""  # config.json is there but unreadable: said, never overwritten
+        )
         cfg = self._read_cfg()
         self.tables_dir = tables_dir
-        game = Path(game_dir or cfg.get("game_dir") or "") if (game_dir or cfg.get("game_dir")) else winsys.find_game()
+        game = (
+            Path(game_dir or cfg.get("game_dir") or "")
+            if (game_dir or cfg.get("game_dir"))
+            else winsys.find_game()
+        )
         # a Save folder given or chosen on the page stays (pinned); else the one the game wrote last
-        pin = save_dir or (cfg.get("save_dir") if isinstance(cfg.get("save_dir"), str) else None)
+        pin = save_dir or (
+            cfg.get("save_dir") if isinstance(cfg.get("save_dir"), str) else None
+        )
         self.save_pinned = bool(save_dir) or bool(pin and Path(pin).is_dir())
-        save = Path(pin) if self.save_pinned else (winsys.save_dir_for(game) if game else None)
-        if pin and not self.save_pinned and not self.cfg_error:   # a chosen Save folder that is gone
+        save = (
+            Path(pin)
+            if self.save_pinned
+            else (winsys.save_dir_for(game) if game else None)
+        )
+        if (
+            pin and not self.save_pinned and not self.cfg_error
+        ):  # a chosen Save folder that is gone
             self.save_cfg(drop=("save_dir",))
         tpl = _template_source()
         if tpl:
@@ -201,33 +306,41 @@ class App:
             if not dst.exists():
                 shutil.copy2(tpl, dst)
         self.rv: Resolver | None = None
-        self.tables_gen = 0                  # tables read so far: the Character tab re-reads its character on a change
+        self.tables_gen = 0  # tables read so far: the Character tab re-reads its character on a change
         # the catalog the two below were made from: each entry's place in it, its label and searched words
         self._labels_of: catalog.Catalog | None = None
         self._index: dict[int, int] = {}
         self._labels: dict[catalog.Entry, tuple[str, str]] = {}
-        self.trial = rehearse.Trial()        # the Character tab's tried copy, kept between its changes
+        self.trial = (
+            rehearse.Trial()
+        )  # the Character tab's tried copy, kept between its changes
         self.save_problem = ""
         self.plans: dict[str, dict] = {}
-        self.last: dict | None = None        # the last change made: {"restore": [(name, backup)], "lines": [...]}
+        self.last: dict | None = (
+            None  # the last change made: {"restore": [(name, backup)], "lines": [...]}
+        )
         self.selected: str | None = cfg.get("selected")
         self._open(game, save)
         self.model_url = model_url
         llama = Path(llama_dir) if llama_dir else HERE.parent.parent / "llama"
-        self.model = ModelServer(self.data, llama if llama.exists() else None, cfg.get("model"))
+        self.model = ModelServer(
+            self.data, llama if llama.exists() else None, cfg.get("model")
+        )
         self.updates = Updates(bool(cfg.get("updates", True)))
         self.idle_minutes = int(cfg.get("idle_minutes", 10))
         self.token = secrets.token_urlsafe(24)
-        self.work = threading.Lock()         # one request at a time against the Save folder
-        self.pics = threading.Lock()         # one reader of the install's pictures at a time
+        self.work = threading.Lock()  # one request at a time against the Save folder
+        self.pics = threading.Lock()  # one reader of the install's pictures at a time
         self.server: ThreadingHTTPServer | None = None
         self.tabs: dict[str, float] = {}
         self.ever_tab = False
         self.left_at: float | None = None
         self.started = time.time()
         self.stopping = False
-        self._fp_seen: str | None = None     # a new install fingerprint seen on the last check (followed once it holds)
-        self._fp_checked = 0.0               # when _patch_tick last looked
+        self._fp_seen: str | None = (
+            None  # a new install fingerprint seen on the last check (followed once it holds)
+        )
+        self._fp_checked = 0.0  # when _patch_tick last looked
 
     # ------------------------------------------------------------ config
     def _read_cfg(self) -> dict:
@@ -241,8 +354,10 @@ class App:
             if not isinstance(cfg, dict):
                 raise ValueError("it is not a {...} object")
         except (OSError, ValueError) as e:
-            self.cfg_error = (f"The settings file {self.cfg_path} could not be read ({e}). BISburg does not change "
-                              "it while it is broken: fix it in a text editor or delete it, then start BISburg again.")
+            self.cfg_error = (
+                f"The settings file {self.cfg_path} could not be read ({e}). BISburg does not change "
+                "it while it is broken: fix it in a text editor or delete it, then start BISburg again."
+            )
             return {}
         self.cfg_error = ""
         return cfg
@@ -267,21 +382,40 @@ class App:
             pass
         elif not game or not winsys.is_pd2(game):
             self.problem_kind = "no_game"
-            self.problem = ((f"The game folder in the settings, {game}, is not a Project Diablo 2 folder. " if game
-                             else "Project Diablo 2 was not found. ") +
-                            "Paste the folder it is installed in (the one with Game.exe and the ProjectD2 folder), "
-                            "for example D:\\Games\\Diablo II.")
+            self.problem = (
+                (
+                    f"The game folder in the settings, {game}, is not a Project Diablo 2 folder. "
+                    if game
+                    else "Project Diablo 2 was not found. "
+                )
+                + "Paste the folder it is installed in (the one with Game.exe and the ProjectD2 folder), "
+                "for example D:\\Games\\Diablo II."
+            )
         else:
             self.problem_kind = "no_save"
-            self.problem = (f"Project Diablo 2 is in {game}, but it has no Save folder yet ({save}). Start PD2 "
-                            "once and make a character, then press Try again.")
+            self.problem = (
+                f"Project Diablo 2 is in {game}, but it has no Save folder yet ({save}). Start PD2 "
+                "once and make a character, then press Try again."
+            )
         tables = None
-        if self.tables_dir and not self.problem:   # development: a fixed table set instead of the install's
+        if (
+            self.tables_dir and not self.problem
+        ):  # development: a fixed table set instead of the install's
             from pd2save.tables import load_tables
+
             tables = load_tables(self.tables_dir)
-        self.mgr = (SaveManager(save, game, self.data, tables=tables, game_running=winsys.game_running,
-                                backup_dir=self._backups_for(save))
-                    if not self.problem else None)
+        self.mgr = (
+            SaveManager(
+                save,
+                game,
+                self.data,
+                tables=tables,
+                game_running=winsys.game_running,
+                backup_dir=self._backups_for(save),
+            )
+            if not self.problem
+            else None
+        )
         self.rv = None
         self.tables_state = "loading" if self.mgr else "none"
         self.tables_note = ""
@@ -300,15 +434,21 @@ class App:
         if not home:
             old = self.data / "backups"
             if old.is_dir() and any(old.iterdir()):
-                prev = cfg.get("save_dir") if isinstance(cfg.get("save_dir"), str) else ""
-                prev = prev or (str(winsys.legacy_save_dir_for(self.game)) if self.game else "")
+                prev = (
+                    cfg.get("save_dir") if isinstance(cfg.get("save_dir"), str) else ""
+                )
+                prev = prev or (
+                    str(winsys.legacy_save_dir_for(self.game)) if self.game else ""
+                )
                 home = _save_key(Path(prev)) if prev else key
             else:
                 home = key
             self.save_cfg(backups_home=home)
         if key == home:
             return self.data / "backups"
-        return self.data / f"backups-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:10]}"
+        return (
+            self.data / f"backups-{hashlib.sha1(key.encode('utf-8')).hexdigest()[:10]}"
+        )
 
     def _check_save(self) -> str:
         """Probe whether BISburg can create files in the Save folder; report protected folders, not transient errors."""
@@ -374,10 +514,11 @@ class App:
             return
         from pd2save import tablesets
         from pd2save.tables import extract_tables, install_mpqs, tables_fingerprint
+
         root = self.mgr.data_dir / "tables"
         sets = tablesets.TableSets(root)
         old = sets.active()
-        if not old:                 # first start: loading the tables pins the install's own set
+        if not old:  # first start: loading the tables pins the install's own set
             return
         try:
             fp = tables_fingerprint(install_mpqs(self.mgr.game_dir))
@@ -388,7 +529,9 @@ class App:
         extract_tables(self.mgr.game_dir, root)
         sets.pin(fp, "game updated")
         self.mgr._tables = None
-        self.tables_note = "Project Diablo 2 was updated: the app read the game's new tables."
+        self.tables_note = (
+            "Project Diablo 2 was updated: the app read the game's new tables."
+        )
 
     def _install_fp(self) -> str | None:
         """The fingerprint of the install's game data as it is now; None in development (a fixed table set), with
@@ -396,9 +539,10 @@ class App:
         if self.tables_dir or not self.mgr or not self.mgr.game_dir:
             return None
         from pd2save.tables import install_mpqs, tables_fingerprint
+
         try:
             return tables_fingerprint(install_mpqs(self.mgr.game_dir))
-        except OSError:   # FileNotFoundError among them
+        except OSError:  # FileNotFoundError among them
             return None
 
     def _pinned_fp(self) -> str | None:
@@ -406,6 +550,7 @@ class App:
         if not self.mgr:
             return None
         from pd2save import tablesets
+
         try:
             return tablesets.TableSets(self.mgr.data_dir / "tables").active()
         except (OSError, ValueError):
@@ -422,14 +567,23 @@ class App:
     def _not_now(self) -> str | None:
         """Why nothing may be written now (the game's tables are being read again, or are out of date), or None."""
         if self.tables_state == "loading":
-            return ("BISburg is reading Project Diablo 2's tables after a game update. Press again in a moment. "
-                    "Nothing was written.")
-        if self.tables_state == "error":   # the read failed: no reload comes by itself, Try again starts one
-            return ((self.problem.rstrip(". ") + ". " if self.problem else "The game's tables could not be read: ")
-                    + "Press Try again. Nothing was written.")
+            return (
+                "BISburg is reading Project Diablo 2's tables after a game update. Press again in a moment. "
+                "Nothing was written."
+            )
+        if (
+            self.tables_state == "error"
+        ):  # the read failed: no reload comes by itself, Try again starts one
+            return (
+                self.problem.rstrip(". ") + ". "
+                if self.problem
+                else "The game's tables could not be read: "
+            ) + "Press Try again. Nothing was written."
         if self._patched():
-            return ("Project Diablo 2 was updated since BISburg read its tables. BISburg reads the new ones within a "
-                    "few seconds; press again then. Nothing was written.")
+            return (
+                "Project Diablo 2 was updated since BISburg read its tables. BISburg reads the new ones within a "
+                "few seconds; press again then. Nothing was written."
+            )
         return None
 
     def _patch_tick(self, now: float) -> None:
@@ -441,16 +595,25 @@ class App:
         if now - self._fp_checked < PATCH_POLL:
             return
         self._fp_checked = now
-        if not self.mgr or self.tables_dir or self.tables_state != "ready" or self.work.locked():
+        if (
+            not self.mgr
+            or self.tables_dir
+            or self.tables_state != "ready"
+            or self.work.locked()
+        ):
             return
         fp = self._install_fp()
         if fp is None or fp == self._pinned_fp():
             self._fp_seen = None
             return
-        if fp != self._fp_seen:   # first seen: the next check tells whether the launcher is done
+        if (
+            fp != self._fp_seen
+        ):  # first seen: the next check tells whether the launcher is done
             self._fp_seen = fp
             return
-        if self.tables_state != "ready" or self.work.locked():   # a request came in meanwhile: the next check
+        if (
+            self.tables_state != "ready" or self.work.locked()
+        ):  # a request came in meanwhile: the next check
             return
         self.tables_state, self.rv, self._fp_seen = "loading", None, None
         threading.Thread(target=self._load_tables, daemon=True).start()
@@ -469,8 +632,9 @@ class App:
             log = startup_log(self.data, "reading the game's tables")
             self.tables_state = "error"
             self.problem_kind = "tables"
-            self.problem = (f"The game's tables could not be read: {e}" +
-                            (f" (the full error is in {log})" if log else ""))
+            self.problem = f"The game's tables could not be read: {e}" + (
+                f" (the full error is in {log})" if log else ""
+            )
 
     def retry_tables(self) -> dict:
         """Try again on the problem card after a tables error (PD2 was still updating, or had its files open)."""
@@ -478,7 +642,7 @@ class App:
             return {"ok": True}
         self.problem, self.problem_kind = "", ""
         self.tables_state = "loading"
-        if not self.tables_dir:          # development: the fixed table set stays
+        if not self.tables_dir:  # development: the fixed table set stays
             self.mgr._tables = None
         threading.Thread(target=self._load_tables, daemon=True).start()
         return {"ok": True}
@@ -489,30 +653,44 @@ class App:
         if not raw:
             return {"error": "Paste the Project Diablo 2 folder first."}
         game = Path(raw).expanduser()
-        if game.is_file():                       # Game.exe or a shortcut target was pasted
+        if game.is_file():  # Game.exe or a shortcut target was pasted
             game = game.parent
-        if not winsys.is_pd2(game) and game.name.lower() in ("save", "projectd2") and winsys.is_pd2(game.parent):
-            game = game.parent                   # its Save or ProjectD2 folder was pasted
+        if (
+            not winsys.is_pd2(game)
+            and game.name.lower() in ("save", "projectd2")
+            and winsys.is_pd2(game.parent)
+        ):
+            game = game.parent  # its Save or ProjectD2 folder was pasted
         if not game.is_dir():
             return {"error": f"There is no folder {game} on this PC."}
         if not winsys.is_pd2(game):
-            return {"error": f"{game} is not a Project Diablo 2 folder: it has no ProjectD2\\ProjectDiablo.dll. "
-                             "Pick the folder with Game.exe and the ProjectD2 folder in it."}
+            return {
+                "error": f"{game} is not a Project Diablo 2 folder: it has no ProjectD2\\ProjectDiablo.dll. "
+                "Pick the folder with Game.exe and the ProjectD2 folder in it."
+            }
         save = winsys.save_dir_for(game)
         if self.rv and self.game and str(self.game) == str(game) and self.save == save:
             return {"ok": True}
         if not save.is_dir():
-            if self.mgr is not None:   # the Save folder open now stays open
-                return {"error": f"Project Diablo 2 is in {game}, but it has no Save folder yet ({save}). Start PD2 "
-                                 "once and make a character first."}
+            if self.mgr is not None:  # the Save folder open now stays open
+                return {
+                    "error": f"Project Diablo 2 is in {game}, but it has no Save folder yet ({save}). Start PD2 "
+                    "once and make a character first."
+                }
             with self.work:
-                self._open(game, save)   # first set-up: the card asks for a character instead of the folder
+                self._open(
+                    game, save
+                )  # first set-up: the card asks for a character instead of the folder
             return {"error": self.problem}
         with self.work:
-            self.save_pinned = False     # the Save folder this install wrote last, not one of another install
+            self.save_pinned = False  # the Save folder this install wrote last, not one of another install
             self._open(game, save)
             self.last, self.plans, self.selected = None, {}, None
-        saved = False if self.cfg_error else self.save_cfg(drop=("save_dir",), game_dir=str(game))
+        saved = (
+            False
+            if self.cfg_error
+            else self.save_cfg(drop=("save_dir",), game_dir=str(game))
+        )
         threading.Thread(target=self._load_tables, daemon=True).start()
         return {"ok": True, "saved": saved}
 
@@ -524,9 +702,18 @@ class App:
             want = _save_key(Path(raw)) if raw else ""
         except (OSError, ValueError):
             want = ""
-        chosen = next((d for d in winsys.save_dirs_of(self.game) if want and _save_key(d) == want), None)
+        chosen = next(
+            (
+                d
+                for d in winsys.save_dirs_of(self.game)
+                if want and _save_key(d) == want
+            ),
+            None,
+        )
         if chosen is None:
-            return {"error": "That is not a Save folder of this Project Diablo 2 install."}
+            return {
+                "error": "That is not a Save folder of this Project Diablo 2 install."
+            }
         if self.save and _save_key(chosen) == _save_key(self.save):
             return {"ok": True}
         with self.work:
@@ -578,12 +765,15 @@ class App:
                         self.left_at = now
             if not self.tabs:
                 if (self.ever_tab and self.left_at and now - self.left_at >= GRACE) or (
-                        not self.ever_tab and now - self.started > FIRST_TAB):
+                    not self.ever_tab and now - self.started > FIRST_TAB
+                ):
                     self._shutdown()
                     return
             try:
                 self._patch_tick(now)
-            except Exception:   # the watch loop never dies over it: the next check looks again
+            except (
+                Exception
+            ):  # the watch loop never dies over it: the next check looks again
                 pass
             if not self.model_url and not self.work.locked():
                 self.model.sleep_if_idle(self.idle_minutes)
@@ -592,49 +782,102 @@ class App:
     # ------------------------------------------------------------ api
     def state(self) -> dict:
         chars, gone = [], []
-        rv = self.rv   # bound once: a PD2 update followed meanwhile sets self.rv to None
+        rv = self.rv  # bound once: a PD2 update followed meanwhile sets self.rv to None
         if rv is not None:
             with self.work:
                 listed = rv.characters()
-                chars = [{**{k: c.get(k) for k in ("name", "class", "level", "hardcore", "died", "mercenary")},
-                          "editable": c.get("editable") is not False, **_why_not(c)}
-                         for c in listed]
+                chars = [
+                    {
+                        **{
+                            k: c.get(k)
+                            for k in (
+                                "name",
+                                "class",
+                                "level",
+                                "hardcore",
+                                "died",
+                                "mercenary",
+                            )
+                        },
+                        "editable": c.get("editable") is not False,
+                        **_why_not(c),
+                    }
+                    for c in listed
+                ]
                 # a save renamed in Windows still holds its character under its old name: that one is not gone
-                inside = {str(c.get("name") or "").lower() for c in listed if c.get("renamed")}
-                gone = [g for g in rv.mgr.gone_files() if g["name"].lower() not in inside]
+                inside = {
+                    str(c.get("name") or "").lower() for c in listed if c.get("renamed")
+                }
+                gone = [
+                    g for g in rv.mgr.gone_files() if g["name"].lower() not in inside
+                ]
         # while the tables are read (start-up, a PD2 update) the list is empty: the selection stays as it is
-        if rv is not None and self.selected not in [c["name"] for c in chars if c["editable"]]:
+        if rv is not None and self.selected not in [
+            c["name"] for c in chars if c["editable"]
+        ]:
             self.selected = next((c["name"] for c in chars if c["editable"]), None)
         other = ""
-        if self.game and self.save:   # the install's other Save folder with characters in it, for the page's switch
+        if (
+            self.game and self.save
+        ):  # the install's other Save folder with characters in it, for the page's switch
             here = _save_key(self.save)
-            other = next((str(p) for p in winsys.save_candidates(self.game) if _save_key(p) != here), "")
-        return {"version": __version__, "characters": chars, "gone": gone, "selected": self.selected,
-                "save_dir": str(self.save or ""), "save_pinned": self.save_pinned, "save_other": other,
-                "data_dir": str(self.data),
-                "game_running": winsys.game_running() if self.mgr else False, "tables": self.tables_state,
-                "tables_note": self.tables_note, "tables_gen": self.tables_gen,
-                "model": {"state": "running", "external": True} if self.model_url else self.model.status(),
-                "problem": self.problem, "problem_kind": self.problem_kind, "save_problem": self.save_problem,
-                "game_dir": str(self.game or ""),
-                "config_error": self.cfg_error, "can_undo": bool(self.last), "updates": self.updates.status(),
-                "idle_minutes": self.idle_minutes, "classes": commands.CLASSES}
+            other = next(
+                (
+                    str(p)
+                    for p in winsys.save_candidates(self.game)
+                    if _save_key(p) != here
+                ),
+                "",
+            )
+        return {
+            "version": __version__,
+            "characters": chars,
+            "gone": gone,
+            "selected": self.selected,
+            "save_dir": str(self.save or ""),
+            "save_pinned": self.save_pinned,
+            "save_other": other,
+            "data_dir": str(self.data),
+            "game_running": winsys.game_running() if self.mgr else False,
+            "tables": self.tables_state,
+            "tables_note": self.tables_note,
+            "tables_gen": self.tables_gen,
+            "model": {"state": "running", "external": True}
+            if self.model_url
+            else self.model.status(),
+            "problem": self.problem,
+            "problem_kind": self.problem_kind,
+            "save_problem": self.save_problem,
+            "game_dir": str(self.game or ""),
+            "config_error": self.cfg_error,
+            "can_undo": bool(self.last),
+            "updates": self.updates.status(),
+            "idle_minutes": self.idle_minutes,
+            "classes": commands.CLASSES,
+        }
 
-    def plan(self, text: str | None, selected: str | None, cmds: list | None = None) -> dict:
+    def plan(
+        self, text: str | None, selected: str | None, cmds: list | None = None
+    ) -> dict:
         """A request in the player's words (the model reads it) or, from the new-character form, commands."""
         rv = self.rv
         if rv is None:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
         if selected:
             self.selected = selected
             self.save_cfg(selected=selected)
         text = " ".join(str(text or "").split())[:500]
         more = False
         if cmds is None and text:
-            imp = armory.spot(text)   # "import <name or link>": read in code, the model is not asked
+            imp = armory.spot(
+                text
+            )  # "import <name or link>": read in code, the model is not asked
             if imp:
                 cmds, more = [imp[0]], imp[1]
-            else:   # "rare amulet with +2 skills and 20 strength": read in code as well
+            else:  # "rare amulet with +2 skills and 20 strength": read in code as well
                 fc = affixes.spot(text)
                 if fc:
                     cmds = [fc]
@@ -646,52 +889,78 @@ class App:
                 if bad:
                     return {"error": bad}
             t0 = time.time()
-            for c in cmds:   # fetched before the lock is taken: the trial below reads the kept answer
+            for c in cmds:  # fetched before the lock is taken: the trial below reads the kept answer
                 if c["do"] == "import":
                     try:
                         armory.both(str(c["from"]).strip()[:300])
                     except armory.ArmoryError:
-                        pass   # the trial says why
+                        pass  # the trial says why
             with self.work:
                 pl = rehearse.rehearse(rv, cmds, self.selected)
-            out = self._plan_out(pl, round(time.time() - t0, 2), [], {"cmds": cmds, "selected": self.selected})
+            out = self._plan_out(
+                pl,
+                round(time.time() - t0, 2),
+                [],
+                {"cmds": cmds, "selected": self.selected},
+            )
             if more and pl.steps:
-                out["note"] = ("I read only the import from that. Ask for the rest once it is saved: the new "
-                               "character is then the selected one.")
+                out["note"] = (
+                    "I read only the import from that. Ask for the rest once it is saved: the new "
+                    "character is then the selected one."
+                )
             return out
         if not text:
             return {"error": "Type what you want to change."}
         if not self.model_url and not self.model.wake():
-            if self.model.state == "starting":   # a slow first load: it keeps going, nothing failed
-                return {"error": "The model is still loading on this PC (slow disks, PCs without a graphics card and "
-                                 "antivirus scans can take up to 10 minutes). Send your message again once the top "
-                                 "of the page says model ready."}
-            return {"error": "The model is not running" + (f": {self.model.error}" if self.model.error else ".")}
+            if (
+                self.model.state == "starting"
+            ):  # a slow first load: it keeps going, nothing failed
+                return {
+                    "error": "The model is still loading on this PC (slow disks, PCs without a graphics card and "
+                    "antivirus scans can take up to 10 minutes). Send your message again once the top "
+                    "of the page says model ready."
+                }
+            return {
+                "error": "The model is not running"
+                + (f": {self.model.error}" if self.model.error else ".")
+            }
         with self.work:
             u = engine.understand(rv, text, self.selected, self.url())
         if not self.model_url:
             self.model.last_used = time.time()
-        return self._plan_out(u.result, u.seconds, u.notes,
-                              {"cmds": u.grounded, "selected": self.selected, "request": text})
+        return self._plan_out(
+            u.result,
+            u.seconds,
+            u.notes,
+            {"cmds": u.grounded, "selected": self.selected, "request": text},
+        )
 
     # ------------------------------------------------------------ the Character tab
     def character(self, name: str | None, stats=False) -> dict:
         if not self.rv:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
         with self.work:
             try:
                 return {"view": charview.view(self.mgr, str(name or ""), stats is True)}
             except Refused as e:
                 g = None if self._char_file(name) else self._gone_file(name)
-                if g:   # never made here: only a Put back in its Backups writes it again
-                    return {"error": f"{g.stem} is no longer in the Save folder (deleted or renamed). BISburg kept "
-                                     "copies of it: open Backups to bring one back."}
+                if g:  # never made here: only a Put back in its Backups writes it again
+                    return {
+                        "error": f"{g.stem} is no longer in the Save folder (deleted or renamed). BISburg kept "
+                        "copies of it: open Backups to bring one back."
+                    }
                 return {"error": str(e)}
 
     def change(self, name: str | None, steps, stats=False) -> dict:
         """The tab's changes so far, tried on a copy: the plan "Do it" applies, and the copy to draw."""
         if not self.rv:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
         checked = charview.check(steps)
         if isinstance(checked, str):
             return {"error": checked}
@@ -699,8 +968,13 @@ class App:
         with self.work:
             t0 = time.time()
             try:
-                pl = rehearse.rehearse_steps(self.mgr, checked, charview.describe,
-                                             lambda sb: charview.view(sb, name, stats is True), keep=self.trial)
+                pl = rehearse.rehearse_steps(
+                    self.mgr,
+                    checked,
+                    charview.describe,
+                    lambda sb: charview.view(sb, name, stats is True),
+                    keep=self.trial,
+                )
             except Refused as e:
                 return {"error": str(e)}
         if pl.failed is not None:
@@ -712,17 +986,30 @@ class App:
     def item(self, steps, owner, key, merc=False) -> dict:
         """What the tab's item editor can change on one item, as it is with the unsaved changes on it."""
         if not self.rv:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
         checked = charview.check(steps or [])
         if isinstance(checked, str):
             return {"error": checked}
-        if not (isinstance(owner, str) and isinstance(key, str) and 0 < len(owner) <= 60 and 0 < len(key) <= 60):
+        if not (
+            isinstance(owner, str)
+            and isinstance(key, str)
+            and 0 < len(owner) <= 60
+            and 0 < len(key) <= 60
+        ):
             return {"error": "which item?"}
         with self.work:
             try:
-                return {"item": rehearse.peek(self.mgr, checked,
-                                              lambda sb: charview.item_options(sb, owner, key, merc is True),
-                                              keep=self.trial)}
+                return {
+                    "item": rehearse.peek(
+                        self.mgr,
+                        checked,
+                        lambda sb: charview.item_options(sb, owner, key, merc is True),
+                        keep=self.trial,
+                    )
+                }
             except Refused as e:
                 return {"error": str(e)}
 
@@ -739,8 +1026,16 @@ class App:
         if isinstance(checked, str):
             return {"error": checked}
         m = rv.cat.find(raw)
-        named = ([m.entry] if m.entry else m.choices[:6]) if m.how in ("alias", "exact", "kind") else []
-        names = [n for n in dict.fromkeys(e.name for e in named + rv.cat.pieces(raw)[:6]) if n.lower() != raw.lower()]
+        named = (
+            ([m.entry] if m.entry else m.choices[:6])
+            if m.how in ("alias", "exact", "kind")
+            else []
+        )
+        names = [
+            n
+            for n in dict.fromkeys(e.name for e in named + rv.cat.pieces(raw)[:6])
+            if n.lower() != raw.lower()
+        ]
 
         def _search(mgr: SaveManager) -> tuple[list[dict], int]:
             hits: list[dict] = []
@@ -757,7 +1052,9 @@ class App:
                 return len(r["results"])
 
             f = catalog.fold(raw)
-            if not run(raw) and f and f != raw.lower():   # the search reads "Trang-Oul's" as its own words
+            if (
+                not run(raw) and f and f != raw.lower()
+            ):  # the search reads "Trang-Oul's" as its own words
                 run(f)
             for n in names:
                 run(n)
@@ -765,22 +1062,41 @@ class App:
 
         with self.work:
             try:
-                lists, most = rehearse.peek(self.mgr, checked, _search, keep=self.trial) if checked else _search(self.mgr)
+                lists, most = (
+                    rehearse.peek(self.mgr, checked, _search, keep=self.trial)
+                    if checked
+                    else _search(self.mgr)
+                )
             except Refused as e:
                 return {"error": str(e)}
         seen: set[tuple] = set()
         out: list[dict] = []
         for rs in lists:
             n: dict[tuple, int] = {}
-            for r in rs:   # the same item matched by two names once; two like runes in one item stay two
-                k = tuple(r.get(x) for x in ("owner", "container", "tab", "slot", "x", "y", "code", "socketed_in", "key"))
+            for r in rs:  # the same item matched by two names once; two like runes in one item stay two
+                k = tuple(
+                    r.get(x)
+                    for x in (
+                        "owner",
+                        "container",
+                        "tab",
+                        "slot",
+                        "x",
+                        "y",
+                        "code",
+                        "socketed_in",
+                        "key",
+                    )
+                )
                 n[k] = n.get(k, 0) + 1
                 if (k, n[k]) not in seen:
                     seen.add((k, n[k]))
                     out.append(dict(r, where=_find_where(r)))
         return {"results": out[:40], "total": max(len(out), most)}
 
-    def _catalog_cache(self, rv: Resolver) -> tuple[dict[int, int], dict[catalog.Entry, tuple[str, str]]]:
+    def _catalog_cache(
+        self, rv: Resolver
+    ) -> tuple[dict[int, int], dict[catalog.Entry, tuple[str, str]]]:
         """Each catalog entry's place in the catalog (by identity), and the (label, searched words) made so far
         for the item search: kept while the catalog is the same one."""
         cat = rv.cat
@@ -798,9 +1114,16 @@ class App:
             return True
         t = rv.t
         d = t.item(e.code) if e.code else None
-        if d is None or (d.quest and e.code.strip() != CUBE_CODE) or t.is_type(e.code, "char"):
+        if (
+            d is None
+            or (d.quest and e.code.strip() != CUBE_CODE)
+            or t.is_type(e.code, "char")
+        ):
             return False
-        return not any(t.type_row.get(ty, {}).get("Magic", "").strip() == "1" for ty in (d.type, d.type2))
+        return not any(
+            t.type_row.get(ty, {}).get("Magic", "").strip() == "1"
+            for ty in (d.type, d.type2)
+        )
 
     def _entry_text(self, rv: Resolver, e: catalog.Entry) -> tuple[str, str]:
         """The entry's label in the item search, and the folded words a search is matched against: its name,
@@ -811,7 +1134,11 @@ class App:
         if hit is None:
             own: list[str] = []
             if e.kind in ("unique", "set"):
-                rows = [x for x in rv.cat.by_name.get(catalog.fold(e.name), []) if (x.kind, x.code) == (e.kind, e.code)]
+                rows = [
+                    x
+                    for x in rv.cat.by_name.get(catalog.fold(e.name), [])
+                    if (x.kind, x.code) == (e.kind, e.code)
+                ]
                 own = (rv._variant_lines(rows).get(e.id) or []) if len(rows) > 1 else []
             label = e.label()
             if own and own[0]:
@@ -819,7 +1146,9 @@ class App:
                 label = f"{e.name} [{own[0]}] ({what}{', ' + e.note if e.note else ''})"
             # the name, a unique's, set item's or runeword's base, its set and its own lines: not the label's
             # wrapper words ("unique", "set item", "item") or a plain item's kind, which every such entry has
-            words = catalog.fold(" ".join([e.name, e.note if e.kind != "item" else "", e.group, *own]))
+            words = catalog.fold(
+                " ".join([e.name, e.note if e.kind != "item" else "", e.group, *own])
+            )
             hit = cache[e] = (label, words)
         return hit
 
@@ -869,7 +1198,12 @@ class App:
                     rw_i = index.get(id(rw))
                     if rw_i is None or (rw_i, b.code) in seen_base:
                         continue
-                    made = [x["id"] for x in forge.options(rv.t, "runeword", "", base=b.code, limit=500)["results"]]
+                    made = [
+                        x["id"]
+                        for x in forge.options(
+                            rv.t, "runeword", "", base=b.code, limit=500
+                        )["results"]
+                    ]
                     rid = next((i for i in rw.ids if i in made), None)
                     if rid is None:
                         continue
@@ -881,11 +1215,27 @@ class App:
                         if len(base_rows) >= 14:
                             break
                         try:
-                            rv.mgr.run("forge_preview", {"spec": {"quality": "runeword", "id": rid, "base": code}})
+                            rv.mgr.run(
+                                "forge_preview",
+                                {
+                                    "spec": {
+                                        "quality": "runeword",
+                                        "id": rid,
+                                        "base": code,
+                                    }
+                                },
+                            )
                         except Refused:
                             continue
                         label = f"{rw_name} ({base_name})"
-                        base_rows.append({"n": rw_i, "kind": "runeword", "label": label, "base": code})
+                        base_rows.append(
+                            {
+                                "n": rw_i,
+                                "kind": "runeword",
+                                "label": label,
+                                "base": code,
+                            }
+                        )
         seen: set[int] = set()
         out: list[tuple[int, catalog.Entry]] = []
 
@@ -899,7 +1249,9 @@ class App:
         m = cat.find(raw)
         named = [m.entry] if m.entry else list(m.choices)
         if m.how in ("alias", "exact", "kind", "words"):
-            add(sorted(named, key=lambda e: (order.get(e.kind, 9), index.get(id(e), 0))))
+            add(
+                sorted(named, key=lambda e: (order.get(e.kind, 9), index.get(id(e), 0)))
+            )
         # an item's whole name ("spirit ward" is a unique) stays above a runeword made in a base it names
         k = len(out) if m.how in ("alias", "exact") else 0
         add(cat.pieces(raw))
@@ -907,14 +1259,24 @@ class App:
         for i, e in enumerate(cat.entries):
             n = self._entry_text(rv, e)[1]
             if all(w in n for w in ws):
-                hits.append((not catalog.fold(e.name).startswith(f), order.get(e.kind, 9), len(e.name), i, e))
+                hits.append(
+                    (
+                        not catalog.fold(e.name).startswith(f),
+                        order.get(e.kind, 9),
+                        len(e.name),
+                        i,
+                        e,
+                    )
+                )
         hits.sort(key=lambda h: h[:4])
         add(h[4] for h in hits)
         # nothing else: a misspelling of one name ("shaco", "infinty"). Four letters are a letter off too many
         # names to guess at ("misc" is not Mist), and names that only look alike (m.near) are not offered.
         if not out and not base_rows and m.how == "close" and len(f) >= 5:
             add(named)
-        rows = [{"n": i, "kind": e.kind, "label": self._entry_label(rv, e)} for i, e in out]
+        rows = [
+            {"n": i, "kind": e.kind, "label": self._entry_label(rv, e)} for i, e in out
+        ]
         return {"items": (rows[:k] + base_rows + rows[k:])[:14]}
 
     def make(self, name, n, where, steps=None, base=None) -> dict:
@@ -925,32 +1287,56 @@ class App:
         stat points it has to spend, which bases it can hold. The tab tries and shows the step."""
         rv = self.rv
         if rv is None:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
         es = rv.cat.entries
-        if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n < len(es) or not isinstance(where, str) \
-                or not charview._PLACES.match(where):
+        if (
+            isinstance(n, bool)
+            or not isinstance(n, int)
+            or not 0 <= n < len(es)
+            or not isinstance(where, str)
+            or not charview._PLACES.match(where)
+        ):
             return {"error": "which item, and where?"}
         if base is not None:
-            d = rv.t.items.get(base) if isinstance(base, str) and 1 <= len(base) <= 4 else None
-            if es[n].kind != "runeword" or d is None or d.kind not in ("weapon", "armor"):
+            d = (
+                rv.t.items.get(base)
+                if isinstance(base, str) and 1 <= len(base) <= 4
+                else None
+            )
+            if (
+                es[n].kind != "runeword"
+                or d is None
+                or d.kind not in ("weapon", "armor")
+            ):
                 return {"error": "which item, and where?"}
         checked = charview.check(steps or [])
         if isinstance(checked, str):
             return {"error": checked}
 
         def _build(mgr: SaveManager):
-            crv = Resolver(mgr, rv.cat)   # the copy's resolver, with the catalog already read
+            crv = Resolver(
+                mgr, rv.cat
+            )  # the copy's resolver, with the catalog already read
             s = mgr.run("show", {"name": str(name or ""), "section": "stats"})
             cls = s["summary"]["class"]
             st = s.get("stats") or {}
             try:
                 sh = mgr.run("sheet", {"name": s["summary"]["name"]})
-                eff_str = ((sh.get("attributes") or {}).get("strength") or {}).get("value")
+                eff_str = ((sh.get("attributes") or {}).get("strength") or {}).get(
+                    "value"
+                )
             except Exception:  # noqa: BLE001 - the strength with gear is a refinement; a sheet that fails falls back to the base stat
                 eff_str = None
             if not isinstance(eff_str, int):
                 eff_str = st.get("strength")
-            reach = (eff_str + int(st.get("statpts") or 0)) if isinstance(eff_str, int) else None
+            reach = (
+                (eff_str + int(st.get("statpts") or 0))
+                if isinstance(eff_str, int)
+                else None
+            )
             made = crv._spec(es[n], {}, cls, eff_str, reach=reach, base_code=base)
             if isinstance(made, Ask):
                 return made
@@ -964,15 +1350,29 @@ class App:
 
         with self.work:
             try:
-                r = rehearse.peek(self.mgr, checked, _build, keep=self.trial) if checked else _build(self.mgr)
+                r = (
+                    rehearse.peek(self.mgr, checked, _build, keep=self.trial)
+                    if checked
+                    else _build(self.mgr)
+                )
             except Refused as e:
                 return {"error": str(e)}
         if isinstance(r, Ask):
             return {"error": r.question}
         s, kind, what, label = r
-        owner = (HC_SHARED if s["summary"].get("hardcore") else "shared") if where.startswith("shared:") else s["summary"]["name"]
-        step = ({"op": "forge_item", "args": {"owner": owner, "spec": what, "where": where}} if kind == "forge"
-                else {"op": "item_add", "args": {"owner": owner, "code": what, "where": where}})
+        owner = (
+            (HC_SHARED if s["summary"].get("hardcore") else "shared")
+            if where.startswith("shared:")
+            else s["summary"]["name"]
+        )
+        step = (
+            {"op": "forge_item", "args": {"owner": owner, "spec": what, "where": where}}
+            if kind == "forge"
+            else {
+                "op": "item_add",
+                "args": {"owner": owner, "code": what, "where": where},
+            }
+        )
         return {"steps": [step], "label": label}
 
     def minmax(self, name, mode, weapon_set=None, steps=None) -> dict:
@@ -982,8 +1382,15 @@ class App:
         else, so it needs no skills. "minmax": minmax_plan for mapping (bases, perfect rolls, corruptions, sockets),
         built around the main skill, on `weapon_set` (1 or 2: the set the tab shows; None: the one in use)."""
         if not self.rv:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
-        if mode not in ("perfect", "minmax") or isinstance(weapon_set, bool) or weapon_set not in (None, 1, 2):
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
+        if (
+            mode not in ("perfect", "minmax")
+            or isinstance(weapon_set, bool)
+            or weapon_set not in (None, 1, 2)
+        ):
             return {"error": "Perfect rolls or Min-max gear?"}
         checked = charview.check(steps or [])
         if isinstance(checked, str):
@@ -993,28 +1400,53 @@ class App:
             if mode == "perfect":
                 who, planned, seen = _perfect_steps(mgr, str(name or ""))
                 if not seen:
-                    return {"noop": "Nothing worn, in inventory charms, or on the mercenary has rolls to perfect."}
+                    return {
+                        "noop": "Nothing worn, in inventory charms, or on the mercenary has rolls to perfect."
+                    }
                 if not planned:
-                    return {"noop": "Every variable roll on worn items, weapon swap, inventory charms and mercenary "
-                                    "gear is already perfect (or better)."}
+                    return {
+                        "noop": "Every variable roll on worn items, weapon swap, inventory charms and mercenary "
+                        "gear is already perfect (or better)."
+                    }
             else:
                 try:
-                    plan = mgr.run("minmax_plan", {"name": str(name or ""), "merc": True, "goal": "mapping",
-                                                   **({"weapon_set": weapon_set} if weapon_set in (1, 2) else {})})
+                    plan = mgr.run(
+                        "minmax_plan",
+                        {
+                            "name": str(name or ""),
+                            "merc": True,
+                            "goal": "mapping",
+                            **(
+                                {"weapon_set": weapon_set}
+                                if weapon_set in (1, 2)
+                                else {}
+                            ),
+                        },
+                    )
                 except Refused as e:
                     if "no skills to build around" not in str(e):
                         raise
-                    return {"error": "Put points into your main skill on the Skills card below first so Min-max "
-                                     "gear knows what build to optimize for (Perfect rolls works without skills)."}
+                    return {
+                        "error": "Put points into your main skill on the Skills card below first so Min-max "
+                        "gear knows what build to optimize for (Perfect rolls works without skills)."
+                    }
                 who, planned = plan["name"], plan["apply"]["args"]["steps"]
                 if not planned:
-                    return {"noop": "Worn gear, charms and mercenary items are already as good as the min-max "
-                                    "planner can make them."}
-            return {"step": {"op": "minmax_apply", "args": {"name": who, "steps": planned}}}
+                    return {
+                        "noop": "Worn gear, charms and mercenary items are already as good as the min-max "
+                        "planner can make them."
+                    }
+            return {
+                "step": {"op": "minmax_apply", "args": {"name": who, "steps": planned}}
+            }
 
         with self.work:
             try:
-                return rehearse.peek(self.mgr, checked, _plan, keep=self.trial) if checked else _plan(self.mgr)
+                return (
+                    rehearse.peek(self.mgr, checked, _plan, keep=self.trial)
+                    if checked
+                    else _plan(self.mgr)
+                )
             except Refused as e:
                 return {"error": str(e)}
 
@@ -1027,17 +1459,26 @@ class App:
             return {"bases": []}
         with self.work:
             try:
-                return {"bases": charview.build_bases(self.mgr, text, str(quality or ""))}
+                return {
+                    "bases": charview.build_bases(self.mgr, text, str(quality or ""))
+                }
             except Refused as e:
                 return {"error": str(e)}
 
     def build_options(self, quality, base, recipe, ilvl) -> dict:
         """What the builder offers for one base: affixes, counts by item level, names, recipes, automagic."""
         if not self.rv:
-            return {"error": self.problem or "Still reading the game's tables, try again in a moment."}
+            return {
+                "error": self.problem
+                or "Still reading the game's tables, try again in a moment."
+            }
         with self.work:
             try:
-                return {"build": charview.build_options(self.mgr, str(quality or ""), base, recipe, ilvl)}
+                return {
+                    "build": charview.build_options(
+                        self.mgr, str(quality or ""), base, recipe, ilvl
+                    )
+                }
             except Refused as e:
                 return {"error": str(e)}
 
@@ -1060,82 +1501,170 @@ class App:
             except Refused as e:
                 return {"icons": {}, "note": str(e)}
 
-    def _plan_out(self, pl, seconds: float, notes: list, replay: dict | None = None) -> dict:
+    def _plan_out(
+        self, pl, seconds: float, notes: list, replay: dict | None = None
+    ) -> dict:
         """`replay` (chat plans): the grounded commands and who was selected, so a plan the game outdated by saving
         is worked out again on the new files without asking the model again."""
         pid = uuid.uuid4().hex[:12]
-        if pl.steps:   # only the newest plan can be applied
-            self.plans = {pid: {"steps": pl.steps, "stamp": pl.stamp, "created": pl.created, "time": time.time(),
-                                "replay": replay}}
-        return {"id": pid if pl.steps else None, "lines": [s.line for s in pl.steps],
-                "asks": [{"question": a.question, "choices": a.choices, "picks": getattr(a, "picks", [])}
-                         for a in pl.asks],
-                "details": pl.details, "created": pl.created, "seconds": seconds, "notes": notes,
-                "info": getattr(pl, "info", [])}
+        if pl.steps:  # only the newest plan can be applied
+            self.plans = {
+                pid: {
+                    "steps": pl.steps,
+                    "stamp": pl.stamp,
+                    "created": pl.created,
+                    "time": time.time(),
+                    "replay": replay,
+                }
+            }
+        return {
+            "id": pid if pl.steps else None,
+            "lines": [s.line for s in pl.steps],
+            "asks": [
+                {
+                    "question": a.question,
+                    "choices": a.choices,
+                    "picks": getattr(a, "picks", []),
+                }
+                for a in pl.asks
+            ],
+            "details": pl.details,
+            "created": pl.created,
+            "seconds": seconds,
+            "notes": notes,
+            "info": getattr(pl, "info", []),
+        }
 
     def apply(self, pid: str) -> dict:
-        if str(pid) in self.plans:   # keep the plan: it is pressed again once the new tables are read
+        if (
+            str(pid) in self.plans
+        ):  # keep the plan: it is pressed again once the new tables are read
             why = self._not_now()
             if why:
                 return {"done": [], "error": why}
-        if str(pid) in self.plans and self.mgr.game_running():   # keep the plan: it is pressed again once the game is closed
-            return {"done": [], "game_running": True,
-                    "error": "Diablo II is running: close it, then press Do it again. Nothing was written."}
+        if (
+            str(pid) in self.plans and self.mgr.game_running()
+        ):  # keep the plan: it is pressed again once the game is closed
+            return {
+                "done": [],
+                "game_running": True,
+                "error": "Diablo II is running: close it, then press Do it again. Nothing was written.",
+            }
         p = self.plans.pop(str(pid), None)
         if not p:
             return {"error": "That change is no longer waiting. Ask again."}
         done, first_backup = [], {}
-        with self.work, self._press():   # every step's backup in one group: one row, one Put back
+        with (
+            self.work,
+            self._press(),
+        ):  # every step's backup in one group: one row, one Put back
             now = rehearse.stamp(self.mgr.save_dir, set(p.get("stamp", {})))
-            moved = [n for n, st in p.get("stamp", {}).items()
-                     if (st is None and n in now) or (st is not None and now.get(n) != tuple(st))]
-            if moved:   # the game saved since: work the plan out again on what it saved, write nothing
+            moved = [
+                n
+                for n, st in p.get("stamp", {}).items()
+                if (st is None and n in now)
+                or (st is not None and now.get(n) != tuple(st))
+            ]
+            if moved:  # the game saved since: work the plan out again on what it saved, write nothing
                 return self._stale(p, moved)
             for s in p["steps"]:
                 try:
-                    random.seed(s.seed)   # None: from the system, as ever
+                    random.seed(s.seed)  # None: from the system, as ever
                     r = self.mgr.run(s.op, s.args)
                 except GameRunning:
-                    if not done:   # the game started just now: nothing written, the plan waits
+                    if (
+                        not done
+                    ):  # the game started just now: nothing written, the plan waits
                         self.plans[str(pid)] = p
-                        return {"done": [], "game_running": True,
-                                "error": "Diablo II is running: close it, then press Do it again. Nothing was written."}
+                        return {
+                            "done": [],
+                            "game_running": True,
+                            "error": "Diablo II is running: close it, then press Do it again. Nothing was written.",
+                        }
                     self._remember(first_backup, done, p.get("created", []))
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": Diablo II was started. "
-                                                   "Close it; Undo puts back what was saved.", **_unsaved(s)}
-                except PartlyWritten as e:   # the step failed and some of its files could not be put back
-                    for f in e.files:   # Undo puts them back as they were before this press
+                    return {
+                        "done": done,
+                        "error": f'Stopped at "{s.line}": Diablo II was started. '
+                        "Close it; Undo puts back what was saved.",
+                        **_unsaved(s),
+                    }
+                except (
+                    PartlyWritten
+                ) as e:  # the step failed and some of its files could not be put back
+                    for (
+                        f
+                    ) in e.files:  # Undo puts them back as they were before this press
                         first_backup.setdefault(f, e.backup)
-                    saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done) + ". " if done else "")
+                    saved = (
+                        "Already saved: " + "; ".join(f'"{d}"' for d in done) + ". "
+                        if done
+                        else ""
+                    )
                     done.append(s.line + " (partly saved)")
-                    self._note_writes([({"backup": e.backup, "files": e.files}, done[-1])])
+                    self._note_writes(
+                        [({"backup": e.backup, "files": e.files}, done[-1])]
+                    )
                     self._remember(first_backup, done, p.get("created", []))
                     targets = set(p.get("stamp", {})) | set(e.files)
-                    why = self._write_reason(e.cause, targets) if isinstance(e.cause, OSError) else str(e.cause)
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": {why}. {saved}"
-                                                   f"{_cap(_and([_file_words(f) for f in e.files]))} kept this change "
-                                                   "and the rest did not. Press Undo (or Put back in Backups) once the "
-                                                   "file is free.", **_unsaved(s)}
+                    why = (
+                        self._write_reason(e.cause, targets)
+                        if isinstance(e.cause, OSError)
+                        else str(e.cause)
+                    )
+                    return {
+                        "done": done,
+                        "error": f'Stopped at "{s.line}": {why}. {saved}'
+                        f"{_cap(_and([_file_words(f) for f in e.files]))} kept this change "
+                        "and the rest did not. Press Undo (or Put back in Backups) once the "
+                        "file is free.",
+                        **_unsaved(s),
+                    }
                 except Refused as e:
                     self._remember(first_backup, done, p.get("created", []))
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": {e}", **_unsaved(s)}
-                except OSError as e:   # Windows: locked, read-only, protected folder, or disk full
+                    return {
+                        "done": done,
+                        "error": f'Stopped at "{s.line}": {e}',
+                        **_unsaved(s),
+                    }
+                except (
+                    OSError
+                ) as e:  # Windows: locked, read-only, protected folder, or disk full
                     # the failed step was rolled back itself (when it could not be, _commit raised PartlyWritten)
                     why = self._write_reason(e, set(p.get("stamp", {})))
-                    if not done:   # nothing written: the plan waits so the player can fix access and press Do it again
+                    if not done:  # nothing written: the plan waits so the player can fix access and press Do it again
                         self.plans[str(pid)] = p
-                        return {"done": [], "retry": True,
-                                "error": f"Stopped at \"{s.line}\": {why}. Nothing was written."}
+                        return {
+                            "done": [],
+                            "retry": True,
+                            "error": f'Stopped at "{s.line}": {why}. Nothing was written.',
+                        }
                     self._remember(first_backup, done, p.get("created", []))
-                    saved = "Already saved: " + "; ".join(f'"{d}"' for d in done) + ". Undo puts those back."
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": {why}. {saved}", **_unsaved(s)}
-                except Exception as e:   # a bug: keep Undo for what was saved, and leave the traceback for a report
+                    saved = (
+                        "Already saved: "
+                        + "; ".join(f'"{d}"' for d in done)
+                        + ". Undo puts those back."
+                    )
+                    return {
+                        "done": done,
+                        "error": f'Stopped at "{s.line}": {why}. {saved}',
+                        **_unsaved(s),
+                    }
+                except Exception as e:  # a bug: keep Undo for what was saved, and leave the traceback for a report
                     self._remember(first_backup, done, p.get("created", []))
-                    log = error_log(self.data, f"applying the step \"{s.op}\"")
-                    saved = ("Already saved: " + "; ".join(f'"{d}"' for d in done)
-                             + ". Undo puts those back." if done else "Nothing was written.")
-                    return {"done": done, "error": f"Stopped at \"{s.line}\": BISburg hit a bug "
-                                                   f"({type(e).__name__}: {e}). {saved} {_bug_where(log)}", **_unsaved(s)}
+                    log = error_log(self.data, f'applying the step "{s.op}"')
+                    saved = (
+                        "Already saved: "
+                        + "; ".join(f'"{d}"' for d in done)
+                        + ". Undo puts those back."
+                        if done
+                        else "Nothing was written."
+                    )
+                    return {
+                        "done": done,
+                        "error": f'Stopped at "{s.line}": BISburg hit a bug '
+                        f"({type(e).__name__}: {e}). {saved} {_bug_where(log)}",
+                        **_unsaved(s),
+                    }
                 finally:
                     random.seed()
                 for f in r.get("files", []):
@@ -1167,18 +1696,33 @@ class App:
     def _stale(self, p: dict, moved: list) -> dict:
         """Called holding self.work. The Character tab works its own unsaved edits out again (it keeps them); a chat
         plan's commands are tried again here on the files as they are now, and the new plan comes back to be checked."""
-        who = ", ".join(sorted("the shared stash" if n.endswith(".stash") else n[:-4] for n in moved))
-        said = f"Diablo II saved {who} since this plan was worked out. Nothing was written"
+        who = ", ".join(
+            sorted(
+                "the shared stash" if n.endswith(".stash") else n[:-4] for n in moved
+            )
+        )
+        said = (
+            f"Diablo II saved {who} since this plan was worked out. Nothing was written"
+        )
         out = {"done": [], "stale": True, "error": said + "."}
         r = p.get("replay")
         rv = self.rv
-        if not r or not r.get("cmds") or rv is None:   # no tables to work it out with: it is asked again
+        if (
+            not r or not r.get("cmds") or rv is None
+        ):  # no tables to work it out with: it is asked again
             return out
         t0 = time.time()
         pl = rehearse.rehearse(rv, r["cmds"], r.get("selected"), r.get("request", ""))
         out["plan"] = self._plan_out(pl, round(time.time() - t0, 2), [], r)
-        out["plan"]["note"] = (said + "; here is your change worked out again on what the game saved. "
-                               + ("Check it and press Do it once more." if pl.steps else "It no longer fits:"))
+        out["plan"]["note"] = (
+            said
+            + "; here is your change worked out again on what the game saved. "
+            + (
+                "Check it and press Do it once more."
+                if pl.steps
+                else "It no longer fits:"
+            )
+        )
         return out
 
     def _remember(self, first_backup: dict, done: list, created: list) -> None:
@@ -1191,57 +1735,114 @@ class App:
             name = "shared" if f.endswith(".stash") else f[:-4]
             if name not in created:
                 restore.append((name, b))
-                by_file[f] = b   # Undo puts every one of these back in one write
+                by_file[f] = b  # Undo puts every one of these back in one write
         # the files as this change left them: Undo tells when the game has written them since (play would be lost)
         stamp = rehearse.stamp(self.mgr.save_dir, set(by_file))
-        self.last = {"restore": restore, "by_file": by_file, "lines": done, "created": list(created), "stamp": stamp,
-                     "files": sorted(by_file)}
+        self.last = {
+            "restore": restore,
+            "by_file": by_file,
+            "lines": done,
+            "created": list(created),
+            "stamp": stamp,
+            "files": sorted(by_file),
+        }
 
     def undo(self, force: bool = False) -> dict:
         last = self.last
         if not last:
             return {"error": "Nothing to undo."}
         why = self._not_now()
-        if why:   # Undo stays for when the new tables are read
+        if why:  # Undo stays for when the new tables are read
             return {"error": why}
-        if self.mgr.game_running():   # keep what Undo would put back until the game is closed
-            return {"game_running": True, "error": "Diablo II is running: close it, then press Undo again. Nothing was put back."}
+        if (
+            self.mgr.game_running()
+        ):  # keep what Undo would put back until the game is closed
+            return {
+                "game_running": True,
+                "error": "Diablo II is running: close it, then press Undo again. Nothing was put back.",
+            }
         if not force and "stamp" in last:
             now = rehearse.stamp(self.mgr.save_dir, set(last.get("files", [])))
-            moved = sorted({_file_words(n) for n in set(now) | set(last["stamp"])
-                            if now.get(n) != last["stamp"].get(n)})
+            moved = sorted(
+                {
+                    _file_words(n)
+                    for n in set(now) | set(last["stamp"])
+                    if now.get(n) != last["stamp"].get(n)
+                }
+            )
             if moved:
-                return {"warn": (f"{', '.join(moved)} changed since this change was saved (did you play?). "
-                                 "Undo puts back the files from before the change, so that play would be lost too."),
-                        "lines": last["lines"]}
+                return {
+                    "warn": (
+                        f"{', '.join(moved)} changed since this change was saved (did you play?). "
+                        "Undo puts back the files from before the change, so that play would be lost too."
+                    ),
+                    "lines": last["lines"],
+                }
 
         def nm(f: str) -> str:
             return "shared" if f.endswith(".stash") else f[:-4]
 
-        def kept(error: str) -> dict:   # nothing went back and Undo stays
-            if not force and "stamp" in last:   # checked just above: a write put back as it was is not play
-                self.last = {**last, "stamp": rehearse.stamp(self.mgr.save_dir, set(last.get("files", [])))}
+        def kept(error: str) -> dict:  # nothing went back and Undo stays
+            if (
+                not force and "stamp" in last
+            ):  # checked just above: a write put back as it was is not play
+                self.last = {
+                    **last,
+                    "stamp": rehearse.stamp(
+                        self.mgr.save_dir, set(last.get("files", []))
+                    ),
+                }
             return {"error": error}
+
         by_file = last.get("by_file")
-        if by_file is None:   # never: every Undo since _remember keeps it
-            by_file = {f: b for n, b in last["restore"] for f in last.get("files", []) if nm(f) == n}
+        if by_file is None:  # never: every Undo since _remember keeps it
+            by_file = {
+                f: b
+                for n, b in last["restore"]
+                for f in last.get("files", [])
+                if nm(f) == n
+            }
         lines = "; ".join(last["lines"])
-        r = {"files": [], "skipped": [], "no_copy": []}   # a press that only made characters: nothing to put back
+        r = {
+            "files": [],
+            "skipped": [],
+            "no_copy": [],
+        }  # a press that only made characters: nothing to put back
         with self.work, self._press():
-            if by_file:   # every file of the change in one write: all of it goes back, or none of it
+            if by_file:  # every file of the change in one write: all of it goes back, or none of it
                 first = next(iter(by_file))
                 try:
-                    r = self.mgr.run("restore", {"name": nm(first), "backup": by_file[first], "files": by_file})
+                    r = self.mgr.run(
+                        "restore",
+                        {"name": nm(first), "backup": by_file[first], "files": by_file},
+                    )
                 except GameRunning:
-                    return {"game_running": True,
-                            "error": "Diablo II is running: close it, then press Undo again. Nothing was put back."}
-                except PartlyWritten as e:   # e.files already hold what Undo put back; the rest still hold the change
-                    self._note_writes([({"backup": e.backup, "files": e.files}, "Undo (partly): " + lines)])
+                    return {
+                        "game_running": True,
+                        "error": "Diablo II is running: close it, then press Undo again. Nothing was put back.",
+                    }
+                except PartlyWritten as e:  # e.files already hold what Undo put back; the rest still hold the change
+                    self._note_writes(
+                        [
+                            (
+                                {"backup": e.backup, "files": e.files},
+                                "Undo (partly): " + lines,
+                            )
+                        ]
+                    )
                     back = {f.lower() for f in e.files}
                     rest = {f: b for f, b in by_file.items() if f.lower() not in back}
-                    self.last = None if not rest else {
-                        **last, "by_file": rest, "restore": [(nm(f), b) for f, b in rest.items()],
-                        "files": sorted(rest), "stamp": rehearse.stamp(self.mgr.save_dir, set(rest))}
+                    self.last = (
+                        None
+                        if not rest
+                        else {
+                            **last,
+                            "by_file": rest,
+                            "restore": [(nm(f), b) for f, b in rest.items()],
+                            "files": sorted(rest),
+                            "stamp": rehearse.stamp(self.mgr.save_dir, set(rest)),
+                        }
+                    )
                     why = (
                         self._write_reason(e.cause, set(by_file))
                         if isinstance(e.cause, OSError)
@@ -1250,32 +1851,50 @@ class App:
                     said = f"Undo stopped part-way: {why}. Put back: {_and([_file_words(f) for f in e.files])}."
                     if rest:
                         still = _cap(_and([_file_words(f) for f in rest]))
-                        said += (f" {still} still hold{'s' if len(rest) == 1 else ''} the change. "
-                                 "Press Undo again once the file is free.")
+                        said += (
+                            f" {still} still hold{'s' if len(rest) == 1 else ''} the change. "
+                            "Press Undo again once the file is free."
+                        )
                     return {"error": said}
                 except Refused as e:
-                    if str(e).startswith(NOTHING_BACK):   # only files the change made, or gone since: never can go back
+                    if str(e).startswith(
+                        NOTHING_BACK
+                    ):  # only files the change made, or gone since: never can go back
                         self.last = None
-                        return {"error": f"Nothing was put back: {str(e)[len(NOTHING_BACK):]}. Undo has nothing it "
-                                         "can put back, so it is cleared."}
+                        return {
+                            "error": f"Nothing was put back: {str(e)[len(NOTHING_BACK) :]}. Undo has nothing it "
+                            "can put back, so it is cleared."
+                        }
                     return kept(f"Nothing was put back: {e}")
-                except OSError as e:   # locked by another program or the disk full: _commit put every file back
+                except OSError as e:  # locked by another program or the disk full: _commit put every file back
                     return kept(
                         f"Nothing was put back: {self._write_reason(e, set(by_file))}. Press Undo again once the file is free."
                     )
-                except Exception as e:   # a bug: nothing is back (_commit rolled back), so Undo stays
+                except (
+                    Exception
+                ) as e:  # a bug: nothing is back (_commit rolled back), so Undo stays
                     log = error_log(self.data, "undoing")
-                    return kept(f"BISburg hit a bug ({type(e).__name__}: {e}). Nothing was put back. {_bug_where(log)}")
+                    return kept(
+                        f"BISburg hit a bug ({type(e).__name__}: {e}). Nothing was put back. {_bug_where(log)}"
+                    )
             self.last = None
             if r["files"]:
                 self._note_writes([(r, "Undo: " + lines)])
-        res = {"undone": last["lines"], "files": list(dict.fromkeys(nm(f) for f in r["files"]))}
+        res = {
+            "undone": last["lines"],
+            "files": list(dict.fromkeys(nm(f) for f in r["files"])),
+        }
         notes = []
         if last.get("created"):
-            notes.append(f"New characters are not removed by Undo ({', '.join(last['created'])}): delete them on "
-                         "the game's character screen if you don't want them.")
+            notes.append(
+                f"New characters are not removed by Undo ({', '.join(last['created'])}): delete them on "
+                "the game's character screen if you don't want them."
+            )
         left = [f"{s} (it is no longer in the Save folder)" for s in r["skipped"]]
-        left += [f"{_file_words(f)} (this change made it; there was no earlier copy)" for f in r["no_copy"]]
+        left += [
+            f"{_file_words(f)} (this change made it; there was no earlier copy)"
+            for f in r["no_copy"]
+        ]
         if left:
             notes.append("Left as it is: " + "; ".join(left) + ".")
         if notes:
@@ -1283,22 +1902,41 @@ class App:
         return res
 
     # ------------------------------------------------------------ backups of one character, kept across restarts
-    _OP_WORDS = {"set_level": "Level changed", "set_stats": "Stats changed", "set_skills": "Skills changed",
-                 "respec": "Points given back", "revive_character": "Revived", "set_hardcore": "Mode changed", "corpse_take": "Corpse items taken back", "set_gold": "Gold changed", "set_quests": "Quests changed",
-                 "set_waypoints": "Waypoints changed", "stash_counters": "Stash counters changed",
-                 "set_progress": "Progress changed", "item_add": "Item added", "item_remove": "Item removed",
-                 "item_move": "Item moved", "item_copy": "Item copied", "clone": "Character copied",
-                 "take_file_name": "Character named after its file",
-                 "items_move_all": "Items moved", "items_remove_all": "Items removed",
-                 "restore": "An earlier copy put back", "fix_socketed_gems": "Socketed gems tidied",
-                 "minmax_apply": "Gear min-maxed", "stash_take": "Taken from stash counter",
-                 "stash_put": "Moved to stash counter"}
+    _OP_WORDS = {
+        "set_level": "Level changed",
+        "set_stats": "Stats changed",
+        "set_skills": "Skills changed",
+        "respec": "Points given back",
+        "revive_character": "Revived",
+        "set_hardcore": "Mode changed",
+        "corpse_take": "Corpse items taken back",
+        "set_gold": "Gold changed",
+        "set_quests": "Quests changed",
+        "set_waypoints": "Waypoints changed",
+        "stash_counters": "Stash counters changed",
+        "set_progress": "Progress changed",
+        "item_add": "Item added",
+        "item_remove": "Item removed",
+        "item_move": "Item moved",
+        "item_copy": "Item copied",
+        "clone": "Character copied",
+        "take_file_name": "Character named after its file",
+        "items_move_all": "Items moved",
+        "items_remove_all": "Items removed",
+        "restore": "An earlier copy put back",
+        "fix_socketed_gems": "Socketed gems tidied",
+        "minmax_apply": "Gear min-maxed",
+        "stash_take": "Taken from stash counter",
+        "stash_put": "Moved to stash counter",
+    }
 
     def _changes_path(self) -> Path:
         """changes.json of the Save folder open now, beside (never inside) its backups folder: data/changes.json for
         data/backups, data/changes-<hash>.json for data/backups-<hash>."""
         b = self.mgr.backup_dir.name if self.mgr else ""
-        return self.data / (f"changes-{b[8:]}.json" if b.startswith("backups-") else "changes.json")
+        return self.data / (
+            f"changes-{b[8:]}.json" if b.startswith("backups-") else "changes.json"
+        )
 
     def _log(self) -> dict:
         """changes.json in the app's data folder: a plain label per backup id (the line the player saw), and
@@ -1307,7 +1945,10 @@ class App:
             d = json.loads(self._changes_path().read_text())
         except (OSError, ValueError):
             d = {}
-        return {"labels": dict(d.get("labels") or {}), "written": dict(d.get("written") or {})}
+        return {
+            "labels": dict(d.get("labels") or {}),
+            "written": dict(d.get("written") or {}),
+        }
 
     def _note_writes(self, results: list) -> None:
         if not results or not self.mgr:
@@ -1328,7 +1969,7 @@ class App:
             tmp.write_text(json.dumps(log, indent=1))
             os.replace(tmp, dest)
         except OSError:
-            pass   # the labels are a nicety: a write that failed is still made and backed up
+            pass  # the labels are a nicety: a write that failed is still made and backed up
 
     def _char_file(self, name) -> Path | None:
         name = str(name or "")
@@ -1364,7 +2005,9 @@ class App:
         a = m.get("args") if isinstance(m.get("args"), dict) else {}
         if op == "set_level" and "level" in a:
             return f"Level set to {a['level']}"
-        return self._OP_WORDS.get(op) or (op.replace("_", " ").capitalize() or "A change")
+        return self._OP_WORDS.get(op) or (
+            op.replace("_", " ").capitalize() or "A change"
+        )
 
     def backups(self, name, stash: bool = False) -> dict:
         """The backups of a character's file, or with `stash` of the shared stash of its mode, newest first. Each
@@ -1382,21 +2025,45 @@ class App:
             except Refused as e:
                 return {"error": str(e)}
             log, shas, out, here = self._log(), {}, [], f.exists()
-            members = self.mgr.group_backups({b["group"] for b in rows if b.get("group")})
+            members = self.mgr.group_backups(
+                {b["group"] for b in rows if b.get("group")}
+            )
             for press in self._fold(rows):
-                b, g = press[-1], press[-1].get("group")   # the oldest row: the copy from before the press
-                files = self._press_files(members[g]) if g else self._backup_files(b["id"])
+                b, g = (
+                    press[-1],
+                    press[-1].get("group"),
+                )  # the oldest row: the copy from before the press
+                files = (
+                    self._press_files(members[g]) if g else self._backup_files(b["id"])
+                )
                 others = self._others(files, f)
-                row = {"id": b["id"], "time": b.get("time"), "label": self._label(b["id"], log),
-                       "same": here and self._same(files, shas),
-                       "also": [_file_words(x) for x in others if self._save_file(x) or x in STASH_FILES],
-                       "gone": [Path(x).stem for x in others if not self._save_file(x) and x not in STASH_FILES]}
+                row = {
+                    "id": b["id"],
+                    "time": b.get("time"),
+                    "label": self._label(b["id"], log),
+                    "same": here and self._same(files, shas),
+                    "also": [
+                        _file_words(x)
+                        for x in others
+                        if self._save_file(x) or x in STASH_FILES
+                    ],
+                    "gone": [
+                        Path(x).stem
+                        for x in others
+                        if not self._save_file(x) and x not in STASH_FILES
+                    ],
+                }
                 if g:
                     row.update(more=len(press) - 1, group=g)
                 out.append(row)
             played = self._played(f, rows, log)
-        res = {"name": (c or f).stem, "file": _file_words(f.name), "backups": out, "played": played}
-        if not here:   # no longer in the Save folder: Put back brings this one file back
+        res = {
+            "name": (c or f).stem,
+            "file": _file_words(f.name),
+            "backups": out,
+            "played": played,
+        }
+        if not here:  # no longer in the Save folder: Put back brings this one file back
             res["gone"] = True
         return res
 
@@ -1405,7 +2072,9 @@ class App:
         stash of its mode (the hardcore one for a hardcore character)."""
         c = self._char_file(name)
         if not c:
-            g = None if stash else self._gone_file(name)   # deleted or renamed since: its copies can bring it back
+            g = (
+                None if stash else self._gone_file(name)
+            )  # deleted or renamed since: its copies can bring it back
             if g:
                 return None, g, None
             return None, None, f"No character named {name!r} in the Save folder."
@@ -1451,12 +2120,19 @@ class App:
         if fname in STASH_FILES:
             p = self.mgr.save_dir / fname
             return p if p.exists() else None
-        return self._char_file(Path(fname).stem) if fname.lower().endswith(".d2s") else None
+        return (
+            self._char_file(Path(fname).stem)
+            if fname.lower().endswith(".d2s")
+            else None
+        )
 
     @staticmethod
     def _others(files: dict, f: Path) -> list:
         """A backup's save files other than `f`: characters by name, then the shared stashes."""
-        return sorted((x for x in files if x.lower() != f.name.lower()), key=lambda x: (x in STASH_FILES, x.lower()))
+        return sorted(
+            (x for x in files if x.lower() != f.name.lower()),
+            key=lambda x: (x in STASH_FILES, x.lower()),
+        )
 
     def _same(self, files: dict, shas: dict) -> bool:
         """True when every file of a backup that is still in the Save folder is as that backup holds it."""
@@ -1475,62 +2151,93 @@ class App:
     def _played(self, f: Path, rows: list | None, log: dict) -> bool:
         """True when the file is not as BISburg last wrote it: the game (or something else) wrote it since.
         `rows`: that file's backups (read here when None), for a file written before changes.json was kept."""
-        if not f.is_file():   # no longer in the Save folder: nothing in it to lose
+        if not f.is_file():  # no longer in the Save folder: nothing in it to lose
             return False
         w = log["written"].get(f.name)
         if w:
             return hashlib.sha256(f.read_bytes()).hexdigest() != w
         if rows is None:
             rows = self.mgr.run("backups", {"name": f.stem})["backups"]
-        newest = max((b.get("time") or 0 for b in rows), default=0)   # written before this log was kept
+        newest = max(
+            (b.get("time") or 0 for b in rows), default=0
+        )  # written before this log was kept
         return bool(newest) and f.stat().st_mtime > newest + 5
 
-    def _restore_warn(self, f: Path, rows: list, log: dict, backup: str, others: list, label: str,
-                      group: str | None = None, newest: str | None = None) -> str | None:
+    def _restore_warn(
+        self,
+        f: Path,
+        rows: list,
+        log: dict,
+        backup: str,
+        others: list,
+        label: str,
+        group: str | None = None,
+        newest: str | None = None,
+    ) -> str | None:
         """Why putting this backup back may cost something, or None: a file about to be written that the game saved
         since BISburg did, another file of the backup that BISburg changed again since, a character no longer here.
         For a press (`group`, its newest backup `newest`) only changes after the whole press count, never its own
         later steps."""
         who = _cap(_file_words(f.name))
-        if not others:   # only this file: as before
+        if not others:  # only this file: as before
             if not self._played(f, rows, log):
                 return None
-            return (f"{who} changed since BISburg last saved it (did you play?). Putting back this copy loses that "
-                    "play too. A copy of the file as it is now is kept first, so Undo can bring it back.")
+            return (
+                f"{who} changed since BISburg last saved it (did you play?). Putting back this copy loses that "
+                "play too. A copy of the file as it is now is kept first, so Undo can bring it back."
+            )
         played = [_file_words(f.name)] if self._played(f, rows, log) else []
         put, newer, gone = [], [], []
         for x in others:
             p = self._save_file(x)
-            if not p and x not in STASH_FILES:   # a character deleted since: not recreated
+            if (
+                not p and x not in STASH_FILES
+            ):  # a character deleted since: not recreated
                 gone.append(Path(x).stem)
                 continue
             put.append(_file_words(x))
             xrows = self.mgr.run("backups", {"name": Path(x).stem})["backups"]
             if p and self._played(p, xrows, log):
                 played.append(_file_words(x))
-            later = self._fold([b for b in xrows if b["id"] > (newest or backup)   # ids sort by time; newest first
-                                and not (group and b.get("group") == group)])
+            later = self._fold(
+                [
+                    b
+                    for b in xrows
+                    if b["id"] > (newest or backup)  # ids sort by time; newest first
+                    and not (group and b.get("group") == group)
+                ]
+            )
             if later:
                 times = "once" if len(later) == 1 else f"{len(later)} times"
-                newer.append(f"{_file_words(x)} was changed {times} by BISburg since this copy (newest: \""
-                             f"{self._label(later[0][-1]['id'], log)}\"): putting it back undoes those changes to it too.")
+                newer.append(
+                    f'{_file_words(x)} was changed {times} by BISburg since this copy (newest: "'
+                    f'{self._label(later[0][-1]["id"], log)}"): putting it back undoes those changes to it too.'
+                )
         if not (played or newer or gone):
             return None
         out = []
         if put:
-            out.append(f"{who} and {_and(put)} are put back together as they were before \"{label}\": that "
-                       f"change wrote {'both' if len(put) == 1 else 'them all'}, so an item it moved is neither lost "
-                       "nor doubled.")
+            out.append(
+                f'{who} and {_and(put)} are put back together as they were before "{label}": that '
+                f"change wrote {'both' if len(put) == 1 else 'them all'}, so an item it moved is neither lost "
+                "nor doubled."
+            )
         if played:
-            out.append(f"{_cap(_and(played))} changed since BISburg last saved {'it' if len(played) == 1 else 'them'} "
-                       "(did you play?): putting back this copy loses that play too.")
+            out.append(
+                f"{_cap(_and(played))} changed since BISburg last saved {'it' if len(played) == 1 else 'them'} "
+                "(did you play?): putting back this copy loses that play too."
+            )
         out += [_cap(n) for n in newer]
         if gone:
             one = len(gone) == 1
-            out.append(f"{_and(gone)} {'is' if one else 'are'} no longer in the Save folder, so "
-                       f"{'is' if one else 'are'} not put back: an item that change moved to or from "
-                       f"{'that character' if one else 'them'} is not made whole.")
-        out.append("A copy of the files as they are now is kept first, so Undo can bring them back.")
+            out.append(
+                f"{_and(gone)} {'is' if one else 'are'} no longer in the Save folder, so "
+                f"{'is' if one else 'are'} not put back: an item that change moved to or from "
+                f"{'that character' if one else 'them'} is not made whole."
+            )
+        out.append(
+            "A copy of the files as they are now is kept first, so Undo can bring them back."
+        )
         return " ".join(out)
 
     def restore(self, name, backup, force: bool = False, stash: bool = False) -> dict:
@@ -1543,13 +2250,16 @@ class App:
         why = self._not_now()
         if why:
             return {"error": why}
-        with self.work:   # the backups are read as no write is making one
+        with self.work:  # the backups are read as no write is making one
             known = self._char_file(name) or self._gone_file(name)
         if not isinstance(backup, str) or not known:
             return {"error": "Which character, and which copy?"}
         if self.mgr.game_running():
-            return {"game_running": True, "error": "Diablo II is running: close it, then press Put back again. Nothing was put back."}
-        with self.work, self._press():   # the Put back's own backup is one press too
+            return {
+                "game_running": True,
+                "error": "Diablo II is running: close it, then press Put back again. Nothing was put back.",
+            }
+        with self.work, self._press():  # the Put back's own backup is one press too
             _, f, err = self._bk_target(name, stash)
             if err:
                 return {"error": err}
@@ -1561,65 +2271,120 @@ class App:
             if not row:
                 return {"error": "That copy is no longer in the backups."}
             log, g, more, ids = self._log(), row.get("group"), 0, []
-            if g:   # one press of Do it: every file it wrote goes back as it was before the press
+            if g:  # one press of Do it: every file it wrote goes back as it was before the press
                 press = [b for b in rows if b.get("group") == g]
                 row, more = press[-1], len(press) - 1
                 ids = self.mgr.group_backups({g})[g]
             label = self._label(row["id"], log)
-            others = self._others(self._press_files(ids) if g else self._backup_files(backup), f)
-            back = not f.exists()   # no longer in the Save folder: this one file comes back, the others stay
+            others = self._others(
+                self._press_files(ids) if g else self._backup_files(backup), f
+            )
+            back = (
+                not f.exists()
+            )  # no longer in the Save folder: this one file comes back, the others stay
             who = _cap(_file_words(f.name))
-            if back and g:   # the press's oldest copy of it: the file as it was just before the press
-                backup = next((b for b in ids if f.name.lower() in {x.lower() for x in self._backup_files(b)}),
-                              row["id"])
+            if (
+                back and g
+            ):  # the press's oldest copy of it: the file as it was just before the press
+                backup = next(
+                    (
+                        b
+                        for b in ids
+                        if f.name.lower() in {x.lower() for x in self._backup_files(b)}
+                    ),
+                    row["id"],
+                )
             if not force:
                 if back:
-                    warn = (f"{who} alone is brought back as it was before \"{label}\". That change also wrote "
+                    warn = (
+                        (
+                            f'{who} alone is brought back as it was before "{label}". That change also wrote '
                             f"{_and([_file_words(x) for x in others])}; those stay as they are now, so an item it "
-                            "moved between them may be in both.") if others else None
+                            "moved between them may be in both."
+                        )
+                        if others
+                        else None
+                    )
                 else:
                     try:
-                        warn = self._restore_warn(f, rows, log, backup, others, label, g, max(ids, default=None))
+                        warn = self._restore_warn(
+                            f,
+                            rows,
+                            log,
+                            backup,
+                            others,
+                            label,
+                            g,
+                            max(ids, default=None),
+                        )
                     except Refused as e:
                         return {"error": str(e)}
                 if warn:
                     return {"warn": warn}
             when = time.strftime("%H:%M", time.localtime(row.get("time") or 0))
-            line = f"{who} {'brought' if back else 'put'} back as it was before \"{label}\" ({when})"
+            line = f'{who} {"brought" if back else "put"} back as it was before "{label}" ({when})'
             if more and not back:
-                line += f" and {more} more change{'' if more == 1 else 's'} saved with it"
-            args = {"name": "shared" if f.name in STASH_FILES else f.stem, "backup": backup}
-            if back:   # that one file from that copy; a stash alone, never the other mode's, which is still here
+                line += (
+                    f" and {more} more change{'' if more == 1 else 's'} saved with it"
+                )
+            args = {
+                "name": "shared" if f.name in STASH_FILES else f.stem,
+                "backup": backup,
+            }
+            if back:  # that one file from that copy; a stash alone, never the other mode's, which is still here
                 if f.name in STASH_FILES:
                     args["files"] = {f.name: backup}
             elif g:
-                args["group"] = g   # every file that press wrote, each from its oldest copy, in one write
+                args["group"] = (
+                    g  # every file that press wrote, each from its oldest copy, in one write
+                )
             elif others:
-                args["whole"] = True   # every file that change wrote, in one write
+                args["whole"] = True  # every file that change wrote, in one write
             targets = {f.name} if back else {f.name, *others}
             try:
-                r = self.mgr.run("restore", args)   # makes its own backup first
-            except PartlyWritten as e:   # some files went back and could not be returned as they were
-                why = self._write_reason(e.cause, targets) if isinstance(e.cause, OSError) else str(e.cause)
+                r = self.mgr.run("restore", args)  # makes its own backup first
+            except (
+                PartlyWritten
+            ) as e:  # some files went back and could not be returned as they were
+                why = (
+                    self._write_reason(e.cause, targets)
+                    if isinstance(e.cause, OSError)
+                    else str(e.cause)
+                )
                 words = _and([_file_words(x) for x in e.files])
-                self._note_writes([({"backup": e.backup, "files": e.files}, line + " (partly)")])
-                self._remember({x: e.backup for x in e.files}, [line + " (partly)"], [])   # Undo returns them too
-                return {"error": f"Only part was put back: {why}. {_cap(words)} went back to the earlier copy; the "
-                                 "other files of this change still hold what they held before Put back. Press Put back "
-                                 "again once the file is free, or Undo to leave everything as it was before Put back."}
+                self._note_writes(
+                    [({"backup": e.backup, "files": e.files}, line + " (partly)")]
+                )
+                self._remember(
+                    {x: e.backup for x in e.files}, [line + " (partly)"], []
+                )  # Undo returns them too
+                return {
+                    "error": f"Only part was put back: {why}. {_cap(words)} went back to the earlier copy; the "
+                    "other files of this change still hold what they held before Put back. Press Put back "
+                    "again once the file is free, or Undo to leave everything as it was before Put back."
+                }
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was put back: {e}"}
-            except OSError as e:   # locked or the disk full: _commit rolled back
-                return {"error": f"Nothing was put back: {self._write_reason(e, targets)}."}
-            also = [_file_words(x) for x in self._others(dict.fromkeys(r.get("files", [])), f)]
+            except OSError as e:  # locked or the disk full: _commit rolled back
+                return {
+                    "error": f"Nothing was put back: {self._write_reason(e, targets)}."
+                }
+            also = [
+                _file_words(x)
+                for x in self._others(dict.fromkeys(r.get("files", [])), f)
+            ]
             if also:
                 line += f", together with {_and(also)}"
             self._note_writes([(r, line)])
             # Undo then finds no earlier copy of a brought-back file and leaves it: nothing here ever deletes a file
             self._remember({x: r.get("backup") for x in r.get("files", [])}, [line], [])
         if back:
-            return {"done": line + ". Changes saved after that copy and play since are not in it",
-                    "files": r.get("files", []), "brought": True}
+            return {
+                "done": line
+                + ". Changes saved after that copy and play since are not in it",
+                "files": r.get("files", []),
+                "brought": True,
+            }
         return {"done": line, "files": r.get("files", [])}
 
     def take_file_name(self, file) -> dict:
@@ -1629,20 +2394,35 @@ class App:
         why = self._not_now()
         if why:
             return {"error": why}
-        if not isinstance(file, str) or not any(f.name == file for f in self.mgr.save_dir.glob("*.d2s")):
+        if not isinstance(file, str) or not any(
+            f.name == file for f in self.mgr.save_dir.glob("*.d2s")
+        ):
             return {"error": "Which save?"}
         if self.mgr.game_running():
-            return {"game_running": True, "error": "Diablo II is running: close it, then press Name it again. Nothing was written."}
+            return {
+                "game_running": True,
+                "error": "Diablo II is running: close it, then press Name it again. Nothing was written.",
+            }
         with self.work, self._press():
             try:
                 r = self.mgr.run("take_file_name", {"file": file})
-            except PartlyWritten as e:   # the write failed and the file could not be put back as it was
-                why = self._write_reason(e.cause, {file}) if isinstance(e.cause, OSError) else str(e.cause)
-                return {"error": f"{file} could not be written ({why}); it may hold the new name now. Press Name it again."}
+            except (
+                PartlyWritten
+            ) as e:  # the write failed and the file could not be put back as it was
+                why = (
+                    self._write_reason(e.cause, {file})
+                    if isinstance(e.cause, OSError)
+                    else str(e.cause)
+                )
+                return {
+                    "error": f"{file} could not be written ({why}); it may hold the new name now. Press Name it again."
+                }
             except (Refused, GameRunning) as e:
                 return {"error": f"Nothing was written: {e}"}
-            except OSError as e:   # locked or the disk full: _commit rolled back
-                return {"error": f"Nothing was written: {self._write_reason(e, {file})}."}
+            except OSError as e:  # locked or the disk full: _commit rolled back
+                return {
+                    "error": f"Nothing was written: {self._write_reason(e, {file})}."
+                }
             stem = Path(r["files"][0]).stem
             line = f"{stem} now has its file's name (it was {r.get('was')}); it opens in the game and here"
             self._note_writes([(r, line)])
@@ -1732,7 +2512,7 @@ class App:
         self.model.stop()
         if self.server:
             self.server.shutdown()
-        got = self.work.acquire(timeout=10)   # a change being tried finishes first
+        got = self.work.acquire(timeout=10)  # a change being tried finishes first
         try:
             self.trial.close()
         finally:
@@ -1747,11 +2527,14 @@ def make_handler(app: App):
     class H(BaseHTTPRequestHandler):
         server_version = "bisburg-app"
 
-        def log_message(self, *a):   # quiet: no console
+        def log_message(self, *a):  # quiet: no console
             pass
 
         def _host_ok(self) -> bool:
-            return self.headers.get("Host", "") in (f"127.0.0.1:{app.port}", f"localhost:{app.port}")
+            return self.headers.get("Host", "") in (
+                f"127.0.0.1:{app.port}",
+                f"localhost:{app.port}",
+            )
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
@@ -1760,9 +2543,12 @@ def make_handler(app: App):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                             "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
-                             "frame-ancestors 'none'")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+                "frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(body)
 
@@ -1770,18 +2556,29 @@ def make_handler(app: App):
             self._send(code, json.dumps(obj).encode(), "application/json")
 
         def _authed(self) -> bool:
-            return self._host_ok() and secrets.compare_digest(self.headers.get("X-Token", ""), app.token)
+            return self._host_ok() and secrets.compare_digest(
+                self.headers.get("X-Token", ""), app.token
+            )
 
         def do_GET(self):
             if not self._host_ok():
                 return self._send(HTTPStatus.FORBIDDEN, b"forbidden", "text/plain")
             u = urllib.parse.urlsplit(self.path)
             if u.path in ("/", "/index.html"):
-                return self._send(200, page.replace("__TOKEN__", app.token).replace("__VERSION__", __version__)
-                                  .encode(), "text/html; charset=utf-8")
-            if u.path.startswith("/static/") and u.path[8:] in files:   # the page's own script and styles
+                return self._send(
+                    200,
+                    page.replace("__TOKEN__", app.token)
+                    .replace("__VERSION__", __version__)
+                    .encode(),
+                    "text/html; charset=utf-8",
+                )
+            if (
+                u.path.startswith("/static/") and u.path[8:] in files
+            ):  # the page's own script and styles
                 return self._send(200, files[u.path[8:]], STATIC[u.path[8:]])
-            if u.path == "/api/version":     # no token: an updating page asks it until the new app answers
+            if (
+                u.path == "/api/version"
+            ):  # no token: an updating page asks it until the new app answers
                 return self._json({"version": __version__, "app": "BISburg"})
             if u.path == "/api/state":
                 if not self._authed():
@@ -1791,7 +2588,12 @@ def make_handler(app: App):
                     return self._json(app.state())
                 except Exception as e:
                     log = error_log(app.data, "reading the state for the page")
-                    return self._json({"error": f"BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}"}, 500)
+                    return self._json(
+                        {
+                            "error": f"BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}"
+                        },
+                        500,
+                    )
             self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
@@ -1806,62 +2608,114 @@ def make_handler(app: App):
                 return self._json({"error": "bad json"}, 400)
             if not isinstance(body, dict):
                 return self._json({"error": "bad json"}, 400)
-            route = {"/api/plan": lambda: app.plan(body.get("text"), body.get("selected"), body.get("commands")),
-                     "/api/apply": lambda: app.apply(body.get("id")),
-                     "/api/undo": lambda: app.undo(bool(body.get("force"))),
-                     "/api/backups": lambda: app.backups(body.get("name"), bool(body.get("stash"))),
-                     "/api/restore": lambda: app.restore(body.get("name"), body.get("id"), bool(body.get("force")),
-                                                         bool(body.get("stash"))),
-                     "/api/take_file_name": lambda: app.take_file_name(body.get("file")),
-                     "/api/copy_character": lambda: app.copy_character(body.get("name"), body.get("new_name")),
-                     "/api/character": lambda: app.character(body.get("name"), body.get("stats")),
-                     "/api/change": lambda: app.change(body.get("name"), body.get("steps"), body.get("stats")),
-                     "/api/item": lambda: app.item(body.get("steps"), body.get("owner"), body.get("key"), body.get("merc")),
-                     "/api/find_items": lambda: app.find_items(body.get("q")),
-                     "/api/find": lambda: app.find_in_saves(body.get("q"), body.get("steps")),
-                     "/api/make": lambda: app.make(body.get("name"), body.get("n"), body.get("where"),
-                                                   body.get("steps"), body.get("base")),
-                     "/api/minmax": lambda: app.minmax(body.get("name"), body.get("mode"), body.get("weapon_set"),
-                                                       body.get("steps")),
-                     "/api/build/bases": lambda: app.build_bases(body.get("q"), body.get("quality")),
-                     "/api/build/options": lambda: app.build_options(body.get("quality"), body.get("base"),
-                                                                     body.get("recipe"), body.get("ilvl")),
-                     "/api/images": lambda: app.images(body.get("names")),
-                     "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
-                     "/api/settings": lambda: app.settings(body),
-                     "/api/game_dir": lambda: app.use_game_dir(body.get("path")),
-                     "/api/save_dir": lambda: app.use_save_dir(body.get("path")),
-                     "/api/save_check": app.save_check,
-                     "/api/tables/retry": lambda: app.retry_tables(),
-                     "/api/bye": lambda: app.bye(body.get("tab")),
-                     "/api/update/check": lambda: (app.updates.check(force=True), {"ok": True})[1],
-                     "/api/update/install": lambda: app.updates.install(app.data, app._shutdown),
-                     "/api/model/download": lambda: (app.model.download(), {"ok": True})[1],
-                     "/api/model/start": lambda: (app.model.start(), {"ok": True})[1],
-                     "/api/quit": app.quit}.get(self.path)
+            route = {
+                "/api/plan": lambda: app.plan(
+                    body.get("text"), body.get("selected"), body.get("commands")
+                ),
+                "/api/apply": lambda: app.apply(body.get("id")),
+                "/api/undo": lambda: app.undo(bool(body.get("force"))),
+                "/api/backups": lambda: app.backups(
+                    body.get("name"), bool(body.get("stash"))
+                ),
+                "/api/restore": lambda: app.restore(
+                    body.get("name"),
+                    body.get("id"),
+                    bool(body.get("force")),
+                    bool(body.get("stash")),
+                ),
+                "/api/take_file_name": lambda: app.take_file_name(body.get("file")),
+                "/api/copy_character": lambda: app.copy_character(
+                    body.get("name"), body.get("new_name")
+                ),
+                "/api/character": lambda: app.character(
+                    body.get("name"), body.get("stats")
+                ),
+                "/api/change": lambda: app.change(
+                    body.get("name"), body.get("steps"), body.get("stats")
+                ),
+                "/api/item": lambda: app.item(
+                    body.get("steps"),
+                    body.get("owner"),
+                    body.get("key"),
+                    body.get("merc"),
+                ),
+                "/api/find_items": lambda: app.find_items(body.get("q")),
+                "/api/find": lambda: app.find_in_saves(
+                    body.get("q"), body.get("steps")
+                ),
+                "/api/make": lambda: app.make(
+                    body.get("name"),
+                    body.get("n"),
+                    body.get("where"),
+                    body.get("steps"),
+                    body.get("base"),
+                ),
+                "/api/minmax": lambda: app.minmax(
+                    body.get("name"),
+                    body.get("mode"),
+                    body.get("weapon_set"),
+                    body.get("steps"),
+                ),
+                "/api/build/bases": lambda: app.build_bases(
+                    body.get("q"), body.get("quality")
+                ),
+                "/api/build/options": lambda: app.build_options(
+                    body.get("quality"),
+                    body.get("base"),
+                    body.get("recipe"),
+                    body.get("ilvl"),
+                ),
+                "/api/images": lambda: app.images(body.get("names")),
+                "/api/skill_icons": lambda: app.skill_icons(body.get("class")),
+                "/api/settings": lambda: app.settings(body),
+                "/api/game_dir": lambda: app.use_game_dir(body.get("path")),
+                "/api/save_dir": lambda: app.use_save_dir(body.get("path")),
+                "/api/save_check": app.save_check,
+                "/api/tables/retry": lambda: app.retry_tables(),
+                "/api/bye": lambda: app.bye(body.get("tab")),
+                "/api/update/check": lambda: (
+                    app.updates.check(force=True),
+                    {"ok": True},
+                )[1],
+                "/api/update/install": lambda: app.updates.install(
+                    app.data, app._shutdown
+                ),
+                "/api/model/download": lambda: (app.model.download(), {"ok": True})[1],
+                "/api/model/start": lambda: (app.model.start(), {"ok": True})[1],
+                "/api/quit": app.quit,
+            }.get(self.path)
             if not route:
                 return self._json({"error": "not found"}, 404)
             try:
                 return self._json(route())
-            except Exception as e:   # shown on the page, never a stack trace
+            except Exception as e:  # shown on the page, never a stack trace
                 log = error_log(app.data, f"the request {self.path}")
-                return self._json({"error": f"BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}"}, 500)
+                return self._json(
+                    {
+                        "error": f"BISburg hit a bug ({type(e).__name__}: {e}). {_bug_where(log)}"
+                    },
+                    500,
+                )
 
     return H
 
 
-def startup_log(data: Path | None, what: str, detail: str | None = None, name: str = "startup.log") -> Path | None:
+def startup_log(
+    data: Path | None, what: str, detail: str | None = None, name: str = "startup.log"
+) -> Path | None:
     """Write what went wrong (the error being handled, with its traceback, unless `detail` says it) to
     startup.log (or `name`) in the app's data folder, else in %TEMP%: the file a player attaches to a GitHub issue."""
-    text = (f"{time.strftime('%Y-%m-%d %H:%M:%S')}  BISburg {__version__}, {sys.platform}, "
-            f"Python {sys.version.split()[0]}: {what}\n{detail or traceback.format_exc()}\n\n")
+    text = (
+        f"{time.strftime('%Y-%m-%d %H:%M:%S')}  BISburg {__version__}, {sys.platform}, "
+        f"Python {sys.version.split()[0]}: {what}\n{detail or traceback.format_exc()}\n\n"
+    )
     for folder in (data, Path(tempfile.gettempdir())):
         if not folder:
             continue
         try:
             folder.mkdir(parents=True, exist_ok=True)
             p = folder / name
-            if p.exists() and p.stat().st_size > 256 * 1024:   # only the recent starts
+            if p.exists() and p.stat().st_size > 256 * 1024:  # only the recent starts
                 p.unlink()
             with p.open("a", encoding="utf-8") as f:
                 f.write(text)
@@ -1903,7 +2757,10 @@ def tell(message: str) -> None:
     if winsys.WINDOWS:
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, message, "BISburg could not start", 0x10 | 0x10000)   # error icon, to the front
+
+            ctypes.windll.user32.MessageBoxW(
+                None, message, "BISburg could not start", 0x10 | 0x10000
+            )  # error icon, to the front
             return
         except Exception:
             pass
@@ -1914,8 +2771,10 @@ def tell(message: str) -> None:
 def _where(log: Path | None) -> str:
     if not log:
         return "The error could not be written to a log either (is the disk full?)."
-    return (f"The full error is in:\n{log}\n\nIf starting BISburg again does not help, attach that file to a new "
-            f"issue at {ISSUES}")
+    return (
+        f"The full error is in:\n{log}\n\nIf starting BISburg again does not help, attach that file to a new "
+        f"issue at {ISSUES}"
+    )
 
 
 def _listening(port: int) -> bool:
@@ -1926,17 +2785,25 @@ def _listening(port: int) -> bool:
 
 def _is_bisburg(port: int) -> bool:
     """The program on this port is BISburg (any version answers /api/version), not another one."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a proxy
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({})
+    )  # never through a proxy
     try:
         with opener.open(f"http://127.0.0.1:{port}/api/version", timeout=3) as r:
             body = json.loads(r.read(4096) or b"{}")
-        return isinstance(body, dict) and "version" in body and body.get("app", "BISburg") == "BISburg"
+        return (
+            isinstance(body, dict)
+            and "version" in body
+            and body.get("app", "BISburg") == "BISburg"
+        )
     except Exception:
         return False
 
 
 class _Server(ThreadingHTTPServer):
-    allow_reuse_address = not winsys.WINDOWS   # on Windows SO_REUSEADDR would share a port another program holds
+    allow_reuse_address = (
+        not winsys.WINDOWS
+    )  # on Windows SO_REUSEADDR would share a port another program holds
 
 
 def _bind(first: int) -> tuple[_Server | None, int, list[str]]:
@@ -1948,23 +2815,33 @@ def _bind(first: int) -> tuple[_Server | None, int, list[str]]:
             continue
         try:
             return _Server(("127.0.0.1", port), BaseHTTPRequestHandler), port, notes
-        except OSError as e:     # WinError 10013: reserved (Hyper-V, WSL, Docker)
+        except OSError as e:  # WinError 10013: reserved (Hyper-V, WSL, Docker)
             notes.append(f"127.0.0.1:{port}: {e}")
     return None, 0, notes
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="BISburg: edit Project Diablo 2 single-player characters by chatting.")
+    ap = argparse.ArgumentParser(
+        description="BISburg: edit Project Diablo 2 single-player characters by chatting."
+    )
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--save-dir")
     ap.add_argument("--game-dir")
     ap.add_argument("--llama-dir")
-    ap.add_argument("--model-url", help="use an already running llama-server (development)")
+    ap.add_argument(
+        "--model-url", help="use an already running llama-server (development)"
+    )
     ap.add_argument("--no-browser", action="store_true")
-    ap.add_argument("--stay", action="store_true", help="keep running without a page (development)")
-    ap.add_argument("--started-by", default="", help="installer or update (set by the installer)")
+    ap.add_argument(
+        "--stay", action="store_true", help="keep running without a page (development)"
+    )
+    ap.add_argument(
+        "--started-by", default="", help="installer or update (set by the installer)"
+    )
     ap.add_argument("--data-dir", help="development: instead of the per-user folder")
-    ap.add_argument("--tables", help="development: a table set instead of the install's")
+    ap.add_argument(
+        "--tables", help="development: a table set instead of the install's"
+    )
     a = ap.parse_args(argv)
     try:
         data = Path(a.data_dir) if a.data_dir else winsys.data_dir()
@@ -1981,7 +2858,9 @@ def main(argv=None) -> int:
 
 
 def _run(a, data: Path | None) -> int:
-    for port in range(a.port, a.port + PORTS_TRIED):   # already running: just open its page
+    for port in range(
+        a.port, a.port + PORTS_TRIED
+    ):  # already running: just open its page
         if _listening(port) and _is_bisburg(port):
             if not a.no_browser:
                 webbrowser.open(f"http://127.0.0.1:{port}/")
@@ -1989,12 +2868,19 @@ def _run(a, data: Path | None) -> int:
     server, port, notes = _bind(a.port)
     if not server:
         log = startup_log(data, "no local port to listen on", "\n".join(notes))
-        tell(f"BISburg could not open its page: the local ports {a.port} to {a.port + PORTS_TRIED - 1} on this PC "
-             "are all taken by other programs or reserved by Windows (Hyper-V, WSL and Docker reserve blocks of "
-             "ports).\n\n" + reserved_ports_help("start BISburg again") + "\n\n" + _where(log))
+        tell(
+            f"BISburg could not open its page: the local ports {a.port} to {a.port + PORTS_TRIED - 1} on this PC "
+            "are all taken by other programs or reserved by Windows (Hyper-V, WSL and Docker reserve blocks of "
+            "ports).\n\n"
+            + reserved_ports_help("start BISburg again")
+            + "\n\n"
+            + _where(log)
+        )
         return 1
     try:
-        app = App(port, a.save_dir, a.game_dir, a.llama_dir, a.model_url, a.data_dir, a.tables)
+        app = App(
+            port, a.save_dir, a.game_dir, a.llama_dir, a.model_url, a.data_dir, a.tables
+        )
     except BaseException:
         server.server_close()
         raise
@@ -2005,8 +2891,12 @@ def _run(a, data: Path | None) -> int:
     if not a.stay:
         threading.Thread(target=app.watch, daemon=True).start()
     if not a.no_browser:
-        if a.started_by == "update":   # the old page reloads itself; open one only if it does not come back
-            threading.Timer(20, lambda: None if app.ever_tab else webbrowser.open(page)).start()
+        if (
+            a.started_by == "update"
+        ):  # the old page reloads itself; open one only if it does not come back
+            threading.Timer(
+                20, lambda: None if app.ever_tab else webbrowser.open(page)
+            ).start()
         else:
             threading.Timer(0.5, webbrowser.open, (page,)).start()
     try:

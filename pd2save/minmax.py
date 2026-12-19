@@ -61,15 +61,15 @@ from .tables import Tables
 KINDS = ("base", "perfect", "corrupt", "desecrate", "fillers")
 PLAN_KINDS = KINDS
 RESISTS = ("fire", "cold", "lightning", "poison")
-MAX_PER_KIND = 6          # options shown per item and kind (best first)
+MAX_PER_KIND = 6  # options shown per item and kind (best first)
 # "resist_max" is only there against a target (D458.1): the sum of the counted maximums, after their values
 CRITERIA = ("frames", "resist", "resist_max", "level", "damage", "fhr", "life")
 TRADE_CRITERIA = ("frames", "resist", "level", "damage")
 # the mercenary's own numbers, after the character's (D307.2); keys "merc_<name>" in an option's gains
 MERC_CRITERIA = ("frames", "resist", "damage", "fhr", "life")
 MERC_TRADE_CRITERIA = ("merc_frames", "merc_resist", "merc_damage")
-LEAVE = "leave the item as it is"   # a trade-off's other side when the chosen option itself costs (D410.1)
-JEWEL = "jew"             # the jewel base (Misc.txt); its affixes and unique rows are read from the tables
+LEAVE = "leave the item as it is"  # a trade-off's other side when the chosen option itself costs (D410.1)
+JEWEL = "jew"  # the jewel base (Misc.txt); its affixes and unique rows are read from the tables
 
 
 class MinMaxError(ValueError):
@@ -77,6 +77,7 @@ class MinMaxError(ValueError):
 
 
 # ---------------------------------------------------------------- what the build cares about
+
 
 def main_skill(sheet: dict, skill: str | None = None) -> dict:
     """The build's main skill: `skill` when given (a skill the character has). Else, of the skills with
@@ -88,28 +89,53 @@ def main_skill(sheet: dict, skill: str | None = None) -> dict:
     flat = damage.flat(sheet.get("damage_per_hit") or {})
     chosen = "given"
     if skill:
-        hit = next((s for s in skills if s["skill"].lower() == str(skill).strip().lower()), None)
+        hit = next(
+            (s for s in skills if s["skill"].lower() == str(skill).strip().lower()),
+            None,
+        )
         if hit is None:
             raise MinMaxError(f"{sheet.get('name')} has no skill {skill!r}")
     else:
         # a damage skill: the sheet gives its damage per hit, or the simulator its damage per second
         # (Blades of Ice has no per-hit row of its own on the sheet)
         dps = _dps_of(sheet, [s["skill"] for s in skills if s.get("hard")])
-        dmg = [s for s in skills if s.get("hard") and (f"{s['skill']} damage (max)" in flat or s["skill"] in dps)]
+        dmg = [
+            s
+            for s in skills
+            if s.get("hard")
+            and (f"{s['skill']} damage (max)" in flat or s["skill"] in dps)
+        ]
         pool = dmg or [s for s in skills if s.get("hard")] or skills
         if not pool:
-            raise MinMaxError("the character has no skills to build around; give the main skill")
+            raise MinMaxError(
+                "the character has no skills to build around; give the main skill"
+            )
         hit = max(pool, key=lambda s: (s.get("hard", 0), s.get("level", 0)))
         chosen = "most hard points"
         if hit["skill"] in dps:
             # max() keeps the first of equals: the level's pick stays ahead of a skill that only draws with it
-            tied = [hit] + [s for s in dmg if s is not hit and s.get("hard", 0) == hit.get("hard", 0)]
+            tied = [hit] + [
+                s
+                for s in dmg
+                if s is not hit and s.get("hard", 0) == hit.get("hard", 0)
+            ]
             if len(tied) > 1:
                 hit = max(tied, key=lambda s: dps.get(s["skill"], 0.0))
                 chosen = "most damage of the skills with the most hard points"
-    atk = next((x for x in (sheet.get("speed") or {}).get("skills") or []
-                if x["skill"] == hit["skill"] and x.get("breakpoint", {}).get("frames") is not None), None)
-    return {"skill": hit["skill"], "speed": "attack" if atk else "cast", "chosen": chosen}
+    atk = next(
+        (
+            x
+            for x in (sheet.get("speed") or {}).get("skills") or []
+            if x["skill"] == hit["skill"]
+            and x.get("breakpoint", {}).get("frames") is not None
+        ),
+        None,
+    )
+    return {
+        "skill": hit["skill"],
+        "speed": "attack" if atk else "cast",
+        "chosen": chosen,
+    }
 
 
 def focus_for(t: Tables, skill: str) -> frozenset | None:
@@ -128,25 +154,45 @@ def summary(sheet: dict, main: dict) -> dict:
     if main["speed"] == "attack":
         e = next((x for x in sp.get("skills") or [] if x["skill"] == main["skill"]), {})
         bp = e.get("breakpoint") or {}
-        speed = {"kind": f"{main['skill']} attack", "value": (sp.get("ias") or {}).get("value"),
-                 "frames": bp.get("frames"), "next": bp.get("next")}
+        speed = {
+            "kind": f"{main['skill']} attack",
+            "value": (sp.get("ias") or {}).get("value"),
+            "frames": bp.get("frames"),
+            "next": bp.get("next"),
+        }
     else:
         bp = (sp.get("fcr") or {}).get("breakpoint") or {}
-        speed = {"kind": "cast", "value": (sp.get("fcr") or {}).get("value"), "frames": bp.get("frames"),
-                 "next": bp.get("next")}
-    fhr = ((sp.get("fhr") or {}).get("breakpoint") or {})
+        speed = {
+            "kind": "cast",
+            "value": (sp.get("fcr") or {}).get("value"),
+            "frames": bp.get("frames"),
+            "next": bp.get("next"),
+        }
+    fhr = (sp.get("fhr") or {}).get("breakpoint") or {}
     res = {}
     for r in RESISTS:
         v = (sheet.get("resistances") or {}).get(r) or {}
         hell = (v.get("by_difficulty") or {}).get("hell") or {}
         res[r] = {"value": hell.get("value"), "max": v.get("max")}
-    lvl = next((s["level"] for s in sheet.get("skills") or [] if s["skill"] == main["skill"]), 0)
+    lvl = next(
+        (s["level"] for s in sheet.get("skills") or [] if s["skill"] == main["skill"]),
+        0,
+    )
     flat = damage.flat(sheet.get("damage_per_hit") or {})
-    lo, hi = flat.get(f"{main['skill']} damage (min)"), flat.get(f"{main['skill']} damage (max)")
+    lo, hi = (
+        flat.get(f"{main['skill']} damage (min)"),
+        flat.get(f"{main['skill']} damage (max)"),
+    )
     life = ((sheet.get("vitals") or {}).get("life") or {}).get("value")
-    return {"speed": speed, "fhr_frames": fhr.get("frames"), "hell_resistances": res, "skill_level": lvl,
-            "damage": None if lo is None or hi is None else round((lo + hi) / 2, 1), "dps": _dps(sheet, main),
-            "life": life}
+    return {
+        "speed": speed,
+        "fhr_frames": fhr.get("frames"),
+        "hell_resistances": res,
+        "skill_level": lvl,
+        "damage": None if lo is None or hi is None else round((lo + hi) / 2, 1),
+        "dps": _dps(sheet, main),
+        "life": life,
+    }
 
 
 def _dps_of(sheet: dict, names: list[str]) -> dict[str, float]:
@@ -156,16 +202,21 @@ def _dps_of(sheet: dict, names: list[str]) -> dict[str, float]:
     if not keep or "ctx" not in keep:
         return {}
     from . import simulate as sim
+
     out: dict[str, float] = {}
     try:
         b = sim.Build(keep["ctx"].t, sheet, keep, "minmax")
-    except Exception:   # noqa: BLE001 - as below
+    except Exception:  # noqa: BLE001 - as below
         return out
     for name in names:
         try:
             sid = next((s for s in sim.skill_ids(b, [name]) if s is not None), None)
-            v = None if sid is None else sim.evaluate(b, sid, None, tip=False).get("dps")
-        except Exception:   # noqa: BLE001 - a skill the simulator cannot work out: per-hit damage decides
+            v = (
+                None
+                if sid is None
+                else sim.evaluate(b, sid, None, tip=False).get("dps")
+            )
+        except Exception:  # noqa: BLE001 - a skill the simulator cannot work out: per-hit damage decides
             continue
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             out[name] = round(float(v), 1)
@@ -183,12 +234,12 @@ def _num(v) -> float:
 
 
 # ---------------------------------------------------------------- what a fight needs (D458.1)
-FIGHT = "fight_resists"      # a summary's key: the elements a target deals, the only ones counted
-MAX_ALSO = 7                 # other monsters of the same fight (the uber bosses: 6)
+FIGHT = "fight_resists"  # a summary's key: the elements a target deals, the only ones counted
+MAX_ALSO = 7  # other monsters of the same fight (the uber bosses: 6)
 
 
-UP_TO = "resists_up_to"      # a summary's key: the mapping goal counts each resistance up to this (D861.1)
-MAPPING = "mapping"          # the goal "mapping and farming" (D848.1, D861.1)
+UP_TO = "resists_up_to"  # a summary's key: the mapping goal counts each resistance up to this (D861.1)
+MAPPING = "mapping"  # the goal "mapping and farming" (D848.1, D861.1)
 
 
 def counted(s: dict) -> tuple:
@@ -225,9 +276,16 @@ def goal_lowers(before: dict, after: dict, who: str = "") -> list[str]:
         x, y = before["hell_resistances"][r], after["hell_resistances"][r]
         if x["value"] is None or y["value"] is None:
             continue
-        lower_max = FIGHT in before and x["max"] is not None and y["max"] is not None and _num(y["max"]) < _num(x["max"])
+        lower_max = (
+            FIGHT in before
+            and x["max"] is not None
+            and y["max"] is not None
+            and _num(y["max"]) < _num(x["max"])
+        )
         if _res(after, r) < _res(before, r) or lower_max:
-            out.append(f"{who}{r} resistance in Hell {x['value']} -> {y['value']} (max {x['max']} -> {y['max']})")
+            out.append(
+                f"{who}{r} resistance in Hell {x['value']} -> {y['value']} (max {x['max']} -> {y['max']})"
+            )
     return out
 
 
@@ -238,6 +296,7 @@ def fight_needs(t: Tables, target: dict) -> dict:
     takes it. {"monsters", "difficulty", "deals", "resistances"}: the elements among RESISTS it deals,
     in RESISTS' order. MinMaxError for a name no monster matches."""
     from . import simulate as sim
+
     if not isinstance(target, dict):
         raise MinMaxError("target must be {monster, difficulty, also}")
     names = [target.get("monster")] + list(target.get("also") or [])
@@ -253,43 +312,63 @@ def fight_needs(t: Tables, target: dict) -> dict:
         except sim.SimError as e:
             raise MinMaxError(str(e)) from e
         dm = m.get("damage") or {}
-        if (m.get("id") or m["name"]) in seen:   # one boss named twice ("Uber Baal" and uberbaal, D468.4)
+        if (
+            m.get("id") or m["name"]
+        ) in seen:  # one boss named twice ("Uber Baal" and uberbaal, D468.4)
             continue
         seen.add(m.get("id") or m["name"])
         found.append(m["name"])
         deals.update(dm.get("with_summons") or dm.get("types") or [])
     from .gamedata.monsters import DAMAGE_TYPES
-    return {"monsters": found, "difficulty": diff,
-            "deals": [x for x in DAMAGE_TYPES if x in deals] + sorted(deals - set(DAMAGE_TYPES)),
-            "resistances": [r for r in RESISTS if r in deals]}
+
+    return {
+        "monsters": found,
+        "difficulty": diff,
+        "deals": [x for x in DAMAGE_TYPES if x in deals]
+        + sorted(deals - set(DAMAGE_TYPES)),
+        "resistances": [r for r in RESISTS if r in deals],
+    }
 
 
 def gains(before: dict, after: dict) -> dict:
     """Each criterion's gain (positive = better) from `before` to `after` summaries."""
+
     def frames(a, b):
         return (_num(a) - _num(b)) if a is not None and b is not None else 0.0
+
     res = 0.0
-    for r in counted(before):   # against a target only the elements it deals (D458.1)
-        res += _res(after, r) - _res(before, r)   # sheet values are capped at each maximum; mapping's at UP_TO
-    dmg = 0.0   # the main skill's DPS (#244) when the simulator works it out, else its damage per hit
+    for r in counted(before):  # against a target only the elements it deals (D458.1)
+        res += _res(after, r) - _res(
+            before, r
+        )  # sheet values are capped at each maximum; mapping's at UP_TO
+    dmg = 0.0  # the main skill's DPS (#244) when the simulator works it out, else its damage per hit
     if before.get("dps") and after.get("dps") is not None:
         dmg = round(100 * (after["dps"] - before["dps"]) / before["dps"], 1)
     elif before["damage"] and after["damage"] is not None:
         dmg = round(100 * (after["damage"] - before["damage"]) / before["damage"], 1)
-    out = {"frames": frames(before["speed"]["frames"], after["speed"]["frames"]), "resist": res,
-           "level": _num(after["skill_level"]) - _num(before["skill_level"]), "damage": dmg,
-           "fhr": frames(before["fhr_frames"], after["fhr_frames"]),
-           "life": _num(after["life"]) - _num(before["life"])}
-    if FIGHT in before:   # a higher maximum of what the fight deals counts next (D458.1)
-        out["resist_max"] = sum(_num(after["hell_resistances"][r]["max"]) - _num(before["hell_resistances"][r]["max"])
-                                for r in counted(before))
+    out = {
+        "frames": frames(before["speed"]["frames"], after["speed"]["frames"]),
+        "resist": res,
+        "level": _num(after["skill_level"]) - _num(before["skill_level"]),
+        "damage": dmg,
+        "fhr": frames(before["fhr_frames"], after["fhr_frames"]),
+        "life": _num(after["life"]) - _num(before["life"]),
+    }
+    if FIGHT in before:  # a higher maximum of what the fight deals counts next (D458.1)
+        out["resist_max"] = sum(
+            _num(after["hell_resistances"][r]["max"])
+            - _num(before["hell_resistances"][r]["max"])
+            for r in counted(before)
+        )
     return out
 
 
 def score(g: dict) -> tuple:
     """The order an option is ranked by: the character's criteria, then the mercenary's (0 for an
     option on the character's own items)."""
-    return tuple(g.get(c, 0.0) for c in CRITERIA) + tuple(g.get("merc_" + c, 0.0) for c in MERC_CRITERIA)
+    return tuple(g.get(c, 0.0) for c in CRITERIA) + tuple(
+        g.get("merc_" + c, 0.0) for c in MERC_CRITERIA
+    )
 
 
 def helps(g: dict) -> bool:
@@ -304,20 +383,34 @@ def effects(before: dict, after: dict, g: dict, lost: bool = False) -> list[str]
     out = []
     b, a = before["speed"], after["speed"]
     if g["frames"]:
-        out.append(f"{a['kind']}: {b['frames']} -> {a['frames']} frames "
-                   f"({'breakpoint reached' if g['frames'] > 0 else 'breakpoint lost'})")
+        out.append(
+            f"{a['kind']}: {b['frames']} -> {a['frames']} frames "
+            f"({'breakpoint reached' if g['frames'] > 0 else 'breakpoint lost'})"
+        )
     for r in RESISTS:
         x, y = before["hell_resistances"][r], after["hell_resistances"][r]
-        if lost and not (g["resist"] < 0 and _num(y["value"]) < _num(x["value"]) and r in counted(before)):
+        if lost and not (
+            g["resist"] < 0
+            and _num(y["value"]) < _num(x["value"])
+            and r in counted(before)
+        ):
             continue
         if x["value"] != y["value"] or x["max"] != y["max"]:
-            out.append(f"{r} resistance in Hell {x['value']} -> {y['value']} (max {y['max']})")
+            out.append(
+                f"{r} resistance in Hell {x['value']} -> {y['value']} (max {y['max']})"
+            )
     if g["level"]:
-        out.append(f"{after.get('skill') or 'main skill'} level {before['skill_level']} -> {after['skill_level']}")
+        out.append(
+            f"{after.get('skill') or 'main skill'} level {before['skill_level']} -> {after['skill_level']}"
+        )
     if g["damage"]:
-        out.append(f"main skill {'DPS' if after.get('dps') is not None else 'damage'} {g['damage']:+g}%")
+        out.append(
+            f"main skill {'DPS' if after.get('dps') is not None else 'damage'} {g['damage']:+g}%"
+        )
     if g["fhr"]:
-        out.append(f"hit recovery {before['fhr_frames']} -> {after['fhr_frames']} frames")
+        out.append(
+            f"hit recovery {before['fhr_frames']} -> {after['fhr_frames']} frames"
+        )
     if g["life"]:
         out.append(f"life {g['life']:+g}")
     return out
@@ -327,7 +420,9 @@ def trade_off(best: dict, other: dict) -> bool:
     """Each of the two is better at one of the first four criteria."""
     a, b = best["gains"], other["gains"]
     cs = TRADE_CRITERIA + MERC_TRADE_CRITERIA
-    return (any(b.get(c, 0) > a.get(c, 0) for c in cs) and any(a.get(c, 0) > b.get(c, 0) for c in cs))
+    return any(b.get(c, 0) > a.get(c, 0) for c in cs) and any(
+        a.get(c, 0) > b.get(c, 0) for c in cs
+    )
 
 
 def costs(o: dict, base: dict, merc: bool = False) -> list[str]:
@@ -339,8 +434,9 @@ def costs(o: dict, base: dict, merc: bool = False) -> list[str]:
         return []
     if not merc:
         return effects(base, o["after"], neg, lost=True)
-    return (effects(base["char"], o["after"]["char"], neg, lost=True)
-            + merc_effects(base["merc"], o["after"]["merc"], neg, lost=True))
+    return effects(base["char"], o["after"]["char"], neg, lost=True) + merc_effects(
+        base["merc"], o["after"]["merc"], neg, lost=True
+    )
 
 
 def lowered(before: dict, after: dict, who: str = "") -> list[str]:
@@ -353,9 +449,13 @@ def lowered(before: dict, after: dict, who: str = "") -> list[str]:
         if x["max"] is None or y["max"] is None:
             continue
         capped = x["value"] is not None and _num(x["value"]) >= _num(x["max"])
-        if _num(y["max"]) < _num(x["max"]) or (capped and _num(y["value"]) < _num(x["value"])):
-            out.append(f"{who}{r} resistance in Hell {x['value']} -> {y['value']} "
-                       f"(max {x['max']} -> {y['max']})")
+        if _num(y["max"]) < _num(x["max"]) or (
+            capped and _num(y["value"]) < _num(x["value"])
+        ):
+            out.append(
+                f"{who}{r} resistance in Hell {x['value']} -> {y['value']} "
+                f"(max {x['max']} -> {y['max']})"
+            )
     return out
 
 
@@ -364,10 +464,13 @@ def max_costs(o: dict, base: dict, merc: bool = False) -> list[str]:
     mercenary's items, the mercenary's resistances)."""
     if not merc:
         return lowered(base, o["after"])
-    return lowered(base["char"], o["after"]["char"]) + lowered(base["merc"], o["after"]["merc"], "mercenary ")
+    return lowered(base["char"], o["after"]["char"]) + lowered(
+        base["merc"], o["after"]["merc"], "mercenary "
+    )
 
 
 # ---------------------------------------------------------------- the mercenary's own numbers (D307.2)
+
 
 def merc_summary(ms: dict) -> dict:
     """The mercenary sheet's numbers its items are ranked on: attack frames (its IAS breakpoint), Hell
@@ -379,50 +482,80 @@ def merc_summary(ms: dict) -> dict:
     res = {}
     for r in RESISTS:
         v = (ms.get("resistances") or {}).get(r) or {}
-        res[r] = {"value": ((v.get("by_difficulty") or {}).get("hell") or {}).get("value"), "max": v.get("max")}
+        res[r] = {
+            "value": ((v.get("by_difficulty") or {}).get("hell") or {}).get("value"),
+            "max": v.get("max"),
+        }
     dph = ms.get("damage_per_hit") or {}
     per = (dph.get("per_attack") or {}).get("value")
-    return {"attack_frames": ((sp.get("ias") or {}).get("breakpoint") or {}).get("frames"),
-            "fhr_frames": ((sp.get("fhr") or {}).get("breakpoint") or {}).get("frames"),
-            "hell_resistances": res,
-            "damage_per_hit": per if per is not None else damage.hit_mid(dph.get("attack") or {}),
-            "life": ((ms.get("vitals") or {}).get("life") or {}).get("value")}
+    return {
+        "attack_frames": ((sp.get("ias") or {}).get("breakpoint") or {}).get("frames"),
+        "fhr_frames": ((sp.get("fhr") or {}).get("breakpoint") or {}).get("frames"),
+        "hell_resistances": res,
+        "damage_per_hit": per
+        if per is not None
+        else damage.hit_mid(dph.get("attack") or {}),
+        "life": ((ms.get("vitals") or {}).get("life") or {}).get("value"),
+    }
 
 
 def merc_gains(before: dict, after: dict) -> dict:
     def frames(a, b):
         return (_num(a) - _num(b)) if a is not None and b is not None else 0.0
+
     res = sum(_res(after, r) - _res(before, r) for r in counted(before))
     dmg = 0.0
     if before["damage_per_hit"] and after["damage_per_hit"] is not None:
-        dmg = round(100 * (after["damage_per_hit"] - before["damage_per_hit"]) / before["damage_per_hit"], 1)
-    return {"merc_frames": frames(before["attack_frames"], after["attack_frames"]), "merc_resist": res,
-            "merc_damage": dmg, "merc_fhr": frames(before["fhr_frames"], after["fhr_frames"]),
-            "merc_life": _num(after["life"]) - _num(before["life"])}
+        dmg = round(
+            100
+            * (after["damage_per_hit"] - before["damage_per_hit"])
+            / before["damage_per_hit"],
+            1,
+        )
+    return {
+        "merc_frames": frames(before["attack_frames"], after["attack_frames"]),
+        "merc_resist": res,
+        "merc_damage": dmg,
+        "merc_fhr": frames(before["fhr_frames"], after["fhr_frames"]),
+        "merc_life": _num(after["life"]) - _num(before["life"]),
+    }
 
 
 def merc_effects(before: dict, after: dict, g: dict, lost: bool = False) -> list[str]:
     out = []
     if g["merc_frames"]:
-        out.append(f"mercenary attack: {before['attack_frames']} -> {after['attack_frames']} frames")
+        out.append(
+            f"mercenary attack: {before['attack_frames']} -> {after['attack_frames']} frames"
+        )
     for r in RESISTS:
         x, y = before["hell_resistances"][r], after["hell_resistances"][r]
-        if lost and not (g["merc_resist"] < 0 and _num(y["value"]) < _num(x["value"]) and r in counted(before)):
+        if lost and not (
+            g["merc_resist"] < 0
+            and _num(y["value"]) < _num(x["value"])
+            and r in counted(before)
+        ):
             continue
         if x["value"] != y["value"] or x["max"] != y["max"]:
-            out.append(f"mercenary {r} resistance in Hell {x['value']} -> {y['value']} (max {y['max']})")
+            out.append(
+                f"mercenary {r} resistance in Hell {x['value']} -> {y['value']} (max {y['max']})"
+            )
     if g["merc_damage"]:
-        out.append(f"mercenary damage per hit (its average attack) {before['damage_per_hit']:g} -> "
-                   f"{after['damage_per_hit']:g} "
-                   f"({g['merc_damage']:+g}%)")
+        out.append(
+            f"mercenary damage per hit (its average attack) {before['damage_per_hit']:g} -> "
+            f"{after['damage_per_hit']:g} "
+            f"({g['merc_damage']:+g}%)"
+        )
     if g["merc_fhr"]:
-        out.append(f"mercenary hit recovery {before['fhr_frames']} -> {after['fhr_frames']} frames")
+        out.append(
+            f"mercenary hit recovery {before['fhr_frames']} -> {after['fhr_frames']} frames"
+        )
     if g["merc_life"]:
         out.append(f"mercenary life {g['merc_life']:+g}")
     return out
 
 
 # ---------------------------------------------------------------- evaluation
+
 
 class _Items:
     """One owner's item list as it is, the changes chosen so far and the edited items."""
@@ -437,8 +570,11 @@ class _Items:
 @dataclass
 class Merc(_Items):
     """The living (or dead) mercenary: its items and how its sheet and auras are worked out (D307.2)."""
-    compute: object                   # merc items -> merc sheet (sheet.compute_merc)
-    party: object                     # merc sheet -> its auras as sheet.compute takes them (sheet.merc_party)
+
+    compute: object  # merc items -> merc sheet (sheet.compute_merc)
+    party: (
+        object  # merc sheet -> its auras as sheet.compute takes them (sheet.merc_party)
+    )
     items: list
     level: int
     edits: dict = field(default_factory=dict)
@@ -451,27 +587,45 @@ class Merc(_Items):
 class Ctx(_Items):
     t: Tables
     ch: object
-    compute: object                   # (items, merc auras or None = the mercenary's as it is) -> sheet
+    compute: object  # (items, merc auras or None = the mercenary's as it is) -> sheet
     main: dict
-    items: list                       # the character's item list as it is
+    items: list  # the character's item list as it is
     level: int
-    edits: dict = field(default_factory=dict)    # index in items -> changes so far
-    built: dict = field(default_factory=dict)    # index -> the edited Item
+    edits: dict = field(default_factory=dict)  # index in items -> changes so far
+    built: dict = field(default_factory=dict)  # index -> the edited Item
     evaluated: int = 0
     notes: list = field(default_factory=list)
     merc: Merc | None = None
-    party: list | None = None         # the mercenary's auras after its chosen changes (None: as it is)
-    keep_max: bool = False            # socket_option measures only fillers that lower no maximum (D456.1)
-    fight: tuple | None = None        # the elements a target deals: the only resistances counted (D458.1)
-    up_to: int | None = None          # the mapping goal: each resistance counts up to this (set_goal, D861.1)
-    phase: tuple = ()                 # (merc, kind) being planned: the jewel screen is kept per phase
+    party: list | None = (
+        None  # the mercenary's auras after its chosen changes (None: as it is)
+    )
+    keep_max: bool = (
+        False  # socket_option measures only fillers that lower no maximum (D456.1)
+    )
+    fight: tuple | None = (
+        None  # the elements a target deals: the only resistances counted (D458.1)
+    )
+    up_to: int | None = (
+        None  # the mapping goal: each resistance counts up to this (set_goal, D861.1)
+    )
+    phase: tuple = ()  # (merc, kind) being planned: the jewel screen is kept per phase
     jewel_screen: dict = field(default_factory=dict)
-    screen_part: dict = field(default_factory=dict)   # a jewel screen begun before a Pause (D861.3)
-    deadline: float | None = None     # process time a call in parts pauses its jewel screen at (D861.3)
-    screened: int = 0                 # jewels screened in this call
-    owned: dict = field(default_factory=dict)    # key -> a jewel in the character's inventory or stash (D327.1)
-    owned_used: set = field(default_factory=set)  # keys of owned jewels the plan already put in a socket
-    readings: dict = field(default_factory=dict)  # (merc, index) -> itemedit.read_rolls of the item (D894.2)
+    screen_part: dict = field(
+        default_factory=dict
+    )  # a jewel screen begun before a Pause (D861.3)
+    deadline: float | None = (
+        None  # process time a call in parts pauses its jewel screen at (D861.3)
+    )
+    screened: int = 0  # jewels screened in this call
+    owned: dict = field(
+        default_factory=dict
+    )  # key -> a jewel in the character's inventory or stash (D327.1)
+    owned_used: set = field(
+        default_factory=set
+    )  # keys of owned jewels the plan already put in a socket
+    readings: dict = field(
+        default_factory=dict
+    )  # (merc, index) -> itemedit.read_rolls of the item (D894.2)
     # the edits and options already measured, while one upgrade-finder call (upgrades.advise) runs: it chooses no
     # change, so the same edit or option gives the same answer again (D976.7); None: nothing kept
     measured: dict | None = None
@@ -481,7 +635,12 @@ class Ctx(_Items):
 
     def summary_of(self, extra: dict | None = None, party: list | None = None) -> dict:
         self.evaluated += 1
-        s = summary(self.compute(self.item_list(extra), party if party is not None else self.party), self.main)
+        s = summary(
+            self.compute(
+                self.item_list(extra), party if party is not None else self.party
+            ),
+            self.main,
+        )
         s["skill"] = self.main["skill"]
         if self.fight is not None:
             s[FIGHT] = list(self.fight)
@@ -507,7 +666,12 @@ def _edit(ctx: Ctx, i: int, changes: dict, merc: bool = False):
     `merc`) with `changes` on top of the edits chosen so far, or (None, reason)."""
     if ctx.measured is None:
         return _edit_made(ctx, i, changes, merc)
-    key = ("edit", merc, i, repr(changes))   # kept within one advise call; read, never changed (D976.7)
+    key = (
+        "edit",
+        merc,
+        i,
+        repr(changes),
+    )  # kept within one advise call; read, never changed (D976.7)
     if key not in ctx.measured:
         ctx.measured[key] = _edit_made(ctx, i, changes, merc)
     return ctx.measured[key]
@@ -527,16 +691,36 @@ def _edit_made(ctx: Ctx, i: int, changes: dict, merc: bool = False):
         key = (merc, i)
         if key not in ctx.readings:
             ctx.readings[key] = ie.read_rolls(ctx.t, ie.decode(sd.items[i], ctx.t))
-        pl = ie.plan(ctx.t, sd.items[i], merged, sd.level, ctx.owned, random.Random(0), view=not changes,
-                     reading=ctx.readings[key])
+        pl = ie.plan(
+            ctx.t,
+            sd.items[i],
+            merged,
+            sd.level,
+            ctx.owned,
+            random.Random(0),
+            view=not changes,
+            reading=ctx.readings[key],
+        )
         new = ie.build(ctx.t, sd.items[i], pl)
     except (ie.EditError, fg.ForgeError) as e:
         return None, str(e)
-    if changes:   # no edit leaves a worn item (either weapon set, or the mercenary's) unwearable
+    if (
+        changes
+    ):  # no edit leaves a worn item (either weapon set, or the mercenary's) unwearable
         it, problem = sd.items[i], None
         old_items, new_items = sd.item_list(), sd.item_list({i: new})
-        if not merc and ctx.ch is not None and (it.mode == MODE_EQUIPPED or (
-                it.mode == MODE_STORED and it.page == PAGE_INVENTORY and ctx.t.is_type(it.code, "char"))):
+        if (
+            not merc
+            and ctx.ch is not None
+            and (
+                it.mode == MODE_EQUIPPED
+                or (
+                    it.mode == MODE_STORED
+                    and it.page == PAGE_INVENTORY
+                    and ctx.t.is_type(it.code, "char")
+                )
+            )
+        ):
             problem = sheetmod.worn_edit_problem(ctx.ch, ctx.t, old_items, new_items, i)
         elif merc and sd.check is not None and it.mode == MODE_EQUIPPED:
             problem = sd.check(old_items, new_items, i)
@@ -545,13 +729,17 @@ def _edit_made(ctx: Ctx, i: int, changes: dict, merc: bool = False):
     return pl, new
 
 
-def worn(ctx: Ctx, weapon_set: int, merc: bool = False) -> list[tuple[int, sheetmod.Worn]]:
+def worn(
+    ctx: Ctx, weapon_set: int, merc: bool = False
+) -> list[tuple[int, sheetmod.Worn]]:
     """(index, Worn) of the items that count on the sheet: the equipped ones of the weapon set and the
     inventory charms (D307.1); for `merc`, the mercenary's equipped items (it has one weapon set)."""
     items = ctx.side(merc).items
     out = []
     for w in sheetmod.gather(ctx.t, items, 1 if merc else weapon_set):
-        if not w.active or (w.item.mode != MODE_EQUIPPED and (merc or w.slot != "charm")):
+        if not w.active or (
+            w.item.mode != MODE_EQUIPPED and (merc or w.slot != "charm")
+        ):
             continue
         out.append((next(i for i, x in enumerate(items) if x is w.item), w))
     return out
@@ -562,7 +750,9 @@ def _fillers(t: Tables, it: Item, level: int) -> list[str]:
     normal or superior item gets gems only: runes in it in a runeword's order would make the runeword in
     the game, which an edit does not. D2Common #10918 (6FD76BA0) forms a runeword in quality 1, 2 or 3
     (entry socket-insert-and-runeword-lookup, D733.1)."""
-    codes = sorted(c for c in t.gems if t.item(c) is not None and t.item(c).levelreq <= level)
+    codes = sorted(
+        c for c in t.gems if t.item(c) is not None and t.item(c).levelreq <= level
+    )
     if it.quality in (1, 2, 3):
         codes = [c for c in codes if not t.is_type(c, "rune")]
     return _undominated(t, it, codes)
@@ -573,24 +763,36 @@ def _undominated(t: Tables, it: Item, codes: list[str]) -> list[str]:
     another one gives too, each at least as much, is dropped: a chipped gem next to its perfect one
     (D307.5). Ties keep the first."""
     from .tooltip import gem_stats
+
     d = t.item(it.code)
     weapon = t.is_type(it.code, "weap")
-    st = {c: {(s["id"], s.get("param", 0)): s["value"] for s in gem_stats(t, c, d.gemapplytype if d else 0, d, weapon)}
-          for c in codes}
+    st = {
+        c: {
+            (s["id"], s.get("param", 0)): s["value"]
+            for s in gem_stats(t, c, d.gemapplytype if d else 0, d, weapon)
+        }
+        for c in codes
+    }
 
     def covers(b: dict, a: dict) -> bool:
         return all(k in b and (b[k] >= v if v > 0 else b[k] <= v) for k, v in a.items())
+
     out = []
     for n, c in enumerate(codes):
         if not st[c]:
             continue
-        if any(covers(st[o], st[c]) and (st[o] != st[c] or m < n) for m, o in enumerate(codes) if o != c):
+        if any(
+            covers(st[o], st[c]) and (st[o] != st[c] or m < n)
+            for m, o in enumerate(codes)
+            if o != c
+        ):
             continue
         out.append(c)
     return out
 
 
 # ---------------------------------------------------------------- jewels as fillers (D307.3)
+
 
 def jewel_affixes(t: Tables, level: int) -> list[dict]:
     """The magic affixes a jewel of item level 99 can roll (forge.affix_ok: spawnable, frequency, level,
@@ -612,13 +814,21 @@ def _jewel_affixes(t: Tables, level: int) -> list[dict]:
             row = t.magic_affix(suffix, idx)
             if fg._i(row.get("levelreq")) > level:
                 continue
-            kind = (suffix, row.get("group", "").strip(),
-                    tuple(row.get(f"mod{n}code", "").strip() for n in (1, 2, 3)))
+            kind = (
+                suffix,
+                row.get("group", "").strip(),
+                tuple(row.get(f"mod{n}code", "").strip() for n in (1, 2, 3)),
+            )
             lvl = fg._i(row.get("level"))
             if kind not in best or lvl > best[kind]["level"]:
-                best[kind] = {"suffix": suffix, "id": idx, "group": kind[1], "level": lvl,
-                              "rare": fg.affix_ok(t, suffix, idx, JEWEL, fg.MAX_LEVEL, 6) is None,
-                              "name": row.get("Name", "").strip()}
+                best[kind] = {
+                    "suffix": suffix,
+                    "id": idx,
+                    "group": kind[1],
+                    "level": lvl,
+                    "rare": fg.affix_ok(t, suffix, idx, JEWEL, fg.MAX_LEVEL, 6) is None,
+                    "name": row.get("Name", "").strip(),
+                }
     return list(best.values())
 
 
@@ -626,8 +836,11 @@ def jewel_uniques(t: Tables, level: int) -> list[int]:
     """UniqueItems rows on the jewel base (PD2: the Rainbow Facets) that the wearer can use."""
     out = []
     for idx, row in enumerate(t.uniques):
-        if (row.get("code", "").strip() == JEWEL and row.get("enabled", "").strip() == "1"
-                and fg._i(row.get("lvl req")) <= level):
+        if (
+            row.get("code", "").strip() == JEWEL
+            and row.get("enabled", "").strip() == "1"
+            and fg._i(row.get("lvl req")) <= level
+        ):
             out.append(idx)
     return out
 
@@ -636,16 +849,28 @@ def _magic(t: Tables, a: dict) -> dict:
     """A magic jewel with affix `a` alone. PD2 gives a jewel of item level 85 or more both a prefix and a
     suffix (forge.magic_forced_level, D657.3), so this one is of the highest item level below that, when the
     affix rolls there too: the same stats, on a jewel the game can make."""
-    spec = {"quality": "magic", "base": JEWEL, ("suffixes" if a["suffix"] else "prefixes"): [a["id"]]}
+    spec = {
+        "quality": "magic",
+        "base": JEWEL,
+        ("suffixes" if a["suffix"] else "prefixes"): [a["id"]],
+    }
     forced = fg.magic_forced_level(t, JEWEL)
-    if forced and forced <= fg.MAX_LEVEL and fg.affix_ok(t, a["suffix"], a["id"], JEWEL, forced - 1, 4) is None:
+    if (
+        forced
+        and forced <= fg.MAX_LEVEL
+        and fg.affix_ok(t, a["suffix"], a["id"], JEWEL, forced - 1, 4) is None
+    ):
         spec["ilvl"] = forced - 1
     return spec
 
 
 def _combined(quality: str, picks: list[dict]) -> dict:
-    return {"quality": quality, "base": JEWEL, "prefixes": [a["id"] for a in picks if not a["suffix"]],
-            "suffixes": [a["id"] for a in picks if a["suffix"]]}
+    return {
+        "quality": quality,
+        "base": JEWEL,
+        "prefixes": [a["id"] for a in picks if not a["suffix"]],
+        "suffixes": [a["id"] for a in picks if a["suffix"]],
+    }
 
 
 def _top(ranked: list, suffix: bool, n: int, rare: bool) -> list[dict]:
@@ -671,14 +896,25 @@ def _rare_picks(t: Tables, ranked: list, affixes: list[dict]) -> list[dict] | No
     for a in affixes:
         if len(rare) >= count:
             break
-        if (a["rare"] and a not in rare and a["group"] not in {r["group"] for r in rare}
-                and sum(1 for r in rare if r["suffix"] == a["suffix"]) < 2):
+        if (
+            a["rare"]
+            and a not in rare
+            and a["group"] not in {r["group"] for r in rare}
+            and sum(1 for r in rare if r["suffix"] == a["suffix"]) < 2
+        ):
             rare.append(a)
     return rare[:count] if len(rare) >= count else None
 
 
-def jewel_candidates(ctx: Ctx, base: dict, i: int, changes: dict, sockets: int, merc: bool,
-                     have: list | None = None) -> list[tuple]:
+def jewel_candidates(
+    ctx: Ctx,
+    base: dict,
+    i: int,
+    changes: dict,
+    sockets: int,
+    merc: bool,
+    have: list | None = None,
+) -> list[tuple]:
     """Jewel specs worth trying in `sockets` empty sockets of item i. Screen: each affix kind alone (a
     magic jewel with it in every one of those sockets) and each unique jewel; the ones that help are kept
     for the whole phase (side, kind, number of sockets: a jewel gives the same stats in any socket, so
@@ -692,14 +928,24 @@ def jewel_candidates(ctx: Ctx, base: dict, i: int, changes: dict, sockets: int, 
     affixes = jewel_affixes(ctx.t, sd.level)
 
     def measure(spec: dict):
-        o = _option(ctx, base, i, "fillers", {**changes, "fillers": have + [spec] * sockets}, "", merc)
+        o = _option(
+            ctx,
+            base,
+            i,
+            "fillers",
+            {**changes, "fillers": have + [spec] * sockets},
+            "",
+            merc,
+        )
         return None if o is None else score(o["gains"])
 
     key = (merc, sockets, ctx.phase)
     if key not in ctx.jewel_screen:
         # the screen goes affix by affix, then unique by unique; with a deadline (the upgrade advisor's parts,
         # D861.3) it may stop between two of them and go on from there in the next call (`screen_part`)
-        part = ctx.screen_part.setdefault(key, {"at": 0, "ranked": [], "uat": 0, "uniques": []})
+        part = ctx.screen_part.setdefault(
+            key, {"at": 0, "ranked": [], "uat": 0, "uniques": []}
+        )
         rows = jewel_uniques(ctx.t, sd.level)
         while part["at"] < len(affixes):
             _pause(ctx)
@@ -709,11 +955,16 @@ def jewel_candidates(ctx: Ctx, base: dict, i: int, changes: dict, sockets: int, 
             part["at"] += 1
         while part["uat"] < len(rows):
             _pause(ctx)
-            if helps_score(measure({"quality": "unique", "id": rows[part["uat"]]}) or (0,)):
+            if helps_score(
+                measure({"quality": "unique", "id": rows[part["uat"]]}) or (0,)
+            ):
                 part["uniques"].append(rows[part["uat"]])
             part["uat"] += 1
         ranked = sorted(part["ranked"], key=lambda x: x[0], reverse=True)
-        ctx.jewel_screen[key] = ([affixes[n] for _sc, n in ranked], list(part["uniques"]))
+        ctx.jewel_screen[key] = (
+            [affixes[n] for _sc, n in ranked],
+            list(part["uniques"]),
+        )
         del ctx.screen_part[key]
     good, uniques = ctx.jewel_screen[key]
     ranked = [(None, a) for a in good]
@@ -722,8 +973,12 @@ def jewel_candidates(ctx: Ctx, base: dict, i: int, changes: dict, sockets: int, 
     if len(picks) == 2:
         specs.append(_combined("magic", picks))
     rare = _rare_picks(ctx.t, ranked, affixes)
-    if rare is not None and len(_top(ranked, False, 2, True) + _top(ranked, True, 2, True)) > len(picks):
-        specs.append(_combined("rare", rare))           # more helpful affixes than a magic jewel holds
+    if rare is not None and len(
+        _top(ranked, False, 2, True) + _top(ranked, True, 2, True)
+    ) > len(picks):
+        specs.append(
+            _combined("rare", rare)
+        )  # more helpful affixes than a magic jewel holds
     specs += [{"quality": "unique", "id": row} for row in uniques]
     out = []
     for spec in specs:
@@ -761,7 +1016,10 @@ def _jewel_name(t: Tables, spec: dict) -> str:
 
 # ---------------------------------------------------------------- options of one item
 
-def _measure(ctx: Ctx, base: dict, i: int, new: Item, merc: bool) -> tuple[dict, list, dict]:
+
+def _measure(
+    ctx: Ctx, base: dict, i: int, new: Item, merc: bool
+) -> tuple[dict, list, dict]:
     """(gains, effects, after) of item i replaced by `new`; for the mercenary: its sheet with the item, the
     character's sheet with the auras that sheet gives (only worked out again when they change)."""
     if not merc:
@@ -774,12 +1032,23 @@ def _measure(ctx: Ctx, base: dict, i: int, new: Item, merc: bool) -> tuple[dict,
     party = ctx.merc.party(ms)
     c_after = base["char"] if party == base["party"] else ctx.summary_of(party=party)
     cg, mg = gains(base["char"], c_after), merc_gains(base["merc"], m_after)
-    return ({**cg, **mg}, effects(base["char"], c_after, cg) + merc_effects(base["merc"], m_after, mg),
-            {"char": c_after, "merc": m_after, "party": party})
+    return (
+        {**cg, **mg},
+        effects(base["char"], c_after, cg) + merc_effects(base["merc"], m_after, mg),
+        {"char": c_after, "merc": m_after, "party": party},
+    )
 
 
-def _option(ctx: Ctx, base: dict, i: int, kind: str, changes: dict, label: str, merc: bool = False,
-            **extra) -> dict | None:
+def _option(
+    ctx: Ctx,
+    base: dict,
+    i: int,
+    kind: str,
+    changes: dict,
+    label: str,
+    merc: bool = False,
+    **extra,
+) -> dict | None:
     if ctx.measured is None:
         got = _option_made(ctx, base, i, changes, merc)
     else:
@@ -796,11 +1065,22 @@ def _option(ctx: Ctx, base: dict, i: int, kind: str, changes: dict, label: str, 
     if got is None:
         return None
     pl, new, g, eff, after = got
-    return {"kind": kind, "label": label, "changes": changes, "normalised": pl.changes, "gains": g,
-            "effects": eff, "after": after, "_item": new, **extra}
+    return {
+        "kind": kind,
+        "label": label,
+        "changes": changes,
+        "normalised": pl.changes,
+        "gains": g,
+        "effects": eff,
+        "after": after,
+        "_item": new,
+        **extra,
+    }
 
 
-def _option_made(ctx: Ctx, base: dict, i: int, changes: dict, merc: bool) -> tuple | None:
+def _option_made(
+    ctx: Ctx, base: dict, i: int, changes: dict, merc: bool
+) -> tuple | None:
     pl, new = _edit(ctx, i, changes, merc)
     if pl is None:
         return None
@@ -808,18 +1088,35 @@ def _option_made(ctx: Ctx, base: dict, i: int, changes: dict, merc: bool) -> tup
     return pl, new, g, eff, after
 
 
-def _best_filler(ctx: Ctx, base: dict, i: int, changes: dict, sockets: int,
-                 merc: bool = False, have: list | None = None) -> tuple[object, dict | None]:
+def _best_filler(
+    ctx: Ctx,
+    base: dict,
+    i: int,
+    changes: dict,
+    sockets: int,
+    merc: bool = False,
+    have: list | None = None,
+) -> tuple[object, dict | None]:
     """The gem, rune or jewel made new (a forge spec, D307.3) that, in every one of `sockets` empty
     sockets, helps the build most. `have`: the fillers the other sockets keep (default: the item's own)."""
     sd = ctx.side(merc)
     best, best_opt = None, None
     if have is None:
         have = [{"from": n} for n in range(len(sd.items[i].children))]
-    tries = list(_fillers(ctx.t, sd.items[i], sd.level)) + [spec for _sc, spec in
-                                                  jewel_candidates(ctx, base, i, changes, sockets, merc, have)]
+    tries = list(_fillers(ctx.t, sd.items[i], sd.level)) + [
+        spec
+        for _sc, spec in jewel_candidates(ctx, base, i, changes, sockets, merc, have)
+    ]
     for code in tries:
-        o = _option(ctx, base, i, "fillers", {**changes, "fillers": have + [code] * sockets}, "", merc)
+        o = _option(
+            ctx,
+            base,
+            i,
+            "fillers",
+            {**changes, "fillers": have + [code] * sockets},
+            "",
+            merc,
+        )
         if o is None:
             continue
         if best_opt is None or score(o["gains"]) > score(best_opt["gains"]):
@@ -831,12 +1128,13 @@ def _filler_name(t: Tables, code) -> str:
     if isinstance(code, dict):
         return _jewel_name(t, code)
     from .tooltip import clean
+
     return clean(t.item_name(code)) or code
 
 
 # ---------------------------------------------------------------- owned jewels and socket swaps (D327.1-D327.3)
 
-UNSOCKET_TO = "stash"     # where a filler that comes out of a socket goes (D327.3); minmax_apply falls back
+UNSOCKET_TO = "stash"  # where a filler that comes out of a socket goes (D327.3); minmax_apply falls back
 
 
 def _is_from(f) -> bool:
@@ -857,18 +1155,30 @@ def owned_candidates(ctx: Ctx, level: int, exclude: set, sockets: int) -> list[s
     stat `sockets` others give too, each at least as much (D307.5 does this for gems with one: a gem is
     made new as often as needed, an owned jewel is there once; of equal ones the first count)."""
     t = ctx.t
-    keys = [k for k, j in ctx.owned.items() if k not in ctx.owned_used and k not in exclude
-            and j.requirements(t).get("level", 0) <= level]
+    keys = [
+        k
+        for k, j in ctx.owned.items()
+        if k not in ctx.owned_used
+        and k not in exclude
+        and j.requirements(t).get("level", 0) <= level
+    ]
     st = {k: _jewel_stats(t, ctx.owned[k]) for k in keys}
 
     def covers(b: dict, a: dict) -> bool:
         return all(k in b and (b[k] >= v if v > 0 else b[k] <= v) for k, v in a.items())
+
     out = []
     for n, k in enumerate(keys):
         if not st[k]:
             continue
-        if sum(1 for m, o in enumerate(keys)
-               if o != k and covers(st[o], st[k]) and (st[o] != st[k] or m < n)) >= sockets:
+        if (
+            sum(
+                1
+                for m, o in enumerate(keys)
+                if o != k and covers(st[o], st[k]) and (st[o] != st[k] or m < n)
+            )
+            >= sockets
+        ):
             continue
         out.append(k)
     return out
@@ -876,13 +1186,16 @@ def owned_candidates(ctx: Ctx, level: int, exclude: set, sockets: int) -> list[s
 
 def _owned_name(t: Tables, it: Item) -> str:
     from .items import PAGE_NAMES
+
     return f"{_described(t, it)} from the {PAGE_NAMES.get(it.page, 'inventory')}"
 
 
 def _described(t: Tables, it: Item) -> str:
     d = it.describe(t, rolls=False)
     lines = d.get("lines") or []
-    return f"{d['name']} ({'; '.join(lines)})" if lines and it.quality != 7 else d["name"]
+    return (
+        f"{d['name']} ({'; '.join(lines)})" if lines and it.quality != 7 else d["name"]
+    )
 
 
 def _socketed_name(t: Tables, it: Item, ch: Item) -> str:
@@ -890,9 +1203,18 @@ def _socketed_name(t: Tables, it: Item, ch: Item) -> str:
     counts it (Item.socket_stats). Not the socketed item's own saved stat list: a Vex Rune in
     HensenJuang's armour saves +21% to Maximum Fire Resist, Gems.txt gives an armour +5 (D456.2)."""
     from . import tooltip
+
     d = t.item(it.code)
-    lines = tooltip.stat_lines(t, tooltip.gem_stats(t, ch.code, d.gemapplytype, d, t.is_type(it.code, "weap"))) \
-        if d is not None else []
+    lines = (
+        tooltip.stat_lines(
+            t,
+            tooltip.gem_stats(
+                t, ch.code, d.gemapplytype, d, t.is_type(it.code, "weap")
+            ),
+        )
+        if d is not None
+        else []
+    )
     name = tooltip.clean(t.item_name(ch.code)) or ch.code.strip()
     return f"{name} ({'; '.join(lines)})" if lines else name
 
@@ -923,14 +1245,19 @@ def socket_option(ctx: Ctx, base: dict, i: int, merc: bool = False) -> dict | No
     if it.flag(FLAG_RUNEWORD):
         return None
     cur_item = sd.built.get(i, it)
-    start = list(sd.edits.get(i, {}).get("fillers") or [{"from": n} for n in range(len(it.children))])
+    start = list(
+        sd.edits.get(i, {}).get("fillers")
+        or [{"from": n} for n in range(len(it.children))]
+    )
     fill: list = start + [None] * max(0, cur_item.sockets - len(start))
     if not fill:
         return None
     exclude = {f["key"] for f in fill if _is_key(f)}
     owned = owned_candidates(ctx, sd.level, exclude, len(fill))
     if not owned and None not in fill and not any(_is_from(f) for f in fill):
-        return None            # every socket already holds what this plan made: nothing to compare
+        return (
+            None  # every socket already holds what this plan made: nothing to compare
+        )
 
     def changes(f: list) -> dict:
         ch: dict = {"fillers": [x for x in f if x is not None]}
@@ -942,7 +1269,7 @@ def socket_option(ctx: Ctx, base: dict, i: int, merc: bool = False) -> dict | No
     def measure(f: list):
         o = _option(ctx, base, i, "fillers", changes(f), "", merc)
         if o is not None and ctx.keep_max and max_costs(o, base, merc):
-            return None     # the plan keeps the higher maximum (D456.1)
+            return None  # the plan keeps the higher maximum (D456.1)
         return o
 
     empties = [p for p, f in enumerate(fill) if f is None]
@@ -956,39 +1283,56 @@ def socket_option(ctx: Ctx, base: dict, i: int, merc: bool = False) -> dict | No
         # the best made-new filler for one socket, the others as they are but the first one kept out that can
         # come out without leaving a worn item unwearable (a +Strength gem another item needs stays in)
         froms = [p for p, f in enumerate(fill) if _is_from(f)]
-        p0 = next((p for p in froms if measure(fill[:p] + [None] + fill[p + 1:]) is not None), froms[0])
-        new, _o = _best_filler(ctx, base, i, {}, 1, merc, fill[:p0] + fill[p0 + 1:])
+        p0 = next(
+            (
+                p
+                for p in froms
+                if measure(fill[:p] + [None] + fill[p + 1 :]) is not None
+            ),
+            froms[0],
+        )
+        new, _o = _best_filler(ctx, base, i, {}, 1, merc, fill[:p0] + fill[p0 + 1 :])
     cur = measure(fill)
     if cur is None:
         return None
     if not owned and not any(_is_from(f) for f in fill):
-        owned = order = []     # only empty sockets, now made new: nothing else to compare them with
+        owned = (
+            order
+        ) = []  # only empty sockets, now made new: nothing else to compare them with
     else:
         order = _least_first(fill, measure)
-    if owned:              # at most one owned jewel per socket: keep the ones that rank best in the first
+    if (
+        owned
+    ):  # at most one owned jewel per socket: keep the ones that rank best in the first
         p = order[0]
         ranked = []
         for k in owned:
-            o = measure(fill[:p] + [{"key": k}] + fill[p + 1:])
+            o = measure(fill[:p] + [{"key": k}] + fill[p + 1 :])
             if o is not None:
                 ranked.append((score(o["gains"]), k))
         ranked.sort(key=lambda x: x[0], reverse=True)
-        owned = [k for _sc, k in ranked[:len(fill)]]
+        owned = [k for _sc, k in ranked[: len(fill)]]
     for p in order:
         here = fill[p]
         alts = []
         if new is not None and (here is None or _is_from(here)):
             alts.append(new)
-        alts += [{"key": k} for k in owned if not any(_is_key(f) and f["key"] == k for f in fill)]
+        alts += [
+            {"key": k}
+            for k in owned
+            if not any(_is_key(f) and f["key"] == k for f in fill)
+        ]
         best, best_sc = None, score(cur["gains"])
         made_new = here is not None and not _is_from(here) and not _is_key(here)
         for a in alts:
-            f2 = fill[:p] + [a] + fill[p + 1:]
+            f2 = fill[:p] + [a] + fill[p + 1 :]
             o = measure(f2)
             if o is None:
                 continue
             sc = score(o["gains"])
-            if sc > best_sc or (sc == best_sc and best is None and made_new and _is_key(a)):
+            if sc > best_sc or (
+                sc == best_sc and best is None and made_new and _is_key(a)
+            ):
                 best, best_sc = (a, f2, o), sc
         if best is not None:
             fill, cur = best[1], best[2]
@@ -1006,7 +1350,7 @@ def _least_first(fill: list, measure) -> list[int]:
         if f is None:
             without.append(((float("inf"),), p))
             continue
-        o = measure(fill[:p] + [None] + fill[p + 1:])
+        o = measure(fill[:p] + [None] + fill[p + 1 :])
         without.append(((score(o["gains"]) if o else ()), p))
     return [p for _sc, p in sorted(without, key=lambda x: x[0], reverse=True)]
 
@@ -1034,19 +1378,26 @@ def _socket_label(ctx: Ctx, it: Item, start: list, fill: list) -> str:
     return out
 
 
-def options_for(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kinds: tuple, merc: bool = False) -> list[dict]:
+def options_for(
+    ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kinds: tuple, merc: bool = False
+) -> list[dict]:
     """Every option of one item (of the mercenary when `merc`), measured on top of what ctx already chose."""
     t, sd = ctx.t, ctx.side(merc)
     it = sd.items[i]
-    cur, _ = _edit(ctx, i, {}, merc)     # the item with the edits chosen so far
+    cur, _ = _edit(ctx, i, {}, merc)  # the item with the edits chosen so far
     if cur is None:
         return []
     opts: list[dict] = []
     if "perfect" in kinds:
         # (a roll saved outside its range counts only on the worse side of its best: one above it, or one whose
         # value cannot be told, is never lowered or guessed by every roll perfect)
-        if any(r.get("editable") and r.get("below_best", r.get("perfect") is False) for r in cur.rolls):
-            o = _option(ctx, base, i, "perfect", {"perfect": True}, "every roll perfect", merc)
+        if any(
+            r.get("editable") and r.get("below_best", r.get("perfect") is False)
+            for r in cur.rolls
+        ):
+            o = _option(
+                ctx, base, i, "perfect", {"perfect": True}, "every roll perfect", merc
+            )
             if o:
                 opts.append(o)
     corr = cur.options.get("corruptions") or []
@@ -1057,24 +1408,52 @@ def options_for(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kinds: tuple, me
                 continue
             label = "corruption: " + ("; ".join(c.get("lines") or []) or "no change")
             ch = {"corrupt": c["id"]}
-            socks = next((int(x[9:-1]) for x in c.get("lines") or [] if x.startswith("Sockets (")), 0)
+            socks = next(
+                (
+                    int(x[9:-1])
+                    for x in c.get("lines") or []
+                    if x.startswith("Sockets (")
+                ),
+                0,
+            )
             if socks:
                 if "code" not in filler_for:
                     filler_for["code"], _ = _best_filler(ctx, base, i, ch, socks, merc)
                 if filler_for["code"]:
-                    ch = {**ch, "fillers": [{"from": n} for n in range(len(it.children))]
-                          + [filler_for["code"]] * socks}
+                    ch = {
+                        **ch,
+                        "fillers": [{"from": n} for n in range(len(it.children))]
+                        + [filler_for["code"]] * socks,
+                    }
                     label += f", filled with {_filler_name(t, filler_for['code'])}"
-            o = _option(ctx, base, i, "corrupt", ch, label, merc, chance=c["chance"], outcome=c["id"])
+            o = _option(
+                ctx,
+                base,
+                i,
+                "corrupt",
+                ch,
+                label,
+                merc,
+                chance=c["chance"],
+                outcome=c["id"],
+            )
             if o:
                 opts.append(o)
     if "desecrate" in kinds and "desecrate" not in sd.edits.get(i, {}):
         if (cur.options.get("desecration") or {}).get("can"):
             for d in cur.options.get("desecrations") or []:
                 if d.get("forgeable"):
-                    o = _option(ctx, base, i, "desecrate", {"desecrate": d["id"]},
-                                "desecration: " + "; ".join(d.get("lines") or []), merc, chance=None,
-                                outcome=d["id"])
+                    o = _option(
+                        ctx,
+                        base,
+                        i,
+                        "desecrate",
+                        {"desecrate": d["id"]},
+                        "desecration: " + "; ".join(d.get("lines") or []),
+                        merc,
+                        chance=None,
+                        outcome=d["id"],
+                    )
                     if o:
                         opts.append(o)
     if "fillers" in kinds:
@@ -1083,18 +1462,32 @@ def options_for(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kinds: tuple, me
             opts.append(o)
     if "base" in kinds and "upgrade" not in sd.edits.get(i, {}):
         for u in cur.options.get("upgrades") or []:
-            how = "; ".join(", ".join(g["name"] for g in st["ingredients"]) for st in u["steps"])
+            how = "; ".join(
+                ", ".join(g["name"] for g in st["ingredients"]) for st in u["steps"]
+            )
             adds = [x for st in u["steps"] for x in st["lines"]]
-            o = _option(ctx, base, i, "base", {"upgrade": u["base"]},
-                        f"upgraded base: {u['name']} (cube: {how})" + (f", adds {'; '.join(adds)}" if adds else ""),
-                        merc, base_code=u["base"])
+            o = _option(
+                ctx,
+                base,
+                i,
+                "base",
+                {"upgrade": u["base"]},
+                f"upgraded base: {u['name']} (cube: {how})"
+                + (f", adds {'; '.join(adds)}" if adds else ""),
+                merc,
+                base_code=u["base"],
+            )
             if o:
                 opts.append(o)
     return opts
 
 
 def _public(o: dict) -> dict:
-    return {k: v for k, v in o.items() if not k.startswith("_") and k not in ("after", "normalised")}
+    return {
+        k: v
+        for k, v in o.items()
+        if not k.startswith("_") and k not in ("after", "normalised")
+    }
 
 
 def _rank(opts: list[dict]) -> list[dict]:
@@ -1102,6 +1495,7 @@ def _rank(opts: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- the two answers
+
 
 def _sides(ctx: Ctx) -> tuple:
     return (False, True) if ctx.merc is not None else (False,)
@@ -1123,16 +1517,35 @@ def options(ctx: Ctx, weapon_set: int, kinds: tuple = KINDS) -> dict:
                 if len(by_kind[o["kind"]]) < MAX_PER_KIND:
                     by_kind[o["kind"]].append(_public(o))
             if by_kind:
-                out.append({"index": i, "name": w.name, "slot": w.slot, "options": by_kind,
-                            **({"merc": True} if merc else {})})
-    res = {"main_skill": ctx.main, "now": now, "items": out, "sheets_computed": ctx.evaluated}
+                out.append(
+                    {
+                        "index": i,
+                        "name": w.name,
+                        "slot": w.slot,
+                        "options": by_kind,
+                        **({"merc": True} if merc else {}),
+                    }
+                )
+    res = {
+        "main_skill": ctx.main,
+        "now": now,
+        "items": out,
+        "sheets_computed": ctx.evaluated,
+    }
     if ctx.merc is not None:
         res["merc_now"] = ctx.merc_base()["merc"]
     return res
 
 
-def plan(ctx: Ctx, weapon_set: int, kinds: tuple = PLAN_KINDS, skip: set | None = None,
-         merc_skip: set | None = None, lower: set | None = None, merc_lower: set | None = None) -> dict:
+def plan(
+    ctx: Ctx,
+    weapon_set: int,
+    kinds: tuple = PLAN_KINDS,
+    skip: set | None = None,
+    merc_skip: set | None = None,
+    lower: set | None = None,
+    merc_lower: set | None = None,
+) -> dict:
     """The greedy plan: per kind, per worn item and charm, the best option that helps, on top of the
     earlier ones; then the same over the mercenary's items (D307.2). An option that lowers a maximum
     resistance, or a resistance at its cap, is not taken: the best one that does not is, or the item is
@@ -1140,12 +1553,16 @@ def plan(ctx: Ctx, weapon_set: int, kinds: tuple = PLAN_KINDS, skip: set | None 
     items where the owner took that side."""
     start = ctx.summary_of()
     merc_start = ctx.merc_base()["merc"] if ctx.merc is not None else None
-    chosen: dict = {}            # (merc, index) -> [labels]
+    chosen: dict = {}  # (merc, index) -> [labels]
     names: dict = {}
     trade_offs: list = []
     for merc in _sides(ctx):
         sd = ctx.side(merc)
-        items = [(i, w) for i, w in worn(ctx, weapon_set, merc) if i not in ((merc_skip if merc else skip) or set())]
+        items = [
+            (i, w)
+            for i, w in worn(ctx, weapon_set, merc)
+            if i not in ((merc_skip if merc else skip) or set())
+        ]
         for kind in PLAN_KINDS:
             if kind not in kinds:
                 continue
@@ -1157,62 +1574,125 @@ def plan(ctx: Ctx, weapon_set: int, kinds: tuple = PLAN_KINDS, skip: set | None 
                     continue
                 ranked = _rank(opts)
                 best = ranked[0]
-                if kind != "perfect" and not helps(best["gains"]) and not _owned_for_new(best):
-                    continue    # nothing in it helps this build
-                lost_max = [] if i in ((merc_lower if merc else lower) or set()) else max_costs(best, base, merc)
+                if (
+                    kind != "perfect"
+                    and not helps(best["gains"])
+                    and not _owned_for_new(best)
+                ):
+                    continue  # nothing in it helps this build
+                lost_max = (
+                    []
+                    if i in ((merc_lower if merc else lower) or set())
+                    else max_costs(best, base, merc)
+                )
                 if lost_max:
                     keep = _keeping_max(ctx, base, i, w, kind, merc, ranked)
-                    trade_offs.append({"item": w.name, "slot": w.slot, "kind": kind,
-                                       "chosen": keep["label"] if keep else LEAVE,
-                                       "chosen_does": keep["effects"] if keep else ["nothing changes"],
-                                       "instead": best["label"], "instead_does": best["effects"],
-                                       "instead_costs": lost_max, "lowers_max": True, "index": i,
-                                       **({"merc": True} if merc else {})})
+                    trade_offs.append(
+                        {
+                            "item": w.name,
+                            "slot": w.slot,
+                            "kind": kind,
+                            "chosen": keep["label"] if keep else LEAVE,
+                            "chosen_does": keep["effects"]
+                            if keep
+                            else ["nothing changes"],
+                            "instead": best["label"],
+                            "instead_does": best["effects"],
+                            "instead_costs": lost_max,
+                            "lowers_max": True,
+                            "index": i,
+                            **({"merc": True} if merc else {}),
+                        }
+                    )
                     if keep is None:
                         continue
                     best = keep
-                for other in ([] if lost_max else ranked[1:]):
+                for other in [] if lost_max else ranked[1:]:
                     if trade_off(best, other):
-                        trade_offs.append({"item": w.name, "slot": w.slot, "kind": kind, "chosen": best["label"],
-                                           "chosen_does": best["effects"], "instead": other["label"],
-                                           "instead_does": other["effects"], **({"merc": True} if merc else {})})
+                        trade_offs.append(
+                            {
+                                "item": w.name,
+                                "slot": w.slot,
+                                "kind": kind,
+                                "chosen": best["label"],
+                                "chosen_does": best["effects"],
+                                "instead": other["label"],
+                                "instead_does": other["effects"],
+                                **({"merc": True} if merc else {}),
+                            }
+                        )
                         break
                 else:
                     # no other option to set it against (a socket swap is one option per item), but the
                     # chosen one itself costs one of those criteria for a higher one: listed too (D410.1)
-                    lost = [] if lost_max else costs(best, base, merc)   # D456.1's entry is made
+                    lost = (
+                        [] if lost_max else costs(best, base, merc)
+                    )  # D456.1's entry is made
                     if lost:
-                        trade_offs.append({"item": w.name, "slot": w.slot, "kind": kind, "chosen": best["label"],
-                                           "chosen_does": best["effects"], "costs": lost,
-                                           "instead": LEAVE, "instead_does": ["nothing changes"],
-                                           **({"merc": True} if merc else {})})
+                        trade_offs.append(
+                            {
+                                "item": w.name,
+                                "slot": w.slot,
+                                "kind": kind,
+                                "chosen": best["label"],
+                                "chosen_does": best["effects"],
+                                "costs": lost,
+                                "instead": LEAVE,
+                                "instead_does": ["nothing changes"],
+                                **({"merc": True} if merc else {}),
+                            }
+                        )
                 sd.edits[i] = _merge(sd.edits.get(i, {}), best["changes"])
                 sd.built[i] = best["_item"]
                 ctx.owned_used.update(best.get("owned") or ())
                 if merc:
                     ctx.party = best["after"]["party"]
                 names[(merc, i)] = w
-                chosen.setdefault((merc, i), []).append(best["label"] + (f" ({best['chance']:g}% in the game)"
-                                                                          if best.get("chance") else ""))
+                chosen.setdefault((merc, i), []).append(
+                    best["label"]
+                    + (
+                        f" ({best['chance']:g}% in the game)"
+                        if best.get("chance")
+                        else ""
+                    )
+                )
     end = ctx.summary_of()
     steps = []
     for (merc, i), labels in chosen.items():
         pl, _ = _edit(ctx, i, {}, merc)
         w = names[(merc, i)]
-        steps.append({"index": i, "name": w.name, "slot": w.slot, "changes": pl.changes, "does": labels,
-                      **({"merc": True} if merc else {})})
+        steps.append(
+            {
+                "index": i,
+                "name": w.name,
+                "slot": w.slot,
+                "changes": pl.changes,
+                "does": labels,
+                **({"merc": True} if merc else {}),
+            }
+        )
     g = gains(start, end)
-    res = {"main_skill": ctx.main, "steps": steps, "trade_offs": trade_offs, "before": start, "after": end,
-           "effects": effects(start, end, g), "sheets_computed": ctx.evaluated}
+    res = {
+        "main_skill": ctx.main,
+        "steps": steps,
+        "trade_offs": trade_offs,
+        "before": start,
+        "after": end,
+        "effects": effects(start, end, g),
+        "sheets_computed": ctx.evaluated,
+    }
     if ctx.merc is not None:
         merc_end = ctx.merc_base()["merc"]
         res.update(merc_before=merc_start, merc_after=merc_end)
-        res["effects"] += merc_effects(merc_start, merc_end, merc_gains(merc_start, merc_end))
+        res["effects"] += merc_effects(
+            merc_start, merc_end, merc_gains(merc_start, merc_end)
+        )
     return res
 
 
-def _keeping_max(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kind: str, merc: bool,
-                 ranked: list) -> dict | None:
+def _keeping_max(
+    ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kind: str, merc: bool, ranked: list
+) -> dict | None:
     """The best option of this item and kind that helps and lowers no maximum (D456.1): another of the
     ranked ones, or for fillers (one option per item) the sockets worked out again with only fillers
     that keep every maximum. None: the item is left as it is."""
@@ -1224,7 +1704,9 @@ def _keeping_max(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kind: str, merc
         finally:
             ctx.keep_max = False
     for o in alts:
-        if not max_costs(o, base, merc) and (kind == "perfect" or helps(o["gains"]) or _owned_for_new(o)):
+        if not max_costs(o, base, merc) and (
+            kind == "perfect" or helps(o["gains"]) or _owned_for_new(o)
+        ):
             return o
     return None
 
@@ -1232,7 +1714,11 @@ def _keeping_max(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kind: str, merc
 def _owned_for_new(o: dict) -> bool:
     """A fillers option that only puts owned jewels where the plan made new ones, ranking the same
     (D327.2): taken, so nothing is made that the character already has."""
-    return o["kind"] == "fillers" and bool(o.get("owned")) and not any(v < 0 for v in score(o["gains"]))
+    return (
+        o["kind"] == "fillers"
+        and bool(o.get("owned"))
+        and not any(v < 0 for v in score(o["gains"]))
+    )
 
 
 def _merge(a: dict, b: dict) -> dict:
