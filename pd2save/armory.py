@@ -722,7 +722,8 @@ def _row_score(
     score = 0
     for n in range(1, 13):
         pc = row.get(f"{cols[0]}{n}", "").strip()
-        if not pc:
+        # a `*` code is commented out (forge._row_props)
+        if not pc or pc.startswith("*"):
             continue
         lo, hi = _int0(row.get(f"{cols[2]}{n}")), _int0(row.get(f"{cols[3]}{n}"))
         par = _par(t, row.get(f"{cols[1]}{n}"))
@@ -802,7 +803,11 @@ def _table_id(
     for i in range(len(rows)):
         if rows[i].get(code_col, "").strip() not in family:
             continue
-        n_props = sum(1 for n in range(1, 13) if rows[i].get(f"prop{n}", "").strip())
+        n_props = sum(
+            1
+            for n in range(1, 13)
+            if (pc := rows[i].get(f"prop{n}", "").strip()) and not pc.startswith("*")
+        )
         score = _row_score(
             t, rows[i], stats, bdef, is_weapon, ("prop", "par", "min", "max"), corrupted
         )
@@ -1687,7 +1692,7 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
         w.write(n, bits)
     bonus_lists: list[dict] = []
     if q == 5:
-        bonus_lists = _set_bonuses(t, set_id, bdef, is_weapon, notes)
+        bonus_lists = _set_bonuses(t, set_id, bdef, is_weapon, ilvl, notes)
         mask = 0
         for i, lst in enumerate(bonus_lists):
             if lst:
@@ -1717,12 +1722,15 @@ def build(ctx: Ctx, a: dict, where: str) -> Item:
 
 
 def _set_bonuses(
-    t: Tables, set_id: int, bdef, is_weapon: bool, notes: list
+    t: Tables, set_id: int, bdef, is_weapon: bool, ilvl: int, notes: list
 ) -> list[dict]:
     """A set item's own partial-set bonus lists (SetItems.txt aprop1-5 a/b). The armory does not show
     them (checked: Natalya's Totem's +20 energy and Trang-Oul's Claws' Meteor charges are missing from
-    their armory modifiers), so they come from the table: fixed values as they are, a rolled range at
-    its perfect value (the forge's default, DECISIONS 44), reported; the item editor can change it."""
+    their armory modifiers), so they come from the table, built as the forge builds them (forge.Prop):
+    fixed values as they are (func 15/16's min and max damage ends), a rolled range at its perfect value
+    (the forge's default, DECISIONS 44; func 17's roll cut to its stat's save width), skill levels and
+    charges from the item level where the row leaves them to it (func 11/19), reported; the item editor
+    can change a roll (itemedit.read_rolls solves these lists with the same Props)."""
     from . import forge as fg
 
     row = t.sets[set_id] if 0 <= set_id < len(t.sets) else {}
@@ -1731,45 +1739,34 @@ def _set_bonuses(
         lst: dict = {}
         for ab in ("a", "b"):
             pc = row.get(f"aprop{n}{ab}", "").strip()
-            if not pc:
+            # a `*` code is commented out (forge._row_props)
+            if not pc or pc.startswith("*"):
                 continue
             lo, hi = _int0(row.get(f"amin{n}{ab}")), _int0(row.get(f"amax{n}{ab}"))
             par_raw = row.get(f"apar{n}{ab}", "").strip()
-            par = _par(t, par_raw)  # a number or a skill given by name
-            if par is None:
+            if _par(t, par_raw) is None:  # a number or a skill given by name
                 notes.append(f"set bonus {pc} ({par_raw}) left out: skill not found")
                 continue
-            rolled = None
-            if (
-                lo != hi
-            ):  # a range only when the game rolls it (forge.Prop.rolls): dmg-norm's min and max
-                try:  # are two stats, func 11/19's chance/charges and level
-                    p = fg.Prop(t, pc, par_raw, lo, hi, f"b{n}{ab}", "set bonus")
-                    rolled = p.perfect if p.rolls() else None
-                except fg.ForgeError as e:
-                    notes.append(f"set bonus {pc} {lo}-{hi} left out: {e}")
-                    continue
-            got = tooltip.property_stats(
-                t,
-                pc,
-                par,
-                *((rolled, rolled) if rolled is not None else (lo, hi)),
-                bdef,
-                is_weapon,
-            )
-            if not got:
+            try:
+                p = fg.Prop(t, pc, par_raw, lo, hi, f"b{n}{ab}", "set bonus")
+                added: dict = {}
+                p.stats(t, bdef, is_weapon, None, ilvl, added, {})
+            except fg.ForgeError as e:
+                notes.append(f"set bonus {pc} {lo}-{hi} left out: {e}")
+                continue
+            added = {k: v for k, v in added.items() if v}
+            if not added:
                 notes.append(
                     f"set bonus {pc} left out: this build's property is not understood here"
                 )
                 continue
-            if rolled is not None:
+            if p.rolls():
                 notes.append(
-                    f"set bonus {pc} {lo}-{hi}: the armory does not show its roll, so it is the perfect "
-                    f"{rolled} (the forge's default; the item editor can set it)"
+                    f"set bonus {pc} {p.lo}-{p.hi}: the armory does not show its roll, so it is the "
+                    f"perfect {p.perfect} (the forge's default; the item editor can set it)"
                 )
-            for e in got:
-                k = (e["id"], e.get("param", 0))
-                lst[k] = lst.get(k, 0) + e["value"]
+            for k, v in added.items():
+                lst[k] = lst.get(k, 0) + v
         out.append(lst)
     return out
 
