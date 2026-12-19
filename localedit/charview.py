@@ -1453,6 +1453,12 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             k: r.get(k)
             for k in ("key", "source", "min", "max", "value", "perfect_value", "line")
         }
+        if not r.get("choice"):
+            entry["below_best"] = bool(r.get("below_best"))
+        if r.get("outside"):
+            # saved outside its range: the editor leaves it as it is unless it is changed by hand
+            entry["outside"] = True
+            entry["note"] = r.get("note")
         opts = _choice_options(mgr.tables, r)
         if opts:
             entry["choice"] = True

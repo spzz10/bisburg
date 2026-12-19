@@ -1020,7 +1020,12 @@ const CV = (() => {
         sel.value = String(r.value);
         return { r, inp: draft(sel, `${dp}:roll:${r.key}`, r.value) };
       }
-      return { r, inp: draft(num(r.value, r.min, r.max), `${dp}:roll:${r.key}`, r.value) };
+      // a roll saved outside its range whose value cannot be told shows blank (never "null"), and stays as it is
+      const init = r.value === null || r.value === undefined ? "" : r.value;
+      const inp = num(init, r.min, r.max);
+      if (r.outside && init === "") inp.placeholder = "saved";
+      if (r.outside && r.note) inp.title = r.note;
+      return { r, inp: draft(inp, `${dp}:roll:${r.key}`, init) };
     });
     // a base with a fixed defense (a Belt) gets a defense row for the upgrades whose new base's defense rolls
     if (!baseDef && hasUpDef) rolls.push({ r: { key: "def", line: "" }, inp: draft(num(""), `${dp}:roll:def`, "") });
@@ -1047,7 +1052,9 @@ const CV = (() => {
     if (rolls.length) {   // also when only an upgrade's new base has a defense roll
       perfBtn = h("button", { type: "button", onclick: () => {
         rolls.forEach(({ r, inp }) => {
-          const pv = live(r).perfect_value;
+          const x = live(r), pv = x.perfect_value;
+          // a roll saved outside its range moves only when its best is better (never lowered, never guessed)
+          if (x.outside && !x.below_best) return;
           if (!inp.disabled && pv !== null && pv !== undefined) inp.value = String(pv);
         });
         for (const { r, inp } of [...cin, ...din]) if (!inp.disabled) inp.value = String(bestOf(r));   // the picked corruption's and desecration's too
@@ -1275,7 +1282,16 @@ const CV = (() => {
     const go = () => {
       const ch = {}, rr = {};
       // the defense against the picked base's: left as it is, an upgrade keeps the cube's place (D524.1)
-      for (const { r, inp } of rolls) { if (inp.disabled) continue; const n = whole(inp); if (n !== null && n !== live(r).value) rr[r.key] = n; }
+      // a roll left as it was is never sent: one saved outside its range is not clamped into it unasked
+      for (const { r, inp } of rolls) {
+        if (inp.disabled || inp.value.trim() === "") continue;
+        const typed = Number(inp.value.trim());
+        if (!Number.isInteger(typed)) continue;
+        const x = live(r);
+        if (x.value !== null && x.value !== undefined && typed === x.value) continue;
+        const n = whole(inp);
+        if (n !== null && (x.outside || n !== x.value)) rr[r.key] = n;
+      }
       if (usel && usel.value !== "") ch.upgrade = usel.value;
       if (csel && csel.value !== "") { ch.corrupt = Number(csel.value); for (const { r, inp } of cin) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
       if (dsel && dsel.value !== "") { ch.desecrate = Number(dsel.value); for (const { r, inp } of din) { const n = whole(inp); if (n !== null) rr[r.key] = n; } }
@@ -1320,7 +1336,7 @@ const CV = (() => {
       if (S.edit.merc) args.merc = true;
       push({ op: "item_edit", args });
     };
-    return h("form", { class: "card ed", onsubmit: (e) => { e.preventDefault(); go(); } }, h("h3", { text: "Edit this item" }), body,
+    return h("form", { class: "card ed", novalidate: true, onsubmit: (e) => { e.preventDefault(); go(); } }, h("h3", { text: "Edit this item" }), body,
       h("div", { class: "card-foot" }, h("button", { type: "button", onclick: () => { S.edit = null; render(); } }, "Back"),
         h("button", { type: "submit", class: "primary" }, "Try this")));
   }

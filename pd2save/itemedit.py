@@ -548,6 +548,23 @@ class Roll:
         return self.prop.hi
 
 
+def below_best(r: Roll) -> bool:
+    """Whether setting roll `r` to its best raises it: a roll in its range not at its best, or one saved outside it
+    (an older season's, or an edited item) on the worse side of its best end. A roll that picks a skill or class has
+    no best; one outside a one-value range has no worse side to tell, and one whose value cannot be told is never
+    guessed: those stay as they are."""
+    if r.choice:
+        return False
+    if not r.outside:
+        return r.value is not None and r.value != r.prop.perfect
+    best = r.prop.perfect
+    return (
+        r.value is not None
+        and r.lo != r.hi
+        and ((best == r.hi and r.value < best) or (best == r.lo and r.value > best))
+    )
+
+
 class _Def:
     code, funcs = "defense", ()
 
@@ -1194,6 +1211,8 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
                 + "; no value is better than another"
             )
             e.pop("perfect_value")
+        else:
+            e["below_best"] = below_best(r)
         if r.outside:
             e["outside"] = True
             e["note"] = (
@@ -1816,6 +1835,10 @@ def plan(
                 raise EditError(
                     f"roll {k} picks a skill or class; it has no perfect value"
                 )
+            continue
+        if changes.get("perfect") is True and not below_best(r):
+            # every roll perfect never lowers or guesses one: a roll saved outside its range on the better
+            # side, or one whose value cannot be told, stays (naming the roll still sets it into range)
             continue
         new_vals[k] = r.prop.perfect
         asked.add(k)

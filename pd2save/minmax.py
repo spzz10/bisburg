@@ -1043,7 +1043,9 @@ def options_for(ctx: Ctx, base: dict, i: int, w: sheetmod.Worn, kinds: tuple, me
         return []
     opts: list[dict] = []
     if "perfect" in kinds:
-        if any(r.get("editable") and r.get("perfect") is False for r in cur.rolls):
+        # (a roll saved outside its range counts only on the worse side of its best: one above it, or one whose
+        # value cannot be told, is never lowered or guessed by every roll perfect)
+        if any(r.get("editable") and r.get("below_best", r.get("perfect") is False) for r in cur.rolls):
             o = _option(ctx, base, i, "perfect", {"perfect": True}, "every roll perfect", merc)
             if o:
                 opts.append(o)

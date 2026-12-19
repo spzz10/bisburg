@@ -160,7 +160,7 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
             seen += 1
             try:
                 reading = itemedit.read_rolls(t, itemedit.decode(it, t))
-                keys = [r.key for r in reading.rolls if r.editable and not r.choice and _below_best(r)]
+                keys = [r.key for r in reading.rolls if r.editable and itemedit.below_best(r)]
                 if not keys:
                     continue
                 pl = itemedit.plan(t, it, {"perfect": keys}, level, view=False, reading=reading)
@@ -169,17 +169,6 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
             if pl.changes:
                 out.append({"key": k, "changes": pl.changes, **({"merc": True} if merc else {})})
     return ch.name, out[:MINMAX_MAX_STEPS], seen   # (a full inventory of charms: a second press does the rest)
-
-
-def _below_best(r) -> bool:
-    """Whether Perfect rolls may set roll `r` to its best: a roll in its range, or one saved outside it (an older
-    season's, or an edited item) on the worse side of its best end. A roll outside a one-value range has no worse
-    side to tell, so it stays as it is."""
-    if not r.outside:
-        return True
-    best = r.prop.perfect
-    return r.value is not None and r.lo != r.hi and (
-        (best == r.hi and r.value < best) or (best == r.lo and r.value > best))
 
 
 def _save_key(p: Path) -> str:
