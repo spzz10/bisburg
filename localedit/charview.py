@@ -1902,47 +1902,21 @@ def _mark_inactive(t, objs: list, evals: dict, char_items: list[dict]) -> None:
 
 
 def _merc_inactive(t, merc: dict, objs: list) -> dict[int, str]:
-    """{index in `objs`: why} for the mercenary's worn items it cannot use. Taken off one by
-    one until none more fails, so a failing item's +Strength or +Dexterity holds up no
-    other (mercmod.check_item counts the others' strength and dexterity as the sheet does).
-    A quiver with no bow of its type in the other hand is off too (sheet._quiver_ok, the
-    game's refresh); the other hand's item counts whatever its own state."""
-    worn = [(i, o) for i, o in enumerate(objs) if o.mode == MODE_EQUIPPED]
-    in_hand = {
-        i: sheetmod.Worn(o, sheetmod._slot_name(o), "")
-        for i, o in worn
-        if o.location in (mercmod.RIGHT, mercmod.LEFT)
-    }
-    hands = list(in_hand.values())
-    off: dict[int, str] = {}
-    changed = True
-    while changed:
-        changed = False
-        for i, it in worn:
-            if i in off:
-                continue
-            others = [o for j, o in worn if j != i and j not in off]
-            try:
-                loc = mercmod.check_item(
-                    t, merc["act"], merc["level"], merc["stats"], it, others
-                )
-            except mercmod.MercError as e:
-                off[i] = str(e) or "the mercenary cannot use it"
-            else:
-                if loc != it.location:
-                    where = mercmod.SLOT_NAMES.get(loc, f"body location {loc}")
-                    off[i] = f"belongs in the {where}"
-                else:
-                    why = (
-                        sheetmod._quiver_ok(t, in_hand[i], hands)
-                        if i in in_hand
-                        else ""
-                    )
-                    if not why:
-                        continue
-                    off[i] = why
-            changed = True
-    return off
+    """{index in `objs`: why} for the mercenary's worn items it cannot use, as its sheet finds
+    them (mercmod.worn_problems: the gear rules, then the game's refresh of the worn items,
+    sheet.check_requirements). An item whose +Strength or +Dexterity carries its own
+    requirement stays on; one taken off holds up no other. A quiver with no bow of its type in
+    the other hand is off too (sheet._quiver_ok); the other hand's item counts whatever its
+    own state."""
+    return mercmod.worn_problems(
+        t,
+        merc["act"],
+        merc["level"],
+        merc["stats"],
+        objs,
+        equipped_only=True,
+        bowless_quiver=True,
+    )
 
 
 def _str_dex_gap(t, level: int, evals: list) -> tuple[int, int, int] | None:

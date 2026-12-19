@@ -453,17 +453,88 @@ def _counted(others: list[Item]) -> list[Item]:
     ]
 
 
+# Hireling.txt act -> the merc's MonStats class id (sheet._MERC_CLASS_ITEMS, the class part of the
+# requirement check); 0 for the acts that may use no class items (GEAR_RULES[act]["classes"] empty).
+_MERC_MON_CLASS = {1: 271, 3: 359, 5: 560}
+# an item type's ItemTypes Class -> the merc that may wear it (merc_have without an act)
+_CLASS_MON_CLASS = {"ama": 271, "sor": 359, "pal": 359, "bar": 560}
+
+
+def _intrinsic_problem(
+    t: Tables, act: int, it: Item, *, check_slot: bool = True
+) -> str | None:
+    """The first rule `it` breaks on a merc of `act` that its stats play no part in (check_item's order
+    and words): quest item, a type this merc cannot use, class item, not identified, broken; with
+    `check_slot`, worn elsewhere than its body location. None = it passes them."""
+    d = t.item(it.code)
+    if (
+        d and d.quest
+    ):  # the tables decide: flag bit 0 is also set on ordinary items a hireling already wears
+        return "quest items cannot be given to a mercenary"
+    try:
+        loc = slot_for(t, act, it)
+    except MercError as e:
+        return str(e)
+    cls = _type_class(t, it)
+    if cls and cls not in GEAR_RULES[act]["classes"]:
+        return f"{_kind(t, it)} are class items ({cls}); an act {act} mercenary cannot use them"
+    if not it.compact and not it.flag(FLAG_IDENTIFIED):
+        return "the item is not identified"
+    if _is_broken(it):
+        return "the item is broken"
+    if check_slot and (it.mode != MODE_EQUIPPED or it.location != loc):
+        return f"belongs in the {SLOT_NAMES.get(loc, f'body location {loc}')}"
+    return None
+
+
+def _req_ctx(t: Tables, level: int, stats: dict, mon_class: int, ws: list):
+    """The merc's lean sheet context over `ws` (sheet.Worn) and the rebuild that recounts it from the
+    active items: their own lists and sockets and the set bonuses that are on (sheet.compute_merc's
+    build without Armor.txt's block and speed, which no requirement reads)."""
+    from . import sheet as sheetmod
+
+    ctx = sheetmod.Ctx(
+        t=t,
+        level=level,
+        class_id=0,
+        ops=sheetmod._op_table(t),
+        player=False,
+        lean=True,
+        mon_class=mon_class,
+        base={("strength", 0): stats["strength"], ("dexterity", 0): stats["dexterity"]},
+    )
+
+    def rebuild() -> None:
+        ctx.parts = []
+        for w in ws:
+            if w.active:
+                ctx.parts.extend(sheetmod._own_parts(t, w))
+        for label, kind, st in sheetmod.set_lists(t, ws):
+            if kind != "note":
+                sheetmod._add_list(t, ctx, label, kind, st)
+        sheetmod._rebuild(ctx)
+
+    return ctx, rebuild
+
+
 def merc_have(
-    level: int, stats: dict, others: list[Item], t: Tables | None = None
+    level: int,
+    stats: dict,
+    others: list[Item],
+    t: Tables | None = None,
+    act: int | None = None,
 ) -> dict[str, int]:
     """The mercenary's level and effective strength/dexterity with `others` counted, as the game's
     requirement check reads them (D2Common 6FD76DB0: the unit's current stats). With `t`, worked out by
-    the sheet's own arithmetic (sheet.compute_merc, the stats before the requirement refresh): each
-    counted item's own lists and what its sockets add (gems, runes, jewels), the set bonuses that are on
-    (a lone set item's partial lists are not), and the ops onto strength and dexterity (per-level stats,
-    op 2: value x level >> op param). Without `t`, the counted items' plain strength and dexterity."""
-    worn = _counted(others)
+    the sheet's own arithmetic (sheet.compute_merc): each counted item's own lists and what its sockets
+    add (gems, runes, jewels), the set bonuses that are on (a lone set item's partial lists are not), and
+    the ops onto strength and dexterity (per-level stats, op 2: value x level >> op param), after the
+    game's refresh of the worn items (sheet.check_requirements, D2Game 6FCF51A0): an item whose own
+    requirements are not met gives nothing. `act` names the merc (its class test and gear rules); without
+    it the class comes from the first class item worn. Without `t`, the counted items' plain strength
+    and dexterity."""
     if t is None:
+        worn = _counted(others)
 
         def plain(stat: str) -> int:
             return sum(
@@ -477,25 +548,33 @@ def merc_have(
         }
     from . import sheet as sheetmod
 
-    ctx = sheetmod.Ctx(
-        t=t,
-        level=level,
-        class_id=0,
-        ops=sheetmod._op_table(t),
-        player=False,
-        lean=True,
-        base={("strength", 0): stats["strength"], ("dexterity", 0): stats["dexterity"]},
-    )
-    ws = [
-        sheetmod.Worn(o, sheetmod._slot_name(o), sheetmod._item_name(t, o))
-        for o in worn
-    ]
-    for w in ws:
-        ctx.parts.extend(sheetmod._own_parts(t, w))
-    for label, kind, st in sheetmod.set_lists(t, ws):
-        if kind != "note":
-            sheetmod._add_list(t, ctx, label, kind, st)
-    sheetmod._rebuild(ctx)
+    if act is not None:
+        mon_class = _MERC_MON_CLASS.get(act, 0)
+    else:
+        mon_class = next(
+            (
+                _CLASS_MON_CLASS[c]
+                for c in (_type_class(t, o) for o in others)
+                if c in _CLASS_MON_CLASS
+            ),
+            0,
+        )
+    ws = []
+    for o in others:
+        if act is not None:
+            bad = _intrinsic_problem(t, act, o, check_slot=False)
+        else:
+            bad = None if _counted([o]) else "not counted"
+        if bad and not (o.mode == MODE_EQUIPPED and o.location in (RIGHT, LEFT)):
+            continue  # off, and no quiver looks for it in the other hand
+        w = sheetmod.Worn(o, sheetmod._slot_name(o), sheetmod._item_name(t, o))
+        if bad:
+            # still in the hand for its quiver (D2Game 6FCF1830), its own stats off
+            w.active, w.reason = False, bad
+        ws.append(w)
+    ctx, rebuild = _req_ctx(t, level, stats, mon_class, ws)
+    rebuild()
+    sheetmod.check_requirements(t, ctx, ws, rebuild)
     return {
         "level": level,
         "str": sheetmod.total(ctx, "strength"),
@@ -508,29 +587,104 @@ def check_item(
 ) -> int:
     """The slot `it` goes to on this merc, after every rule; MercError naming the first rule broken.
     `others`: the merc's other worn items (what merc_have counts of them: their strength and dexterity
-    with sockets, per-level stats and the set bonuses that are on, as the game checks the unit's
-    current stats; broken or unidentified ones give none; auras are not counted)."""
-    d = t.item(it.code)
-    if (
-        d and d.quest
-    ):  # the tables decide: flag bit 0 is also set on ordinary items a hireling already wears
-        raise MercError("quest items cannot be given to a mercenary")
+    with sockets, per-level stats and the set bonuses that are on, after the game's refresh takes off
+    the ones whose own requirements are unmet; broken or unidentified ones give none; auras are not
+    counted)."""
+    why = _intrinsic_problem(t, act, it, check_slot=False)
+    if why:
+        raise MercError(why)
     loc = slot_for(t, act, it)
-    cls = _type_class(t, it)
-    if cls and cls not in GEAR_RULES[act]["classes"]:
-        raise MercError(
-            f"{_kind(t, it)} are class items ({cls}); an act {act} mercenary cannot use them"
-        )
-    if not it.compact and not it.flag(FLAG_IDENTIFIED):
-        raise MercError("the item is not identified")
-    if _is_broken(it):
-        raise MercError("the item is broken")
     req = it.requirements(t)
-    have = merc_have(level, stats, others, t)
+    have = merc_have(level, stats, others, t, act=act)
     for key, label in (("level", "level"), ("str", "strength"), ("dex", "dexterity")):
         if req.get(key, 0) > have[key]:
             raise MercError(f"needs {label} {req[key]}; the mercenary has {have[key]}")
     return loc
+
+
+def _worn_eval(
+    t: Tables,
+    act: int,
+    level: int,
+    stats: dict,
+    items: list[Item],
+    *,
+    equipped_only: bool = False,
+    bowless_quiver: bool = True,
+) -> tuple[dict[int, str], dict[str, int]]:
+    """worn_problems' {index in `items`: why} and the merc's level/strength/dexterity after the refresh."""
+    from . import sheet as sheetmod
+
+    problems: dict[int, str] = {}
+    for i, it in enumerate(items):
+        if equipped_only and it.mode != MODE_EQUIPPED:
+            continue
+        why = _intrinsic_problem(t, act, it, check_slot=True)
+        if why:
+            problems[i] = why
+    ws = []
+    for i, it in enumerate(items):
+        if it.mode == MODE_EQUIPPED:
+            w = sheetmod.Worn(it, sheetmod._slot_name(it), sheetmod._item_name(t, it))
+            w.active = i not in problems
+            ws.append((i, w))
+    worn = [w for _i, w in ws]
+    ctx, rebuild = _req_ctx(t, level, stats, _MERC_MON_CLASS.get(act, 0), worn)
+    rebuild()
+    sheetmod.check_requirements(t, ctx, worn, rebuild)
+    have = {
+        "level": level,
+        "str": sheetmod.total(ctx, "strength"),
+        "dex": sheetmod.total(ctx, "dexterity"),
+    }
+    for i, w in ws:
+        if i in problems or w.active:
+            continue
+        if w.reason.endswith(sheetmod.NO_BOW_BESIDE):
+            if bowless_quiver:
+                problems[i] = w.reason
+            continue
+        req = w.item.requirements(t)
+        problems[i] = next(
+            (
+                f"needs {label} {req[key]}; the mercenary has {have[key]}"
+                for key, label in (
+                    ("level", "level"),
+                    ("str", "strength"),
+                    ("dex", "dexterity"),
+                )
+                if req.get(key, 0) > have[key]
+            ),
+            w.reason,
+        )
+    return problems, have
+
+
+def worn_problems(
+    t: Tables,
+    act: int,
+    level: int,
+    stats: dict,
+    items: list[Item],
+    *,
+    equipped_only: bool = False,
+    bowless_quiver: bool = True,
+) -> dict[int, str]:
+    """{index in `items`: why} for the merc's items it cannot use, as its sheet finds them
+    (sheet.compute_merc): the rules no stat plays a part in (_intrinsic_problem), then the game's
+    refresh of the worn items (sheet.check_requirements, D2Game 6FCF51A0) over the rest, so an item
+    whose +Strength or +Dexterity carries its own requirement stays on and one taken off holds up no
+    other. `equipped_only`: leave the items not worn out. `bowless_quiver`: name a quiver with no bow
+    of its type in the other hand (it may be held so, D782.3; only its stats are off)."""
+    return _worn_eval(
+        t,
+        act,
+        level,
+        stats,
+        items,
+        equipped_only=equipped_only,
+        bowless_quiver=bowless_quiver,
+    )[0]
 
 
 def edit_problem(
@@ -542,39 +696,42 @@ def edit_problem(
     after_items: list[Item],
     idx: int,
 ) -> str | None:
-    """First worn-item rule broken by editing `before_items[idx]` to `after_items[idx]`, or None."""
+    """First worn-item rule broken by editing `before_items[idx]` to `after_items[idx]`, or None
+    (sheet.worn_edit_problem for the merc): an item that passed before and fails now, or the edited
+    item when the edit raised a requirement past what the merc has."""
     req_before = (
         before_items[idx].requirements(t) if 0 <= idx < len(before_items) else None
     )
     req_after = (
         after_items[idx].requirements(t) if 0 <= idx < len(after_items) else None
     )
+    probs_b, _ = _worn_eval(
+        t, act, level, stats, before_items, equipped_only=True, bowless_quiver=False
+    )
+    probs_a, have_a = _worn_eval(
+        t, act, level, stats, after_items, equipped_only=True, bowless_quiver=False
+    )
     for j, m_it in enumerate(after_items):
-        if m_it.mode != MODE_EQUIPPED:
+        why = probs_a.get(j)
+        if why is None:
             continue
-        others = [o for o in after_items if o is not m_it]
-        try:
-            check_item(t, act, level, stats, m_it, others)
-        except MercError as e:
-            passed_before = False
-            if j < len(before_items):
-                old_m = before_items[j]
-                old_others = [o for o in before_items if o is not old_m]
-                passed_before = True
-                try:
-                    check_item(t, act, level, stats, old_m, old_others)
-                except MercError:
-                    passed_before = False
-            raised = False
-            if j == idx and req_before is not None and req_after is not None:
-                have = merc_have(level, stats, others, t)
-                raised = any(
-                    req_after.get(k, 0) > req_before.get(k, 0)
-                    and req_after.get(k, 0) > have[k]
-                    for k in ("level", "str", "dex")
-                )
-            if passed_before or raised:
-                return f"{m_it.describe(t)['name']}: {e}"
+        passed_before = (
+            j < len(before_items)
+            and before_items[j].mode == MODE_EQUIPPED
+            and j not in probs_b
+        )
+        raised = (
+            j == idx
+            and req_before is not None
+            and req_after is not None
+            and any(
+                req_after.get(k, 0) > req_before.get(k, 0)
+                and req_after.get(k, 0) > have_a[k]
+                for k in ("level", "str", "dex")
+            )
+        )
+        if passed_before or raised:
+            return f"{m_it.describe(t)['name']}: {why}"
     return None
 
 
@@ -582,17 +739,12 @@ def check_gear(
     t: Tables, act: int, level: int, stats: dict, items: list[Item]
 ) -> list[str]:
     """Problems with every worn item for a merc of this act/level (empty list = all fine)."""
-    out = []
-    for it in items:
-        others = [o for o in items if o is not it]
-        try:
-            loc = check_item(t, act, level, stats, it, others)
-        except MercError as e:
-            out.append(f"{it.describe(t)['name']}: {e}")
-            continue
-        if it.mode != MODE_EQUIPPED or it.location != loc:
-            out.append(f"{it.describe(t)['name']}: belongs in the {SLOT_NAMES[loc]}")
-    return out
+    probs = worn_problems(
+        t, act, level, stats, items, equipped_only=False, bowless_quiver=False
+    )
+    return [
+        f"{items[i].describe(t)['name']}: {why}" for i, why in sorted(probs.items())
+    ]
 
 
 # ------------------------------------------------------------------ header

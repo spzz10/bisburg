@@ -5494,21 +5494,21 @@ class SaveManager:
         kept = list(items)
         evicted: list[Item] = []
         while True:
-            bad = None
-            for it in kept:
-                others = [o for o in kept if o is not it]
-                try:
-                    loc = mercmod.check_item(t, act, new_level, stats, it, others)
-                except mercmod.MercError:
-                    bad = it
-                    break
-                if it.mode != MODE_EQUIPPED or it.location != loc:
-                    bad = it
-                    break
-            if bad is None:
+            # as the merc's sheet finds them (the game's refresh of the worn items): again after each
+            # round, since a bow taken away leaves its quiver's stats off
+            bad = mercmod.worn_problems(
+                t,
+                act,
+                new_level,
+                stats,
+                kept,
+                equipped_only=False,
+                bowless_quiver=False,
+            )
+            if not bad:
                 break
-            kept.remove(bad)
-            evicted.append(bad)
+            for i in sorted(bad, reverse=True):
+                evicted.append(kept.pop(i))
         if not evicted:
             return kept, []
 
