@@ -1453,16 +1453,16 @@ const CV = (() => {
         const j = Number(v.slice(5));
         targetName = clean(now[j] || "");
         const gem = o.gems.find((g) => g.name === targetName);
-        code = gem ? gem.code : null;
+        code = (gem && gem.code) || null;
       } else if (v.startsWith("key:")) {
         const own0 = o.owned.find((x) => `key:${x.key}` === v);
         targetName = own0 ? own0.name : "";
         const gem = o.gems.find((g) => g.name === targetName);
-        code = gem ? gem.code : null;
+        code = (gem && gem.code) || null;
       } else if (v.startsWith("stack:")) {
         st0 = stackOf(v) || null;
         targetName = st0 ? st0.name : "";
-        code = st0 ? st0.code : null;
+        code = (st0 && st0.code) || null;
       }
       if (!targetName || !sels.length) return;
       if (hasOpt(sels[0], v)) sels[0].value = v;
@@ -1482,16 +1482,21 @@ const CV = (() => {
             usedKeys.add(own.key);
             pick = `key:${own.key}`;
           } else {
-            const st = code !== null ? stacks.find((x) => x.code === code && (usedStacks.get(x.key) || 0) < x.most) : null;
+            const st = code ? stacks.find((x) => x.code === code && (usedStacks.get(x.key) || 0) < x.most) : null;
             if (st) {
               usedStacks.set(st.key, (usedStacks.get(st.key) || 0) + 1);
               pick = `stack:${st.key}`;
-            } else if (code !== null) {
+            } else if (code) {
               pick = `code:${code}`;
             }
           }
         }
-        if (pick !== null && hasOpt(sel, pick)) sel.value = pick;
+        if (pick !== null) {
+          if (hasOpt(sel, pick)) sel.value = pick;
+        } else if (sel.value.startsWith("key:") && usedKeys.has(sel.value.slice(4))) {
+          const fallback = i < now.length && hasOpt(sel, `from:${i}`) ? `from:${i}` : "";
+          if (hasOpt(sel, fallback)) sel.value = fallback;
+        }
       }
       spell();
     };
