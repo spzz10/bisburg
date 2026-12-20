@@ -52,9 +52,13 @@ def _words(s: str) -> list[str]:
 
 def _place(it: Item, shared: bool, section: str) -> dict:
     """Where an item is: container, tab (shared stash), x/y or equipment slot."""
-    if section != "items":  # mercenary or corpse: shown by name, not on a grid
+    if section != "items":  # mercenary, corpse or golem: shown by name, not on a grid
         loc: dict = {"container": section}
-        if it.mode == MODE_EQUIPPED and it.location < len(EQUIP_SLOTS):
+        if (
+            section != "golem"
+            and it.mode == MODE_EQUIPPED
+            and it.location < len(EQUIP_SLOTS)
+        ):
             loc["slot"] = EQUIP_SLOTS[it.location]
         return loc
     if it.mode == MODE_STORED:

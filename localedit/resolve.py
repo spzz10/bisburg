@@ -3066,11 +3066,13 @@ class Resolver:
                 "owners": [who, self._shared(who)] if stash else [who],
             },
         )["results"]
-        own = self._only_pinned(
+        own_all = self._only_pinned(
             [h for h in hits if h.get("owner") == who and not h.get("socketed_in")]
         )
+        own = [h for h in own_all if h.get("container") not in ("corpse", "golem")]
+        tail = [h for h in own_all if h.get("container") in ("corpse", "golem")]
         if not stash:
-            return own
+            return own or tail
         shared = self._only_pinned(
             [
                 h
@@ -3082,11 +3084,23 @@ class Resolver:
         )
         if self._pin:
             return own + shared
-        if any(
-            m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)
-        ):
+        if self._says_shared():
             return shared
-        return own or shared
+        return own or shared or tail
+
+    @staticmethod
+    def _tail_ask(who: str, h: dict) -> Ask | None:
+        c = h.get("container")
+        if c == "corpse":
+            return Ask(
+                f"{h['name']} is lying on {who}'s corpse. Open the Character tab and press Take them back "
+                "(or Take it back) first."
+            )
+        if c == "golem":
+            return Ask(
+                f"{h['name']} is {who}'s Iron Golem and cannot be edited, moved, copied, or deleted as an item."
+            )
+        return None
 
     def _from(self, who: str, h: dict) -> str:
         """Where an item `_mine` found is, in words: "Bob's stash", "the hardcore shared stash (tab 2)"."""
@@ -3180,6 +3194,8 @@ class Resolver:
                     h.update(container="equipped", slot=slots[0])
         if not got:
             return Ask(f'{who} has no item matching "{cmd["item"]}".')
+        if all(h.get("container") in ("corpse", "golem") for h in got):
+            return self._tail_ask(who, got[0])
         if len({h["name"] for h in got}) > 1:
             worn = [h for h in got if h.get("container") in ("equipped", "mercenary")]
             if len({h["name"] for h in worn}) == 1:
@@ -3211,7 +3227,9 @@ class Resolver:
                 None,
             )
         if not key:
-            return Ask(f"I could not find {h['name']} on {who} again.")
+            return self._tail_ask(who, h) or Ask(
+                f"I could not find {h['name']} on {who} again."
+            )
         place = "the mercenary" if merc else h.get("container") or "?"
         if h.get("slot") and not merc and len(got) > 1:
             place += f", {h['slot']}"
@@ -4142,8 +4160,9 @@ class Resolver:
                 f"Delete {it['name']} from {who}'s {it['place']} (a backup is kept)",
             )
         if any(not h.get("key") for h in mine):
-            return Ask(
-                f"{mine[0]['name']} is on {who}'s mercenary. I can only delete items the character holds."
+            no_key = next(h for h in mine if not h.get("key"))
+            return self._tail_ask(who, no_key) or Ask(
+                f"{no_key['name']} is on {who}'s mercenary. I can only delete items the character holds."
             )
         if len(mine) > 1 and any(w in words for w in ("both", "all", "every", "each")):
             # "delete both my rings", "delete all my charms": every one of them, each on its own line

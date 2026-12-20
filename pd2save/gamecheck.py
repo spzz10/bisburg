@@ -261,6 +261,22 @@ def character_problems(ch, t: Tables) -> list[str]:
         for it in items:
             out += _item_problems(it, t, where)
         out += _placement_problems(items, t, where)
+    corpse_lists = getattr(ch, "corpse_lists", None)
+    if corpse_lists:
+        corpses_to_check = corpse_lists
+        check_corpse_slots = True
+    else:
+        corpses = getattr(ch, "corpses", None)
+        corpses_to_check = [corpses.items] if corpses and corpses.items else []
+        check_corpse_slots = len(getattr(ch, "corpse_heads", ()) or ()) <= 1
+    for citems in corpses_to_check:
+        for it in citems:
+            out += _item_problems(it, t, "corpse")
+        if check_corpse_slots:
+            out += _placement_problems(citems, t, "corpse")
+    golem_item = getattr(ch, "golem_item", None)
+    if golem_item is not None:
+        out += _item_problems(golem_item, t, "golem")
     out += _belt_problems(ch.items.items, t)
     return list(dict.fromkeys(out))
 

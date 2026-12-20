@@ -175,6 +175,8 @@ def _find_where(r: dict) -> str:
         c = slot if slot.startswith("swap ") else f"equipped {slot}"
     elif c == "mercenary":
         c = f"mercenary {slot}".strip()
+    elif c == "golem":
+        c = "Iron Golem"
     elif c in ("inventory", "stash", "cube"):
         c = f"{c} {at}"
     elif c == "shared":

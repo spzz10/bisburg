@@ -2130,6 +2130,7 @@ const CV = (() => {
       const its = (v.mercenary || {}).items || [], f = its.find((i) => i.where === `equipped ${hit.slot}`) || its.find((i) => i.name === hit.name);
       S.doll = "merc"; S.sel = f ? { owner: "merc", key: f.key } : null;
     }
+    else { S.sel = null; }
   }
   function land(r, hit) {
     let to = r.querySelector(".cv-top");

@@ -318,9 +318,11 @@ class Character:
     items: ItemList
     after_items: bytes  # corpses, mercenary, golem, PD2 tail: kept raw
     corpses: ItemList | None = None
+    corpse_lists: list[list[Item]] = field(default_factory=list)
     merc_items: ItemList | None = None
     tables: Tables | None = field(default=None, repr=False)
     golem: bool = False  # a golem item follows "kf"
+    golem_item: Item | None = None
     pd_tail: bytes = b""  # the PD2 "pd" block at the end (kept raw)
     # where the merc item list sits in after_items ([start, end); start == end: no list)
     merc_span: tuple[int, int] | None = None
@@ -389,8 +391,11 @@ class Character:
         """Parse corpse + mercenary lists. They stay in after_items as bytes; the merc list is
         replaced only through set_merc_items."""
         self.corpses = None
+        self.corpse_lists = []
         self.merc_items = None
         self.merc_span = None
+        self.golem = False
+        self.golem_item = None
         if data[off : off + 2] != b"JM":
             raise SaveFormatError("corpse list header missing")
         n = int.from_bytes(data[off + 2 : off + 4], "little")
@@ -401,6 +406,7 @@ class Character:
             self.corpse_heads.append(bytes(data[p : p + 12]))
             p += 12
             lst, p = parse_item_list(data, p, t)
+            self.corpse_lists.append(list(lst.items))
             corpse_items.extend(lst.items)
         self.corpses = ItemList(b"JM", corpse_items)
         self.corpse_end = p - off
@@ -417,8 +423,9 @@ class Character:
             p += 2
             self.golem = bool(data[p])
             if data[p]:
-                _, p = parse_item(data, p + 1, t)
+                self.golem_item, p = parse_item(data, p + 1, t)
             else:
+                self.golem_item = None
                 p += 1
         rest = data[p:]
         self.pd_tail = bytes(rest)
@@ -555,6 +562,7 @@ class Character:
         self.after_items = new + self.after_items[self.corpse_end :]
         self.corpse_end = len(new)
         self.corpse_heads = self.corpse_heads[:1] if items else []
+        self.corpse_lists = [items] if items else []
         self.corpses = ItemList(b"JM", items)
         if self.merc_span is not None:
             self.merc_span = (self.merc_span[0] + by, self.merc_span[1] + by)
@@ -571,6 +579,7 @@ class Character:
             block = bytearray(data[:4])
             p = 4
             items: list[Item] = []
+            corpse_lists: list[list[Item]] = []
             for _ in range(n):
                 block += data[p : p + 12]
                 p += 12
@@ -578,10 +587,12 @@ class Character:
                 for it in lst.items:
                     fn(it)
                 block += lst.to_bytes()
+                corpse_lists.append(list(lst.items))
                 items.extend(lst.items)
             by = len(block) - p
             self.after_items = bytes(block) + data[p:]
             self.corpse_end = len(block)
+            self.corpse_lists = corpse_lists
             self.corpses = ItemList(b"JM", items)
             if self.merc_span is not None:
                 self.merc_span = (self.merc_span[0] + by, self.merc_span[1] + by)
@@ -595,6 +606,7 @@ class Character:
             return
         golem_it, g_end = parse_item(data, g_off + 3, t)
         fn(golem_it)
+        self.golem_item = golem_it
         self.after_items = data[: g_off + 3] + golem_it.to_bytes() + data[g_end:]
 
     # ------------------------------------------------------------- stats

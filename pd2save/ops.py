@@ -880,6 +880,22 @@ class SaveManager:
                 if m:
                     ch.set_merc_items(ch.merc_items.items)
                 n += m
+            tail = list(ch.corpses.items if ch.corpses else []) + (
+                [ch.golem_item] if ch.golem_item is not None else []
+            )
+            if any(
+                not child.compact and is_gem_or_rune(self.tables, child)
+                for it in tail
+                for child in it.children
+            ):
+                tail_n = 0
+
+                def _compact_one(it: Item) -> None:
+                    nonlocal tail_n
+                    tail_n += compact_socketed_gems(self.tables, [it])
+
+                ch.rewrite_tail_items(_compact_one)
+                n += tail_n
             return (ch.to_bytes() if n else data), n
         except (SaveFormatError, ItemParseError, EOFError, IndexError, ValueError):
             return data, 0
@@ -1458,7 +1474,7 @@ class SaveManager:
         owners: list | None = None,
     ) -> dict:
         """Find anywhere: items matching `query` on every character (inventory, personal stash,
-        cube, worn, belt, mercenary, corpse; socketed items too) and in the shared stashes (the hardcore one
+        cube, worn, belt, mercenary, corpse, Iron Golem; socketed items too) and in the shared stashes (the hardcore one
         as owner "hc shared"), plus their non-zero currency counters. A save whose inside name is not its file's is
         skipped, as op_list does not open it. Read-only, so it works while the game runs; a file
         that does not parse right now (the game may be writing it) is listed in `skipped`.
@@ -1518,6 +1534,10 @@ class SaveManager:
             if ch.corpses:
                 entries += finder.index_items(
                     t, ch.name, ch.corpses.items, None, section="corpse"
+                )
+            if ch.golem_item is not None:
+                entries += finder.index_items(
+                    t, ch.name, [ch.golem_item], None, section="golem"
                 )
         if self._stash_path(
             False
@@ -1815,6 +1835,7 @@ class SaveManager:
             list(ch.items.items)
             + list(ch.merc_items.items if ch.merc_items else [])
             + list(ch.corpses.items if ch.corpses else [])
+            + ([ch.golem_item] if ch.golem_item is not None else [])
         )
         while stack:
             it = stack.pop()

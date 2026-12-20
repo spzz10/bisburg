@@ -225,7 +225,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
 ## Unreleased: Find in saves, under the character list
 
 The search box under the character list looks through every character (inventory, stash, cube, worn, belt,
-mercenary, corpse, socketed items) and both shared stashes, their counters too, and one click on a hit opens its
+mercenary, corpse, Iron Golem, socketed items) and both shared stashes, their counters too, and one click on a hit opens its
 character on the Character tab with the grid, doll or counters it is in and the item picked. A shared stash's hit
 opens the selected character when it plays with that stash, else the first that does (none: the list says so). It
 reads the saves only, so it works while the game runs, and it reads them as the Character tab shows them: with its
