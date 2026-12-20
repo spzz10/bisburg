@@ -1768,7 +1768,7 @@ class SaveManager:
             sources, left = self._own_carry_sources(p, ch)
             carried, unplaced = self._carry(ch, sources)
             left = unplaced + left
-            data = ch.to_bytes()
+            data, _ = self._compact_fillers(p, ch.to_bytes())
             self._validate(p, data)  # never hand out a file the game would refuse
             out.update({"carried": carried, "left_behind": left})
         if format == "d2s":
@@ -1911,9 +1911,8 @@ class SaveManager:
         wherever it fits first (largest items first, then file order). Only the position bits are
         set (DECISIONS 6). Returns (carried, left behind), each in source order."""
         t = self.tables
-        places = [parse_where(w) for w in CARRY_PLACES]
-        if not any(o.code.strip() == "box" for o in ch.items.items):
-            places = [c for c in places if c.page != PAGE_CUBE]
+        all_places = [parse_where(w) for w in CARRY_PLACES]
+        has_cube = any(o.code.strip() == CUBE_CODE for o in ch.items.items)
 
         def size(it: Item) -> tuple[int, int]:
             d = t.item(it.code)
@@ -1931,6 +1930,7 @@ class SaveManager:
         for i in order:
             where, it = sources[i]
             w, h = size(it)
+            is_cube = it.code.strip() == CUBE_CODE
             entry = {
                 "kind": "item",
                 "key": item_key(it),
@@ -1943,6 +1943,12 @@ class SaveManager:
             if it.mode != MODE_STORED:
                 results[i] = ("left", dict(entry, reason="not a stored item"))
                 continue
+            if is_cube and has_cube:
+                results[i] = (
+                    "left",
+                    dict(entry, reason="character already has a Horadric Cube"),
+                )
+                continue
             if any(fw <= w and fh <= h for fw, fh in full):
                 results[i] = (
                     "left",
@@ -1953,6 +1959,11 @@ class SaveManager:
                 )
                 continue
             moved = it.copy()
+            places = [
+                c
+                for c in all_places
+                if c.page != PAGE_CUBE or (has_cube and not is_cube)
+            ]
             for c in places:
                 try:
                     x, y = self._free_slot(ch.items.items, c, moved, ch.class_id)
@@ -1960,6 +1971,9 @@ class SaveManager:
                     continue
                 moved.set_position(c.mode, c.location, x, y, c.page)
                 ch.items.items.append(moved)
+                if is_cube and not has_cube:
+                    has_cube = True
+                    full.clear()
                 results[i] = ("carried", dict(entry, to=f"{c.label} ({x},{y})"))
                 if note := self._charm_note(moved):
                     results[i][1]["note"] = note
@@ -4146,8 +4160,9 @@ class SaveManager:
         """Convert an armory character in memory: the report, and the .d2s as it would be written
         (base64). Nothing is written; the same input gives the same bytes as import_character."""
         ch, report, chosen = self._armory_build(armory, name, difficulty, pd2tools)
-        data = ch.to_bytes()
-        self._validate(self.save_dir / f"{chosen}.d2s", data)
+        dst = self.save_dir / f"{chosen}.d2s"
+        data, _ = self._compact_fillers(dst, ch.to_bytes())
+        self._validate(dst, data)
         report.update(
             name=chosen,
             file=f"{chosen}.d2s",
@@ -4390,11 +4405,22 @@ class SaveManager:
                         self._gold_left(ps.gold, f"their PlugY shared stash ({pname})")
                     )
                 sent.append(pname)
-        taken = {f.stem for f in self.save_dir.glob("*.d2s")}
+        taken = self._names_not_free()
         wanted = name if name else ch.name
         validate_name(wanted)
         free = armory_mod.free_name(wanted, taken)
-        if name and free.lower() != name.lower():
+        if name and name.lower() in {n.lower() for n in taken}:
+            if name.upper() in WINDOWS_NAMES:
+                raise Refused(
+                    f"{name} is a name Windows keeps for itself; a free name is {free}"
+                )
+            if not self._char_path(
+                name, must_exist=False
+            ).exists() and self.has_backups(f"{name}.d2s"):
+                raise Refused(
+                    f"BISburg keeps copies of a deleted character called {name}, which "
+                    f"Backups would put back over this one; a free name is {free}"
+                )
             raise Refused(f"{name}.d2s already exists; a free name is {free}")
         report = {
             "original_name": ch.name,
@@ -4417,8 +4443,9 @@ class SaveManager:
         """Read-only: check another player's files and show what import_file would write (the
         .d2s as base64); nothing is written."""
         ch, report = self._upload_build(files, name)
-        data = ch.to_bytes()
-        self._validate(self.save_dir / report["file"], data)
+        dst = self.save_dir / report["file"]
+        data, _ = self._compact_fillers(dst, ch.to_bytes())
+        self._validate(dst, data)
         report.update(
             character=self._char_summary(ch),
             size=len(data),
@@ -4432,9 +4459,7 @@ class SaveManager:
         name gets _II, _III...; a taken `name` is refused. Items from the stash files go into the new
         character where they fit (their stash files are never written here). Written by _commit."""
         ch, report = self._upload_build(files, name)
-        dst = self._char_path(report["name"], must_exist=False)
-        if dst.exists():  # free_name just said it was free; never overwrite even so
-            raise Refused(f"{dst.name} already exists")
+        dst = self._new_char_path(report["name"])
         res = self._save_char(
             dst, ch, "import_file", {"name": report["name"], "sent": report["sent"]}
         )
