@@ -2857,6 +2857,7 @@ class Resolver:
             said = ", ".join(lines) + (
                 f"; other rolls {said.split()[0]}" if rest else ""
             )
+        corr = None
         if want is not None:
             outs = [c for c in pv.get("corruptions") or [] if c.get("forgeable")]
             if not outs:
@@ -2866,10 +2867,10 @@ class Resolver:
             )
             if isinstance(o, Ask):
                 return o
-            c, fixed = o
-            spec["corruption"] = c["id"]
+            corr, corr_rolls = o
+            fixed = {**fixed, **corr_rolls}
+            spec["corruption"] = corr["id"]
             pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
-            said += ", corrupted: " + _outcome_lines(c, fixed)
         rolls = dict(fixed)
         for r in pv.get("rolls") or []:
             if (
@@ -2883,6 +2884,10 @@ class Resolver:
                 r
             ):  # a skill or class picked stays as it is
                 rolls[r["key"]] = lo if r.get("value") == hi else hi
+        if corr is not None:
+            if rolls != fixed:
+                pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=rolls)})
+            said += ", corrupted: " + _outcome_lines(corr, rolls, pv.get("rolls"))
         if rolls:
             spec["rolls"] = rolls
         return spec, named + said
@@ -3607,7 +3612,8 @@ class Resolver:
             who,
             it,
             p2["changes"],
-            f"Corrupt {it['name']} ({self._at(who, it)}): " + _outcome_lines(c, rolls),
+            f"Corrupt {it['name']} ({self._at(who, it)}): "
+            + _outcome_lines(c, rolls, p2.get("rolls")),
         )
 
     def _c_edit(self, cmd, selected):
@@ -4948,12 +4954,29 @@ def left_out(every: list | None) -> tuple[float, str]:
     return round(sum(float(o.get("chance") or 0) for o in gone), 2), what
 
 
-def _outcome_lines(c: dict, rolls: dict) -> str:
+def _outcome_lines(c: dict, rolls: dict, pv_rolls: list[dict] | None = None) -> str:
     """A corruption outcome's own lines (what it adds, not the item's new totals), with the values it rolled."""
+    pv_map = {
+        r["key"]: r
+        for r in (pv_rolls or [])
+        if isinstance(r, dict) and r.get("key") and r.get("line")
+    }
+    base = (
+        charview._rolled_outcome_lines(c, pv_map)
+        if pv_map
+        else [tooltip.clean(y) for y in c.get("lines") or []]
+    )
+    fallback = [
+        r
+        for r in c.get("rolls") or []
+        if r.get("key") in rolls and r["key"] not in pv_map
+    ]
+    if not fallback:
+        return "; ".join(base) or "no change"
     out = []
-    for line in c.get("lines") or []:
-        for r in c.get("rolls") or []:
-            if r.get("line") == line and r["key"] in rolls:
+    for line in base:
+        for r in fallback:
+            if r.get("line") and tooltip.clean(r["line"]) == line:
                 # the value the line shows: pd2save's perfect roll (a drawback's smaller magnitude, Vitality
                 # -20 of -30..-20); the larger magnitude only for an outcome listed without it
                 perfect = (
