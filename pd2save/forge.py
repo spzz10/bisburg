@@ -709,6 +709,68 @@ def can_be_ethereal(t: Tables, code: str) -> bool:
     return bool(d) and gear(t, code) and not d.nodurability and d.durability > 0
 
 
+def can_be_ethereal_at_quality(
+    t: Tables,
+    code: str,
+    quality: int,
+    unique_id: int | None = -1,
+    set_id: int | None = -1,
+    *,
+    runeword: bool = False,
+) -> bool:
+    """Whether an item of `code` and `quality` can be ethereal: either its base can drop ethereal
+    (`can_be_ethereal`), or it is a set, rare, unique or crafted (non-runeword) item whose
+    `CubeMain.txt` upgrade chain reaches `code` from an ethereal lower tier (such as an upgraded
+    Phase Blade)."""
+    code = str(code or "").strip()
+    if quality == 1 or not gear(t, code):
+        return False
+    if can_be_ethereal(t, code):
+        return True
+    if runeword or quality not in (5, 6, 7, 8):
+        return False
+    if quality in (5, 7):
+        uid = -1 if unique_id is None else unique_id
+        sid = -1 if set_id is None else set_id
+        own = upgraded_from(t, quality, uid, sid, code)
+        if own is None or not can_be_ethereal(t, own):
+            return False
+        probe = {
+            "code": own,
+            "quality": quality,
+            "sockets": 0,
+            "ethereal": True,
+            "runeword": False,
+            "unique_id": uid if quality == 7 else None,
+            "set_id": sid if quality == 5 else None,
+        }
+        try:
+            upgrade_steps(t, probe, code)
+            return True
+        except ForgeError:
+            return False
+    d = t.item(code)
+    tiers = list(d.tiers) if d else []
+    if code not in tiers:
+        return False
+    for lo in tiers[: tiers.index(code)]:
+        if not can_be_ethereal(t, lo):
+            continue
+        probe = {
+            "code": lo,
+            "quality": quality,
+            "sockets": 0,
+            "ethereal": True,
+            "runeword": False,
+        }
+        try:
+            upgrade_steps(t, probe, code)
+            return True
+        except ForgeError:
+            continue
+    return False
+
+
 def affix_level(t: Tables, code: str, ilvl: int) -> int:
     """ITEMS_ComputeCraftedMagicAffixLevel (D2MOO D2Game ItemsMagic.cpp)."""
     d = t.item(code)
@@ -1172,11 +1234,11 @@ def _output_parts(r: dict) -> list[str]:
 
 
 def upgrade_recipe(t: Tables, it: dict) -> int | None:
-    """The CubeMain row that upgrades this unique or set item one tier, or None. The cube takes the
-    first enabled row, in file order, that takes the item; an upgrade row's output is "useitem" with
-    the flag "exc" or "eli" (D2MOO D2Game PlrTrade.cpp: the item keeps its stats and gets the base's
-    ubercode / ultracode)."""
-    if it.get("quality") not in (5, 7) or it.get("runeword"):
+    """The CubeMain row that upgrades this set, rare, unique or crafted item one tier, or None. The
+    cube takes the first enabled row, in file order, that takes the item; an upgrade row's output is
+    "useitem" with the flag "exc" or "eli" (D2MOO D2Game PlrTrade.cpp: the item keeps its stats and
+    gets the base's ubercode / ultracode)."""
+    if it.get("quality") not in (5, 6, 7, 8) or it.get("runeword"):
         return None
     for i, r in enumerate(_cube(t)):
         if r.get("enabled", "").strip() != "1":
@@ -1217,10 +1279,13 @@ def upgrade_steps(t: Tables, it: dict, target: str) -> list[dict]:
     while cur["code"] != target:
         row = upgrade_recipe(t, cur)
         if row is None:
+            qlabel = {5: "set", 6: "rare", 7: "unique", 8: "crafted"}.get(
+                cur.get("quality"), "item"
+            )
             raise ForgeError(
                 f"no cube recipe of the installed build upgrades a "
                 f"{tooltip.clean(t.item_name(cur['code'])) or cur['code']} "
-                f"{'unique' if cur['quality'] == 7 else 'set'} item"
+                f"{qlabel} item"
             )
         r = _cube(t)[row]
         if r.get("op", "").strip():
@@ -2463,7 +2528,14 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
         )
     bdef = t.item(code)
     is_weapon = t.is_type(code, "weap")
-    if eth and not can_be_ethereal(t, code):
+    if eth and not can_be_ethereal_at_quality(
+        t,
+        code,
+        fields["quality"],
+        fields.get("unique_id", -1),
+        fields.get("set_id", -1),
+        runeword=fields.get("rw_id") is not None,
+    ):
         raise ForgeError(f"{tooltip.clean(t.item_name(code))} cannot be ethereal")
     norm["ilvl"] = ilvl
 
@@ -2491,7 +2563,14 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
     ]
     rw_stats = _apply(t, rw_props, vals, bdef, is_weapon, ilvl, state, pl)
     if state.get("ethereal"):
-        if not can_be_ethereal(t, code):
+        if not can_be_ethereal_at_quality(
+            t,
+            code,
+            fields["quality"],
+            fields.get("unique_id", -1),
+            fields.get("set_id", -1),
+            runeword=fields.get("rw_id") is not None,
+        ):
             raise ForgeError(
                 "this item's own ethereal property needs a base with durability"
             )

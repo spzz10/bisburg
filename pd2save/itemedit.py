@@ -1342,13 +1342,24 @@ def personalize_why(t: Tables, dec: Decoded) -> str | None:
 def ethereal_why(t: Tables, dec: Decoded, src: Source, want: bool) -> str | None:
     """Why ethereal cannot be turned on (`want`) or off, or None. Set items may be ethereal: PD2 removes the stock
     quality-5 skip of the ethereal roll (D2Game 6FC2EBF7, brain ethereal-roll-set-items-and-plus-25-percent,
-    D583.1), so the base decides, as in the forge (set rings and amulets have no durability)."""
+    D583.1), so the base and cube upgrade path decide, as in the forge (set rings and amulets have no durability)."""
     if dec.quality == 1:
         return "inferior items are never ethereal"
-    if not fg.can_be_ethereal(t, dec.code):
-        return "only weapons and armour with durability can be ethereal"
-    if not want and _always_ethereal(t, src):
-        return "this item is always ethereal (its own ethereal property)"
+    if want:
+        if not fg.can_be_ethereal_at_quality(
+            t,
+            dec.code,
+            dec.quality,
+            dec.unique_id,
+            dec.set_id,
+            runeword=dec.runeword_id >= 0,
+        ):
+            return "only weapons and armour with durability can be ethereal"
+    else:
+        if not fg.gear(t, dec.code):
+            return "only weapons and armour with durability can be ethereal"
+        if _always_ethereal(t, src):
+            return "this item is always ethereal (its own ethereal property)"
     return None
 
 
