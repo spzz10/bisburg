@@ -3639,8 +3639,12 @@ class Resolver:
         it = self._edit_item(cmd, who)
         if isinstance(
             it, Ask
-        ):  # "the shako in the shared stash" is that one: never a new one instead
-            return it if self._says_shared() else (self._as_new(cmd, selected) or it)
+        ):  # "the shako in the shared stash", a corpse/golem item, or a choice of copies: never a new one instead
+            return (
+                it
+                if self._says_shared() or "no item matching" not in it.question
+                else (self._as_new(cmd, selected) or it)
+            )
         pv = self.mgr.run(
             "item_edit_preview",
             {"owner": it["owner"], "key": it["key"], "merc": it["merc"]},
