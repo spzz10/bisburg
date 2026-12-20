@@ -34,10 +34,17 @@ from __future__ import annotations
 from typing import Iterable
 
 from .bits import get_bits
-from .items import EQUIP_SLOTS, FLAG_ETHEREAL, ITEM_VERSION, MODE_BELT, MODE_EQUIPPED, MODE_SOCKET
+from .items import (
+    EQUIP_SLOTS,
+    FLAG_ETHEREAL,
+    ITEM_VERSION,
+    MODE_BELT,
+    MODE_EQUIPPED,
+    MODE_SOCKET,
+)
 from .tables import Tables
 
-NEVER_SAVED = ("corruptor",)   # stats the game drops before it saves an item
+NEVER_SAVED = ("corruptor",)  # stats the game drops before it saves an item
 # The most of a .d2s the game reads (D2Game 6FC762CB, PD2's 131,072 for the stock 8,192; build d966904eb5022c2e)
 MAX_CHARACTER_FILE = 131_072
 
@@ -45,7 +52,9 @@ MAX_CHARACTER_FILE = 131_072
 def file_size_problems(data: bytes) -> list[str]:
     """[] when the game reads the whole character file; else why it would not load it."""
     if len(data) > MAX_CHARACTER_FILE:
-        return [f"the file would be {len(data):,} bytes and the game reads at most {MAX_CHARACTER_FILE:,}"]
+        return [
+            f"the file would be {len(data):,} bytes and the game reads at most {MAX_CHARACTER_FILE:,}"
+        ]
     return []
 
 
@@ -68,6 +77,7 @@ def _name(it, t: Tables) -> str:
 class _Name:
     """An item's name in a problem message (`_name`), worked out the first time a message is written with it and
     kept (D982.2): naming an item is most of a tooltip's work, and a character the game would load needs none."""
+
     __slots__ = ("it", "t", "text")
 
     def __init__(self, it, t: Tables) -> None:
@@ -87,12 +97,18 @@ def _stat_values(it) -> dict:
     for s in getattr(it, "stats", None) or []:
         name = s.get("stat") if isinstance(s, dict) else getattr(s, "stat", None)
         if name:
-            out.setdefault(str(name), s.get("value") if isinstance(s, dict) else getattr(s, "value", None))
+            out.setdefault(
+                str(name),
+                s.get("value") if isinstance(s, dict) else getattr(s, "value", None),
+            )
     return out
 
 
 def _desecration_problems(it, t: Tables, nm: "_Name | str", where: str) -> list[str]:
-    from . import forge   # forge imports armory, which imports items; keep this module light to load
+    from . import (
+        forge,
+    )  # forge imports armory, which imports items; keep this module light to load
+
     vals = _stat_values(it)
     out = []
     if "desecrator" in vals and "desecrated" not in vals:
@@ -105,36 +121,61 @@ def _desecration_problems(it, t: Tables, nm: "_Name | str", where: str) -> list[
     if "corrupted" not in vals:
         out.append(f"{nm} ({where}) is desecrated but not corrupted")
     if "desecrator" not in vals:
-        out.append(f"{nm} ({where}) is desecrated without desecrator, which the game keeps")
+        out.append(
+            f"{nm} ({where}) is desecrated without desecrator, which the game keeps"
+        )
     rows = forge.desecration_rows(t)
-    done = {forge._i(forge._cube(t)[i].get(f"mod {n} min")) for i in rows for n in range(1, 6)
-            if forge._cube(t)[i].get(f"mod {n}", "").strip() == "corruptnum"}
+    done = {
+        forge._i(forge._cube(t)[i].get(f"mod {n} min"))
+        for i in rows
+        for n in range(1, 6)
+        if forge._cube(t)[i].get(f"mod {n}", "").strip() == "corruptnum"
+    }
     if rows and vals.get("desecrator") in done:
         ids = {forge._corrupt_value(forge._cube(t)[i]) for i in rows}
         if vals["desecrated"] not in ids:
-            out.append(f"{nm} ({where}) is desecrated with outcome {vals['desecrated']}, which no desecration "
-                       "gives")
+            out.append(
+                f"{nm} ({where}) is desecrated with outcome {vals['desecrated']}, which no desecration "
+                "gives"
+            )
     return out
 
 
 def _base_problems(it, t: Tables, nm: "_Name | str", where: str) -> list[str]:
     from . import forge
+
     q = getattr(it, "quality", None)
     code = str(getattr(it, "code", "") or "").strip()
-    own = forge.upgraded_from(t, q, getattr(it, "unique_id", -1), getattr(it, "set_id", -1), code) \
-        if q in (5, 7) else None
+    own = (
+        forge.upgraded_from(
+            t, q, getattr(it, "unique_id", -1), getattr(it, "set_id", -1), code
+        )
+        if q in (5, 7)
+        else None
+    )
     if not own or t.item(own) is None:
         return []
     raw = getattr(it, "raw", None)
-    if not raw or get_bits(bytes(raw), 48, 10) not in (103, ITEM_VERSION):   # 103: built before D632.2
-        return []   # an older season's item: its row id may name another row in these tables
-    probe = {"code": own, "quality": q, "sockets": 0, "runeword": False,
-             "ethereal": bool(getattr(it, "flag", lambda b: False)(FLAG_ETHEREAL)),
-             "unique_id": getattr(it, "unique_id", -1), "set_id": getattr(it, "set_id", -1)}
+    if not raw or get_bits(bytes(raw), 48, 10) not in (
+        103,
+        ITEM_VERSION,
+    ):  # 103: built before D632.2
+        return []  # an older season's item: its row id may name another row in these tables
+    probe = {
+        "code": own,
+        "quality": q,
+        "sockets": 0,
+        "runeword": False,
+        "ethereal": bool(getattr(it, "flag", lambda b: False)(FLAG_ETHEREAL)),
+        "unique_id": getattr(it, "unique_id", -1),
+        "set_id": getattr(it, "set_id", -1),
+    }
     try:
         forge.upgrade_steps(t, probe, code)
     except forge.ForgeError as e:
-        return [f"{nm} ({where}) is on a {code}, which the game does not make from its own {own}: {e}"]
+        return [
+            f"{nm} ({where}) is on a {code}, which the game does not make from its own {own}: {e}"
+        ]
     return []
 
 
@@ -145,18 +186,25 @@ def _item_problems(it, t: Tables, where: str, inside: bool = False) -> list[str]
     nm = _Name(it, t)
     bad = [s for s in _stat_names(it) if s in NEVER_SAVED]
     if bad:
-        out.append(f"{nm} ({where}) carries {', '.join(bad)}, which the game never saves")
+        out.append(
+            f"{nm} ({where}) carries {', '.join(bad)}, which the game never saves"
+        )
     out += _desecration_problems(it, t, nm, where)
     out += _base_problems(it, t, nm, where)
     kids = list(getattr(it, "children", None) or [])
     socks = int(getattr(it, "sockets", None) or 0)
     if len(kids) > socks:
-        out.append(f"{nm} ({where}) holds {len(kids)} socketed items in {socks} sockets")
+        out.append(
+            f"{nm} ({where}) holds {len(kids)} socketed items in {socks} sockets"
+        )
     for c in kids:
         if getattr(c, "mode", MODE_SOCKET) != MODE_SOCKET:
             out.append(f"{_name(c, t)} in {nm} ({where}) is not in socket mode")
-        out += [p.replace(f"({where})", f"(socketed in {nm})") for p in _item_problems(c, t, where, True)
-                if "carries" in p or "desecrat" in p]
+        out += [
+            p.replace(f"({where})", f"(socketed in {nm})")
+            for p in _item_problems(c, t, where, True)
+            if "carries" in p or "desecrat" in p
+        ]
     if not inside and getattr(it, "mode", None) == MODE_SOCKET:
         out.append(f"{nm} ({where}) is in socket mode but not inside an item")
     return out
@@ -169,7 +217,9 @@ def _placement_problems(items: Iterable, t: Tables, where: str) -> list[str]:
         if mode == MODE_EQUIPPED:
             key = getattr(it, "location", None)
             if key in slots:
-                out.append(f"two items in one equipment slot ({where}): {slots[key]} and {_name(it, t)}")
+                out.append(
+                    f"two items in one equipment slot ({where}): {slots[key]} and {_name(it, t)}"
+                )
             slots[key] = _Name(it, t)
     return out
 
@@ -178,8 +228,15 @@ def _belt_problems(items: list, t: Tables) -> list[str]:
     belt = [it for it in items if getattr(it, "mode", None) == MODE_BELT]
     if not belt:
         return []
-    worn = next((it for it in items if getattr(it, "mode", None) == MODE_EQUIPPED
-                 and getattr(it, "location", None) == EQUIP_SLOTS.index("belt")), None)
+    worn = next(
+        (
+            it
+            for it in items
+            if getattr(it, "mode", None) == MODE_EQUIPPED
+            and getattr(it, "location", None) == EQUIP_SLOTS.index("belt")
+        ),
+        None,
+    )
     boxes = t.belt_boxes(worn.code if worn else None)
     out, seen = [], {}
     for it in belt:
@@ -214,6 +271,9 @@ def stash_problems(stash, t: Tables) -> list[str]:
         out += _item_problems(it, t, "shared stash")
     if getattr(stash, "version", None) == 3:
         top = stash.counter_max()
-        out += [f"{n} {code} in the stash's counter; the game keeps at most {top}"
-                for code, n in stash.currency().items() if n > top]
+        out += [
+            f"{n} {code} in the stash's counter; the game keeps at most {top}"
+            for code, n in stash.currency().items()
+            if n > top
+        ]
     return list(dict.fromkeys(out))

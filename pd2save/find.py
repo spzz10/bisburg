@@ -16,8 +16,19 @@ With a roll filter the query may be empty: every item that passes.
 
 from __future__ import annotations
 
-from .items import (EQUIP_SLOTS, FLAG_ETHEREAL, FLAG_RUNEWORD, MODE_BELT, MODE_EQUIPPED, MODE_STORED,
-                    PAGE_CUBE, PAGE_INVENTORY, PAGE_STASH, QUALITY, Item)
+from .items import (
+    EQUIP_SLOTS,
+    FLAG_ETHEREAL,
+    FLAG_RUNEWORD,
+    MODE_BELT,
+    MODE_EQUIPPED,
+    MODE_STORED,
+    PAGE_CUBE,
+    PAGE_INVENTORY,
+    PAGE_STASH,
+    QUALITY,
+    Item,
+)
 from .tooltip import clean
 
 MAX_RESULTS = 300
@@ -49,10 +60,18 @@ def _place(it: Item, shared: bool, section: str) -> dict:
     if it.mode == MODE_STORED:
         if shared:
             return {"container": "shared", "tab": it.location, "x": it.x, "y": it.y}
-        return {"container": _CONTAINERS.get(it.page, f"page {it.page}"), "x": it.x, "y": it.y}
+        return {
+            "container": _CONTAINERS.get(it.page, f"page {it.page}"),
+            "x": it.x,
+            "y": it.y,
+        }
     if it.mode == MODE_EQUIPPED:
-        return {"container": "equipped",
-                "slot": EQUIP_SLOTS[it.location] if it.location < len(EQUIP_SLOTS) else str(it.location)}
+        return {
+            "container": "equipped",
+            "slot": EQUIP_SLOTS[it.location]
+            if it.location < len(EQUIP_SLOTS)
+            else str(it.location),
+        }
     if it.mode == MODE_BELT:
         return {"container": "belt", "x": it.x}
     return {"container": f"mode {it.mode}"}
@@ -62,8 +81,12 @@ def _entry(t, it: Item) -> dict:
     base = clean(t.item_name(it.code)) if it.code else ""
     name = clean(it._name(t, base))
     bdef = t.item(it.code) if it.code else None
-    e = {"code": it.code.strip(), "name": name, "base": base,
-         "quality": "normal" if it.compact else QUALITY.get(it.quality, "")}
+    e = {
+        "code": it.code.strip(),
+        "name": name,
+        "base": base,
+        "quality": "normal" if it.compact else QUALITY.get(it.quality, ""),
+    }
     if it.flag(FLAG_RUNEWORD):
         e["quality"] = "runeword"
     if it.flag(FLAG_ETHEREAL):
@@ -75,20 +98,39 @@ def _entry(t, it: Item) -> dict:
     return e
 
 
-def index_items(t, owner: str, items: list[Item], keys: list[str] | None, shared: bool = False,
-                section: str = "items", level: int | None = None) -> list[dict]:
+def index_items(
+    t,
+    owner: str,
+    items: list[Item],
+    keys: list[str] | None,
+    shared: bool = False,
+    section: str = "items",
+    level: int | None = None,
+) -> list[dict]:
     """Entries for one item list. `keys` are the web/bot item keys (ops.item_keys) for the
     main list, None for the mercenary and corpse lists (not selectable). `level`: the owner's
     level, for per-level lines (None for the shared stash and the mercenary)."""
     out = []
     for i, it in enumerate(items):
-        e = dict(_entry(t, it), owner=owner, **_place(it, shared, section), _item=it, _level=level)
+        e = dict(
+            _entry(t, it),
+            owner=owner,
+            **_place(it, shared, section),
+            _item=it,
+            _level=level,
+        )
         if keys is not None:
             e["key"] = keys[i]
         out.append(e)
         for child in it.children:
-            c = dict(_entry(t, child), owner=owner, **_place(it, shared, section),
-                     socketed_in=e["name"], _item=child, _level=None)
+            c = dict(
+                _entry(t, child),
+                owner=owner,
+                **_place(it, shared, section),
+                socketed_in=e["name"],
+                _item=child,
+                _level=None,
+            )
             if keys is not None:
                 c["key"] = keys[i]  # the parent: that is what the grid can select
             out.append(c)
@@ -102,10 +144,19 @@ def index_currency(t, counts: dict[str, int], owner: str = "shared") -> list[dic
     for code, n in counts.items():
         if n:
             d = t.item(code)
-            out.append({"code": code, "name": clean(t.item_name(code)), "quality": "normal",
-                        "owner": owner, "container": "currency", "count": n,
-                        "w": d.width if d else 1, "h": d.height if d else 1,
-                        "inv": d.invfile if d else ""})
+            out.append(
+                {
+                    "code": code,
+                    "name": clean(t.item_name(code)),
+                    "quality": "normal",
+                    "owner": owner,
+                    "container": "currency",
+                    "count": n,
+                    "w": d.width if d else 1,
+                    "h": d.height if d else 1,
+                    "inv": d.invfile if d else "",
+                }
+            )
     return out
 
 
@@ -113,7 +164,11 @@ def _score(e: dict, q: list[str], qs: str) -> int | None:
     """None = no match; lower = better: exact name, name starts with the query, all words in the
     name, words found in base/code/quality only."""
     name_words = _words(e["name"])
-    hay = name_words + _words(e.get("base", "")) + [e["code"].lower(), e.get("quality", "")]
+    hay = (
+        name_words
+        + _words(e.get("base", ""))
+        + [e["code"].lower(), e.get("quality", "")]
+    )
     if not all(any(h.startswith(w) for h in hay) for w in q):
         return None
     name = e["name"].lower()
@@ -140,7 +195,9 @@ def _rolls(t, e: dict) -> None:
     for ln, r in zip(shown.get("lines") or [], rq.get("line_rolls") or []):
         if r:
             lines.append(dict(r, line=ln))
-    for n, (grp, rr) in enumerate(zip(shown.get("set_lines") or [], rq.get("set_line_rolls") or []), 1):
+    for n, (grp, rr) in enumerate(
+        zip(shown.get("set_lines") or [], rq.get("set_line_rolls") or []), 1
+    ):
         for ln, r in zip(grp, rr):
             if r:
                 lines.append(dict(r, line=f"Set bonus {n}: {ln}"))
@@ -166,8 +223,15 @@ def _public(e: dict) -> dict:
     return {k: v for k, v in e.items() if not k.startswith("_")}
 
 
-def search(entries: list[dict], query: str, limit: int = MAX_RESULTS, t=None, sort: str = "match",
-           rolls: str = "any", owners=None) -> dict:
+def search(
+    entries: list[dict],
+    query: str,
+    limit: int = MAX_RESULTS,
+    t=None,
+    sort: str = "match",
+    rolls: str = "any",
+    owners=None,
+) -> dict:
     """Matches, best first; equal scores keep owner, then the order the items are stored in. With
     tables `t` the matches carry their roll lines; `sort` "best"/"worst" orders by roll quality (items
     without a variable roll last), `rolls` filters (see the module doc). `owners`: only these owners'
@@ -191,7 +255,11 @@ def search(entries: list[dict], query: str, limit: int = MAX_RESULTS, t=None, so
         hits.append((s, e["owner"].lower(), n, e))
     if sort in ("best", "worst"):
         sign = -1 if sort == "best" else 1
-        hits.sort(key=lambda h: ("roll_quality" not in h[3], sign * h[3].get("roll_quality", 0)) + h[:3])
+        hits.sort(
+            key=lambda h: (
+                ("roll_quality" not in h[3], sign * h[3].get("roll_quality", 0)) + h[:3]
+            )
+        )
     else:
         hits.sort(key=lambda h: h[:3])
     if owners is None:
