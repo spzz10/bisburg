@@ -329,6 +329,51 @@ class TestNewCharacter(unittest.TestCase):
         marks = merc_marks(self.view())
         self.assertEqual(marks, [("Light Bolts", "no crossbow in the other hand")])
 
+    def test_mercenary_bow_swap_keeps_quiver_dexterity(self):
+        self.mgr.run("set_mercenary", {"name": self.name, "type": 0, "level": 70})
+        # without the quiver, a Matriarchal Bow (187 Dex) is above the level-70 Rogue's 179 Dex
+        with self.assertRaisesRegex(
+            Refused, "needs dexterity 187; the mercenary has 179"
+        ):
+            self.mgr.run("merc_equip", {"name": self.name, "code": "amb"})
+        # Swiftwind Needle (+25 Dex arrow quiver) stays paired across a bow swap
+        quiver = {"quality": "unique", "id": self.unique("Swiftwind Needle")}
+        self.mgr.run("merc_equip", {"name": self.name, "forge": quiver})
+        self.mgr.run("merc_equip", {"name": self.name, "code": "sbw"})
+        self.mgr.run("merc_equip", {"name": self.name, "code": "amb"})
+        ch, _st = self.merc_state()
+        by_loc = {o.location: o for o in ch.merc_items.items if o.mode == MODE_EQUIPPED}
+        self.assertEqual(by_loc[mercmod.RIGHT].code.strip(), "amb")
+        self.assertEqual(by_loc[mercmod.LEFT].unique_id, quiver["id"])
+        self.assertEqual([why for _n, why in merc_marks(self.view())], [None, None])
+        # op_merc_rank's check keeps amb-style bows when the +25 Dex quiver is worn
+        # (level 71 Rogue has 181 Dex: Bloodraven's Charge needs level 71 and 187 Dex)
+        self.mgr.run("set_skills", {"name": self.name, "skills": {"Sacrifice": 1}})
+        self.mgr.run("set_mercenary", {"name": self.name, "type": 0, "level": 71})
+        ranked_with = self.mgr.run("merc_rank", {"name": self.name, "slot": "weapon"})
+        dex_left = [
+            lo for lo in ranked_with["left_out"] if "needs more dexterity" in lo["why"]
+        ]
+        self.assertEqual(dex_left, [])
+        self.mgr.run("merc_unequip", {"name": self.name, "slot": "left hand"})
+        ranked_without = self.mgr.run(
+            "merc_rank", {"name": self.name, "slot": "weapon"}
+        )
+        dex_without = next(
+            (
+                lo
+                for lo in ranked_without["left_out"]
+                if lo["why"] == "needs more dexterity than the mercenary's 181"
+            ),
+            None,
+        )
+        self.assertIsNotNone(dex_without)
+        self.assertTrue(
+            any("Matriarchal Bow" in ex for ex in dex_without["examples"]),
+            dex_without,
+        )
+        self.assertEqual(ranked_with["measured"], ranked_without["measured"] + 1)
+
 
 # ---------------------------------------------------------------- no test data needed
 PERLEVEL = "item_strength_perlevel"
@@ -474,6 +519,43 @@ class TestMercHave(unittest.TestCase):
             charview._merc_inactive(self.t, merc, [hat, worn_out]),
             {1: "the item is broken"},
         )
+
+    def test_check_item_pairs_quiver_with_bow_and_rejects_crossbow(self):
+        t = self.t
+        t.type_equiv.update(
+            {"bow": ("weap",), "xbow": ("weap",), "bowq": (), "xboq": ()}
+        )
+        t.type_row.update(
+            {
+                "bow": {"Code": "bow", "ItemType": "Bow", "Shoots": "bowq"},
+                "xbow": {"Code": "xbow", "ItemType": "Crossbow", "Shoots": "xboq"},
+                "bowq": {"Code": "bowq", "ItemType": "Arrows", "Quiver": "bow"},
+                "xboq": {"Code": "xboq", "ItemType": "Bolts", "Quiver": "xbow"},
+            }
+        )
+        for code, ty, kind, reqdex in (
+            ("bow", "bow", "weapon", 50),
+            ("xbo", "xbow", "weapon", 50),
+            ("aqv", "bowq", "misc", 0),
+        ):
+            d = _base(code, ty)
+            d.kind, d.reqdex, d.twohanded = kind, reqdex, (kind == "weapon")
+            t.items[code] = d
+        quiver = mini_item("aqv", mercmod.LEFT, [plus("dexterity", 15)])
+        bow = mini_item("bow", 0, [])
+        xbow = mini_item("xbo", 0, [])
+        self_bow = mini_item("bow", 0, [plus("dexterity", 15)])
+        self.assertEqual(
+            mercmod.check_item(t, 1, 10, self.STATS, bow, [quiver]), mercmod.RIGHT
+        )
+        with self.assertRaisesRegex(
+            mercmod.MercError, "needs dexterity 50; the mercenary has 40"
+        ):
+            mercmod.check_item(t, 1, 10, self.STATS, xbow, [quiver])
+        with self.assertRaisesRegex(
+            mercmod.MercError, "needs dexterity 50; the mercenary has 40"
+        ):
+            mercmod.check_item(t, 1, 10, self.STATS, self_bow, [])
 
 
 if __name__ == "__main__":

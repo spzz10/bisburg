@@ -602,7 +602,8 @@ def check_item(
     `others`: the merc's other worn items (what merc_have counts of them: their strength and dexterity
     with sockets, per-level stats and the set bonuses that are on, after the game's refresh takes off
     the ones whose own requirements are unmet; broken or unidentified ones give none; auras are not
-    counted)."""
+    counted). Unlike `worn_problems` (which `merc_equip` and `merc_rank` use), this does not count
+    `it`'s own stats or set bonuses toward its own requirements."""
     why = _intrinsic_problem(t, act, it, check_slot=False)
     if why:
         raise MercError(why)
