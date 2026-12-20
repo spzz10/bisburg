@@ -34,18 +34,25 @@ PLUGY_PERSONAL_MAGIC = b"CSTM"
 PLUGY_SHARED_MAGIC = b"SSS\0"
 PAGE_TAG = b"ST"
 LIST_TAG = b"JM"
-MAX_PLUGY_PAGES = 10000  # PlugY's own page limit is far below this; a bigger count is a broken file
+MAX_PLUGY_PAGES = (
+    10000  # PlugY's own page limit is far below this; a bigger count is a broken file
+)
 
 # What another player may send (Discord attachments, or the members of one zip).
-UPLOAD_KINDS = {".d2s": "character", ".d2x": "plugy_personal", ".sss": "plugy_shared",
-                ".stash": "pd2_shared", ".zip": "zip"}
+UPLOAD_KINDS = {
+    ".d2s": "character",
+    ".d2x": "plugy_personal",
+    ".sss": "plugy_shared",
+    ".stash": "pd2_shared",
+    ".zip": "zip",
+}
 # PD2's own file next to pd2_shared.stash (Season 14 writes it, 20 bytes, on the first single-player save;
 # docs/public-site-delivery.md). Its layout is not known, so it is never read or written: an upload
 # that carries it (say, a zip of a whole Save folder) gets it skipped and named in "ignored" (D316.1).
 COMPENDIUM_FILE = "pd2_shared.compendium"
 MAX_UPLOAD_FILES = 6
 MAX_ZIP_MEMBERS = 8
-MAX_FILE_BYTES = 256 * 1024     # one save file; a full PD2 character is far smaller
+MAX_FILE_BYTES = 256 * 1024  # one save file; a full PD2 character is far smaller
 MAX_NAME_LEN = 64
 
 # Fixed time for every zip member, so the same files always give the same zip (and the same SHA-256).
@@ -65,9 +72,9 @@ class PlugyPage:
 
 @dataclass
 class PlugyStash:
-    kind: str                     # "personal" (.d2x) or "shared" (.sss)
-    version: str                  # "01" or "02"
-    gold: int = 0                 # shared stash gold (version "02" only)
+    kind: str  # "personal" (.d2x) or "shared" (.sss)
+    version: str  # "01" or "02"
+    gold: int = 0  # shared stash gold (version "02" only)
     pages: list[PlugyPage] = field(default_factory=list)
 
     def items(self) -> list[tuple[str, Item]]:
@@ -90,14 +97,18 @@ def parse_plugy(data: bytes, t: Tables) -> PlugyStash:
     if magic == PLUGY_PERSONAL_MAGIC:
         kind = "personal"
         if ver != b"01":
-            raise BundleError(f"PlugY personal stash version {ver!r} is not known (PlugY writes '01')")
+            raise BundleError(
+                f"PlugY personal stash version {ver!r} is not known (PlugY writes '01')"
+            )
     elif magic == PLUGY_SHARED_MAGIC:
         kind = "shared"
         if ver == b"02":
             gold = struct.unpack_from("<I", data, off)[0]
             off += 4
         elif ver != b"01":
-            raise BundleError(f"PlugY shared stash version {ver!r} is not known (PlugY writes '01' or '02')")
+            raise BundleError(
+                f"PlugY shared stash version {ver!r} is not known (PlugY writes '01' or '02')"
+            )
     else:
         raise BundleError("not a PlugY stash file (no 'CSTM' or 'SSS' header)")
     if len(data) < off + 4:
@@ -108,14 +119,16 @@ def parse_plugy(data: bytes, t: Tables) -> PlugyStash:
         raise BundleError(f"PlugY file claims {n} pages")
     pages = []
     for i in range(n):
-        if bytes(data[off:off + 2]) != PAGE_TAG:
+        if bytes(data[off : off + 2]) != PAGE_TAG:
             raise BundleError(f"PlugY page {i + 1}: no 'ST' tag at byte {off}")
         off += 2
         flags = None
         end = data.find(b"\0", off)
         if end < 0:
             raise BundleError(f"PlugY page {i + 1}: name not terminated")
-        if bytes(data[end + 1:end + 3]) != LIST_TAG:  # PlugY's own test: flags only when "JM" does not follow
+        if (
+            bytes(data[end + 1 : end + 3]) != LIST_TAG
+        ):  # PlugY's own test: flags only when "JM" does not follow
             if len(data) < off + 4:
                 raise BundleError(f"PlugY page {i + 1}: ends inside its flags")
             flags = struct.unpack_from("<I", data, off)[0]
@@ -128,7 +141,9 @@ def parse_plugy(data: bytes, t: Tables) -> PlugyStash:
         try:
             lst, off = parse_item_list(bytes(data), off, t)
         except (ItemParseError, EOFError, IndexError, ValueError) as e:
-            raise BundleError(f"PlugY page {i + 1}: items do not parse with the installed PD2 tables: {e}") from e
+            raise BundleError(
+                f"PlugY page {i + 1}: items do not parse with the installed PD2 tables: {e}"
+            ) from e
         pages.append(PlugyPage(name=name, flags=flags, items=lst.items))
     if off != len(data):
         raise BundleError(f"PlugY file has {len(data) - off} bytes after its last page")
@@ -138,8 +153,11 @@ def parse_plugy(data: bytes, t: Tables) -> PlugyStash:
 def plugy_files(stem: str, hardcore: bool) -> tuple[str, list[str]]:
     """PlugY's file names for a character (SavePlayerData.cpp): the personal file, and the shared
     files it may use (the separate hardcore one only when PlugY is set up that way, so both)."""
-    shared = ["_LOD_HC_SharedStashSave.sss", "_LOD_SharedStashSave.sss"] if hardcore else \
-        ["_LOD_SharedStashSave.sss"]
+    shared = (
+        ["_LOD_HC_SharedStashSave.sss", "_LOD_SharedStashSave.sss"]
+        if hardcore
+        else ["_LOD_SharedStashSave.sss"]
+    )
     return f"{stem}.d2x", shared
 
 
@@ -191,7 +209,9 @@ def kind_of(name: str) -> str:
     dot = base.rfind(".")
     kind = UPLOAD_KINDS.get(base[dot:].lower()) if dot > 0 else None
     if kind is None:
-        raise BundleError(f"{base}: not a save file this bot takes (.d2s, .d2x, .sss, pd2_shared.stash or .zip)")
+        raise BundleError(
+            f"{base}: not a save file this bot takes (.d2s, .d2x, .sss, pd2_shared.stash or .zip)"
+        )
     return kind
 
 
@@ -206,7 +226,9 @@ def _unzip(name: str, data: bytes) -> list[tuple[str, bytes]]:
     with z:
         members = [i for i in z.infolist() if not i.is_dir()]
         if len(members) > MAX_ZIP_MEMBERS:
-            raise BundleError(f"{name}: {len(members)} files inside; at most {MAX_ZIP_MEMBERS}")
+            raise BundleError(
+                f"{name}: {len(members)} files inside; at most {MAX_ZIP_MEMBERS}"
+            )
         for info in members:
             base = PurePosixPath(info.filename.replace("\\", "/")).name
             if base.lower() == "readme.txt":
@@ -214,17 +236,27 @@ def _unzip(name: str, data: bytes) -> list[tuple[str, bytes]]:
             if info.flag_bits & 0x1:
                 raise BundleError(f"{name}: {base} is encrypted")
             if info.file_size > MAX_FILE_BYTES:
-                raise BundleError(f"{name}: {base} is larger than {MAX_FILE_BYTES} bytes")
+                raise BundleError(
+                    f"{name}: {base} is larger than {MAX_FILE_BYTES} bytes"
+                )
             kind = kind_of(base)
             if kind == "zip":
                 raise BundleError(f"{name}: a zip inside a zip is not taken")
             try:
                 with z.open(info) as f:
                     body = f.read(MAX_FILE_BYTES + 1)
-            except (zipfile.BadZipFile, OSError, RuntimeError, ValueError, zlib.error) as e:   # D313.8
+            except (
+                zipfile.BadZipFile,
+                OSError,
+                RuntimeError,
+                ValueError,
+                zlib.error,
+            ) as e:  # D313.8
                 raise BundleError(f"{name}: {base} does not unpack: {e}") from e
             if len(body) > MAX_FILE_BYTES:
-                raise BundleError(f"{name}: {base} is larger than {MAX_FILE_BYTES} bytes")
+                raise BundleError(
+                    f"{name}: {base} is larger than {MAX_FILE_BYTES} bytes"
+                )
             out.append((base, body))
     return out
 
@@ -253,18 +285,27 @@ def unpack_upload(files) -> dict:
             plain += _unzip(base, data)
         else:
             plain.append((base, data))
-    out: dict = {"character": None, "pd2_shared": None, "plugy_personal": None, "plugy_shared": None,
-                 "ignored": []}
+    out: dict = {
+        "character": None,
+        "pd2_shared": None,
+        "plugy_personal": None,
+        "plugy_shared": None,
+        "ignored": [],
+    }
     for base, data in plain:
         kind = kind_of(base)
         if kind == "pd2_compendium":
             out["ignored"].append(base)
             continue
         if kind == "pd2_shared" and base.lower() != "pd2_shared.stash":
-            raise BundleError(f"{base}: the PD2 shared stash file is called pd2_shared.stash")
+            raise BundleError(
+                f"{base}: the PD2 shared stash file is called pd2_shared.stash"
+            )
         if out[kind] is not None:
             what = "character (.d2s)" if kind == "character" else base
-            raise BundleError(f"more than one {what} sent; send one character at a time")
+            raise BundleError(
+                f"more than one {what} sent; send one character at a time"
+            )
         out[kind] = (base, data)
     if out["character"] is None:
         raise BundleError("no character (.d2s) file sent")
@@ -272,26 +313,43 @@ def unpack_upload(files) -> dict:
 
 
 # ------------------------------------------------------------------ readme
-def readme(*, name: str, char: dict, files: list[str], game_data: str, item_formats: dict,
-           exported: str, carried: list[dict], left: list[dict], kept_plugy: list[str]) -> str:
+def readme(
+    *,
+    name: str,
+    char: dict,
+    files: list[str],
+    game_data: str,
+    item_formats: dict,
+    exported: str,
+    carried: list[dict],
+    left: list[dict],
+    kept_plugy: list[str],
+) -> str:
     """The README.txt that goes into the zip: where each file goes and what it is for."""
     fmts = ", ".join(f"{v} x{n}" for v, n in sorted(item_formats.items())) or "no items"
     lines = [
         f"{name} - Project Diablo 2 single-player character",
         f"Level {char.get('level')} {char.get('class')}"
         + (", hardcore" if char.get("hardcore") else ", softcore")
-        + (", expansion" if char.get("expansion") else "") + f". Exported {exported} by pd2bot.",
+        + (", expansion" if char.get("expansion") else "")
+        + f". Exported {exported} by pd2bot.",
         "",
         "FILES",
         f"  {name}.d2s  the character: worn items, inventory, belt, cube, personal stash, mercenary.",
     ]
     if f"{name}.d2x" in files:
-        lines.append(f"  {name}.d2x  PlugY extra stash pages of this character (only for PD2 with PlugY).")
+        lines.append(
+            f"  {name}.d2x  PlugY extra stash pages of this character (only for PD2 with PlugY)."
+        )
     if "pd2_shared.stash" in files:
-        lines.append("  pd2_shared.stash  the sender's PD2 shared stash (all of its tabs, gold and currency).")
+        lines.append(
+            "  pd2_shared.stash  the sender's PD2 shared stash (all of its tabs, gold and currency)."
+        )
     for f in files:
         if f.endswith(".sss"):
-            lines.append(f"  {f}  the sender's PlugY shared stash (only for PD2 with PlugY).")
+            lines.append(
+                f"  {f}  the sender's PlugY shared stash (only for PD2 with PlugY)."
+            )
     lines += [
         "",
         "WHERE THEY GO",
@@ -308,8 +366,10 @@ def readme(*, name: str, char: dict, files: list[str], game_data: str, item_form
             "  this one out: the character plays fine without it.",
         ]
     if f"{name}.d2x" in files or kept_plugy:
-        lines += ["  Without PlugY the .d2x and .sss files do nothing; the character still loads, without",
-                  "  those pages."]
+        lines += [
+            "  Without PlugY the .d2x and .sss files do nothing; the character still loads, without",
+            "  those pages.",
+        ]
     lines += [
         "",
         "WHICH GAME",
