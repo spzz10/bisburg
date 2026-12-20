@@ -1125,14 +1125,16 @@ const CV = (() => {
     if (idBox) more.append(h("label", { class: "chk" }, idBox, "Identify"));
     if (repBox) more.append(h("label", { class: "chk" }, repBox, `Repair (${du ? `${du.current}/${du.max}${du.broken ? ", broken" : ""}` : "durability"})`));
     if (rechBox) more.append(h("label", { class: "chk" }, rechBox, "Recharge skills"));
-    if (repBox && eth) {   // D2 never repairs an ethereal item, and making it ethereal already fills its durability
-      const sync = () => { repBox.disabled = eth.checked; };
-      eth.addEventListener("change", sync); sync();
-    }
+    const syncRep = () => {   // D2 never repairs an ethereal item or a nodurability upgrade (e.g. Phase Blade)
+      if (repBox) repBox.disabled = !!(eth && eth.checked) || !!(usel && (ups.find((x) => x.base === usel.value) || {}).has_durability === false);
+    };
+    if (eth) eth.addEventListener("change", syncRep);
+    syncRep();
     if (more.childNodes.length) body.push(more);
     if (clearRwBox) {
       const syncRw = () => {
         for (const { inp } of rolls) inp.disabled = clearRwBox.checked;
+        if (rechBox) rechBox.disabled = clearRwBox.checked && !o.recharge_after_clear;
         syncDef();   // a defense roll the picked base does not have stays off; the buttons follow
       };
       clearRwBox.addEventListener("change", syncRw);
@@ -1167,6 +1169,7 @@ const CV = (() => {
       usel.addEventListener("change", () => {
         const u = ups.find((x) => x.base === usel.value);
         syncDef();
+        syncRep();
         if (qty) {
           const maxQ = u && u.quantity ? u.quantity.max : qo.max;
           qty.max = maxQ;
@@ -1213,6 +1216,7 @@ const CV = (() => {
       body.push(h("label", { class: "f" }, h("span", { text: "Upgrade (the cube's upgrade recipe)" }), usel), uhint);
     } else if (o.upgrade_why) body.push(h("div", { class: "hint", text: `Upgrade: ${o.upgrade_why}.` }));
     syncDef();
+    syncRep();
     const cor = o.corruptions || [];
     let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
     const chint = h("div", { class: "hint", text: o.corruption_left || "" });
@@ -1309,8 +1313,8 @@ const CV = (() => {
         }
       }
       if (idBox && idBox.checked) ch.identify = true;
-      if (repBox && repBox.checked && !(eth && eth.checked)) ch.repair = true;
-      if (rechBox && rechBox.checked) ch.recharge = true;
+      if (repBox && repBox.checked && !repBox.disabled) ch.repair = true;
+      if (rechBox && rechBox.checked && !rechBox.disabled) ch.recharge = true;
       if (clearRwBox && clearRwBox.checked) ch.clear_runeword = true;
       if (persInp) {
         const pNow = persInp.value.trim();

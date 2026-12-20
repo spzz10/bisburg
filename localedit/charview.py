@@ -1404,6 +1404,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             ],
             "sockets": uo.get("sockets"),
             "quantity": uo.get("quantity"),
+            "has_durability": bool(uo.get("durability")),
             "defense_roll": {
                 k: dr.get(k)
                 for k in (
@@ -1464,6 +1465,18 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             entry["choice"] = True
             entry["choices"] = opts
         rolls.append(entry)
+    recharge_after_clear = None
+    if o.get("clear_runeword") and o.get("needs_recharge"):
+        clr_pv = mgr.run(
+            "item_edit_preview",
+            {
+                "owner": owner,
+                "key": key,
+                "changes": {"clear_runeword": True},
+                "merc": bool(merc),
+            },
+        )
+        recharge_after_clear = bool((clr_pv.get("options") or {}).get("needs_recharge"))
     return {
         "key": key,
         "owner": owner,
@@ -1483,6 +1496,11 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
         "corruption_why": o.get("corruption_why"),
         **({"durability": o.get("durability")} if o.get("needs_repair") else {}),
         "recharge": bool(o.get("needs_recharge")),
+        **(
+            {"recharge_after_clear": recharge_after_clear}
+            if recharge_after_clear is not None
+            else {}
+        ),
         "identify": bool(o.get("identify")),
         "personalize": bool(o.get("personalize")),
         **({"personalized": o["personalized"]} if o.get("personalized") else {}),
