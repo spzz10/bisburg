@@ -1441,20 +1441,58 @@ const CV = (() => {
     }
     sock.addEventListener("input", draw);
     draw();
-    const all = (v) => {   // one of the owner's: the others of that name first, then new ones of it
-      const st = stackOf(v);
-      if (st) {   // one off the same stack in each socket while it gives, then new ones of that rune or gem
-        sels.forEach((s, i) => { const w = i < st.most ? v : `code:${st.code}`; if ([...s.options].some((x) => x.value === w)) s.value = w; });
+    const all = (v) => {   // match socket 1 across every socket: keep matching fillers, then stacks/owned, then new gems/runes
+      const hasOpt = (sel, val) => [...sel.options].some((opt) => opt.value === val);
+      if (v === "" || v.startsWith("code:")) {
+        sels.forEach((s) => { if (hasOpt(s, v)) s.value = v; });
         spell();
         return;
       }
-      const own = (o.owned.find((x) => `key:${x.key}` === v) || {}).name;
-      const gem = own && o.gems.find((g) => g.name === own);
-      const spare = own ? o.owned.filter((x) => x.name === own && `key:${x.key}` !== v).map((x) => `key:${x.key}`) : [];
-      sels.forEach((s, i) => {
-        const w = i === 0 || !own ? v : spare.shift() || (gem ? `code:${gem.code}` : "");
-        if ([...s.options].some((x) => x.value === w)) s.value = w;
-      });
+      let targetName = "", code = null, st0 = null;
+      if (v.startsWith("from:")) {
+        const j = Number(v.slice(5));
+        targetName = clean(now[j] || "");
+        const gem = o.gems.find((g) => g.name === targetName);
+        code = gem ? gem.code : null;
+      } else if (v.startsWith("key:")) {
+        const own0 = o.owned.find((x) => `key:${x.key}` === v);
+        targetName = own0 ? own0.name : "";
+        const gem = o.gems.find((g) => g.name === targetName);
+        code = gem ? gem.code : null;
+      } else if (v.startsWith("stack:")) {
+        st0 = stackOf(v) || null;
+        targetName = st0 ? st0.name : "";
+        code = st0 ? st0.code : null;
+      }
+      if (!targetName || !sels.length) return;
+      if (hasOpt(sels[0], v)) sels[0].value = v;
+      const usedKeys = new Set(v.startsWith("key:") ? [v.slice(4)] : []);
+      const usedStacks = new Map(st0 ? [[st0.key, 1]] : []);
+      for (let i = 1; i < sels.length; i++) {
+        const sel = sels[i];
+        let pick = null;
+        if (i < now.length && clean(now[i]) === targetName && hasOpt(sel, `from:${i}`)) {
+          pick = `from:${i}`;
+        } else if (st0 && (usedStacks.get(st0.key) || 0) < st0.most) {
+          usedStacks.set(st0.key, (usedStacks.get(st0.key) || 0) + 1);
+          pick = `stack:${st0.key}`;
+        } else {
+          const own = o.owned.find((x) => x.name === targetName && !usedKeys.has(x.key));
+          if (own) {
+            usedKeys.add(own.key);
+            pick = `key:${own.key}`;
+          } else {
+            const st = code !== null ? stacks.find((x) => x.code === code && (usedStacks.get(x.key) || 0) < x.most) : null;
+            if (st) {
+              usedStacks.set(st.key, (usedStacks.get(st.key) || 0) + 1);
+              pick = `stack:${st.key}`;
+            } else if (code !== null) {
+              pick = `code:${code}`;
+            }
+          }
+        }
+        if (pick !== null && hasOpt(sel, pick)) sel.value = pick;
+      }
       spell();
     };
     const el = h("div", { class: "ed-fill" }, h("div", { class: "hint", text: "What goes in each socket" }), rwWrap, box,
