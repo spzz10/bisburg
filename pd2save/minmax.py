@@ -391,7 +391,7 @@ def effects(before: dict, after: dict, g: dict, lost: bool = False) -> list[str]
         x, y = before["hell_resistances"][r], after["hell_resistances"][r]
         if lost and not (
             g["resist"] < 0
-            and _num(y["value"]) < _num(x["value"])
+            and _res(after, r) < _res(before, r)
             and r in counted(before)
         ):
             continue
@@ -531,7 +531,7 @@ def merc_effects(before: dict, after: dict, g: dict, lost: bool = False) -> list
         x, y = before["hell_resistances"][r], after["hell_resistances"][r]
         if lost and not (
             g["merc_resist"] < 0
-            and _num(y["value"]) < _num(x["value"])
+            and _res(after, r) < _res(before, r)
             and r in counted(before)
         ):
             continue
@@ -633,6 +633,13 @@ class Ctx(_Items):
     def side(self, merc: bool) -> _Items:
         return self.merc if merc else self
 
+    def _with_goal(self, s: dict) -> dict:
+        if self.fight is not None:
+            s[FIGHT] = list(self.fight)
+        if self.up_to is not None:
+            s[UP_TO] = self.up_to
+        return s
+
     def summary_of(self, extra: dict | None = None, party: list | None = None) -> dict:
         self.evaluated += 1
         s = summary(
@@ -642,22 +649,14 @@ class Ctx(_Items):
             self.main,
         )
         s["skill"] = self.main["skill"]
-        if self.fight is not None:
-            s[FIGHT] = list(self.fight)
-        if self.up_to is not None:
-            s[UP_TO] = self.up_to
-        return s
+        return self._with_goal(s)
 
     def merc_base(self) -> dict:
         """What a mercenary option is measured against: the character's summary, the mercenary's and its
         auras, with every change chosen so far."""
         self.evaluated += 1
         ms = self.merc.compute(self.merc.item_list())
-        m = merc_summary(ms)
-        if self.fight is not None:
-            m[FIGHT] = list(self.fight)
-        if self.up_to is not None:
-            m[UP_TO] = self.up_to
+        m = self._with_goal(merc_summary(ms))
         return {"char": self.summary_of(), "merc": m, "party": self.merc.party(ms)}
 
 
@@ -1028,7 +1027,7 @@ def _measure(
         return g, effects(base, after, g), after
     ctx.evaluated += 1
     ms = ctx.merc.compute(ctx.merc.item_list({i: new}))
-    m_after = merc_summary(ms)
+    m_after = ctx._with_goal(merc_summary(ms))
     party = ctx.merc.party(ms)
     c_after = base["char"] if party == base["party"] else ctx.summary_of(party=party)
     cg, mg = gains(base["char"], c_after), merc_gains(base["merc"], m_after)
