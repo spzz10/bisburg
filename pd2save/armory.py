@@ -31,10 +31,11 @@ import json
 import math
 import random
 import re
-import struct
 
+from . import merc as mercmod
+from . import tooltip
 from .bits import BitWriter
-from .d2s import DIFFICULTIES, NAME_RE, OFF_MERC, OFF_STATUS, Character
+from .d2s import DIFFICULTIES, NAME_RE, OFF_STATUS, Character
 from .items import (
     FLAG_ETHEREAL,
     FLAG_IDENTIFIED,
@@ -64,7 +65,6 @@ from .items import (
     stat_id_bits,
 )
 from .tables import CLASS_CODES, CLASSES, Tables
-from . import tooltip
 
 EQUIPPED, INVENTORY = 0, 1  # armory location.storage_id
 STATUS_EXPANSION, STATUS_HARDCORE, STATUS_DIED, STATUS_LADDER = 0x20, 0x04, 0x08, 0x40
@@ -2072,24 +2072,39 @@ def convert(
     merc_items: list[Item] = []
     merc = data.get("mercenary") if isinstance(data.get("mercenary"), dict) else None
     merc_ok = False
-    if merc and isinstance(merc.get("id"), int) and merc.get("id"):
+    raw_id = merc.get("id") if merc is not None else None
+    no_merc = (
+        raw_id is None
+        or raw_id is False
+        or (isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id == 0)
+    )
+    if merc and not no_merc:
         mtype, mname, mexp = (
             merc.get("type"),
             merc.get("name_id"),
             merc.get("experience"),
         )
+        mseed = 0
         problem = None
-        if not all(
-            isinstance(v, int) and not isinstance(v, bool) and v >= 0
-            for v in (mtype, mname, mexp)
+        if not (isinstance(raw_id, int) and not isinstance(raw_id, bool)):
+            problem = "its id, type, name or experience is missing"
+        elif not all(
+            isinstance(v, int) and not isinstance(v, bool) for v in (mtype, mname, mexp)
         ):
             problem = "its type, name or experience is missing"
-        elif t.hirelings and not any(
-            _int0(r.get("Id")) == mtype for r in t.hirelings if r.get("Id", "").strip()
-        ):
-            problem = f"mercenary type {mtype} is not in this build's Hireling.txt"
-        elif mtype > 0xFFFF or mname > 0xFFFF or mexp > 0xFFFFFFFF:
-            problem = "its values do not fit"
+        else:
+            mseed = raw_id & 0xFFFFFFFF if -0x80000000 <= raw_id < 0 else raw_id
+            if -0x80000000 <= mexp < 0:
+                mexp &= 0xFFFFFFFF
+            if (
+                not 0 <= mseed <= 0xFFFFFFFF
+                or not 0 <= mtype <= 0xFFFF
+                or not 0 <= mname <= 0xFFFF
+                or not 0 <= mexp <= 0xFFFFFFFF
+            ):
+                problem = "its values do not fit"
+            elif t.hirelings and mtype not in mercmod.types(t):
+                problem = f"mercenary type {mtype} is not in this build's Hireling.txt"
         if problem:
             report["notes"].append(f"The mercenary was left out: {problem}.")
         else:
@@ -2131,8 +2146,13 @@ def convert(
             ctx.changed.extend(mctx.changed)
             ctx.pt_used.extend(mctx.pt_used)
             ctx.pt_stale.extend(mctx.pt_stale)
-            struct.pack_into(
-                "<HIHHI", ch.prefix, OFF_MERC, 0, merc["id"], mname, mtype, mexp
+            mercmod.write_header(
+                ch.prefix,
+                flags=mercmod.MERC_DEAD if merc.get("is_dead") is True else 0,
+                seed=mseed,
+                name_index=mname,
+                mid=mtype,
+                exp=mexp,
             )
             desc = merc.get("description") or merc.get("name") or "mercenary"
             if not t.hirelings:
@@ -2144,7 +2164,7 @@ def convert(
         b"JM", items
     )  # after the mercenary: its extra items may land in the grids
     if not merc_ok:
-        struct.pack_into("<HIHHI", ch.prefix, OFF_MERC, 0, 0, 0, 0, 0)
+        mercmod.write_header(ch.prefix, flags=0, seed=0, name_index=0, mid=0, exp=0)
     tail = bytearray(b"JM\x00\x00")  # no corpses
     if ch.expansion:
         tail += b"jf"
@@ -2276,21 +2296,10 @@ def _seed(data: dict, extra: str) -> bytes:
 def _merc_level(t: Tables, mtype: int, exp: int) -> int | None:
     """The mercenary's level from its experience and Hireling.txt's Exp/Lvl (experience for level L =
     L*L*(L+1) * Exp/Lvl, as bug-free-eureka's rip2d2s.js writes it); None without the table."""
-    row = next(
-        (
-            r
-            for r in t.hirelings
-            if r.get("Id", "").strip() and _int0(r.get("Id")) == mtype
-        ),
-        None,
-    )
-    k = _int0(row.get("Exp/Lvl")) if row else 0
-    if k <= 0:
+    info = mercmod.types(t).get(mtype)
+    if not info or info["exp_per_lvl"] <= 0:
         return None
-    lvl = 1
-    while lvl < 98 and (lvl + 1) * (lvl + 1) * (lvl + 2) * k <= exp:
-        lvl += 1
-    return lvl
+    return mercmod.level_for_exp(info, exp, mercmod.max_merc_level(t))
 
 
 def _where(a) -> str:
