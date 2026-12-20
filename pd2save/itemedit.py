@@ -77,6 +77,7 @@ from . import forge as fg
 from . import tooltip
 from .bits import BitReader, BitWriter, get_bits, set_bits
 from .items import (
+    FLAG_BROKEN,
     FLAG_EAR,
     FLAG_ETHEREAL,
     FLAG_IDENTIFIED,
@@ -107,8 +108,8 @@ from .items import (
 )
 from .tables import Tables
 
-# Item flag bits from D2MOO D2Common/include/D2Items.h (IFLAG_BROKEN 0x100, IFLAG_NOSELL 0x1000).
-FLAG_BROKEN, FLAG_NOSELL = 8, 12
+# Item flag bit from D2MOO D2Common/include/D2Items.h (IFLAG_NOSELL 0x1000; IFLAG_BROKEN 0x100 is items.FLAG_BROKEN).
+FLAG_NOSELL = 12
 OFF_CODE = 76  # the 4 x 8-bit item code, after the flags, version and position part
 OFF_NSOCKETED = 108  # after the 76-bit position part and the 32-bit code
 MAX_STACK = (
@@ -1445,6 +1446,7 @@ def plan(
         random.getrandbits(64)
     )  # from the module's generator: a seeded run repeats
     dec = decode(it, t)
+    had_maxdur = bool(dec.maxdur)  # before an upgrade to a base without durability
     bdef = t.item(dec.code)
     weapon = t.is_type(dec.code, "weap")
     throw = _throw(dec, t)  # new props follow the item's saved style too
@@ -1925,6 +1927,8 @@ def plan(
         dec.dur = _effective_maxdur(
             t, dec
         )  # a durability percent sets the durability to the new max
+        if dec.dur:
+            dec.flags &= ~(1 << FLAG_BROKEN)  # durability left: no longer broken
     eth_now = bool(dec.flags >> FLAG_ETHEREAL & 1)
     if "def" in changed:
         dec.defense = ethereal_defense(changed["def"]) if eth_now else changed["def"]
@@ -1947,6 +1951,9 @@ def plan(
         ):  # the new base's max durability, the cube's roll below it (D762.1)
             dec.maxdur = base_max_durability(bdef, eth_now)
             dec.dur = up_dur if dec.maxdur else None
+            if not dec.maxdur or dec.dur:
+                # a fresh durability, or a base without any (nodurability): no longer broken
+                dec.flags &= ~(1 << FLAG_BROKEN)
             if up_dur is not None:
                 lo, hi = fg.upgrade_durability(dec.maxdur)
                 if lo != hi:
@@ -2007,6 +2014,8 @@ def plan(
             and any(f == 13 for p in new_props for f, _, _ in p.funcs)
         ):
             dec.dur = _effective_maxdur(t, dec)
+            if dec.dur:
+                dec.flags &= ~(1 << FLAG_BROKEN)
         if cid is not None:
             norm["corrupt"] = cid
         if did is not None:
@@ -2044,6 +2053,8 @@ def plan(
             if dec.dur_at is not None and mx and dec.maxdur:
                 dec.maxdur = mx  # the base's full max either way in PD2 (D296.1)
                 dec.dur = _effective_maxdur(t, dec)
+                if dec.dur:
+                    dec.flags &= ~(1 << FLAG_BROKEN)
             norm["ethereal"] = want
             eth_now = want
 
@@ -2077,6 +2088,8 @@ def plan(
             and any(f == 13 for p in rw_props for f, _, _ in p.funcs)
         ):
             dec.dur = _effective_maxdur(t, dec)
+            if dec.dur:
+                dec.flags &= ~(1 << FLAG_BROKEN)
         if rw_rolls:
             norm.setdefault("rolls", {}).update(rw_rolls)
 
@@ -2097,7 +2110,10 @@ def plan(
     if changes.get("repair") is not None:
         if changes["repair"] is not True:
             raise EditError("repair is true")
-        if not dec.maxdur:
+        # an item this edit upgrades to a base without durability (e.g. Phase Blade) has nothing left
+        # to repair: the upgrade cleared its durability and broken flag, so the repair is already done
+        upgraded_away = bool(up_steps) and had_maxdur and not dec.maxdur
+        if not dec.maxdur and not upgraded_away:
             raise EditError("this item has no durability to repair")
         if not dec.flags >> FLAG_IDENTIFIED & 1:
             raise EditError("the game repairs only identified items (identify it too)")
@@ -2105,8 +2121,8 @@ def plan(
             raise EditError(
                 "the game never repairs ethereal items (D2MOO ITEMS_IsRepairable)"
             )
-        full = _effective_maxdur(t, dec)
-        if dec.dur != full or dec.flags >> FLAG_BROKEN & 1:
+        full = _effective_maxdur(t, dec) if dec.maxdur else None
+        if dec.maxdur and (dec.dur != full or dec.flags >> FLAG_BROKEN & 1):
             dec.dur = full
             dec.flags &= ~(1 << FLAG_BROKEN)
             norm["repair"] = True

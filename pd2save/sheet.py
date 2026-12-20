@@ -76,6 +76,7 @@ from .gamedata import breakpoints as bp
 from .gamedata.brain_values import VALUES as _BRAIN
 from .items import (
     EQUIP_SLOTS,
+    FLAG_BROKEN,
     FLAG_ETHEREAL,
     MODE_EQUIPPED,
     MODE_STORED,
@@ -576,7 +577,11 @@ def _item_name(t: Tables, it: Item) -> str:
 
 
 def _broken(it: Item) -> bool:
-    return bool(it.durability and it.durability[1] > 0 and it.durability[0] <= 0)
+    """Broken as the game takes it (D2Common #11006): the saved broken flag, or no durability left of a max above 0."""
+    return bool(
+        it.flag(FLAG_BROKEN)
+        or (it.durability and it.durability[1] > 0 and it.durability[0] <= 0)
+    )
 
 
 OTHER_SET = "other weapon set"  # why a swap weapon is not counted: by choice, not a fault (review.py)
