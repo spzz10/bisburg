@@ -1003,14 +1003,17 @@ const CV = (() => {
     };
     const dp = `ed:${S.edit.owner}:${it.key}:${S.edit.merc ? "m" : ""}`;
     const ups = o.upgrades || [];
-    let usel = null;
+    const so = o.sockets || {}, eo = o.ethereal || {};
+    let usel = null, eth = null;
     /* the defense roll is the base's picked under Upgrade: this one's, or the new base's (its range, the cube's
        place of D524.1 and its top); none when that base's defense does not roll (fixed, or D595.1) */
     const baseDef = o.rolls.find((r) => r.key === "def") || null;
-    const hasUpDef = ups.some((u) => u && u.defense_roll);
+    const hasUpDef = ups.some((u) => u && (u.defense_roll || u.eth_defense_roll));
+    const ethFlipped = () => !!(eth && eth.checked !== !!eo.current);
     const activeDef = () => {
       const u = usel ? ups.find((x) => x.base === usel.value) : null;
-      return u ? (u.defense_roll || null) : baseDef;
+      if (!u) return baseDef;
+      return ethFlipped() && "eth_defense_roll" in u ? (u.eth_defense_roll || null) : (u.defense_roll || null);
     };
     const live = (r) => (r.key === "def" && activeDef()) || r;   // a roll as it is on the base picked now
     const rolls = o.rolls.map((r) => {
@@ -1077,10 +1080,13 @@ const CV = (() => {
         return row;
       })), noneHint, h("div", { class: "act-row" }, perfBtn, randBtn));
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
-    let defAt = "";   // the base the defense row is on: "" (this one) or an upgrade's
-    const syncDef = () => {   // the defense row follows the base picked under Upgrade; the buttons follow the rows
+    let defAt = "";   // the base (and ethereal flip) the defense row is on: "" (this one) or an upgrade's
+    const syncDef = () => {   // the defense row follows the base picked under Upgrade (and Ethereal); the buttons follow the rows
       if (defR) {
-        const d = activeDef(), at = usel ? usel.value : "";
+        const u = usel ? ups.find((x) => x.base === usel.value) : null;
+        const flipped = !!(u && ethFlipped() && "eth_defense_roll" in u);
+        const d = activeDef();
+        const at = u ? `${u.base}${flipped ? ":eth" : ""}` : "";
         defRow.hidden = !d;
         defR.inp.disabled = !d || !!(clearRwBox && clearRwBox.checked);
         if (d) {
@@ -1088,7 +1094,7 @@ const CV = (() => {
           defR.inp.max = String(d.max);
           defLine.textContent = clean(d.line);
           defHint.textContent = `${d.min} to ${d.max}`;
-          if (at !== defAt) {   // another base: its own draft, from its own value (the old one may be out of its range)
+          if (at !== defAt) {   // another base or ethereal flip: its own draft, from its own value (the old one may be out of its range)
             defR.inp.dataset.draft = at ? `${dp}:up:${at}:def` : `${dp}:roll:def`;
             defR.inp.dataset.base = String(d.value);
             defR.inp.value = String(d.value);
@@ -1103,13 +1109,12 @@ const CV = (() => {
         noneHint.hidden = shown;
       }
     };
-    const so = o.sockets || {}, eo = o.ethereal || {};
     const sock = so.changeable ? draft(num(so.current, 0, so.max), `${dp}:sock`, so.current) : null;
     let manualSock = sock ? String(so.current) : "";
     if (sock) sock.addEventListener("input", () => { if (!sock.disabled) manualSock = sock.value; });
     const isShared = S.edit.owner === "shared" || S.edit.owner === "hc shared";
     const fill = sock && o.gems ? fillPicker(o, sock, dp, isShared) : null;
-    const eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
+    eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) { eth.checked = !!eo.current; draft(eth, `${dp}:eth`, !!eo.current); }
     const qo = o.quantity, qty = qo && qo.max > 1 ? draft(num(qo.current, 1, qo.max), `${dp}:qty`, qo.current) : null;
     const qtyLabel = qty ? h("span", { text: `Quantity (1 to ${qo.max})` }) : null;
@@ -1128,7 +1133,7 @@ const CV = (() => {
     const syncRep = () => {   // D2 never repairs an ethereal item or a nodurability upgrade (e.g. Phase Blade)
       if (repBox) repBox.disabled = !!(eth && eth.checked) || !!(usel && (ups.find((x) => x.base === usel.value) || {}).has_durability === false);
     };
-    if (eth) eth.addEventListener("change", syncRep);
+    if (eth) eth.addEventListener("change", () => { syncRep(); syncDef(); });
     syncRep();
     if (more.childNodes.length) body.push(more);
     if (clearRwBox) {

@@ -1354,12 +1354,31 @@ def _choice_options(t, r: dict) -> list[dict] | None:
     return None
 
 
+def _def_roll_view(pv: dict) -> dict | None:
+    dr = next(
+        (
+            r
+            for r in pv.get("rolls") or []
+            if r.get("key") == "def" and r.get("editable")
+        ),
+        None,
+    )
+    if not dr:
+        return None
+    return {
+        k: dr.get(k)
+        for k in ("key", "source", "min", "max", "value", "perfect_value", "line")
+    }
+
+
 def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> dict:
     """What the tab's item editor offers for one item: its rolls with their ranges, sockets, ethereal and the
     corruption outcomes it can get (only those that keep the item), all from pd2save's item editor."""
     pv = mgr.run("item_edit_preview", {"owner": owner, "key": key, "merc": bool(merc)})
     o = pv.get("options") or {}
     outs = _corruptions_view(o.get("corruptions"))
+    eo = o.get("ethereal") or {}
+    can_flip_eth = bool(eo.get("can_set") or eo.get("can_clear"))
     upgrades = []
     for u in o.get("upgrades") or []:
         upv = mgr.run(
@@ -1374,14 +1393,6 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
         uo = upv.get("options") or {}
         # the new base's defense roll: its range, the cube's place (D524.1) and its top; None when the new base's
         # defense is fixed or an enhanced-defense armour's mapped value is above that range (D595.1)
-        dr = next(
-            (
-                r
-                for r in upv.get("rolls") or []
-                if r.get("key") == "def" and r.get("editable")
-            ),
-            None,
-        )
         entry = {
             "base": u["base"],
             "name": u["name"],
@@ -1405,21 +1416,26 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             "sockets": uo.get("sockets"),
             "quantity": uo.get("quantity"),
             "has_durability": bool(uo.get("durability")),
-            "defense_roll": {
-                k: dr.get(k)
-                for k in (
-                    "key",
-                    "source",
-                    "min",
-                    "max",
-                    "value",
-                    "perfect_value",
-                    "line",
-                )
-            }
-            if dr
-            else None,
+            "defense_roll": _def_roll_view(upv),
         }
+        if can_flip_eth:
+            try:
+                epv = mgr.run(
+                    "item_edit_preview",
+                    {
+                        "owner": owner,
+                        "key": key,
+                        "changes": {
+                            "upgrade": u["base"],
+                            "ethereal": not bool(eo.get("current")),
+                        },
+                        "merc": bool(merc),
+                    },
+                )
+            except Refused:
+                entry["eth_defense_roll"] = None
+            else:
+                entry["eth_defense_roll"] = _def_roll_view(epv)
         if "corruptions" in o:
             entry["corruptions"] = _corruptions_view(uo.get("corruptions"))
             entry["corruption_left"] = _left_out(uo.get("corruptions"))

@@ -1299,9 +1299,12 @@ def _effective_maxdur(t: Tables, dec: Decoded) -> int:
     return max(1, min(dec.maxdur + flat + dec.maxdur * pct // 100, (1 << bits) - 1))
 
 
-def _always_ethereal(t: Tables, src: Source) -> bool:
+def _always_ethereal(t: Tables, src: Source, *, ignore_rw: bool = False) -> bool:
     return any(
-        any(f == 23 for f, _, _ in p.funcs) for lst in src.lists.values() for p in lst
+        any(f == 23 for f, _, _ in p.funcs)
+        for name, lst in src.lists.items()
+        if not (ignore_rw and name == "rw")
+        for p in lst
     )
 
 
@@ -1340,7 +1343,9 @@ def personalize_why(t: Tables, dec: Decoded) -> str | None:
     return None
 
 
-def ethereal_why(t: Tables, dec: Decoded, src: Source, want: bool) -> str | None:
+def ethereal_why(
+    t: Tables, dec: Decoded, src: Source, want: bool, *, clear_rw: bool = False
+) -> str | None:
     """Why ethereal cannot be turned on (`want`) or off, or None. Set items may be ethereal: PD2 removes the stock
     quality-5 skip of the ethereal roll (D2Game 6FC2EBF7, brain ethereal-roll-set-items-and-plus-25-percent,
     D583.1), so the base and cube upgrade path decide, as in the forge (set rings and amulets have no durability)."""
@@ -1359,7 +1364,7 @@ def ethereal_why(t: Tables, dec: Decoded, src: Source, want: bool) -> str | None
     else:
         if not fg.gear(t, dec.code):
             return "only weapons and armour with durability can be ethereal"
-        if _always_ethereal(t, src):
+        if _always_ethereal(t, src, ignore_rw=clear_rw):
             return "this item is always ethereal (its own ethereal property)"
     return None
 
@@ -1480,6 +1485,29 @@ def plan(
             dec.dur = min(dec.dur, _effective_maxdur(t, dec))
         norm["clear_runeword"] = True
 
+    # ---- ethereal (before upgrade / corrupt so base upgrades see the toggled defense and durability)
+    eth_now = bool(dec.flags >> FLAG_ETHEREAL & 1)
+    if "ethereal" in changes:
+        want = changes["ethereal"]
+        if not isinstance(want, bool):
+            raise EditError("ethereal is true or false")
+        if want != eth_now:
+            why = ethereal_why(t, dec, src, want, clear_rw=clear_rw)
+            if why:
+                raise EditError(why)
+            base = _base_defense(dec) if dec.defense is not None else None
+            dec.flags ^= 1 << FLAG_ETHEREAL
+            if base is not None:
+                dec.defense = ethereal_defense(base) if want else base
+            mx = base_max_durability(bdef, want)
+            if dec.dur_at is not None and mx and dec.maxdur:
+                dec.maxdur = mx  # the base's full max either way in PD2 (D296.1)
+                dec.dur = _effective_maxdur(t, dec)
+                if dec.dur:
+                    dec.flags &= ~(1 << FLAG_BROKEN)
+            norm["ethereal"] = want
+            eth_now = want
+
     # ---- corrupt / desecrate in place (D288.3): which outcome, and the rolls it adds
     given = changes.get("rolls") or {}
     if not isinstance(given, dict):
@@ -1590,9 +1618,7 @@ def plan(
         up_steps and dec.defense is not None
     ):  # the defense keeps its place in the new base's range (D524.1)
         dp = _Def(new_bdef)
-        up_def = fg.upgrade_defense(
-            t, up_steps, dec.defense, bool(dec.flags >> FLAG_ETHEREAL & 1)
-        )  # D633.1
+        up_def = fg.upgrade_defense(t, up_steps, dec.defense, eth_now)  # D633.1
         if def_bumped:
             # the enhanced defense fixes the new base's defense: a roll asked for is checked, not kept
             # (above the new range, D595.1, the cube's mapped defense is what the bump raises)
@@ -1625,9 +1651,7 @@ def plan(
     if (
         up_steps and dec.dur_at is not None
     ):  # the cube's durability roll on the new base, its top (D762.1)
-        dr = fg.upgrade_durability(
-            base_max_durability(new_bdef, bool(dec.flags >> FLAG_ETHEREAL & 1))
-        )
+        dr = fg.upgrade_durability(base_max_durability(new_bdef, eth_now))
         if dr:
             up_dur = dr[1]
             if rr is True or (isinstance(rr, list) and "dur" in rr):
@@ -1929,7 +1953,6 @@ def plan(
         )  # a durability percent sets the durability to the new max
         if dec.dur:
             dec.flags &= ~(1 << FLAG_BROKEN)  # durability left: no longer broken
-    eth_now = bool(dec.flags >> FLAG_ETHEREAL & 1)
     if "def" in changed:
         dec.defense = ethereal_defense(changed["def"]) if eth_now else changed["def"]
     added_rolls: list = []
@@ -2035,28 +2058,6 @@ def plan(
         # (above the new range: an enhanced-defense armour's place mapped by the cube, not a roll, D595.1;
         # an enhanced defense the edit adds fixes it, not a roll either)
         norm.setdefault("rolls", {})["def"] = up_def
-
-    # ---- ethereal
-    if "ethereal" in changes:
-        want = changes["ethereal"]
-        if not isinstance(want, bool):
-            raise EditError("ethereal is true or false")
-        if want != eth_now:
-            why = ethereal_why(t, dec, src, want)
-            if why:
-                raise EditError(why)
-            base = _base_defense(dec) if dec.defense is not None else None
-            dec.flags ^= 1 << FLAG_ETHEREAL
-            if base is not None:
-                dec.defense = ethereal_defense(base) if want else base
-            mx = base_max_durability(bdef, want)
-            if dec.dur_at is not None and mx and dec.maxdur:
-                dec.maxdur = mx  # the base's full max either way in PD2 (D296.1)
-                dec.dur = _effective_maxdur(t, dec)
-                if dec.dur:
-                    dec.flags &= ~(1 << FLAG_BROKEN)
-            norm["ethereal"] = want
-            eth_now = want
 
     if rw_row is not None:
         rw_add: dict = {}
@@ -2207,8 +2208,10 @@ def plan(
         "clear_runeword": runeword,
         "ethereal": {
             "current": eth_now,
-            "can_set": ethereal_why(t, dec, src, True) is None and not eth_now,
-            "can_clear": eth_now and ethereal_why(t, dec, src, False) is None,
+            "can_set": ethereal_why(t, dec, src, True, clear_rw=clear_rw) is None
+            and not eth_now,
+            "can_clear": eth_now
+            and ethereal_why(t, dec, src, False, clear_rw=clear_rw) is None,
         },
         "identify": unid and not unid_locked,
         "repair": bool(dec.maxdur) and not eth_now and not unid,
@@ -2236,7 +2239,7 @@ def plan(
     if dec.qty_at is not None:
         options["quantity"] = {"current": dec.quantity, "max": _total_max_stack(t, dec)}
     if not options["ethereal"]["can_set"] and not eth_now:
-        options["ethereal"]["why"] = ethereal_why(t, dec, src, True)
+        options["ethereal"]["why"] = ethereal_why(t, dec, src, True, clear_rw=clear_rw)
     if dec.name is not None:
         options["personalized"] = dec.name
     if dec.quality in (6, 8):
