@@ -523,6 +523,8 @@ def merc_have(
     others: list[Item],
     t: Tables | None = None,
     act: int | None = None,
+    *,
+    in_hand: Item | None = None,
 ) -> dict[str, int]:
     """The mercenary's level and effective strength/dexterity with `others` counted, as the game's
     requirement check reads them (D2Common 6FD76DB0: the unit's current stats). With `t`, worked out by
@@ -531,8 +533,9 @@ def merc_have(
     the ops onto strength and dexterity (per-level stats, op 2: value x level >> op param), after the
     game's refresh of the worn items (sheet.check_requirements, D2Game 6FCF51A0): an item whose own
     requirements are not met gives nothing. `act` names the merc (its class test and gear rules); without
-    it the class comes from the first class item worn. Without `t`, the counted items' plain strength
-    and dexterity."""
+    it the class comes from the first class item worn. `in_hand`: an equipped hand item being tested
+    against `others`, present inertly so a quiver in the other hand sees its weapon without `in_hand`
+    contributing stats. Without `t`, the counted items' plain strength and dexterity."""
     if t is None:
         worn = _counted(others)
 
@@ -572,6 +575,16 @@ def merc_have(
             # still in the hand for its quiver (D2Game 6FCF1830), its own stats off
             w.active, w.reason = False, bad
         ws.append(w)
+    if (
+        in_hand is not None
+        and in_hand.mode == MODE_EQUIPPED
+        and in_hand.location in (RIGHT, LEFT)
+    ):
+        w = sheetmod.Worn(
+            in_hand, sheetmod._slot_name(in_hand), sheetmod._item_name(t, in_hand)
+        )
+        w.active, w.reason = False, "pending"
+        ws.append(w)
     ctx, rebuild = _req_ctx(t, level, stats, mon_class, ws)
     rebuild()
     sheetmod.check_requirements(t, ctx, ws, rebuild)
@@ -595,7 +608,22 @@ def check_item(
         raise MercError(why)
     loc = slot_for(t, act, it)
     req = it.requirements(t)
-    have = merc_have(level, stats, others, t, act=act)
+    in_hand = None
+    if t is not None and loc in (RIGHT, LEFT):
+        from . import sheet as sheetmod
+
+        others = [
+            o
+            for o in others
+            if not (
+                o.mode == MODE_EQUIPPED
+                and o.location in (RIGHT, LEFT)
+                and (o.location == loc or sheetmod.hands_misfit(t, it, o, None))
+            )
+        ]
+        in_hand = it.copy()
+        in_hand.set_position(MODE_EQUIPPED, loc, loc, 0, 0)
+    have = merc_have(level, stats, others, t, act=act, in_hand=in_hand)
     for key, label in (("level", "level"), ("str", "strength"), ("dex", "dexterity")):
         if req.get(key, 0) > have[key]:
             raise MercError(f"needs {label} {req[key]}; the mercenary has {have[key]}")

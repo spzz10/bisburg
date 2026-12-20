@@ -5776,14 +5776,18 @@ class SaveManager:
         try:
             loc = mercmod.slot_for(t, st["info"]["act"], it)
             new_worn, off = sheetmod.place_on_merc(worn, it, loc, t)
-            mercmod.check_item(
+            probs = mercmod.worn_problems(
                 t,
                 st["info"]["act"],
                 st["level"],
                 st["stats"],
-                it,
-                [o for o in worn if o not in off],
+                new_worn,
+                equipped_only=False,
+                bowless_quiver=False,
             )
+            idx = len(new_worn) - 1
+            if idx in probs:
+                raise mercmod.MercError(probs[idx])
         except mercmod.MercError as e:
             raise Refused(f"{it.describe(t)['name']}: {e}") from e
         given = new_worn[-1]
@@ -7401,14 +7405,24 @@ class SaveManager:
         worn = (
             list(ch.merc_items.items) if ch.merc_items else []
         )  # as merc_whatif takes them
-        others = [o for o in worn if o.mode == MODE_EQUIPPED and o.location != loc]
 
         def check(it: Item) -> str | None:
             try:
-                mercmod.check_item(t, act, st["level"], st["stats"], it, others)
+                it_loc = mercmod.slot_for(t, act, it)
             except mercmod.MercError as e:
                 return str(e)
-            return None
+            if it_loc != loc:
+                return f"belongs in the {mercmod.SLOT_NAMES[it_loc]}"
+            placed, _ = sheetmod.place_on_merc(worn, it, loc, t)
+            return mercmod.worn_problems(
+                t,
+                act,
+                st["level"],
+                st["stats"],
+                placed,
+                equipped_only=False,
+                bowless_quiver=False,
+            ).get(len(placed) - 1)
 
         cands, left = mercrank.candidates(t, act, loc, check)
         ctx, _ws = self._minmax_ctx(name, skill, None, None, False, None)
