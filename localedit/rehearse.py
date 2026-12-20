@@ -40,13 +40,23 @@ SHORT = re.compile(r"needs (strength|dexterity) (\d+) \(has (\d+)\)")
 class Plan:
     steps: list = field(default_factory=list)
     asks: list = field(default_factory=list)
-    details: list = field(default_factory=list)     # one dict per character or stash the plan changes
-    created: list = field(default_factory=list)     # names of the characters the plan makes
-    info: list = field(default_factory=list)        # an import's report, in sections (resolve._import_info)
-    refused: list = field(default_factory=list)     # (step, reason): kept as steps only when strict is False
-    stamp: dict = field(default_factory=dict)       # the touched files as they were: {file: (size, mtime_ns)}
-    view: object = None                             # rehearse_steps: what `after` made of the copy
-    failed: int | None = None                       # rehearse_steps: the step the copy refused
+    details: list = field(
+        default_factory=list
+    )  # one dict per character or stash the plan changes
+    created: list = field(
+        default_factory=list
+    )  # names of the characters the plan makes
+    info: list = field(
+        default_factory=list
+    )  # an import's report, in sections (resolve._import_info)
+    refused: list = field(
+        default_factory=list
+    )  # (step, reason): kept as steps only when strict is False
+    stamp: dict = field(
+        default_factory=dict
+    )  # the touched files as they were: {file: (size, mtime_ns)}
+    view: object = None  # rehearse_steps: what `after` made of the copy
+    failed: int | None = None  # rehearse_steps: the step the copy refused
 
 
 def stamp(save_dir: Path, names=None) -> dict:
@@ -75,8 +85,15 @@ def _copy(real: SaveManager, dest: Path) -> SaveManager:
     if real.template_dir.is_dir():
         shutil.copytree(real.template_dir, data / "templates")
     # a throwaway copy: written, backed up and checked like the real files, but never flushed to disk
-    return SaveManager(save, real.game_dir, data, tables=real.tables, game_running=lambda: False, durable=False,
-                       prior_backups=frozenset(real._held()) | real._prior_backups)
+    return SaveManager(
+        save,
+        real.game_dir,
+        data,
+        tables=real.tables,
+        game_running=lambda: False,
+        durable=False,
+        prior_backups=frozenset(real._held()) | real._prior_backups,
+    )
 
 
 class Trial:
@@ -87,26 +104,34 @@ class Trial:
 
     def __init__(self) -> None:
         self.dir: tempfile.TemporaryDirectory | None = None
-        self.sb: SaveManager | None = None     # the copy's manager
-        self.real: SaveManager | None = None   # the manager it was copied from
-        self.tables = None                     # real.tables at copy time
-        self.before: dict = {}                 # stamp(real.save_dir) at copy time
-        self.done: list = []                   # deep copies of the (op, args) run on the copy, in order
-        self.steps: list = []                  # the plan Steps those made, stat-point steps included
-        self.snaps: dict = {}                  # {file: _snap(real, file)} read so far
+        self.sb: SaveManager | None = None  # the copy's manager
+        self.real: SaveManager | None = None  # the manager it was copied from
+        self.tables = None  # real.tables at copy time
+        self.before: dict = {}  # stamp(real.save_dir) at copy time
+        self.done: list = []  # deep copies of the (op, args) run on the copy, in order
+        self.steps: list = []  # the plan Steps those made, stat-point steps included
+        self.snaps: dict = {}  # {file: _snap(real, file)} read so far
 
     def fits(self, real: SaveManager, steps: list, now: dict) -> bool:
         """The copy is `real` as stamped `now` with the first len(done) of `steps` run on it."""
         n = len(self.done)
-        return (self.sb is not None and self.real is real and self.tables is real.tables and self.before == now
-                and len(steps) >= n and list(steps[:n]) == self.done)
+        return (
+            self.sb is not None
+            and self.real is real
+            and self.tables is real.tables
+            and self.before == now
+            and len(steps) >= n
+            and list(steps[:n]) == self.done
+        )
 
     def fresh(self, real: SaveManager, now: dict) -> SaveManager:
         """A fresh copy of `real`; `now` is its stamp taken before copying (a file the game writes meanwhile makes
         the next request copy again, never the other way round)."""
         self.close()
         tables = real.tables
-        self.dir = tempfile.TemporaryDirectory(prefix="bisburg-try-", ignore_cleanup_errors=True)
+        self.dir = tempfile.TemporaryDirectory(
+            prefix="bisburg-try-", ignore_cleanup_errors=True
+        )
         try:
             self.sb = _copy(real, Path(self.dir.name))
         except BaseException:
@@ -124,8 +149,13 @@ class Trial:
             d.cleanup()
 
 
-def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: str = "",
-             strict: bool = True) -> Plan:
+def rehearse(
+    rv: Resolver,
+    commands: list[dict],
+    selected: str | None,
+    request: str = "",
+    strict: bool = True,
+) -> Plan:
     """`strict` (the app): a step the copy refuses becomes a question and the rest of its command is dropped.
     Not strict (the eval): the step is kept, so a case grades what the model understood, not whether the eval
     characters are strong enough for the item."""
@@ -137,8 +167,10 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
         srv = Resolver(sb, rv.cat)
         cur = selected
         cmds = srv.swap_order(srv.expand(commands, request))
-        srv._cmds = cmds   # "max blizzard, 1 point in teleport": each skills command sees the others
-        placed: list[dict] = []   # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
+        srv._cmds = cmds  # "max blizzard, 1 point in teleport": each skills command sees the others
+        placed: list[
+            dict
+        ] = []  # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
         for cmd in cmds:
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
             res = srv.resolve([cmd], cur, request)
@@ -155,21 +187,30 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
                     else:
                         plan.refused.append((s, str(e)))
                         if strict:
-                            plan.asks.append(_full(s, e, cmd, cmds) or Ask(f"I can't do this: {s.line}. {_reason(e)}"))
+                            plan.asks.append(
+                                _full(s, e, cmd, cmds)
+                                or Ask(f"I can't do this: {s.line}. {_reason(e)}")
+                            )
                             break
                 except (EOFError, ValueError, KeyError, IndexError, TypeError) as e:
                     # the save tool tripped on the trial copy (nothing of the player's is touched): a question,
                     # never a dead answer
                     plan.refused.append((s, f"{type(e).__name__}: {e}"))
-                    plan.asks.append(Ask(f"I can't do this: {s.line}. The save tool could not make it."))
+                    plan.asks.append(
+                        Ask(
+                            f"I can't do this: {s.line}. The save tool could not make it."
+                        )
+                    )
                     break
                 if on_swap(cmd) and s.op == "equip_item":
                     clash = _swap_clash(sb, s.args["name"], cmd, placed, cmds)
-                    if clash:   # two items of this request for one hand of set II: the player picks, nothing is done
+                    if clash:  # two items of this request for one hand of set II: the player picks, nothing is done
                         return Plan(asks=[clash])
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
-                    cur = s.args["name"]          # what follows without a name is about the new character
+                    cur = s.args[
+                        "name"
+                    ]  # what follows without a name is about the new character
                     plan.created.append(cur)
         _finish(plan, real, sb, before)
     return plan
@@ -177,8 +218,12 @@ def rehearse(rv: Resolver, commands: list[dict], selected: str | None, request: 
 
 def _set2(sb: SaveManager, who: str) -> dict:
     """What `who` holds on weapon set II: {key: (where, name)}."""
-    return {h["key"]: (h["where"], h.get("name") or "") for h in sb.run("items", {"owner": who})["items"]
-            if h.get("key") and h.get("where") in ("equipped swap right", "equipped swap left")}
+    return {
+        h["key"]: (h["where"], h.get("name") or "")
+        for h in sb.run("items", {"owner": who})["items"]
+        if h.get("key")
+        and h.get("where") in ("equipped swap right", "equipped swap left")
+    }
 
 
 def _free_hand(placed: list[dict]) -> str | None:
@@ -191,21 +236,29 @@ def _free_hand(placed: list[dict]) -> str | None:
     return None
 
 
-def _swap_clash(sb: SaveManager, who: str, cmd: dict, placed: list[dict], cmds: list[dict]) -> Ask | None:
+def _swap_clash(
+    sb: SaveManager, who: str, cmd: dict, placed: list[dict], cmds: list[dict]
+) -> Ask | None:
     """After a set II step ran on the copy: record what it put there, or, when it took off an item this request
     put there a step before (two weapons for a character that holds one, a two-handed weapon and a shield), the
     question which of the two goes on set II. Each choice is the request without the other item."""
     now = _set2(sb, who)
     lost = [p for p in placed if p["who"] == who and p["key"] not in now]
     known = {p["key"] for p in placed}
-    new = [{"who": who, "key": k, "where": w, "name": n, "cmd": cmd} for k, (w, n) in now.items() if k not in known]
+    new = [
+        {"who": who, "key": k, "where": w, "name": n, "cmd": cmd}
+        for k, (w, n) in now.items()
+        if k not in known
+    ]
     if not lost:
         placed += new
         return None
     a, b = lost[0], (new[0] if new else {"name": cmd.get("item", ""), "cmd": cmd})
-    q = (f"{a['name']} and {b['name']} can't both go on weapon set II: it holds a weapon and a shield (two weapons "
-         "only for a Barbarian, or an Assassin with two claws), and a two-handed weapon takes both hands. "
-         "Which one goes there?")
+    q = (
+        f"{a['name']} and {b['name']} can't both go on weapon set II: it holds a weapon and a shield (two weapons "
+        "only for a Barbarian, or an Assassin with two claws), and a two-handed weapon takes both hands. "
+        "Which one goes there?"
+    )
     picks = []
     for keep, drop in ((a, b), (b, a)):
         rest = [c for c in cmds if c is not drop["cmd"]]
@@ -214,11 +267,19 @@ def _swap_clash(sb: SaveManager, who: str, cmd: dict, placed: list[dict], cmds: 
     return Ask(q, [a["name"], b["name"]], picks if len(picks) == 2 else [])
 
 
-def _finish(plan: Plan, real: SaveManager, sb: SaveManager, before: dict, snaps: dict | None = None) -> None:
+def _finish(
+    plan: Plan,
+    real: SaveManager,
+    sb: SaveManager,
+    before: dict,
+    snaps: dict | None = None,
+) -> None:
     """The files the copy changed: their stamps as they were, and the from-to details. `snaps` (a Trial's): the
     real files' snapshots read so far, kept while the real files are as stamped in `before`."""
     after = stamp(sb.save_dir)
-    touched = sorted(n for n in after if before.get(n, (None,))[0] is None or _differs(real, sb, n))
+    touched = sorted(
+        n for n in after if before.get(n, (None,))[0] is None or _differs(real, sb, n)
+    )
     plan.stamp = {n: before.get(n) for n in touched}
     for n in touched:
         try:
@@ -235,8 +296,13 @@ def _finish(plan: Plan, real: SaveManager, sb: SaveManager, before: dict, snaps:
             plan.details.append({"who": n, "rows": [], "note": "changed"})
 
 
-def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, after=None,
-                   keep: Trial | None = None) -> Plan:
+def rehearse_steps(
+    real: SaveManager,
+    steps: list[tuple[str, dict]],
+    describe,
+    after=None,
+    keep: Trial | None = None,
+) -> Plan:
     """The Character tab's changes (charview.check made them (operation, arguments)), tried in order on a copy.
     `describe(copy, op, args)` words a step from the copy just before it runs. The first step the copy refuses
     ends the run: `failed` is its index and the reason is the plan's question, nothing after it is tried.
@@ -268,19 +334,28 @@ def rehearse_steps(real: SaveManager, steps: list[tuple[str, dict]], describe, a
         _finish(plan, real, keep.sb, before, keep.snaps)
         ok = plan.failed is None
     finally:
-        if not ok:   # refused or broken: the next request starts on a fresh copy
+        if not ok:  # refused or broken: the next request starts on a fresh copy
             keep.close()
     return plan
 
 
-def _run_steps(plan: Plan, sb: SaveManager, steps: list, start: int, base: str, describe,
-               keep: Trial | None = None) -> None:
+def _run_steps(
+    plan: Plan,
+    sb: SaveManager,
+    steps: list,
+    start: int,
+    base: str,
+    describe,
+    keep: Trial | None = None,
+) -> None:
     """steps[start:] on the copy, each with the seed and page of its place in the whole list. `keep`: each step
     the copy took is recorded as done."""
     try:
         for i in range(start, len(steps)):
             op, args = steps[i]
-            was = copy.deepcopy((op, args)) if keep is not None else None   # before the run: an op may change args
+            was = (
+                copy.deepcopy((op, args)) if keep is not None else None
+            )  # before the run: an op may change args
             try:
                 s = Step(op, args, describe(sb, op, args), f"{base}:{i}", page=i)
                 try:
@@ -311,14 +386,20 @@ def _seed(stamps: dict) -> str:
     return hashlib.sha1(repr(sorted(stamps.items())).encode()).hexdigest()[:16]
 
 
-def peek(real: SaveManager, steps: list[tuple[str, dict]], read, keep: Trial | None = None):
+def peek(
+    real: SaveManager, steps: list[tuple[str, dict]], read, keep: Trial | None = None
+):
     """`read(copy)` after `steps` ran on a copy of the Save folder: a question about the unsaved state (what can
     this item be changed to?). Nothing is planned and nothing is kept; a refused step is the caller's Refused.
     `keep` (the app's Trial): when its copy is exactly `steps` on the real files, `read` runs on it and nothing is
     copied or run; else a throwaway copy as without it, and the kept one is left as it is. `read` only reads: a
     kept copy it changed is dropped."""
     now = stamp(real.save_dir)
-    if keep is not None and keep.fits(real, steps, now) and len(steps) == len(keep.done):
+    if (
+        keep is not None
+        and keep.fits(real, steps, now)
+        and len(steps) == len(keep.done)
+    ):
         sb = keep.sb
         mark = stamp(sb.save_dir)
         try:
@@ -362,12 +443,14 @@ def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:
             return None
     else:
         return None
-    path = next((f for f in sb.save_dir.glob("*.d2s") if f.stem.lower() == name.lower()), None)
+    path = next(
+        (f for f in sb.save_dir.glob("*.d2s") if f.stem.lower() == name.lower()), None
+    )
     if path is None:
         return None
     keep = path.read_bytes()
     out, e = [], err
-    for _ in range(2):            # strength, then dexterity
+    for _ in range(2):  # strength, then dexterity
         m = SHORT.search(str(e))
         if not m:
             break
@@ -377,9 +460,12 @@ def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:
         gap = need - have
         if gap <= 0 or gap > pts:
             break
-        fix = Step("set_stats", {"name": name, stat: base + gap, "statpts": pts - gap},
-                   f"{name}: {stat} {base} -> {base + gap} (spends {gap} of the {pts} stat points to spend, "
-                   f"to wear what comes next)")
+        fix = Step(
+            "set_stats",
+            {"name": name, stat: base + gap, "statpts": pts - gap},
+            f"{name}: {stat} {base} -> {base + gap} (spends {gap} of the {pts} stat points to spend, "
+            f"to wear what comes next)",
+        )
         try:
             sb.run(fix.op, fix.args)
             out.append(fix)
@@ -389,7 +475,7 @@ def _with_points(sb: SaveManager, s: Step, err: Exception) -> list[Step] | None:
             return out
         except Refused as e2:
             e = e2
-    path.write_bytes(keep)        # not enough: the copy goes back to how it was
+    path.write_bytes(keep)  # not enough: the copy goes back to how it was
     return None
 
 
@@ -398,38 +484,61 @@ def _pin_tab(s: Step, res) -> None:
     item in, so the write uses those and the plan line names them ("in the shared stash (tab 2)")."""
     where = s.args.get("where", "")
     placed = res.get("placed") if isinstance(res, dict) else None
-    if "," not in where or not placed or not all(k.startswith("shared tab ") for k in placed):
+    if (
+        "," not in where
+        or not placed
+        or not all(k.startswith("shared tab ") for k in placed)
+    ):
         return
     tabs = [k.rsplit(" ", 1)[1] for k in placed]
     s.args["where"] = ",".join(f"shared:{t}" for t in tabs)
     i = s.line.rfind("shared stash")
     if i >= 0:
         j = i + len("shared stash")
-        s.line = s.line[:j] + (f" (tab {tabs[0]})" if len(tabs) == 1 else f" (tabs {', '.join(tabs)})") + s.line[j:]
+        s.line = (
+            s.line[:j]
+            + (f" (tab {tabs[0]})" if len(tabs) == 1 else f" (tabs {', '.join(tabs)})")
+            + s.line[j:]
+        )
 
 
 def _full(s: Step, e: Exception, cmd: dict, cmds: list) -> Ask | None:
     """An item for the inventory (none named) that has no room there: the question whether it goes to the
     stash or the shared stash instead, each choice the request with that place in it."""
-    if s.op not in ("item_add", "forge_item", "item_copy") or s.args.get("where") != "inventory" \
-            or cmd.get("where") or not str(e).startswith("no room") or cmd.get("do") not in ("give", "forge", "copy"):
+    if (
+        s.op not in ("item_add", "forge_item", "item_copy")
+        or s.args.get("where") != "inventory"
+        or cmd.get("where")
+        or not str(e).startswith("no room")
+        or cmd.get("do") not in ("give", "forge", "copy")
+    ):
         return None
-    opts = [("Put it in the stash", "stash"), ("Put it in the shared stash", "shared stash")]
+    opts = [
+        ("Put it in the stash", "stash"),
+        ("Put it in the shared stash", "shared stash"),
+    ]
     picks = []
     for label, where in opts:
         rest = [dict(c, where=where) if c is cmd else c for c in cmds]
         if 0 < len(rest) <= 4 and not any(check(c) for c in rest):
             picks.append({"label": label, "commands": rest})
-    return Ask(f"I can't do this: {s.line}. {s.args.get('owner', 'The')}'s inventory has no room for it. Put it "
-               "in the stash or the shared stash instead?",
-               [label for label, _ in opts], picks if len(picks) == len(opts) else [])
+    return Ask(
+        f"I can't do this: {s.line}. {s.args.get('owner', 'The')}'s inventory has no room for it. Put it "
+        "in the stash or the shared stash instead?",
+        [label for label, _ in opts],
+        picks if len(picks) == len(opts) else [],
+    )
 
 
 def _reason(e: Exception) -> str:
     s = str(e).rstrip(".")
     if "needs strength" in s or "needs dexterity" in s or "needs level" in s:
-        return (s[:1].upper() + s[1:] + ". Raise it first in the same message, or say \"give\" to put the item in "
-                "the inventory instead.")
+        return (
+            s[:1].upper()
+            + s[1:]
+            + '. Raise it first in the same message, or say "give" to put the item in '
+            "the inventory instead."
+        )
     return s[:1].upper() + s[1:] + "."
 
 
@@ -467,16 +576,23 @@ def _set_lines(d: dict) -> list:
     set_requires), so a preview shows them and an edited partial-set roll diffs like any other line."""
     lists = d.get("set_lines") or []
     reqs = list(d.get("set_requires") or []) + [""] * len(lists)
-    return [f"{line} {req}" if req else line for lst, req in zip(lists, reqs) for line in lst]
+    return [
+        f"{line} {req}" if req else line
+        for lst, req in zip(lists, reqs)
+        for line in lst
+    ]
 
 
 def _snap(mgr: SaveManager, file: str) -> dict:
     if file.endswith(".stash"):
         st = mgr.run("stash", {"hardcore": "_hc_" in file})
         cur = st["summary"].get("currency") or {}
-        return {"kind": "stash", "gold": st["summary"].get("gold", 0),
-                "counters": {_counter_name(mgr, c): n for c, n in cur.items()},
-                "items": [_item(i) for i in st["items"]]}
+        return {
+            "kind": "stash",
+            "gold": st["summary"].get("gold", 0),
+            "counters": {_counter_name(mgr, c): n for c, n in cur.items()},
+            "items": [_item(i) for i in st["items"]],
+        }
     s = mgr.run("show", {"name": file[:-4], "section": "all"})
     sm, stv = s["summary"], s["stats"]
     merc = s.get("mercenary") or {}
@@ -484,23 +600,49 @@ def _snap(mgr: SaveManager, file: str) -> dict:
     if merc.get("present"):
         items += [_item(i, "mercenary ") for i in merc.get("items", [])]
     items += [_item(i, "corpse ") for i in (s.get("corpse") or {}).get("items", [])]
-    quests = {d: f"{sum(q['done'] for a in acts for q in a['quests'])}/{sum(len(a['quests']) for a in acts)}"
-              for d, acts in (s.get("quests") or {}).items()}
-    wps = {d: f"{sum(1 for w in ws if w['on'])}/{len(ws)}" for d, ws in (s.get("waypoints") or {}).items()}
+    quests = {
+        d: f"{sum(q['done'] for a in acts for q in a['quests'])}/{sum(len(a['quests']) for a in acts)}"
+        for d, acts in (s.get("quests") or {}).items()
+    }
+    wps = {
+        d: f"{sum(1 for w in ws if w['on'])}/{len(ws)}"
+        for d, ws in (s.get("waypoints") or {}).items()
+    }
     return {
-        "kind": "character", "class": sm.get("class"), "items": items,
+        "kind": "character",
+        "class": sm.get("class"),
+        "items": items,
         "rows": {
             "Mode": "hardcore" if sm.get("hardcore") else "softcore",
-            **({"Dead": "yes" if sm.get("died") else "no"} if sm.get("hardcore") else {}),
-            "Level": sm.get("level"), "Strength": stv.get("strength"), "Dexterity": stv.get("dexterity"),
-            "Vitality": stv.get("vitality"), "Energy": stv.get("energy"),
-            "Stat points to spend": stv.get("statpts", 0), "Skill points to spend": stv.get("newskills", 0),
-            "Life": stv.get("maxhp"), "Mana": stv.get("maxmana"), "Gold": sm.get("gold", 0),
-            "Stash gold": sm.get("stash_gold", 0), "Difficulty": sm.get("difficulty_unlocked"),
+            **(
+                {"Dead": "yes" if sm.get("died") else "no"}
+                if sm.get("hardcore")
+                else {}
+            ),
+            "Level": sm.get("level"),
+            "Strength": stv.get("strength"),
+            "Dexterity": stv.get("dexterity"),
+            "Vitality": stv.get("vitality"),
+            "Energy": stv.get("energy"),
+            "Stat points to spend": stv.get("statpts", 0),
+            "Skill points to spend": stv.get("newskills", 0),
+            "Life": stv.get("maxhp"),
+            "Mana": stv.get("maxmana"),
+            "Gold": sm.get("gold", 0),
+            "Stash gold": sm.get("stash_gold", 0),
+            "Difficulty": sm.get("difficulty_unlocked"),
             **{f"Quests done ({d})": v for d, v in quests.items()},
             **{f"Waypoints ({d})": v for d, v in wps.items()},
-            **({"Mercenary": (f"{merc.get('hireling')} ({merc.get('variant')}), level {merc.get('level')}"
-                              + (", dead" if merc.get("dead") else ""))} if merc.get("present") else {}),
+            **(
+                {
+                    "Mercenary": (
+                        f"{merc.get('hireling')} ({merc.get('variant')}), level {merc.get('level')}"
+                        + (", dead" if merc.get("dead") else "")
+                    )
+                }
+                if merc.get("present")
+                else {}
+            ),
         },
         "skills": {k["name"]: k["points"] for k in s.get("skills", [])},
     }
@@ -603,7 +745,10 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
                     "old": byk[k],
                     "new": byk[m],
                     "lines": _line_diff(list(k[1]), list(m[1])),
-                    "set_lines": _line_diff(list(byk[k].get("set_lines") or ()), list(byk[m].get("set_lines") or ())),
+                    "set_lines": _line_diff(
+                        list(byk[k].get("set_lines") or ()),
+                        list(byk[m].get("set_lines") or ()),
+                    ),
                 }
             )
             removed.remove(k)
@@ -652,7 +797,10 @@ def _diff(file: str, a: dict | None, b: dict) -> dict:
                     "old": ok,
                     "new": byk[m],
                     "lines": _line_diff(list(k[1]), list(m[1])),
-                    "set_lines": _line_diff(list(ok.get("set_lines") or ()), list(byk[m].get("set_lines") or ())),
+                    "set_lines": _line_diff(
+                        list(ok.get("set_lines") or ()),
+                        list(byk[m].get("set_lines") or ()),
+                    ),
                 }
             )
             removed.remove(k)
@@ -669,11 +817,15 @@ def _line_diff(a: list, b: list) -> list:
     for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
             out += [["", line] for line in a[i1:i2]]
-        elif op == "replace" and i2 - i1 == j2 - j1:   # line for line: each old value next to its new one
+        elif (
+            op == "replace" and i2 - i1 == j2 - j1
+        ):  # line for line: each old value next to its new one
             for x, y in zip(a[i1:i2], b[j1:j2]):
                 out += [["-", x], ["+", y]]
         else:
-            out += [["-", line] for line in a[i1:i2]] + [["+", line] for line in b[j1:j2]]
+            out += [["-", line] for line in a[i1:i2]] + [
+                ["+", line] for line in b[j1:j2]
+            ]
     return out
 
 
