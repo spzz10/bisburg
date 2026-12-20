@@ -737,6 +737,7 @@ function itemCard(it, gone) {
   const sub = [
     it.where,
     it.ethereal ? "ethereal" : "",
+    it.broken ? "broken" : "",
     it.defense != null ? `defense ${fmtN(it.defense)}` : "",
     it.quantity != null && it.quantity > 1 ? `quantity ${fmtN(it.quantity)}` : "",
     it.sockets ? sockText(it.sockets) : "",
@@ -790,6 +791,9 @@ function changedCard(ch) {   // an item edited in place: its new card, each diff
     pushSub(`durability ${was.durability} → ${now.durability}`, true);
   if (!!was.unidentified !== !!now.unidentified)
     pushSub(was.unidentified ? "unidentified → identified" : "identified → unidentified", true);
+  if (!!was.broken !== !!now.broken)
+    pushSub(was.broken ? "broken → repaired" : "repaired → broken", true);
+  else if (now.broken) pushSub("broken");
   let subEl = c.querySelector(".b");
   if (subParts.length) {
     if (!subEl) { subEl = el("div", "b"); c.querySelector(".ih > div").append(subEl); }

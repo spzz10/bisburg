@@ -667,6 +667,15 @@ class Item:
             d["ethereal"] = True
         if not self.flag(FLAG_IDENTIFIED) and not self.compact:
             d["unidentified"] = True
+        if not self.compact and (
+            self.flag(FLAG_BROKEN)
+            or (
+                self.durability is not None
+                and self.durability[1] > 0
+                and self.durability[0] <= 0
+            )
+        ):
+            d["broken"] = True
         if self.sockets:
             d["sockets"] = self.sockets
         if self.quantity is not None:

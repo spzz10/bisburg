@@ -565,6 +565,7 @@ def _item(d: dict, owner: str = "") -> dict:
         "quantity": d.get("quantity"),
         "durability": d.get("durability"),
         "unidentified": bool(d.get("unidentified")),
+        "broken": bool(d.get("broken")),
         "inv": d.get("inv", ""),
         "personalized": d.get("personalized") or "",
         "set_lines": _set_lines(d),
@@ -669,6 +670,7 @@ def _ikey(i: dict) -> tuple:
         bool(i.get("unidentified")),
         i.get("personalized", ""),
         tuple(i.get("set_lines") or ()),
+        bool(i.get("broken")),
     )
 
 
