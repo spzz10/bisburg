@@ -1784,15 +1784,21 @@ class SaveManager:
         kept_plugy: list[str] = []
         d2x, sss = bundler.plugy_files(p.stem, bool(ch and ch.hardcore))
         if not carry_shared:  # carried: those pages are inside the .d2s now, and PlugY must not get them twice
-            for fname in [d2x] + (sss[:1] if include_shared else []):
-                body = self._plain_save_file(fname)
-                if body is not None:
-                    files.append((fname, body))
-                    kept_plugy.append(fname)
+            body = self._plain_save_file(d2x)
+            if body is not None:
+                files.append((d2x, body))
+                kept_plugy.append(d2x)
             if include_shared:
-                body = self._plain_save_file(STASH_FILE)
+                for fname in sss:
+                    body = self._plain_save_file(fname)
+                    if body is not None:
+                        files.append((fname, body))
+                        kept_plugy.append(fname)
+                        break
+                stash_name = HC_STASH_FILE if (ch and ch.hardcore) else STASH_FILE
+                body = self._plain_save_file(stash_name)
                 if body is not None:
-                    files.append((STASH_FILE, body))
+                    files.append((stash_name, body))
         summary = self._char_summary(ch) if ch else {"name": p.stem}
         text = bundler.readme(
             name=p.stem,
@@ -1850,11 +1856,11 @@ class SaveManager:
         cannot come along (they are counters, not items)."""
         sources: list[tuple[str, Item]] = []
         left: list[dict] = []
-        sp = self._stash_path()
+        sp = self._stash_path(ch.hardcore)
         if sp.exists():
-            _, st = self.load_stash()
+            _, st = self.load_stash(ch.hardcore)
             sources += [(f"shared tab {it.location}", it) for it in st.items.items]
-            left += self._counters_left(st)
+            left += self._counters_left(st, hardcore=ch.hardcore)
         d2x, sss = bundler.plugy_files(p.stem, ch.hardcore)
         shared = next((f for f in sss if (self.save_dir / f).is_file()), None)
         for fname in [d2x] + ([shared] if shared else []):
@@ -1879,10 +1885,11 @@ class SaveManager:
             "reason": "shared gold is a counter of that stash, not an item",
         }
 
-    def _counters_left(self, st: SharedStash) -> list[dict]:
+    def _counters_left(self, st: SharedStash, hardcore: bool = False) -> list[dict]:
+        where = "PD2 hardcore shared stash" if hardcore else "PD2 shared stash"
         out = []
         if st.gold:
-            out.append(self._gold_left(st.gold, "PD2 shared stash"))
+            out.append(self._gold_left(st.gold, where))
         for code, n in st.currency().items():
             if n:
                 out.append(
@@ -1891,7 +1898,7 @@ class SaveManager:
                         "code": code,
                         "count": n,
                         "name": f"{n} x {clean(self.tables.item_name(code))}",
-                        "from": "PD2 shared stash",
+                        "from": where,
                         "reason": "currency tab counter, not an item",
                     }
                 )
@@ -4323,6 +4330,14 @@ class SaveManager:
         sent = [fname]
         if up["pd2_shared"]:
             sname, sdata = up["pd2_shared"]
+            want_stash = HC_STASH_FILE if ch.hardcore else STASH_FILE
+            if sname.lower() != want_stash:
+                mode = "hardcore" if ch.hardcore else "softcore"
+                other = "softcore" if ch.hardcore else "hardcore"
+                raise Refused(
+                    f"{sname}: {fname} is a {mode} character, which uses {want_stash} "
+                    f"({sname} is for {other} characters)"
+                )
             try:
                 st = SharedStash.parse(sdata, t)
             except (
@@ -4347,9 +4362,14 @@ class SaveManager:
             sources += [
                 (f"their shared tab {it.location}", it) for it in st.items.items
             ]
+            where = (
+                "their PD2 hardcore shared stash"
+                if ch.hardcore
+                else "their PD2 shared stash"
+            )
             left += [
-                dict(x, **{"from": "their PD2 shared stash"})
-                for x in self._counters_left(st)
+                dict(x, **{"from": where})
+                for x in self._counters_left(st, hardcore=ch.hardcore)
             ]
             sent.append(sname)
         for kind in ("plugy_personal", "plugy_shared"):

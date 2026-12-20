@@ -46,10 +46,12 @@ UPLOAD_KINDS = {
     ".stash": "pd2_shared",
     ".zip": "zip",
 }
-# PD2's own file next to pd2_shared.stash (Season 14 writes it, 20 bytes, on the first single-player save;
-# docs/public-site-delivery.md). Its layout is not known, so it is never read or written: an upload
-# that carries it (say, a zip of a whole Save folder) gets it skipped and named in "ignored" (D316.1).
+# PD2's own file next to pd2_shared.stash / pd2_hc_shared.stash (Season 14 writes it, 20 bytes, on the first
+# single-player save; docs/public-site-delivery.md). Its layout is not known, so it is never read or written:
+# an upload that carries it (say, a zip of a whole Save folder) gets it skipped and named in "ignored" (D316.1).
 COMPENDIUM_FILE = "pd2_shared.compendium"
+COMPENDIUM_FILES = (COMPENDIUM_FILE, "pd2_hc_shared.compendium")
+PD2_STASH_FILES = ("pd2_shared.stash", "pd2_hc_shared.stash")
 MAX_UPLOAD_FILES = 6
 MAX_ZIP_MEMBERS = 8
 MAX_FILE_BYTES = 256 * 1024  # one save file; a full PD2 character is far smaller
@@ -204,13 +206,14 @@ def _safe_name(name: str) -> str:
 
 def kind_of(name: str) -> str:
     base = _safe_name(name)
-    if base.lower() == COMPENDIUM_FILE:
+    if base.lower() in COMPENDIUM_FILES:
         return "pd2_compendium"
     dot = base.rfind(".")
     kind = UPLOAD_KINDS.get(base[dot:].lower()) if dot > 0 else None
     if kind is None:
         raise BundleError(
-            f"{base}: not a save file this bot takes (.d2s, .d2x, .sss, pd2_shared.stash or .zip)"
+            f"{base}: not a save file this bot takes "
+            "(.d2s, .d2x, .sss, pd2_shared.stash, pd2_hc_shared.stash or .zip)"
         )
     return kind
 
@@ -264,8 +267,8 @@ def _unzip(name: str, data: bytes) -> list[tuple[str, bytes]]:
 def unpack_upload(files) -> dict:
     """{file name: base64} as sent -> {"character": (name, bytes), "pd2_shared": [...],
     "plugy_personal": [...], "plugy_shared": [...], "ignored": [names]}. Exactly one .d2s; at most one
-    file of each other kind. pd2_shared.compendium is skipped unread and named in "ignored" (D316.1).
-    Only decoding and sorting happen here; the contents are checked by the caller."""
+    file of each other kind. pd2_shared.compendium / pd2_hc_shared.compendium is skipped unread and named in
+    "ignored" (D316.1). Only decoding and sorting happen here; the contents are checked by the caller."""
     if not isinstance(files, dict) or not files:
         raise BundleError("no files sent")
     if len(files) > MAX_UPLOAD_FILES:
@@ -297,9 +300,9 @@ def unpack_upload(files) -> dict:
         if kind == "pd2_compendium":
             out["ignored"].append(base)
             continue
-        if kind == "pd2_shared" and base.lower() != "pd2_shared.stash":
+        if kind == "pd2_shared" and base.lower() not in PD2_STASH_FILES:
             raise BundleError(
-                f"{base}: the PD2 shared stash file is called pd2_shared.stash"
+                f"{base}: the PD2 shared stash file is called pd2_shared.stash or pd2_hc_shared.stash"
             )
         if out[kind] is not None:
             what = "character (.d2s)" if kind == "character" else base
@@ -345,6 +348,10 @@ def readme(
         lines.append(
             "  pd2_shared.stash  the sender's PD2 shared stash (all of its tabs, gold and currency)."
         )
+    if "pd2_hc_shared.stash" in files:
+        lines.append(
+            "  pd2_hc_shared.stash  the sender's PD2 hardcore shared stash (all of its tabs, gold and currency)."
+        )
     for f in files:
         if f.endswith(".sss"):
             lines.append(
@@ -360,7 +367,9 @@ def readme(
         f"  If you already have a character called {name}, rename the file first (Name.d2s, letters only,",
         "  one - or _ allowed): the game takes the name from the file; or let pd2bot import it, which renames it.",
     ]
-    if "pd2_shared.stash" in files or any(f.endswith(".sss") for f in files):
+    if any(f in files for f in PD2_STASH_FILES) or any(
+        f.endswith(".sss") for f in files
+    ):
         lines += [
             "  A shared stash file REPLACES your own shared stash. Copy yours somewhere safe first, or leave",
             "  this one out: the character plays fine without it.",
