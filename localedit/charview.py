@@ -516,6 +516,11 @@ def _of_char(owner: str) -> str:
     return "" if o in ("shared", HC_SHARED) else f" of {owner}"
 
 
+def _same_owner(a: str, b: str) -> bool:
+    """One owner however it is spelled (case, extra spaces), as _of and stash_owner read it."""
+    return " ".join(a.split()).lower() == " ".join(b.split()).lower()
+
+
 def _items_n(n: int) -> str:
     return "1 item" if n == 1 else f"{n} items"
 
@@ -537,9 +542,8 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         it = _item(mgr, a["owner"], a["key"])
         to = a.get("to_owner") or a["owner"]
         dest = _to(a["where"], a.get("x"), a.get("y"))
-        if (
-            a["where"].strip().lower().startswith("shared")
-            or to.lower() == a["owner"].lower()
+        if a["where"].strip().lower().startswith("shared") or _same_owner(
+            to, a["owner"]
         ):
             return f"Move {_name(it)}: {it.get('where', '?')}{_of_char(a['owner'])} -> {dest}"
         return f"Move {_name(it)}: {it.get('where', '?')} of {_of(a['owner'])} -> {_of(to)}'s {dest}"
@@ -551,7 +555,7 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         to = a.get("to_owner") or a["owner"]
         # a character keeps one Horadric Cube: moved to another character who has one, it stays
         has_cube = (
-            to.lower() != a["owner"].lower()
+            not _same_owner(to, a["owner"])
             and stash_owner(to) is None
             and any(o.code.strip() == "box" for o in mgr._owner(to)[2])
         )
@@ -570,9 +574,8 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
                 "nothing to move: only the Horadric Cube is there, and it does not go inside the cube"
             )
         what = _items_n(n) + (" (the Horadric Cube stays)" if n < len(there) else "")
-        if (
-            a["where"].strip().lower().startswith("shared")
-            or to.lower() == a["owner"].lower()
+        if a["where"].strip().lower().startswith("shared") or _same_owner(
+            to, a["owner"]
         ):
             return f"Move all {what}: {src}{_of_char(a['owner'])} -> {dest}"
         return f"Move all {what}: {src} of {_of(a['owner'])} -> {_of(to)}'s {dest}"
@@ -635,7 +638,7 @@ def describe(mgr: SaveManager, op: str, a: dict) -> str:
         to = a.get("to_owner") or a["owner"]
         return (
             f"Copy {_name(it)} ({it.get('where', '?')}{_of_char(a['owner'])}) into "
-            + ("" if to.lower() == a["owner"].lower() else f"{_of(to)}'s ")
+            + ("" if _same_owner(to, a["owner"]) else f"{_of(to)}'s ")
             + _to(a["where"], a.get("x"), a.get("y"))
         )
     if op == "item_edit":

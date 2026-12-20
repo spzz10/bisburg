@@ -972,6 +972,8 @@ class SaveManager:
                     "the game is running; close Diablo II, then press again (nothing was written)"
                 )
             paths = [self._confine(p) for p, _ in writes]
+            if len({str(p).lower() for p in paths}) != len(paths):
+                raise Refused("cannot write the same save file twice in one change")
             writes = [(p, self._compact_fillers(p, data)[0]) for p, data in writes]
             for p, (_, data) in zip(paths, writes):
                 self._validate(p, data)
@@ -5194,10 +5196,12 @@ class SaveManager:
         it = self._find(items, key)
         places = parse_places(where)
         same = to_owner.lower() == owner.lower()
+        if not same:
+            tp, tobj, titems, tcid = self._owner_for_write(to_owner)
+            # two spellings of one file: one item list, written once
+            same = tp == p or str(tp).lower() == str(p).lower()
         if same:
             tp, tobj, titems, tcid = p, obj, items, cid
-        else:
-            tp, tobj, titems, tcid = self._owner_for_write(to_owner)
         moved = it.copy(children=True) if copy else it.copy()
         if copy:
             self._new_guid(moved)
@@ -5329,7 +5333,7 @@ class SaveManager:
         if not same:
             tp, tobj, titems, tcid = self._owner_for_write(to_owner)
             # two spellings of one file: written once, or the second write would undo the first
-            same = tp == p
+            same = tp == p or str(tp).lower() == str(p).lower()
         if same:
             tp, tobj, titems, tcid = p, obj, items, cid
         if same and any(
