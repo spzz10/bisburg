@@ -1412,6 +1412,7 @@ const CV = (() => {
         } else {
           draw();
         }
+        const hasOpt = (sel, val) => [...sel.options].some((opt) => opt.value === val);
         const usedKeys = new Set();
         const usedStacks = new Map();
         rw.runes.forEach((code, i) => {
@@ -1419,21 +1420,25 @@ const CV = (() => {
           if (!sel) return;
           const gem = o.gems.find((g) => g.code === code);
           const gname = gem ? gem.name : null;
-          const own = gname ? o.owned.find((x) => x.name === gname && !usedKeys.has(x.key)) : null;
           let pick = "";
-          if (own) {
-            usedKeys.add(own.key);
-            pick = `key:${own.key}`;
+          if (i < now.length && gname && clean(now[i]) === gname && hasOpt(sel, `from:${i}`)) {
+            pick = `from:${i}`;
           } else {
-            const st = stacks.find((x) => x.code === code && (usedStacks.get(x.key) || 0) < x.most);
-            if (st) {
-              usedStacks.set(st.key, (usedStacks.get(st.key) || 0) + 1);
-              pick = `stack:${st.key}`;
+            const own = gname ? o.owned.find((x) => x.name === gname && !usedKeys.has(x.key)) : null;
+            if (own) {
+              usedKeys.add(own.key);
+              pick = `key:${own.key}`;
             } else {
-              pick = `code:${code}`;
+              const st = stacks.find((x) => x.code === code && (usedStacks.get(x.key) || 0) < x.most);
+              if (st) {
+                usedStacks.set(st.key, (usedStacks.get(st.key) || 0) + 1);
+                pick = `stack:${st.key}`;
+              } else {
+                pick = `code:${code}`;
+              }
             }
           }
-          if ([...sel.options].some((opt) => opt.value === pick)) sel.value = pick;
+          if (hasOpt(sel, pick)) sel.value = pick;
         });
         rwSel.value = "";
         spell();
