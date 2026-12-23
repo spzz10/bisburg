@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pd2save import forge, newchar, tooltip
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
-from pd2save.ops import HC_SHARED, SHARED_TABS, Refused, SaveManager
+from pd2save.ops import _POOLS_BY_STAT, HC_SHARED, SHARED_TABS, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
 from . import affixes, armory, catalog, charview, itemwords
@@ -1168,6 +1168,22 @@ class Resolver:
                 if base:
                     cmds[i] = dict(c, base=base)
         for c in cmds:
+            if c.get("do") == "stats":
+                into = [k for k in _ATTRS if c.get(k) == REST_POINTS]
+                if into and any(k in _STAT_KEYS and c[k] != REST_POINTS for k in c):
+                    out.append({k: v for k, v in c.items() if k not in into})
+                    out.append(
+                        {
+                            "do": "stats",
+                            into[0]: REST_POINTS,
+                            **(
+                                {"character": c["character"]}
+                                if "character" in c
+                                else {}
+                            ),
+                        }
+                    )
+                    continue
             if (
                 c.get("do") in ("give", "equip")
                 and c.get("base")
@@ -1564,16 +1580,46 @@ class Resolver:
             pts = int(now.get("statpts") or 0)
             if pts <= 0:
                 return Ask(f"{who} has no stat points left to spend.")
-            new = int(now.get(into[0], 0)) + pts
+            attr = into[0]
+            cur = int(now.get(attr, 0))
+            top = (1 << self.t.stat(attr).csv_bits) - 1
+            pools = _POOLS_BY_STAT.get(attr, ())
+            if pools:
+                ch = self.mgr.load_char(who)[1]
+                cs = ch.tables.charstat(ch.class_id)
+                for mx, _cur_col, col, _word in pools:
+                    per = int(cs.get(col, "0") or 0) << 6
+                    if per > 0:
+                        top = min(
+                            top,
+                            cur
+                            + max(
+                                0,
+                                ((1 << self.t.stat(mx).csv_bits) - 1 - ch._raw(mx))
+                                // per,
+                            ),
+                        )
+            if cur >= top:
+                return Ask(
+                    f"{who}'s {attr} is already at {cur:,}, the most a save can hold."
+                )
+            spend = min(pts, top - cur)
+            new = cur + spend
+            left = pts - spend
+            gains = "".join(
+                ", " + w for w in charview.stat_gain_words(self.mgr, who, {attr: new})
+            )
+            line = (
+                f"{who}: {attr} {new} (all {pts} stat points still to spend){gains}"
+                if left == 0
+                else f"{who}: {attr} {new} ({spend} of the {pts} stat points to spend, "
+                f"{left} left: {new:,} is the most a save holds){gains}"
+            )
             return [
                 Step(
                     "set_stats",
-                    {"name": who, into[0]: new, "statpts": 0},
-                    f"{who}: {into[0]} {new} (all {pts} stat points still to spend)"
-                    + "".join(
-                        ", " + w
-                        for w in charview.stat_gain_words(self.mgr, who, {into[0]: new})
-                    ),
+                    {"name": who, attr: new, "statpts": left},
+                    line,
                 )
             ]
         if not want:
@@ -1604,20 +1650,40 @@ class Resolver:
             for k, v in want.items()
             if k not in down and not (k in _ATTRS and v == have.get(k, 0))
         }
+        respec_out = self._respec_step(who, {"lower": down}) if down else None
         from .ground import rest_into
 
-        if rest_into(self._said) and "statpts" not in want:
+        later = ()
+        for i, o in enumerate(self._cmds):
+            if o is cmd:
+                later = self._cmds[i + 1 :]
+                break
+        has_rest = bool(rest_into(self._said)) or any(
+            isinstance(o, dict)
+            and o.get("do") == "stats"
+            and any(o.get(k) == REST_POINTS for k in _ATTRS)
+            and self._who(o, selected) == who
+            for o in later
+        )
+        if has_rest and "statpts" not in want:
             # "156 str and the rest into vitality": beside "the rest", a raise is paid from the points to spend
             up = sum(
                 v - have.get(k, 0)
                 for k, v in want.items()
                 if k in _ATTRS and v > have.get(k, 0)
             )
-            if up:
-                want["statpts"] = max(int(have.get("statpts") or 0) - up, 0)
+            if up > 0:
+                refund = 0
+                if down and isinstance(respec_out, Step):
+                    _, got = charview.respec_words(self.mgr, who, {"lower": down})
+                    refund = int(got.get("stat_points_added", got["stat_points"]))
+                avail_pts = int(have.get("statpts") or 0) + refund
+                new_pts = max(avail_pts - up, 0)
+                if new_pts != avail_pts:
+                    want["statpts"] = new_pts
         out = []
-        if down:
-            out.append(self._respec_step(who, {"lower": down}))
+        if respec_out is not None:
+            out.append(respec_out)
         words = {v: k.replace("_", " ") for k, v in _STAT_KEYS.items()}
         if want:
             out.append(
