@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: the chat reads "wizzy" as Wizardspike, and a short name typed as a possessive names its item
+
+- The chat read "wizzy" as The Spirit Shroud; it is now Wizardspike, the dagger the name is used for. The chat also
+  made a request's last word singular before matching it, so a short name typed as a possessive lost the player's own
+  word: "arreats" became "arreat" and found only maps, and "templars" read only as Templar Coat. A typed word that is
+  the possessive of an item's table name ("arreats": Arreat's Face) now names that item, and when the plain reading
+  was one other item ("templars": Templar Coat) the chat offers both and asks which one, instead of switching
+  silently from one item to the other. A plural that is a count ("bers", "tals", "shakos", "pbs") reads as before.
+
 ## Unreleased: an imported magic item keeps an affix the armory names by its table key
 
 - The PD2 armory names a magic item's prefix and suffix by their MagicPrefix/MagicSuffix.txt `Name` key ("Trainer's

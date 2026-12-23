@@ -59,7 +59,7 @@ ALIASES: dict[str, str] = {
     "gheeds": "Gheed's Fortune",
     "occy": "The Oculus",
     "oculus": "The Oculus",
-    "wizzy": "The Spirit Shroud",
+    "wizzy": "Wizardspike",
     "skin": "Skin of the Vipermagi",
     "vmagi": "Skin of the Vipermagi",
     "viper": "Skin of the Vipermagi",
@@ -83,7 +83,6 @@ ALIASES: dict[str, str] = {
     "dungo": "Verdungo's Hearty Cord",
     "dungos": "Verdungo's Hearty Cord",
     "string of ears": "String of Ears",
-    "soe": "String of Ears",
     "vipermagi": "Skin of the Vipermagi",
     "shaftstop": "Shaftstop",
     "duriels": "Duriel's Shell",
@@ -180,7 +179,6 @@ ALIASES: dict[str, str] = {
     "wss": "Worldstone Shard",
     "gface": "Guillaume's Face",
     "guillaumes": "Guillaume's Face",
-    "vmagi": "Skin of the Vipermagi",
     "cv": "Colossus Voulge",
     "cb": "Colossus Blade",
     "ca": "Cryptic Axe",
@@ -380,6 +378,16 @@ def _singular(s: str) -> str:
     elif w and len(w[-1]) > 3 and w[-1].endswith("s") and not w[-1].endswith("ss"):
         w[-1] = w[-1][:-1]
     return " ".join(w)
+
+
+def _possessives(name: str) -> set[str]:
+    """The words a table name writes as a possessive, folded: "Arreat's Face" -> {"arreats"},
+    "Hsarus' Iron Heel" -> {"hsarus"}, "Bul-Kathos' Wedding Band" -> {"kathos"}."""
+    out = set()
+    for tok in clean(name).replace("’", "'").split():
+        if tok.lower().endswith(("'s", "'")) and fold(tok):
+            out.add(fold(tok).split()[-1])
+    return out
 
 
 # Players' short names for skills, per class (the class's code in the skill table). Lower case keys; values
@@ -630,6 +638,11 @@ class Catalog:
         self._joined: dict[str, str] = {}
         for n in self._names:
             self._joined.setdefault(n.replace(" ", ""), n)
+        # "arreats" -> Arreat's Face: the entries a name's possessive word names, built once for find
+        self._poss: dict[str, list[Entry]] = {}
+        for e in self.entries:
+            for w in _possessives(e.name):
+                self._poss.setdefault(w, []).append(e)
 
     # ------------------------------------------------------------ items
     def find(self, text: str, kinds: tuple[str, ...] | None = None) -> Match:
@@ -675,6 +688,24 @@ class Catalog:
             or self._by_same(qs, keep)
             or self._by_typo(" ".join(qs), keep)
         )
+        # "arreats", "templars": the player's own word may be a name's possessive, not a plural
+        if q != _singular(q):
+            typed = [_WORDS.get(w, w) for w in q.split()]
+            own = [
+                e
+                for e in keep(self._poss.get(typed[-1], []))
+                if all(w in fold(e.name).split() for w in typed)
+            ]
+            if own:
+                if (
+                    m
+                    and m.ok
+                    and m.how != "close"
+                    and all(fold(m.entry.name) != fold(e.name) for e in own)
+                ):
+                    # both readings: the player picks
+                    return self._pick(own + [m.entry], "words")
+                return self._pick(own, "words")
         return m or Match(how="none", near=self.near(" ".join(qs), kinds))
 
     def _named(self, text: str, keep) -> list[Entry]:
