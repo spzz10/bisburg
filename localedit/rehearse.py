@@ -171,6 +171,9 @@ def rehearse(
         placed: list[
             dict
         ] = []  # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
+        prior_set2: dict[
+            str, set[str]
+        ] = {}  # keys already on weapon set II before this request touched it
         for cmd in cmds:
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
             res = srv.resolve([cmd], cur, request)
@@ -179,6 +182,10 @@ def rehearse(
             plan.info += res.info
             for s in res.steps:
                 try:
+                    if on_swap(cmd) and s.op == "equip_item":
+                        who = s.args["name"]
+                        if who not in prior_set2:
+                            prior_set2[who] = set(_set2(sb, who))
                     _pin_tab(s, sb.run(s.op, s.args))
                 except Refused as e:
                     fix = _with_points(sb, s, e)
@@ -203,7 +210,14 @@ def rehearse(
                     )
                     break
                 if on_swap(cmd) and s.op == "equip_item":
-                    clash = _swap_clash(sb, s.args["name"], cmd, placed, cmds)
+                    clash = _swap_clash(
+                        sb,
+                        s.args["name"],
+                        cmd,
+                        placed,
+                        cmds,
+                        prior_set2.get(s.args["name"], frozenset()),
+                    )
                     if clash:  # two items of this request for one hand of set II: the player picks, nothing is done
                         return Plan(asks=[clash])
                 plan.steps.append(s)
@@ -237,14 +251,19 @@ def _free_hand(placed: list[dict]) -> str | None:
 
 
 def _swap_clash(
-    sb: SaveManager, who: str, cmd: dict, placed: list[dict], cmds: list[dict]
+    sb: SaveManager,
+    who: str,
+    cmd: dict,
+    placed: list[dict],
+    cmds: list[dict],
+    prior: set[str] | frozenset[str] = frozenset(),
 ) -> Ask | None:
     """After a set II step ran on the copy: record what it put there, or, when it took off an item this request
     put there a step before (two weapons for a character that holds one, a two-handed weapon and a shield), the
     question which of the two goes on set II. Each choice is the request without the other item."""
     now = _set2(sb, who)
     lost = [p for p in placed if p["who"] == who and p["key"] not in now]
-    known = {p["key"] for p in placed}
+    known = {p["key"] for p in placed} | prior
     new = [
         {"who": who, "key": k, "where": w, "name": n, "cmd": cmd}
         for k, (w, n) in now.items()
