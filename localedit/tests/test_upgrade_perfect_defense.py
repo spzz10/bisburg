@@ -1,9 +1,10 @@
 """Perfect rolls with a base upgrade in the same item edit also perfect the upgraded base's defense: the new
 base's top (maxac), not the place the cube keeps (D524.1), which `upgrade` alone still gives. An explicit
 `rolls.def` still wins, an ethereal item saves the top x 1.25, and an enhanced-defense armour the cube maps
-above the new range keeps that value (no roll, D595.1). Min-max's merged {upgrade, perfect} step does the same,
-so its next plan has no def-only step left for the items it just upgraded. The Character tab's editor gets each
-upgrade's defense roll (charview.item_options), also for a fixed-defense belt, so All perfect sends its top."""
+above the new range keeps that value (no roll, D595.1). An {upgrade, perfect} step applied through minmax_apply
+does the same, so the next plan has no def-only step left for the items it just upgraded. The Character tab's
+editor gets each upgrade's defense roll (charview.item_options), also for a fixed-defense belt, so All perfect
+sends its top."""
 
 from __future__ import annotations
 
@@ -184,33 +185,56 @@ class UpgradePerfectDefense(Sandbox):
         self.assertTrue(o["upgrades"])
         self.assertIsNone(o["upgrades"][0]["defense_roll"])
 
-    def test_minmax_upgrades_reach_the_top_and_leave_no_def_only_step(self):
-        args = {"name": WHO, "merc": True, "goal": "mapping"}
-        steps = self.mgr.run("minmax_plan", args)["apply"]["args"]["steps"]
+    def upgrade_merc_bases(self, changes: dict) -> tuple[dict, list[dict]]:
+        """Every mercenary base upgrade Min-max offers, applied through minmax_apply with `changes` added to
+        each step: the upgraded mercenary items by their new key, then the next mapping plan's steps."""
+        opts = self.mgr.run(
+            "minmax_options", {"name": WHO, "kinds": ["base"], "merc": True}
+        )
+        ups = [
+            (it["key"], it["options"]["base"][0]["base_code"])
+            for it in opts["items"]
+            if it.get("merc") and it["options"].get("base")
+        ]
+        self.assertTrue(ups)
+        steps = [
+            {"key": k, "changes": {"upgrade": code, **changes}, "merc": True}
+            for k, code in ups
+        ]
+        res = self.mgr.run("minmax_apply", {"name": WHO, "steps": steps})
+        merc = self.char(WHO).merc_items.items
         upgraded = {
-            st["changes"]["upgrade"] for st in steps if "upgrade" in st["changes"]
+            k: it
+            for k, it in zip(item_keys(merc), merc)
+            if k in {e["key"] for e in res["edited"]}
         }
-        self.assertTrue(upgraded)
-        for st in steps:
-            ch = st["changes"]
-            if "upgrade" in ch and "def" in ch.get("rolls", {}):
-                self.assertEqual(
-                    ch["rolls"]["def"], TABLES.item(ch["upgrade"]).maxac, st
-                )
+        self.assertEqual(
+            sorted(it.code.strip() for it in upgraded.values()),
+            sorted(code for _, code in ups),
+        )
+        plan = self.mgr.run(
+            "minmax_plan", {"name": WHO, "merc": True, "goal": "mapping"}
+        )
+        return upgraded, plan["apply"]["args"]["steps"]
 
-        self.mgr.run("minmax_apply", {"name": WHO, "steps": steps})
-        ch = self.char(WHO)
-        fresh = {
-            k
-            for own in (ch.items.items, ch.merc_items.items if ch.merc_items else [])
-            for k, it in zip(item_keys(own), own)
-            if it.code.strip() in upgraded
-        }
-        self.assertTrue(fresh)
-        for st in self.mgr.run("minmax_plan", args)["apply"]["args"]["steps"]:
-            c = st["changes"]
-            if st["key"] in fresh:
-                self.assertFalse(set(c) == {"rolls"} and set(c["rolls"]) == {"def"}, st)
+    def test_minmax_upgrades_reach_the_top_and_leave_no_def_only_step(self):
+        upgraded, steps = self.upgrade_merc_bases({"perfect": True})
+        for it in upgraded.values():
+            self.assertEqual(it.defense, TABLES.item(it.code.strip()).maxac, it.code)
+        self.assertEqual([st for st in steps if st["key"] in upgraded], [])
+
+    def test_minmax_upgrades_alone_leave_a_def_step_to_the_top(self):
+        upgraded, steps = self.upgrade_merc_bases({})
+        self.assertEqual(
+            sorted(
+                (st["key"], st["changes"].get("rolls", {}).get("def"))
+                for st in steps
+                if st["key"] in upgraded
+            ),
+            sorted(
+                (k, TABLES.item(it.code.strip()).maxac) for k, it in upgraded.items()
+            ),
+        )
 
 
 if __name__ == "__main__":
