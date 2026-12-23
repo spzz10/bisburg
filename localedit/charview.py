@@ -1471,7 +1471,16 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             continue
         entry = {
             k: r.get(k)
-            for k in ("key", "source", "min", "max", "value", "perfect_value", "line")
+            for k in (
+                "key",
+                "list",
+                "source",
+                "min",
+                "max",
+                "value",
+                "perfect_value",
+                "line",
+            )
         }
         if not r.get("choice"):
             entry["below_best"] = bool(r.get("below_best"))

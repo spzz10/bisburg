@@ -1192,6 +1192,7 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
     for r in rolls:
         e = {
             "key": r.key,
+            "list": r.list,
             "source": r.source,
             "property": r.prop.code,
             "min": r.lo,

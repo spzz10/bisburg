@@ -1081,6 +1081,7 @@ const CV = (() => {
       })), noneHint, h("div", { class: "act-row" }, perfBtn, randBtn));
     } else body.push(h("div", { class: "hint", text: "This item has no rolls that vary." }));
     let defAt = "";   // the base (and ethereal flip) the defense row is on: "" (this one) or an upgrade's
+    let cin = [], din = [];   // the picked corruption's and desecration's roll inputs
     const syncDef = () => {   // the defense row follows the base picked under Upgrade (and Ethereal); the buttons follow the rows
       if (defR) {
         const u = usel ? ups.find((x) => x.base === usel.value) : null;
@@ -1088,7 +1089,7 @@ const CV = (() => {
         const d = activeDef();
         const at = u ? `${u.base}${flipped ? ":eth" : ""}` : "";
         defRow.hidden = !d;
-        defR.inp.disabled = !d || !!(clearRwBox && clearRwBox.checked);
+        defR.inp.disabled = !d;   // the kept base's own defense: emptying a runeword's sockets keeps it
         if (d) {
           defR.inp.min = String(d.min);
           defR.inp.max = String(d.max);
@@ -1105,7 +1106,7 @@ const CV = (() => {
       if (perfBtn) {
         const shown = rolls.some(({ r }) => r.key !== "def" || !!activeDef());
         perfBtn.hidden = randBtn.hidden = !shown;
-        perfBtn.disabled = randBtn.disabled = !rolls.some(({ inp }) => !inp.disabled);
+        perfBtn.disabled = randBtn.disabled = ![...rolls, ...cin, ...din].some(({ inp }) => !inp.disabled);
         noneHint.hidden = shown;
       }
     };
@@ -1138,7 +1139,7 @@ const CV = (() => {
     if (more.childNodes.length) body.push(more);
     if (clearRwBox) {
       const syncRw = () => {
-        for (const { inp } of rolls) inp.disabled = clearRwBox.checked;
+        for (const { r, inp } of rolls) if (r.list === "rw") inp.disabled = clearRwBox.checked;   // the base's own rolls stay
         if (rechBox) rechBox.disabled = clearRwBox.checked && !o.recharge_after_clear;
         syncDef();   // a defense roll the picked base does not have stays off; the buttons follow
       };
@@ -1223,7 +1224,7 @@ const CV = (() => {
     syncDef();
     syncRep();
     const cor = o.corruptions || [];
-    let csel = null; const cbox = h("div", { class: "ed-rolls" }); let cin = [];
+    let csel = null; const cbox = h("div", { class: "ed-rolls" });
     const chint = h("div", { class: "hint", text: o.corruption_left || "" });
     chint.hidden = !chint.textContent;
     const corOpts = (list) => [
@@ -1262,11 +1263,12 @@ const CV = (() => {
         cin = c ? outcomeInputs(c.rolls, `${dp}:cor:${c.id}`) : [];
         cbox.replaceChildren(...outcomeRows(cin));
         syncSock();
+        syncDef();
       });
       body.push(h("label", { class: "f" }, h("span", { text: "Corrupt it (it cannot be corrupted again)" }), csel), cbox, chint);
     } else if (o.corruption_why) body.push(h("div", { class: "hint", text: `Corruption: ${o.corruption_why}.` }));
     const des = o.desecrations || [];
-    let dsel = null; const dbox = h("div", { class: "ed-rolls" }); let din = [];
+    let dsel = null; const dbox = h("div", { class: "ed-rolls" });
     if (des.length && (o.desecration_can || o.desecration_after_corrupt)) {
       const later = !o.desecration_can;   // only while a corruption is picked above
       dsel = draft(h("select", { "aria-label": "Desecration" }, h("option", { value: "", text: "Not desecrated" }),
@@ -1275,6 +1277,7 @@ const CV = (() => {
         const d = des.find((x) => String(x.id) === dsel.value);
         din = d ? outcomeInputs(d.rolls, `${dp}:des:${d.id}`) : [];
         dbox.replaceChildren(...outcomeRows(din));
+        syncDef();
       });
       if (later) {
         const sync = () => {
