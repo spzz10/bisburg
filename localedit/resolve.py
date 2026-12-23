@@ -764,26 +764,26 @@ class Resolver:
         else:
             # only bases the character can hold (its strength); a shield for the left hand
             r = baserank.rank_bases(
-                self.t, e.name, None, "auto", char_class, max_str, 10
+                self.t, e.name, None, "auto", char_class, max_str, None
             )
             groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if not groups and reach and max_str is not None and reach > max_str:
                 # none it can hold now: the best one its points to spend reach (_c_equip spends them, shown)
                 r = baserank.rank_bases(
-                    self.t, e.name, None, "auto", char_class, reach, 10
+                    self.t, e.name, None, "auto", char_class, reach, None
                 )
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if (
                 not groups and max_str is not None
             ):  # none it can hold: the best one (equip then says why not)
                 r = baserank.rank_bases(
-                    self.t, e.name, None, "auto", char_class, None, 10
+                    self.t, e.name, None, "auto", char_class, None, None
                 )
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if (
                 not groups and char_class
             ):  # class-only bases (Chaos, Pattern...): the best one for any class
-                r = baserank.rank_bases(self.t, e.name, None, "auto", None, None, 10)
+                r = baserank.rank_bases(self.t, e.name, None, "auto", None, None, None)
                 groups = [g for g in r.get("groups", []) if g.get("ranked")]
             if slot == "left hand":
                 groups = [g for g in groups if g["kind"] != "weapons"] or groups

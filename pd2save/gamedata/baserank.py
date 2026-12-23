@@ -332,7 +332,7 @@ def _default_by(kind: str) -> str:
     return {"weapons": "damage", "armour": "defense"}.get(kind, "requirements")
 
 
-def _group(entries: list[dict], kind: str, by: str | None, top: int) -> dict:
+def _group(entries: list[dict], kind: str, by: str | None, top: int | None) -> dict:
     b = by or _default_by(kind)
     if b in ("damage", "defense") and kind != {"damage": "weapons", "defense": "armour"}[b]:
         b = _default_by(kind)
@@ -485,9 +485,10 @@ def _tiered(t: Tables, kind: str, idx: int, cls: str | None, max_str: int | None
 
 
 def rank_bases(t: Tables, item: str, by: str | None = None, ethereal: str = "auto", char_class: str | None = None,
-               max_str: int | None = None, top: int = TOP_DEFAULT) -> dict:
+               max_str: int | None = None, top: int | None = TOP_DEFAULT) -> dict:
     """Every base for a runeword (or every tier of a unique or set item), ranked by `by` with the reason for each
-    base's place. See the module doc."""
+    base's place. See the module doc. `top` cuts each group's ranking to its first 1..TOP_MAX bases; None keeps
+    every base (for code that filters the ranking afterwards; the base_rank op still takes 1..TOP_MAX only)."""
     q = str(item or "").strip()
     if not norm(q):
         raise ValueError("give a runeword, unique or set item name")
@@ -497,7 +498,7 @@ def rank_bases(t: Tables, item: str, by: str | None = None, ethereal: str = "aut
         raise ValueError(f"by must be one of {', '.join(MEASURES)}")
     if ethereal not in ETHEREAL_MODES:
         raise ValueError(f"ethereal must be one of {', '.join(ETHEREAL_MODES)}")
-    if not isinstance(top, int) or isinstance(top, bool) or not 1 <= top <= TOP_MAX:
+    if top is not None and (not isinstance(top, int) or isinstance(top, bool) or not 1 <= top <= TOP_MAX):
         raise ValueError(f"top must be a whole number from 1 to {TOP_MAX}")
     if max_str is not None and (not isinstance(max_str, int) or isinstance(max_str, bool) or max_str < 0):
         raise ValueError("max_str must be a whole number, 0 or more")
