@@ -33,27 +33,38 @@ SOCKET_LEVELS = (1, 26, 41)
 # ethereal item (brain entry vendor-repair-refuses-ethereal, D863.1). Rep-dur gives a broken item no point, ethereal
 # or not (brain entry rep-dur-restores-ethereal-durability, D869.2), so the rule says so (D877.1).
 ETHEREAL = (5, 4)
-SELF_REPAIR = ("indestruct", "rep-dur")   # Properties.txt: Indestructible (func 20), regenerates durability
+SELF_REPAIR = (
+    "indestruct",
+    "rep-dur",
+)  # Properties.txt: Indestructible (func 20), regenerates durability
 
-SORT_RULE = ("Weapons first, by average base damage (two-handed damage for a weapon that has it, else one-handed), "
-             "highest first; then armour, helms and shields by highest base defence. Equal ones: less strength plus "
-             "dexterity needed first, then a lower level needed, then the name.")
-ETHEREAL_RULE = ("Ethereal raises a base's defence or damage by a quarter (5/4, PD2's code) and keeps its full "
-                 "durability. “Yes”: the item can be ethereal and the runeword or its runes make it indestructible "
-                 "or repair it, so the quarter comes free; but repair (rep-dur) never mends a broken item, so one that "
-                 "wears faster than it repairs breaks for good. “Wears”: it can be ethereal but nothing on it repairs it, "
-                 "and no vendor repairs an ethereal item (PD2's code), so it wears out and breaks. “No”: this base "
-                 "can never be ethereal.")
-SOCKET_RULE = ("Sockets: the most a base of each item level can have (ItemTypes MaxSock1 up to level 25, "
-               "MaxSock25 for 26-40, MaxSock40 from 41, never more than the base's own gemsockets or its size). "
-               "“Item level” is the lowest at which the base can have the runeword's sockets.")
+SORT_RULE = (
+    "Weapons first, by average base damage (two-handed damage for a weapon that has it, else one-handed), "
+    "highest first; then armour, helms and shields by highest base defence. Equal ones: less strength plus "
+    "dexterity needed first, then a lower level needed, then the name."
+)
+ETHEREAL_RULE = (
+    "Ethereal raises a base's defence or damage by a quarter (5/4, PD2's code) and keeps its full "
+    "durability. “Yes”: the item can be ethereal and the runeword or its runes make it indestructible "
+    "or repair it, so the quarter comes free; but repair (rep-dur) never mends a broken item, so one that "
+    "wears faster than it repairs breaks for good. “Wears”: it can be ethereal but nothing on it repairs it, "
+    "and no vendor repairs an ethereal item (PD2's code), so it wears out and breaks. “No”: this base "
+    "can never be ethereal."
+)
+SOCKET_RULE = (
+    "Sockets: the most a base of each item level can have (ItemTypes MaxSock1 up to level 25, "
+    "MaxSock25 for 26-40, MaxSock40 from 41, never more than the base's own gemsockets or its size). "
+    "“Item level” is the lowest at which the base can have the runeword's sockets."
+)
 BASE_FIELDS = ("code", "item_level", "ethereal")
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
 def slug(name: str) -> str:
     """The page address of a runeword name: "Ancient's Pledge" -> "ancients-pledge"."""
-    return _SLUG.sub("-", clean(name).lower().replace("'", "").replace("’", "")).strip("-")
+    return _SLUG.sub("-", clean(name).lower().replace("'", "").replace("’", "")).strip(
+        "-"
+    )
 
 
 def enabled(r: dict) -> bool:
@@ -61,7 +72,11 @@ def enabled(r: dict) -> bool:
 
 
 def _types(r: dict, col: str, n: int) -> list[str]:
-    return [r.get(f"{col}{i}", "").strip() for i in range(1, n + 1) if r.get(f"{col}{i}", "").strip()]
+    return [
+        r.get(f"{col}{i}", "").strip()
+        for i in range(1, n + 1)
+        if r.get(f"{col}{i}", "").strip()
+    ]
 
 
 def sockets_by_level(t: Tables, code: str) -> list[int]:
@@ -86,10 +101,14 @@ def by_runes(t: Tables) -> dict:
     return out
 
 
-def game_row(t: Tables, runes: list[str], code: str, rows: dict | None = None) -> int | None:
+def game_row(
+    t: Tables, runes: list[str], code: str, rows: dict | None = None
+) -> int | None:
     """The Runes.txt row the game makes from `runes` in base `code`: the first enabled row with those runes whose
     types take the base (forge.game_runeword_id's walk). rows: `by_runes(t)`, for a caller that asks often."""
-    if not isinstance(runes, list):     # the walk compares lists: anything else matches no row
+    if not isinstance(
+        runes, list
+    ):  # the walk compares lists: anything else matches no row
         return None
     for i in (by_runes(t) if rows is None else rows).get(tuple(runes), ()):
         if forge.runeword_bases_ok(t, t.runes[i], code):
@@ -102,7 +121,11 @@ def candidate_bases(t: Tables) -> list[str]:
     `spawnable` not 0) that can have a socket."""
     out = []
     for code, d in t.items.items():
-        if not d.gemsockets or not forge.forgeable_base(t, code) or not forge.normal_allowed(t, code):
+        if (
+            not d.gemsockets
+            or not forge.forgeable_base(t, code)
+            or not forge.normal_allowed(t, code)
+        ):
             continue
         if I._raw_base(t, code).get("spawnable", "").strip() == "0":
             continue
@@ -115,25 +138,43 @@ def candidate_bases(t: Tables) -> list[str]:
 def _main_number(b: dict) -> float:
     if b["kind"] == "weapon":
         dmg = b.get("damage") or {}
-        lo, hi = dmg.get("two_hand") or dmg.get("one_hand") or dmg.get("throw") or (0, 0)
+        lo, hi = (
+            dmg.get("two_hand") or dmg.get("one_hand") or dmg.get("throw") or (0, 0)
+        )
         return (lo + hi) / 2
     return (b.get("defense") or (0, 0))[1]
 
 
 def sort_key(b: dict) -> tuple:
     """SORT_RULE as a key: weapons, then the rest; the main number highest first; then str + dex, level, name."""
-    return (0 if b["kind"] == "weapon" else 1, -_main_number(b), b.get("req_str", 0) + b.get("req_dex", 0),
-            b.get("req_level", 0), b["name"])
+    return (
+        0 if b["kind"] == "weapon" else 1,
+        -_main_number(b),
+        b.get("req_str", 0) + b.get("req_dex", 0),
+        b.get("req_level", 0),
+        b["name"],
+    )
 
 
 def base_entry(t: Tables, code: str) -> dict:
     """A base's numbers for the table: what makes it a good runeword base."""
     full = I._base(t, code)
     d = t.item(code)
-    b: dict = {"code": code, "name": full["name"], "kind": d.kind, "type": full["type"],
-               "tier": full.get("tier") or "", "req_level": d.levelreq, "req_str": d.reqstr, "req_dex": d.reqdex,
-               "qlvl": full.get("qlvl", 0), "sockets": sockets_by_level(t, code), "gemsockets": d.gemsockets,
-               "ethereal_ok": forge.can_be_ethereal(t, code), "type_code": d.type.strip()}
+    b: dict = {
+        "code": code,
+        "name": full["name"],
+        "kind": d.kind,
+        "type": full["type"],
+        "tier": full.get("tier") or "",
+        "req_level": d.levelreq,
+        "req_str": d.reqstr,
+        "req_dex": d.reqdex,
+        "qlvl": full.get("qlvl", 0),
+        "sockets": sockets_by_level(t, code),
+        "gemsockets": d.gemsockets,
+        "ethereal_ok": forge.can_be_ethereal(t, code),
+        "type_code": d.type.strip(),
+    }
     for k in ("damage", "defense", "block", "two_handed", "one_or_two_handed"):
         if k in full:
             b[k] = full[k]
@@ -149,7 +190,9 @@ def _gem_slot(t: Tables, code: str) -> int:
     return t.item(code).gemapplytype
 
 
-def _self_repairs(t: Tables, r: dict, runes: list[str], slots: set[int]) -> dict[int, bool]:
+def _self_repairs(
+    t: Tables, r: dict, runes: list[str], slots: set[int]
+) -> dict[int, bool]:
     """By gemapplytype: whether the runeword's own properties, or its runes' Gems.txt mods there, make the item
     indestructible or repair it."""
     own = any(r.get(f"T1Code{i}", "").strip() in SELF_REPAIR for i in range(1, 8))
@@ -159,7 +202,9 @@ def _self_repairs(t: Tables, r: dict, runes: list[str], slots: set[int]) -> dict
         gem = False
         for x in runes:
             g = t.gems.get(x) or {}
-            gem = gem or any(g.get(f"{col}{i}Code", "").strip() in SELF_REPAIR for i in range(1, 4))
+            gem = gem or any(
+                g.get(f"{col}{i}Code", "").strip() in SELF_REPAIR for i in range(1, 4)
+            )
         out[s] = own or gem
     return out
 
@@ -177,12 +222,21 @@ def rune_upgrades(t: Tables) -> dict:
     description's "+ 1 chipped amethyst" that no input column names asks for nothing. Rows with an op or a class
     condition are left out. Repeats (the same inputs for the same rune) are kept once, the first."""
     from . import cube as C
+
     out: dict = {}
     for i, r in enumerate(t.extra("CubeMain.txt")):
-        if num(r.get("enabled", "")) == 0 or r.get("op", "").strip() or r.get("class", "").strip():
+        if (
+            num(r.get("enabled", "")) == 0
+            or r.get("op", "").strip()
+            or r.get("class", "").strip()
+        ):
             continue
         o = C._split(r.get("output", ""))
-        if len(o) != 1 or not is_rune(t, o[0]) or any(r.get(c, "").strip() for c in ("output b", "output c")):
+        if (
+            len(o) != 1
+            or not is_rune(t, o[0])
+            or any(r.get(c, "").strip() for c in ("output b", "output c"))
+        ):
             continue
         ins, ok = [], True
         for col in C.INPUTS:
@@ -198,7 +252,13 @@ def rune_upgrades(t: Tables) -> dict:
                     ok = False
             if code in t.type_row or t.item(code) is None:
                 ok = False
-            ins.append({"code": code, "name": clean(t.item_name(code)) if t.item(code) else code, "qty": qty})
+            ins.append(
+                {
+                    "code": code,
+                    "name": clean(t.item_name(code)) if t.item(code) else code,
+                    "qty": qty,
+                }
+            )
         if not ok or not ins:
             continue
         rec: dict = {"row": i + 1, "inputs": ins}
@@ -231,9 +291,14 @@ def runewords(t: Tables) -> dict:
         n = len(runes)
         fits = []
         for code in cands:
-            if not forge.runeword_bases_ok(t, r, code) or socket_level(t, code, n) is None:
+            if (
+                not forge.runeword_bases_ok(t, r, code)
+                or socket_level(t, code, n) is None
+            ):
                 continue
-            if game_row(t, runes, code, rows) != idx:   # the game makes an earlier row of these runes in this base
+            if (
+                game_row(t, runes, code, rows) != idx
+            ):  # the game makes an earlier row of these runes in this base
                 continue
             if code not in bases:
                 bases[code] = base_entry(t, code)
@@ -241,24 +306,40 @@ def runewords(t: Tables) -> dict:
         fits.sort(key=lambda c: sort_key(bases[c]))
         repairs = _self_repairs(t, r, runes, {_gem_slot(t, c) for c in fits})
         version = {
-            "row": idx, "key": rw["key"], "runes": [{"code": c, "name": nm} for c, nm in zip(runes, rw["runes"])],
-            "sockets": n, "types": rw["allowed"], "type_codes": _types(r, "itype", 6),
-            "excluded": rw.get("excluded", []), "req_level": rw["req_level"], "lines": rw.get("lines", []),
+            "row": idx,
+            "key": rw["key"],
+            "runes": [{"code": c, "name": nm} for c, nm in zip(runes, rw["runes"])],
+            "sockets": n,
+            "types": rw["allowed"],
+            "type_codes": _types(r, "itype", 6),
+            "excluded": rw.get("excluded", []),
+            "req_level": rw["req_level"],
+            "lines": rw.get("lines", []),
             "rune_bonuses": rw.get("rune_bonuses", {}),
             # [code, lowest item level for the sockets, ethereal "yes" / "wears" / "no"] (BASE_FIELDS)
-            "bases": [[c, socket_level(t, c, n),
-                       ("yes" if repairs.get(_gem_slot(t, c)) else "wears") if bases[c]["ethereal_ok"] else "no"]
-                      for c in fits],
+            "bases": [
+                [
+                    c,
+                    socket_level(t, c, n),
+                    ("yes" if repairs.get(_gem_slot(t, c)) else "wears")
+                    if bases[c]["ethereal_ok"]
+                    else "no",
+                ]
+                for c in fits
+            ],
         }
-        for k in ("table_req_level", "req_level_skill"):   # a skill it gives raises the level (D1099.1)
+        for k in (
+            "table_req_level",
+            "req_level_skill",
+        ):  # a skill it gives raises the level (D1099.1)
             if k in rw:
                 version[k] = rw[k]
         for k in ("unrendered", "not_shown", "notes"):
             if rw.get(k):
                 version[k] = rw[k]
-        if pd2_only(r):   # D1024.2
+        if pd2_only(r):  # D1024.2
             version["pd2_only"] = True
-        if num(r.get("server", "")):   # the base game's ladder-only column (D1024.2)
+        if num(r.get("server", "")):  # the base game's ladder-only column (D1024.2)
             version["ladder_only"] = True
         why = forge._usable_runeword(t, r)
         if why:
@@ -269,52 +350,86 @@ def runewords(t: Tables) -> dict:
             order.append(s)
         groups[s]["versions"].append(version)
     out = [groups[s] for s in sorted(order, key=lambda s: groups[s]["name"].lower())]
-    from . import basepages as BP   # basepages imports this module
+    from . import basepages as BP  # basepages imports this module
+
     page_slugs = BP.slugs(t)
-    for c, b in bases.items():   # each base's own page (D1024.4)
+    for c, b in bases.items():  # each base's own page (D1024.4)
         if c in page_slugs:
             b["slug"] = page_slugs[c]
-    from . import rollcheck   # rollcheck imports this module
+    from . import rollcheck  # rollcheck imports this module
+
     rolls = rollcheck.refs(t)
     for g in out:
         vs = g["versions"]
-        g["rolls"] = f"runeword:{g['slug']}" in rolls   # D1323.1: the roll checker lists it: its page links there
+        g["rolls"] = (
+            f"runeword:{g['slug']}" in rolls
+        )  # D1323.1: the roll checker lists it: its page links there
         g["sockets"] = sorted({v["sockets"] for v in vs})
         g["req_level"] = min(v["req_level"] for v in vs)
         low = [v for v in vs if v["req_level"] == g["req_level"]]
-        if all("table_req_level" in v for v in low):   # every version that asks least is raised by a skill (D1099.1)
+        if all(
+            "table_req_level" in v for v in low
+        ):  # every version that asks least is raised by a skill (D1099.1)
             g["table_req_level"] = min(v["table_req_level"] for v in low)
         g["base_types"] = sorted({bases[b[0]]["type"] for v in vs for b in v["bases"]})
         if all(v.get("pd2_only") for v in vs):
             g["pd2_only"] = True
-    runes_used = sorted({(x["code"], x["name"]) for g in out for v in g["versions"] for x in v["runes"]},
-                        key=lambda cn: (num(cn[0][1:]) if cn[0][1:].isdigit() else 999, cn[0]))
-    return {"runewords": out, "bases": bases, "count": len(out), "base_fields": list(BASE_FIELDS),
-            # each rune's drop finder page (D854.4)
-            "runes": [{"code": c, "name": nm, "drops": dropfinder.item_slug(t, c)} for c, nm in runes_used],
-            "rune_upgrades": rune_upgrades(t), "stock_source": stock_runes.SOURCE,   # the rune finder (D1024.2, D1024.3)
-            "base_types": sorted({b["type"] for b in bases.values()}),
-            "slots": [GEM_SLOTS[i] for i in range(len(GEM_SLOTS))],
-            "sort_rule": SORT_RULE, "ethereal_rule": ETHEREAL_RULE, "socket_rule": SOCKET_RULE}
+    runes_used = sorted(
+        {
+            (x["code"], x["name"])
+            for g in out
+            for v in g["versions"]
+            for x in v["runes"]
+        },
+        key=lambda cn: (num(cn[0][1:]) if cn[0][1:].isdigit() else 999, cn[0]),
+    )
+    return {
+        "runewords": out,
+        "bases": bases,
+        "count": len(out),
+        "base_fields": list(BASE_FIELDS),
+        # each rune's drop finder page (D854.4)
+        "runes": [
+            {"code": c, "name": nm, "drops": dropfinder.item_slug(t, c)}
+            for c, nm in runes_used
+        ],
+        "rune_upgrades": rune_upgrades(t),
+        "stock_source": stock_runes.SOURCE,  # the rune finder (D1024.2, D1024.3)
+        "base_types": sorted({b["type"] for b in bases.values()}),
+        "slots": [GEM_SLOTS[i] for i in range(len(GEM_SLOTS))],
+        "sort_rule": SORT_RULE,
+        "ethereal_rule": ETHEREAL_RULE,
+        "socket_rule": SOCKET_RULE,
+    }
 
 
-
-
-def best_base(t: Tables, row: int, cls: str, level: int, strength: int, dexterity: int) -> dict:
+def best_base(
+    t: Tables, row: int, cls: str, level: int, strength: int, dexterity: int
+) -> dict:
     """The base a "Try it on" puts runeword row `row` in (Forge #935, D935.1): the first of the row's bases in the
     runeword page's own order (SORT_RULE) that a character of class code `cls` ("ama", ...), `level`, `strength`
     and `dexterity` can use: the base's class, its level requirement or the runeword's (the higher), its strength
     and its dexterity (plain, not ethereal). When none is, the first the class can use (the what-if then says
     which requirement it misses). {"code", "name", "kind", "type", "qlvl", "levelreq", "gemsockets",
     "ethereal_ok", "met", "why"}; ValueError for a row that is not an enabled runeword or has no base."""
-    if not isinstance(row, int) or isinstance(row, bool) or not 0 <= row < len(t.runes) or not enabled(t.runes[row]):
+    if (
+        not isinstance(row, int)
+        or isinstance(row, bool)
+        or not 0 <= row < len(t.runes)
+        or not enabled(t.runes[row])
+    ):
         raise ValueError(f"no runeword row {row}")
     r = t.runes[row]
     runes = forge.runes_of(r)
     n = len(runes)
     rows = by_runes(t)
-    fits = [c for c in candidate_bases(t) if forge.runeword_bases_ok(t, r, c) and socket_level(t, c, n) is not None
-            and game_row(t, runes, c, rows) == row]
+    fits = [
+        c
+        for c in candidate_bases(t)
+        if forge.runeword_bases_ok(t, r, c)
+        and socket_level(t, c, n) is not None
+        and game_row(t, runes, c, rows) == row
+    ]
     entries = {c: base_entry(t, c) for c in fits}
     fits.sort(key=lambda c: sort_key(entries[c]))
     rwi = I._runeword(t, row)
@@ -325,19 +440,36 @@ def best_base(t: Tables, row: int, cls: str, level: int, strength: int, dexterit
 
     def needs(c: str) -> dict:
         b = entries[c]
-        return {"level": max(b["req_level"], rw_level), "strength": b["req_str"], "dexterity": b["req_dex"]}
+        return {
+            "level": max(b["req_level"], rw_level),
+            "strength": b["req_str"],
+            "dexterity": b["req_dex"],
+        }
 
     have = {"level": level, "strength": strength, "dexterity": dexterity}
     ok = [c for c in mine if all(v <= have[k] for k, v in needs(c).items())]
     code = (ok or mine)[0]
     b = entries[code]
-    out = {"code": code, "name": b["name"], "kind": b["kind"], "type": b["type_code"], "qlvl": b["qlvl"],
-           "levelreq": b["req_level"], "gemsockets": b["gemsockets"], "ethereal_ok": b["ethereal_ok"], "met": bool(ok)}
+    out = {
+        "code": code,
+        "name": b["name"],
+        "kind": b["kind"],
+        "type": b["type_code"],
+        "qlvl": b["qlvl"],
+        "levelreq": b["req_level"],
+        "gemsockets": b["gemsockets"],
+        "ethereal_ok": b["ethereal_ok"],
+        "met": bool(ok),
+    }
     if ok:
-        out["why"] = (f"the best of the runeword's {len(fits)} bases, in the runeword page's order, that the character "
-                      "can use (class, level, strength, dexterity)")
+        out["why"] = (
+            f"the best of the runeword's {len(fits)} bases, in the runeword page's order, that the character "
+            "can use (class, level, strength, dexterity)"
+        )
     else:
         miss = [f"{k} {v}" for k, v in needs(code).items() if v > have[k]]
-        out["why"] = (f"no base of the runeword's {len(fits)} is usable yet; the best the class can use, which needs "
-                      + ", ".join(miss))
+        out["why"] = (
+            f"no base of the runeword's {len(fits)} is usable yet; the best the class can use, which needs "
+            + ", ".join(miss)
+        )
     return out
