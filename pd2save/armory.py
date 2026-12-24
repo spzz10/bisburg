@@ -1774,6 +1774,15 @@ def _set_bonuses(
 # ---------------------------------------------------------------- the character
 
 
+def _set_raw_clamped(ch: Character, stat: str, raw: int) -> None:
+    sdef = ch.tables.stat(stat)
+    if sdef is not None:
+        raw = min(max(raw, 0), (1 << sdef.csv_bits) - 1)
+    else:
+        raw = max(raw, 0)
+    ch._set_raw(stat, raw)
+
+
 def _quest_rewards(ch: Character) -> None:
     """D381.1: the quest rewards that change the sheet and that the armory cannot show, in every
     difficulty, as the game leaves them: The Golden Bird done with its Potion of Life drunk (+20 base
@@ -1783,8 +1792,8 @@ def _quest_rewards(ch: Character) -> None:
         ch.set_quest_state(d, *GOLDEN_BIRD, "done")
         ch.set_quest_state(d, *PRISON_OF_ICE, "done", {"scroll": "read"})
         raw = ch._raw("maxhp") + POTION_OF_LIFE_RAW
-        ch._set_raw("maxhp", raw)
-        ch._set_raw("hitpoints", raw)
+        _set_raw_clamped(ch, "maxhp", raw)
+        _set_raw_clamped(ch, "hitpoints", raw)
 
 
 def convert(
@@ -1841,7 +1850,21 @@ def convert(
     ) | STATUS_EXPANSION
 
     # level, experience, attributes, points, gold
-    ch.set_level(level, grant_points=True)
+    old_level = ch.level
+    ch.set_level(level, grant_points=False)
+    ch.set_stat("statpts", 0)
+    ch.set_stat("newskills", 0)
+    cs = t.charstat(cid)
+    if level > old_level:
+        gained = level - old_level
+        for cur, mx, col in (
+            ("hitpoints", "maxhp", "LifePerLevel"),
+            ("mana", "maxmana", "ManaPerLevel"),
+            ("stamina", "maxstamina", "StaminaPerLevel"),
+        ):
+            delta = (gained * int(cs.get(col, "0") or 0)) << 6
+            _set_raw_clamped(ch, mx, ch._raw(mx) + delta)
+            _set_raw_clamped(ch, cur, ch._raw(cur) + delta)
     exp = src.get("experience")
     if isinstance(exp, int) and not isinstance(exp, bool):
         exp &= 0xFFFFFFFF  # the armory shows the 32-bit value signed (-1199648831 at level 97)
@@ -1854,7 +1877,6 @@ def convert(
                 f"Experience {exp} is outside level {level}'s range in this build; "
                 "set to the start of the level."
             )
-    cs = t.charstat(cid)
     attrs = src.get("attributes") if isinstance(src.get("attributes"), dict) else {}
     per = {
         "vitality": (
@@ -1884,14 +1906,23 @@ def convert(
             continue
         added = v - int(cs[col])
         for mx, cur, pcol in per.get(stat, ()):
-            raw = max(ch._raw(mx) + ((added * int(cs.get(pcol, "0") or 0)) << 6), 0)
-            ch._set_raw(mx, raw)
-            ch._set_raw(cur, raw)
+            raw = ch._raw(mx) + ((added * int(cs.get(pcol, "0") or 0)) << 6)
+            _set_raw_clamped(ch, mx, raw)
+            _set_raw_clamped(ch, cur, raw)
     _quest_rewards(ch)
     pts = src.get("points") if isinstance(src.get("points"), dict) else {}
     for key, stat in (("stat", "statpts"), ("skill", "newskills")):
         v = pts.get(key)
         if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            sdef = t.stat(stat)
+            top = (
+                ((1 << sdef.csv_bits) - 1) >> sdef.val_shift if sdef is not None else v
+            )
+            if v > top:
+                report["notes"].append(
+                    f"Unspent {key} points {v} exceed the save limit of {top}; clamped to {top}."
+                )
+                v = top
             ch.set_stat(stat, v)
     gold = src.get("gold") if isinstance(src.get("gold"), dict) else {}
     v = gold.get("character")
