@@ -78,6 +78,7 @@ from .items import (
     EQUIP_SLOTS,
     FLAG_BROKEN,
     FLAG_ETHEREAL,
+    FLAG_IDENTIFIED,
     MODE_EQUIPPED,
     MODE_STORED,
     PAGE_INVENTORY,
@@ -576,6 +577,11 @@ def _item_name(t: Tables, it: Item) -> str:
     return _kept("name", t, it, None, lambda: it.name(t))
 
 
+def _unidentified(it: Item) -> bool:
+    """Unidentified non-compact item: gives no stats and cannot be used until identified."""
+    return not it.compact and not it.flag(FLAG_IDENTIFIED)
+
+
 def _broken(it: Item) -> bool:
     """Broken as the game takes it (D2Common #11006): the saved broken flag, or no durability left of a max above 0."""
     return bool(
@@ -623,6 +629,8 @@ def gather(t: Tables, items: list[Item], weapon_set: int) -> list[Worn]:
                 w.active, w.reason = False, why
         else:
             continue
+        if w.active and _unidentified(it):
+            w.active, w.reason = False, "not identified"
         if w.active and _broken(it):
             w.active, w.reason = False, "broken"
         out.append(w)

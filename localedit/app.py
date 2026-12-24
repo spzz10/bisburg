@@ -43,7 +43,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pd2save import forge, itemedit, merc as mercmod
+from pd2save import forge, itemedit, merc as mercmod, sheet as sheetmod
 from pd2save.d2s import validate_name
 from pd2save.items import CUBE_CODE, MODE_EQUIPPED, MODE_STORED, PAGE_INVENTORY
 from pd2save.ops import (
@@ -223,6 +223,8 @@ def _perfect_steps(mgr: SaveManager, name: str) -> tuple[str, list[dict], int]:
                     and t.is_type(it.code, "char")
                 )
             ):
+                continue
+            if sheetmod._unidentified(it):
                 continue
             seen += 1
             try:

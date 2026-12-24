@@ -1967,7 +1967,7 @@ def _merc_inactive(t, merc: dict, objs: list) -> dict[int, str]:
 
 def _str_dex_gap(t, level: int, evals: list) -> tuple[int, int, int] | None:
     """The smallest (Strength + Dexterity, Strength, Dexterity) short of one worn item that
-    only those keep off (not broken, level and class met, its bow beside a quiver), over
+    only those keep off (identified, not broken, level and class met, its bow beside a quiver), over
     the weapon sets' `evals` [(ctx, worn)]; None when no item is kept off by them."""
     best = None
     for ctx, worn in evals:
@@ -1975,7 +1975,7 @@ def _str_dex_gap(t, level: int, evals: list) -> tuple[int, int, int] | None:
             if w.active or w.slot == "charm" or w.reason == sheetmod.OTHER_SET:
                 continue
             it = w.item
-            if sheetmod._broken(it):
+            if sheetmod._unidentified(it) or sheetmod._broken(it):
                 continue
             req = it.requirements(t, ctx.class_id)
             if req.get("level", 0) > level:
