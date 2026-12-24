@@ -117,6 +117,9 @@ MAX_LEVEL = (
 DONE_CORRUPTOR = 1001  # what most corruption outcome rows set `corruptnum` to, one above their 1-1000 roll;
 # the map rows (t1me-t4me) set 3001, one above 1-3000 (CubeMain.txt, D751.1)
 MAX_FILLER_DEPTH = 1  # a jewel in a socket cannot itself have sockets
+# PD2's cube fails a CubeMain row with version == 200 when any item in the cube is a circlet base;
+# every helm crafting row is version 200, so circlets cannot be crafted.
+CIRCLETS = ("ci0", "ci1", "ci2", "ci3")
 
 
 class ForgeError(ValueError):
@@ -1948,8 +1951,8 @@ def craft_recipes(
 
 
 def craft_key(r: dict) -> tuple:
-    """What makes two crafting rows one recipe for craft_recipes: the first input's type, ethereal or not, and the
-    mods (rows alike in these are listed once, under the first)."""
+    """What makes two crafting rows one recipe for craft_recipes: the first input's type, ethereal or not, the
+    mods, and whether version is 200 (circlet-blocking; rows alike in these are listed once, under the first)."""
     parts = r.get("input 1", "").strip().strip('"').split(",")
     mods = tuple(
         sorted(
@@ -1962,7 +1965,7 @@ def craft_key(r: dict) -> tuple:
             for n in range(1, 6)
         )
     )
-    return (parts[0], "eth" in parts, mods)
+    return (parts[0], "eth" in parts, mods, r.get("version", "").strip() == "200")
 
 
 def _craft_recipes_raw(
@@ -1979,6 +1982,8 @@ def _craft_recipes_raw(
         inp = r.get("input 1", "").strip().strip('"')
         parts = inp.split(",")
         if code is not None:
+            if r.get("version", "").strip() == "200" and code in CIRCLETS:
+                continue
             probe = {
                 "code": code,
                 "quality": 4,
@@ -3147,6 +3152,10 @@ def options(
                 ):
                     continue
             if qn in ("rare", "crafted") and not can_be_rare(t, code):
+                continue
+            if qn == "crafted" and not (
+                craft_recipes(t, code, False) or craft_recipes(t, code, True)
+            ):
                 continue
             if qn == "superior" and not superior_rows(t, code):
                 continue

@@ -90,8 +90,8 @@ def base_slugs(t: Tables) -> dict[str, str]:
     return dict(t._extra[key])
 
 
-def _craft_heads(t: Tables) -> list[str]:
-    """The first input of every crafting recipe as forge._craft_recipes_raw tests a base against it."""
+def _craft_heads(t: Tables) -> list[tuple[str, bool]]:
+    """The first input and version-200 (no-circlet) flag of every crafting recipe, as forge._craft_recipes_raw tests a base against it."""
     key = "_affix_craft_heads"
     if key not in t._extra:
         heads = []
@@ -99,17 +99,20 @@ def _craft_heads(t: Tables) -> list[str]:
             if r.get("enabled", "").strip() != "1" or not r.get("output", "").strip().strip('"').endswith(",crf"):
                 continue
             parts = r.get("input 1", "").strip().strip('"').split(",")
-            h = ",".join([parts[0]] + [x for x in parts[1:] if x in ("eth", "noe")])
-            if h not in heads:
-                heads.append(h)
+            entry = (
+                ",".join([parts[0]] + [x for x in parts[1:] if x in ("eth", "noe")]),
+                r.get("version", "").strip() == "200",
+            )
+            if entry not in heads:
+                heads.append(entry)
         t._extra[key] = heads
     return t._extra[key]
 
 
 def has_recipe(t: Tables, code: str) -> bool:
-    """bool(forge.craft_recipes(t, code)), without listing them (a test checks they agree)."""
+    """bool(forge.craft_recipes(t, code)), without listing them (including the version-200 no-circlet gate; a test checks they agree)."""
     probe = {"code": code, "quality": 4, "sockets": 0, "ethereal": False, "runeword": False}
-    return any(forge._input_matches(t, h, probe) for h in _craft_heads(t))
+    return any(not (no_circ and code in forge.CIRCLETS) and forge._input_matches(t, h, probe) for h, no_circ in _craft_heads(t))
 
 
 def _qualities(t: Tables, code: str) -> list[str]:
