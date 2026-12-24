@@ -1637,35 +1637,41 @@ const CV = (() => {
       vitality: num(st.vitality, floor("vitality"), 1023), energy: num(st.energy, floor("energy"), 1023),
       statpts: num(st.statpts, 0, 1023), newskills: num(st.newskills, 0, 255) };
     const ATTRS = ["strength", "dexterity", "vitality", "energy"];
-    const gold = num(sm.gold, 0, 33554431), sgold = num(sm.stash_gold, 0, 2000000000);
+    const gold = num(sm.gold, 0, 33554431), sgold = num(sm.stash_gold, 0, 2147483647);
     const noStashGold = sm.stash_gold === null || sm.stash_gold === undefined;
     if (noStashGold) { sgold.disabled = true; sgold.value = ""; }
     const dk = (k) => `stats:${v.name}:${k}`;
     draft(lvl, dk("level"), sm.level ?? 0); draft(gold, dk("gold"), sm.gold ?? 0);
     if (!noStashGold) draft(sgold, dk("stash_gold"), sm.stash_gold ?? 0);
     for (const [k, inp] of Object.entries(attrs)) draft(inp, dk(k), st[k] ?? 0);
-    // an empty box is left as it is: no step for it
-    const whole = (inp) => { if (inp.value.trim() === "") return null; const n = Number(inp.value); return Number.isInteger(n) ? Math.max(Number(inp.min), Math.min(Number(inp.max), n)) : null; };
+    // an empty or untouched box is left as it is: no step for it (even if the save holds an out-of-range value)
+    const changedWhole = (inp, was) => {
+      if (inp.value.trim() === "") return null;
+      const n = Number(inp.value);
+      if (!Number.isInteger(n) || n === was) return null;
+      const clamped = Math.max(Number(inp.min), Math.min(Number(inp.max), n));
+      return clamped === was ? null : clamped;
+    };
     const apply = () => {
       const low = ATTRS.filter((k) => { const n = Number(attrs[k].value); return attrs[k].value.trim() !== "" && Number.isInteger(n) && n < (base[k] ?? 0) && n < Number(st[k] ?? 0); });
       if (low.length) {
         S.note = { text: low.map((k) => `${k[0].toUpperCase()}${k.slice(1)} can't go below the ${sm.class || "class"}'s base of ${base[k]}.`).join(" "), cls: "warn" };
         render(); return;
       }
-      const steps = [], L = whole(lvl);
-      if (L !== null && L !== sm.level) steps.push({ op: "set_level", args: { name: v.name, level: L, grant_points: grant.checked } });
+      const steps = [], L = changedWhole(lvl, Number(sm.level ?? 0));
+      if (L !== null) steps.push({ op: "set_level", args: { name: v.name, level: L, grant_points: grant.checked } });
       // an attribute brought down is the game's respec of it: the points come back to spend, life or mana drop with it
       const ch = {}, lower = {};
       for (const [k, inp] of Object.entries(attrs)) {
-        const n = whole(inp), was = Number(st[k] ?? 0);
-        if (n === null || n === was) continue;
+        const was = Number(st[k] ?? 0), n = changedWhole(inp, was);
+        if (n === null) continue;
         if (ATTRS.includes(k) && n < was) lower[k] = was - n; else ch[k] = n;
       }
       if (Object.keys(lower).length) steps.push({ op: "respec", args: { name: v.name, lower } });
       if (Object.keys(ch).length) steps.push({ op: "set_stats", args: { name: v.name, ...ch } });
-      const g = {}, G = whole(gold), SG = noStashGold ? null : whole(sgold);
-      if (G !== null && G !== Number(sm.gold ?? 0)) g.gold = G;
-      if (SG !== null && SG !== Number(sm.stash_gold ?? 0)) g.stash_gold = SG;
+      const g = {}, G = changedWhole(gold, Number(sm.gold ?? 0)), SG = noStashGold ? null : changedWhole(sgold, Number(sm.stash_gold ?? 0));
+      if (G !== null) g.gold = G;
+      if (SG !== null) g.stash_gold = SG;
       if (Object.keys(g).length) steps.push({ op: "set_gold", args: { name: v.name, ...g } });
       if (!steps.length) { S.note = { text: "Nothing changed in the numbers.", cls: "warn" }; render(); return; }
       push(...steps);
@@ -1677,7 +1683,7 @@ const CV = (() => {
         f("Vitality", attrs.vitality, "Base value, without items"), f("Energy", attrs.energy, "Base value, without items"),
         f("Stat points to spend", attrs.statpts), f("Skill points to spend", attrs.newskills),
         f("Gold", gold, "Gold carried: a save holds up to 33,554,431 (PD2 caps carried gold at 5,000,000 in play)"),
-        f("Stash gold", sgold, "The shared stash's gold: every character's of this mode")),
+        f("Stash gold", sgold, "The shared stash's gold (every character's of this mode): a stash holds up to 2,147,483,647 (PD2 caps stash gold at 25,000,000 in play)")),
       h("div", { class: "card-foot" }, h("label", { class: "chk" }, grant, "A new level adds its stat and skill points"),
         h("span", { class: "hint", text: `Life ${fmt(st.maxhp)} · Mana ${fmt(st.maxmana)} (base, without items)` }),
         gearStatsButton(v), vitButton(v),
