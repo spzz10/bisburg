@@ -7351,7 +7351,7 @@ class SaveManager:
             cls = mercmod._type_class(t, it)
             if cls and cls not in mercmod.GEAR_RULES[st["info"]["act"]]["classes"]:
                 raise mercmod.MercError(
-                    f"{cls} class items do not fit an act {st['info']['act']} mercenary"
+                    mercmod.class_item_reason(cls, st["info"]["act"])
                 )
         except mercmod.MercError as e:
             raise Refused(f"{it.describe(t)['name']}: {e}") from e

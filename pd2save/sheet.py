@@ -1244,6 +1244,10 @@ _MERC_CLASS_ITEMS = {
 }
 
 
+def _a(word: str) -> str:
+    return f"{'an' if word and word[0].lower() in 'aeiou' else 'a'} {word}"
+
+
 def _class_ok(t: Tables, ctx: Ctx, it: Item) -> str:
     """The class part of the requirement check (D2Common 6FD76DB0, from 6FD77028): an item of no class
     (D2Common 6FD74280: its first type's ItemTypes Class) fits everyone; else PD2's test 1036E890."""
@@ -1252,10 +1256,10 @@ def _class_ok(t: Tables, ctx: Ctx, it: Item) -> str:
         return ""
     idx = CLASS_CODES.index(cl)
     if ctx.player:
-        return "" if idx == ctx.class_id else f"a {CLASSES[idx]} item"
+        return "" if idx == ctx.class_id else f"{_a(CLASSES[idx])} item"
     if idx in _MERC_CLASS_ITEMS.get(ctx.mon_class, ()):
         return ""
-    return f"a {CLASSES[idx]} item, which this mercenary cannot use"
+    return f"{_a(CLASSES[idx])} item, which this mercenary cannot use"
 
 
 # the end of the reason a quiver with no bow of its type beside it gives: the game lets it be held so (the hands
@@ -5070,6 +5074,11 @@ def place_for_whatif(
         raise SheetError(f"{_item_name(t, new)} cannot be worn")
     cl = class_of_item(t, new)
     if cl and cl != CLASS_CODES[ch.class_id]:
+        if cl in CLASS_CODES:
+            who = _a(CLASSES[CLASS_CODES.index(cl)])
+            raise SheetError(
+                f"{_item_name(t, new)} is {who} item: only {who} can wear it"
+            )
         raise SheetError(f"{_item_name(t, new)} is a {cl} class item")
     if slot is None:
         # no slot given: weapons go to the right hand, shields and quivers to the left one (their

@@ -35,7 +35,7 @@ import re
 import struct
 
 from .items import FLAG_IDENTIFIED, MODE_EQUIPPED, Item
-from .tables import Tables, _int
+from .tables import CLASS_CODES, CLASSES, Tables, _int
 
 OFF_MERC_FLAGS, OFF_MERC_SEED, OFF_MERC_NAME, OFF_MERC_ID, OFF_MERC_EXP = (
     175,
@@ -430,10 +430,32 @@ def slot_for(t: Tables, act: int, it: Item) -> int:
     raise MercError(f"an act {act} mercenary cannot use {_kind(t, it)}")
 
 
+_KIND_TAG = re.compile(r"\s*(?:\[[^\]]*\]|\d+|type)$")
+
+
+def _a(word: str) -> str:
+    return f"{'an' if word and word[0].lower() in 'aeiou' else 'a'} {word}"
+
+
+def class_item_reason(cls: str, act: int) -> str:
+    name = CLASSES[CLASS_CODES.index(cls)] if cls in CLASS_CODES else cls
+    return f"it is {_a(name)} item, which an act {act} mercenary cannot use"
+
+
 def _kind(t: Tables, it: Item) -> str:
     d = t.item(it.code)
     row = t.type_row.get(d.type, {}) if d else {}
-    return (row.get("ItemType", "") or (d.type if d else it.code)).strip().lower() + "s"
+    raw = row.get("ItemType", "").strip()
+    if not raw:
+        return (d.type if d else it.code).strip().lower() + "s"
+    name = _KIND_TAG.sub("", raw.lower()) or raw.lower()
+    if name == "hand to hand":
+        return "claws"
+    if name.endswith("s"):
+        return name
+    if name.endswith(("fe", "ff")):
+        return name[:-2] + "ves"
+    return name + "s"
 
 
 def _is_broken(it: Item) -> bool:
@@ -477,7 +499,7 @@ def _intrinsic_problem(
         return str(e)
     cls = _type_class(t, it)
     if cls and cls not in GEAR_RULES[act]["classes"]:
-        return f"{_kind(t, it)} are class items ({cls}); an act {act} mercenary cannot use them"
+        return class_item_reason(cls, act)
     if not it.compact and not it.flag(FLAG_IDENTIFIED):
         return "the item is not identified"
     if _is_broken(it):
