@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: an armory import keeps the points of a class skill the armory does not list
+
+- The PD2 armory lists every Barbarian skill but Split Throw, so an imported Barbarian lost the points in it (8 or
+  9 of a level 99 one's 98). The sheet does list every other class skill and the unspent points, and a
+  level gives a known number, so what is missing from the sum is in the one unlisted skill on the tree: the import
+  sets it to that (at most its Skills.txt `maxlvl`, the rest to spend) and says so in the report. That is a sum, not
+  a guess. With two or more unlisted skills it is not known which holds the points, so they are added to spend; with
+  nothing missing, no skill list, or an armory that lists the skill, nothing changes.
+
 ## Unreleased: the chat reads "wizzy" as Wizardspike, and a short name typed as a possessive names its item
 
 - The chat read "wizzy" as The Spirit Shroud; it is now Wizardspike, the dagger the name is used for. The chat also

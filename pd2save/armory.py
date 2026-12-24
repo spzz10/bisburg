@@ -1796,6 +1796,64 @@ def _quest_rewards(ch: Character) -> None:
         _set_raw_clamped(ch, "hitpoints", raw)
 
 
+def _unlisted_skills(
+    t: Tables, src: dict, ch: Character, cid: int, level: int, report: dict
+) -> None:
+    """Put back the skill points of class skills the armory does not list (Barbarian Split Throw):
+    its sheet gives every other skill and the unspent points, so what a level gives and the sheet does
+    not hold is in the unlisted skill. That is a sum, not a guess; with two or more unlisted skills it
+    is not known which holds them, so the points are added to spend. No skill list, no unlisted skill
+    on the tree, or nothing missing: nothing changes."""
+    slots = t.class_skills(cid)[: len(ch.skills)]
+    listed = {
+        s.get("id")
+        for s in src.get("skills") or []
+        if isinstance(s, dict)
+        and isinstance(s.get("id"), int)
+        and not isinstance(s.get("id"), bool)
+    }
+    if not listed & {sid for sid, _ in slots}:
+        return
+    tree = t.skill_tree(cid)["skills"]
+    unlisted = [
+        sid for sid, _ in slots if sid not in listed and tree.get(sid, {}).get("page")
+    ]
+    short = (level - 1) - sum(ch.skills) - int(ch.get_stat("newskills"))
+    if not unlisted or short <= 0:
+        return
+    sdef = t.stat("newskills")
+    top = ((1 << sdef.csv_bits) - 1) >> sdef.val_shift if sdef is not None else 255
+    names = [tooltip.clean(t.skill_name(sid)).strip() for sid in unlisted]
+    head = f"This character holds {short} fewer skill points than level {level} gives"
+    if len(unlisted) == 1:
+        sid, name = unlisted[0], names[0]
+        raw = str(t.skills.get(sid, {}).get("maxlvl", "")).strip()
+        maxlvl = int(raw) if raw.isdigit() and int(raw) > 0 else 20
+        put = min(short, maxlvl, 99)
+        ch.set_skill(sid, put)
+        rest = short - put
+        note = (
+            f"The PD2 armory does not list {name}. {head}, so they are in it: {name} is set "
+            f"to {put}"
+        )
+        if rest:
+            note += f", its most, and the other {rest} are added to the skill points to spend"
+        note += (
+            ". Any more it had there came from quests: they are among the skill points to "
+            "spend when quests are set done."
+        )
+    else:
+        rest = short
+        shown = ", ".join(names[:-1]) + f" or {names[-1]}"
+        note = (
+            f"The PD2 armory does not list {shown}. {head}; which of these skills holds them "
+            f"is not known, so the {short} are added to the skill points to spend."
+        )
+    if rest:
+        ch.set_stat("newskills", min(int(ch.get_stat("newskills")) + rest, top))
+    report["notes"].append(note)
+
+
 def convert(
     t: Tables,
     data: dict,
@@ -1956,6 +2014,7 @@ def convert(
             )
             continue
         ch.set_skill(sid, min(pts_, 99))
+    _unlisted_skills(t, src, ch, cid, level, report)
 
     # items
     pt_idx = (
