@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a runeword's base is never auto-picked from a base the game never drops
+
+- The runeword base list skipped a base only when its Armor/Weapons/Misc.txt `spawnable` cell read "0", but the game
+  reads the cell as a number, so a blank one is 0 too. Two bases have it blank: the hidden two-handed Phase Blade (a
+  second item named Phase Blade, code 7cr2) and Wirt's Leg. With no base named, the chat and the Character tab could
+  take the hidden Phase Blade as the best base (a low-strength Paladin's Oath, Death, King's Grace and nine more
+  runewords that take it), and the runeword reference listed both as bases. A blank `spawnable` now counts as 0, so
+  neither is a candidate and the real one-handed Phase Blade is picked instead. A table set without the column keeps
+  every base. A base the player names is unchanged ("black" in "wirt's leg" is still made in Wirt's Leg), and items
+  already on these bases in a save read and edit as before.
+
 ## Unreleased: "every skill" and skill names in the chat reach only the skill tree
 
 - PD2 keeps some class skill slots off the skill tree (SkillDesc.txt page or row 0): the Barbarian's Sword, Mace and

@@ -118,7 +118,8 @@ def game_row(
 
 def candidate_bases(t: Tables) -> list[str]:
     """Bases a runeword can be made in at all: normal-quality gear or quivers the game drops (Armor/Weapons/Misc
-    `spawnable` not 0) that can have a socket."""
+    `spawnable` above 0, read as the game reads it: a blank cell counts as 0) that can have a socket. A table set
+    without the `spawnable` column keeps every base."""
     out = []
     for code, d in t.items.items():
         if (
@@ -127,7 +128,8 @@ def candidate_bases(t: Tables) -> list[str]:
             or not forge.normal_allowed(t, code)
         ):
             continue
-        if I._raw_base(t, code).get("spawnable", "").strip() == "0":
+        row = I._raw_base(t, code)
+        if "spawnable" in row and num(row["spawnable"]) <= 0:
             continue
         if forge.max_sockets(t, code, 99) < 1:
             continue
