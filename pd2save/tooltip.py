@@ -76,7 +76,7 @@ def _num(v) -> str:
 
 
 def _skill(t: Tables, sid: int) -> str:
-    return clean(t.skill_name(sid))
+    return clean(t.item_skill_name(sid))
 
 
 def _class_of_skill(t: Tables, sid: int) -> int | None:
@@ -329,7 +329,10 @@ def stat_line(
             return s
         return f"{value}% Chance to cast level {lvl} {_skill(t, sid)} ({_readable(sd)})"
     if func == 16:
-        if armory and _skill(t, p) in _ARMORY_NO_AURA:
+        if (
+            armory
+            and (t.skills.get(p) or {}).get("skill", "").strip() in _ARMORY_NO_AURA
+        ):
             return None
         s = _s(t, sd.descstrpos)
         if s and "%" in s:

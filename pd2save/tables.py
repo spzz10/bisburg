@@ -889,8 +889,10 @@ class Tables:
         "lower resist" -> "Lower Resist" for LowRes (D426.1, D395.2's rule moved here). Display only:
         lookups stay on the Skills.txt name. A skill of no class
         (monster and mercenary copies sharing the row: "Baal Lowres", "A4 AmpDmg") is not named by that
-        rule; it reads its row's `str name` string where the tables have one, like any skill (an item's
-        BattleOrdersCTA is "Battle Orders" on a full set), else keeps its own name."""
+        rule. On the tree it reads its row's `str name` string where the tables have one, like any skill
+        (an item's BattleOrdersCTA is "Battle Orders" on a full set), else keeps its own name; off the
+        tree it keeps its own name ("AmpDmg Proc" for row 442). The lines of an item name such a skill
+        through `item_skill_name`."""
         r = self.skills.get(sid)
         if not r:
             return f"skill #{sid}"
@@ -913,6 +915,18 @@ class Tables:
         ):
             return " ".join(w.capitalize() for w in desc.split())
         return r.get("skill", key)
+
+    def item_skill_name(self, sid: int) -> str:
+        """The name an item's property line shows for a skill. A skill of no class that is off the
+        tree reads its SkillDesc.txt row's `str name` string where the tables have one: "AmpDmg Proc"
+        is Amplify Damage, "LowRes Proc" Lower Resist, "Iron Maiden Proc" Iron Maiden, "Phasing
+        SelfAura" Phasing. Every other skill keeps `skill_name`."""
+        r = self.skills.get(sid)
+        if r and not r.get("charclass", "").strip() and not self.skill_on_tree(sid):
+            n = self.strings.get(self.skill_desc(sid).get("str name", "").strip())
+            if n:
+                return n
+        return self.skill_name(sid)
 
     def skill_tree(self, class_id: int) -> dict:
         """Where the game draws each of the class's skills on its skill tree.

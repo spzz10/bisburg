@@ -347,6 +347,14 @@ class RealTables(unittest.TestCase):
         marks = it.describe(TABLES, rolls=False).get("line_marks") or []
         self.assertIn([1], [m.get("stars") for m in marks if m])
 
+    def test_item_lines_name_a_proc_skill_as_the_game_does(self):
+        from localedit.tests import support
+
+        if not support.BASE_STRINGS:
+            self.skipTest("needs a whole table set (string.tbl)")
+        self.assertEqual(TABLES.item_skill_name(442), "Amplify Damage")
+        self.assertEqual(TABLES.skill_name(442), "AmpDmg Proc")
+
 
 if __name__ == "__main__":
     unittest.main()
