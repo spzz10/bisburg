@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a runeword weapon paired with a shield in one request takes a one-handed base
+
+- Asking for a runeword weapon and a shield in one request ("hoto and spirit") picked the weapon's top-ranked base,
+  often two-handed (Archon Staff for Heart of the Oak), so the second equip took the request's own first item off
+  into the inventory and left only the shield held. For a non-mercenary, main-hand `equip` of a runeword with no
+  named base and no kind word beside its name whose auto-chosen base would be a weapon, when another main-hand
+  `equip` in the same request puts a shield (a shield unique, set or plain item, or a runeword whose base is a
+  shield) on the same character, the base choice now narrows to the best one-handed weapon base (`twohanded` False)
+  when one exists, regardless of command order. A single item ("hoto" alone), a named base or kind word
+  ("hoto in an archon staff"), a two-handed-only runeword (Infinity, Insight), two bare weapon-or-shield runewords
+  ("spirit and spirit"), mercenary equips, weapon set II, and Add a new item in the Character tab are unchanged.
+
 ## Unreleased: a runeword's base is never auto-picked from a base the game never drops
 
 - The runeword base list skipped a base only when its Armor/Weapons/Misc.txt `spawnable` cell read "0", but the game

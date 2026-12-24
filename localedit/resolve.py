@@ -367,6 +367,9 @@ class Resolver:
         # the hand of weapon set II that this request's earlier set II item left free (rehearse sets it): "a cta
         # and a spirit shield on my swap" is one weapon and one shield, side by side
         self._swap_hand: str | None = None
+        # another equip command in the same request puts a shield on this character's main hands (rehearse sets it):
+        # a runeword weapon without a named base or kind picks its best one-handed base so both end up held
+        self._beside_shield: bool = False
         self._forge_class: str | None = (
             None  # the class of the character a forge request is for
         )
@@ -726,6 +729,82 @@ class Resolver:
             out[i] = c
         return out
 
+    def _is_shield_cmd(self, c: dict) -> bool:
+        """Whether an equip command's item is a shield on the character's main hands; never raises or asks."""
+        item = str(c.get("item") or "").strip()
+        if not item:
+            return False
+        m = self.cat.find(item)
+        if not (m.ok and m.entry):
+            return False
+        e = m.entry
+        if e.kind in ("unique", "set", "item"):
+            return bool(e.code and self.t.is_type(e.code, "shld"))
+        if e.kind == "runeword":
+            prev = self._beside_shield
+            self._beside_shield = False
+            try:
+                base_text = c.get("base")
+                if base_text:
+                    bm = self.cat.base(str(base_text))
+                    if not (
+                        bm.ok
+                        and bm.entry
+                        and bm.entry.code
+                        and self.t.is_type(bm.entry.code, "shld")
+                    ):
+                        return False
+                    r = self._runeword_spec(
+                        e,
+                        None,
+                        None,
+                        c.get("slot"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        c,
+                        base_code=bm.entry.code,
+                    )
+                else:
+                    r = self._runeword_spec(
+                        e, None, None, c.get("slot"), None, None, None, None, c
+                    )
+            except Exception:
+                return False
+            finally:
+                self._beside_shield = prev
+            return isinstance(r, tuple) and self.t.is_type(r[0]["base"], "shld")
+        return False
+
+    def beside_shield(self, cmd: dict, cmds: list[dict]) -> bool:
+        """Whether `cmd` is a main-hand equip on a character that another equip in `cmds` gives a shield to."""
+        if (
+            not isinstance(cmd, dict)
+            or cmd.get("do") != "equip"
+            or cmd.get("merc")
+            or cmd.get("slot") in ("weapon swap", "left hand")
+        ):
+            return False
+        who = catalog.fold(str(cmd.get("character") or ""))
+        for other in cmds:
+            if (
+                other is cmd
+                or not isinstance(other, dict)
+                or other.get("do") != "equip"
+                or other.get("merc")
+                or other.get("slot") == "weapon swap"
+            ):
+                continue
+            if catalog.fold(str(other.get("character") or "")) != who:
+                continue
+            try:
+                if self._is_shield_cmd(other):
+                    return True
+            except Exception:
+                continue
+        return False
+
     def _runeword_spec(
         self,
         e: catalog.Entry,
@@ -828,6 +907,26 @@ class Resolver:
                     else []
                 )
                 codes = shields or one or codes
+            elif (
+                self._beside_shield
+                and merc_act is None
+                and slot != "left hand"
+                and codes
+                and self.t.is_type(codes[0], "weap")
+            ):
+                # paired with a shield on the main hands ("hoto and spirit"): a one-handed weapon so both end up held
+                weap = {
+                    b["code"]
+                    for g in groups
+                    if g["kind"] == "weapons"
+                    for b in g["ranked"]
+                }
+                one = [
+                    c
+                    for c in codes
+                    if c in weap and not getattr(self.t.item(c), "twohanded", True)
+                ]
+                codes = one or codes
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]

@@ -176,8 +176,12 @@ def rehearse(
         ] = {}  # keys already on weapon set II before this request touched it
         for cmd in cmds:
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
-            res = srv.resolve([cmd], cur, request)
-            srv._swap_hand = None
+            srv._beside_shield = srv.beside_shield(cmd, cmds)
+            try:
+                res = srv.resolve([cmd], cur, request)
+            finally:
+                srv._swap_hand = None
+                srv._beside_shield = False
             plan.asks += res.asks
             plan.info += res.info
             for s in res.steps:
