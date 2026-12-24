@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: "every skill" and skill names in the chat reach only the skill tree
+
+- PD2 keeps some class skill slots off the skill tree (SkillDesc.txt page or row 0): the Barbarian's Sword, Mace and
+  Spear Mastery, the Amazon's Avoid and Shattering Arrow, the Assassin's Blade Dance, and unused placeholders (two
+  Amazon, one Barbarian, one Assassin, two Druid). "Max all my skills" filled them too, points the game never shows,
+  and the chat matched their names ("sword mastery"). Setting every skill to a number
+  now sets only the tree's skills and leaves an off-tree slot as it is, and the chat names and "+N to every skill"
+  reach only the tree. Setting every skill to 0 (respec, Reset skills) still clears the off-tree slots.
+
 ## Unreleased: an armory import keeps the points of a class skill the armory does not list
 
 - The PD2 armory lists every Barbarian skill but Split Throw, so an imported Barbarian lost the points in it (8 or

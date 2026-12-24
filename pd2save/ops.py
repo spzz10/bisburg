@@ -3298,8 +3298,11 @@ class SaveManager:
     ) -> dict:
         p, ch = self.load_char(name)
         if all_to is not None:
+            # a number for every skill reaches the tree's skills; 0 clears the off-tree slots too
+            on = {sid for sid, _ in ch.tables.tree_skills(ch.class_id)}
             for s in ch.skills_view():
-                ch.set_skill(s["id"], int(all_to))
+                if s["id"] in on or not int(all_to):
+                    ch.set_skill(s["id"], int(all_to))
         for k, v in (skills or {}).items():
             ch.set_skill(int(k) if str(k).isdigit() else k, int(v))
         return self._save_char(p, ch, "set_skills", {"name": name})

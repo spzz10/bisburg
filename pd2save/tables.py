@@ -972,6 +972,19 @@ class Tables:
             }
         return {"tabs": tabs, "icon_file": skill_icon_file(class_id), "skills": skills}
 
+    def tree_skills(self, class_id: int) -> list[tuple[int, str]]:
+        """The class skills on its skill tree (`skill_tree` page non-zero), as `class_skills` gives
+        them. PD2 keeps removed skills off the tree (the Barbarian's old weapon masteries): "every
+        skill" and skill names in the chat reach only these. A table set without a tree (no skill
+        of the class has a page) counts every class skill."""
+        key = ("_tree_skills", class_id)
+        if key not in self._extra:
+            pages = self.skill_tree(class_id)["skills"]
+            every = self.class_skills(class_id)
+            on = tuple(s for s in every if pages[s[0]]["page"])
+            self._extra[key] = on or tuple(every)
+        return list(self._extra[key])
+
     def exp_for_level(self, level: int) -> int:
         if not self.experience:
             raise ValueError("Experience.txt is not loaded; cannot compute experience")

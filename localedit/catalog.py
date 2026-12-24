@@ -975,8 +975,8 @@ class Catalog:
     def skill(
         self, text: str, class_id: int
     ) -> tuple[int, str] | list[tuple[int, str]] | None:
-        """A skill of the class: (id, name); several equally good: the list; none: None."""
-        skills = [(sid, clean(n)) for sid, n in self.t.class_skills(class_id)]
+        """A skill on the class's tree: (id, name); several equally good: the list; none: None."""
+        skills = [(sid, clean(n)) for sid, n in self.t.tree_skills(class_id)]
         q = fold(text)
         exact = [s for s in skills if fold(s[1]) == q]
         if exact:

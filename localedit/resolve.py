@@ -2022,7 +2022,12 @@ class Resolver:
             view = self.mgr.run("show", {"name": who, "section": "skills"})["skills"]
             have = {str(s["id"]): int(s["points"] or 0) for s in view}
             names = {str(s["id"]): s["name"] for s in view}
-            plus = {sid: cmd["all_to"] for sid in have} if "all_to" in cmd else {}
+            on = {str(sid) for sid, _ in self.t.tree_skills(cid)}
+            plus = (
+                {sid: cmd["all_to"] for sid in have if sid in on}
+                if "all_to" in cmd
+                else {}
+            )
             plus.update(skills)
             new, said = {}, []
             for sid, n in plus.items():
@@ -2071,7 +2076,7 @@ class Resolver:
         cid = self._class_id(who)
         rs = self._said.split()
         names: dict[tuple, str] = {}
-        for _, n in self.t.class_skills(cid):
+        for _, n in self.t.tree_skills(cid):
             names[tuple(catalog.fold(n).split())] = catalog.clean(n)
         for ws, n in list(
             names.items()
