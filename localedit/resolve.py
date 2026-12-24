@@ -370,6 +370,8 @@ class Resolver:
         # another equip command in the same request puts a shield on this character's main hands (rehearse sets it):
         # a runeword weapon without a named base or kind picks its best one-handed base so both end up held
         self._beside_shield: bool = False
+        # per-request memo for _is_shield_cmd keyed by id(cmd), reset by rehearse when it sets _cmds
+        self._shield_cache: dict[int, bool] = {}
         self._forge_class: str | None = (
             None  # the class of the character a forge request is for
         )
@@ -777,16 +779,31 @@ class Resolver:
             return isinstance(r, tuple) and self.t.is_type(r[0]["base"], "shld")
         return False
 
-    def beside_shield(self, cmd: dict, cmds: list[dict]) -> bool:
-        """Whether `cmd` is a main-hand equip on a character that another equip in `cmds` gives a shield to."""
+    def beside_shield(
+        self, cmd: dict, cmds: list[dict], selected: str | None = None
+    ) -> bool:
+        """Whether `cmd` is a main-hand bare runeword equip on a character that another equip in `cmds` gives a
+        shield to."""
         if (
             not isinstance(cmd, dict)
             or cmd.get("do") != "equip"
             or cmd.get("merc")
             or cmd.get("slot") in ("weapon swap", "left hand")
+            or cmd.get("base")
         ):
             return False
-        who = catalog.fold(str(cmd.get("character") or ""))
+        item = str(cmd.get("item") or "").strip()
+        if not item:
+            return False
+        m = self.cat.find(item)
+        if not (m.ok and m.entry and m.entry.kind == "runeword"):
+            return False
+        own = set(catalog.fold(m.entry.name).split())
+        if self.cat.kinds_in(
+            " ".join(w for w in catalog.fold(item).split() if w not in own)
+        ):
+            return False
+        who = catalog.fold(str(cmd.get("character") or selected or ""))
         for other in cmds:
             if (
                 other is cmd
@@ -796,13 +813,16 @@ class Resolver:
                 or other.get("slot") == "weapon swap"
             ):
                 continue
-            if catalog.fold(str(other.get("character") or "")) != who:
+            if catalog.fold(str(other.get("character") or selected or "")) != who:
                 continue
-            try:
-                if self._is_shield_cmd(other):
-                    return True
-            except Exception:
-                continue
+            oid = id(other)
+            if oid not in self._shield_cache:
+                try:
+                    self._shield_cache[oid] = self._is_shield_cmd(other)
+                except Exception:
+                    self._shield_cache[oid] = False
+            if self._shield_cache[oid]:
+                return True
         return False
 
     def _runeword_spec(
@@ -885,28 +905,31 @@ class Resolver:
                     if w not in own
                 )
             )
-            if said:
-                codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
-            elif slot == "weapon swap":
-                # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it;
-                # a shield when this request already put a weapon there ("a cta and a spirit on my swap")
+
+            def one_handed() -> list[str]:
                 weap = {
                     b["code"]
                     for g in groups
                     if g["kind"] == "weapons"
                     for b in g["ranked"]
                 }
-                one = [
+                return [
                     c
                     for c in codes
                     if c in weap and not getattr(self.t.item(c), "twohanded", True)
                 ]
+
+            if said:
+                codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
+            elif slot == "weapon swap":
+                # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it;
+                # a shield when this request already put a weapon there ("a cta and a spirit on my swap")
                 shields = (
                     [c for c in codes if self.t.is_type(c, "shld")]
                     if self._swap_hand == "left hand"
                     else []
                 )
-                codes = shields or one or codes
+                codes = shields or one_handed() or codes
             elif (
                 self._beside_shield
                 and merc_act is None
@@ -915,18 +938,7 @@ class Resolver:
                 and self.t.is_type(codes[0], "weap")
             ):
                 # paired with a shield on the main hands ("hoto and spirit"): a one-handed weapon so both end up held
-                weap = {
-                    b["code"]
-                    for g in groups
-                    if g["kind"] == "weapons"
-                    for b in g["ranked"]
-                }
-                one = [
-                    c
-                    for c in codes
-                    if c in weap and not getattr(self.t.item(c), "twohanded", True)
-                ]
-                codes = one or codes
+                codes = one_handed() or codes
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]

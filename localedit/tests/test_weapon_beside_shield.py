@@ -7,6 +7,7 @@ A single runeword alone, a named base, and mercenary equips stay unchanged.
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from localedit import rehearse
 from localedit.resolve import Resolver
@@ -164,6 +165,84 @@ class WeaponBesideShield(Sandbox):
         paired_merc = [s for s in paired.steps if s.op == "merc_equip"]
         self.assertEqual(len(paired_merc), 1)
         self.assertEqual(self._base_of(paired_merc[0]), alone_base)
+
+    def test_explicit_and_implicit_selected_character_pair_together(self):
+        plan = rehearse.rehearse(
+            Resolver(self.mgr),
+            [
+                {"do": "equip", "item": "hoto", "character": self.name},
+                {"do": "equip", "item": "spirit"},
+            ],
+            self.name,
+            "equip hoto and spirit",
+        )
+        self.assertEqual([a.question for a in plan.asks], [])
+        eq = [s for s in plan.steps if s.op == "equip_item"]
+        self.assertEqual(len(eq), 2)
+        hoto_base = self._base_of(eq[0])
+        self.assertTrue(TABLES.is_type(hoto_base, "weap"))
+        self.assertFalse(TABLES.item(hoto_base).twohanded)
+        for s in plan.steps:
+            self.mgr.run(s.op, s.args)
+        held = self._held_by_where()
+        self.assertIn("equipped right hand", held)
+        self.assertIn("equipped left hand", held)
+        self.assertIn("Heart of the Oak", held["equipped right hand"]["name"])
+        self.assertEqual(held["equipped right hand"]["code"], hoto_base)
+        self.assertTrue(TABLES.is_type(held["equipped left hand"]["code"], "shld"))
+
+    def test_lookahead_runs_at_most_once_per_command(self):
+        cmds = [
+            {"do": "equip", "item": "enigma"},
+            {"do": "equip", "item": "hoto"},
+            {"do": "equip", "item": "cta"},
+            {"do": "equip", "item": "grief"},
+            {"do": "equip", "item": "fortitude"},
+            {"do": "equip", "item": "shako"},
+            {"do": "equip", "item": "mara"},
+            {"do": "equip", "item": "soj"},
+        ]
+        calls: list[dict] = []
+        orig = Resolver._is_shield_cmd
+
+        def counting(rv_self: Resolver, c: dict) -> bool:
+            calls.append(c)
+            return orig(rv_self, c)
+
+        with mock.patch.object(Resolver, "_is_shield_cmd", counting):
+            rehearse.rehearse(
+                Resolver(self.mgr),
+                cmds,
+                self.name,
+                "equip enigma, hoto, cta, grief, fortitude, shako, mara, soj",
+            )
+        self.assertTrue(calls)
+        self.assertLessEqual(len(calls), len(cmds))
+        self.assertEqual(len({id(c) for c in calls}), len(calls))
+
+    def test_request_without_bare_runeword_weapon_never_calls_shield_lookahead(self):
+        cmds = [
+            {"do": "equip", "item": "shako"},
+            {"do": "equip", "item": "stormshield"},
+            {"do": "equip", "item": "mara"},
+            {"do": "equip", "item": "hoto", "base": "archon staff"},
+            {"do": "equip", "item": "hoto staff"},
+        ]
+        calls: list[dict] = []
+        orig = Resolver._is_shield_cmd
+
+        def counting(rv_self: Resolver, c: dict) -> bool:
+            calls.append(c)
+            return orig(rv_self, c)
+
+        with mock.patch.object(Resolver, "_is_shield_cmd", counting):
+            rehearse.rehearse(
+                Resolver(self.mgr),
+                cmds,
+                self.name,
+                "equip shako, stormshield, mara, hoto in an archon staff, hoto staff",
+            )
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

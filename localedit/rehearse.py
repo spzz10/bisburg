@@ -168,6 +168,7 @@ def rehearse(
         cur = selected
         cmds = srv.swap_order(srv.expand(commands, request))
         srv._cmds = cmds  # "max blizzard, 1 point in teleport": each skills command sees the others
+        srv._shield_cache = {}
         placed: list[
             dict
         ] = []  # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
@@ -176,7 +177,7 @@ def rehearse(
         ] = {}  # keys already on weapon set II before this request touched it
         for cmd in cmds:
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
-            srv._beside_shield = srv.beside_shield(cmd, cmds)
+            srv._beside_shield = srv.beside_shield(cmd, cmds, cur)
             try:
                 res = srv.resolve([cmd], cur, request)
             finally:
