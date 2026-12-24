@@ -17,21 +17,53 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 EXCEL_FILES = [
-    "ItemStatCost.txt", "Armor.txt", "Weapons.txt", "Misc.txt", "Skills.txt",
-    "UniqueItems.txt", "SetItems.txt", "Runes.txt", "MagicPrefix.txt",
-    "MagicSuffix.txt", "RarePrefix.txt", "RareSuffix.txt", "CharStats.txt",
-    "Experience.txt", "ItemTypes.txt", "Levels.txt", "Inventory.txt", "SkillDesc.txt",
-    "Gems.txt", "Properties.txt", "MonType.txt", "MonStats.txt", "Colors.txt", "Hireling.txt",
+    "ItemStatCost.txt",
+    "Armor.txt",
+    "Weapons.txt",
+    "Misc.txt",
+    "Skills.txt",
+    "UniqueItems.txt",
+    "SetItems.txt",
+    "Runes.txt",
+    "MagicPrefix.txt",
+    "MagicSuffix.txt",
+    "RarePrefix.txt",
+    "RareSuffix.txt",
+    "CharStats.txt",
+    "Experience.txt",
+    "ItemTypes.txt",
+    "Levels.txt",
+    "Inventory.txt",
+    "SkillDesc.txt",
+    "Gems.txt",
+    "Properties.txt",
+    "MonType.txt",
+    "MonStats.txt",
+    "Colors.txt",
+    "Hireling.txt",
     # read only by the game-data lookups (pd2save/gamedata), on first use
-    "CubeMain.txt", "TreasureClassEx.txt", "ItemRatio.txt", "MonLvl.txt", "SuperUniques.txt",
-    "Sets.txt", "DifficultyLevels.txt", "WeaponClass.txt", "MonProp.txt", "MonUMod.txt", "PlrMode.txt",
-    "PlrType.txt", "States.txt", "MonStats2.txt", "MonSeq.txt",
+    "CubeMain.txt",
+    "TreasureClassEx.txt",
+    "ItemRatio.txt",
+    "MonLvl.txt",
+    "SuperUniques.txt",
+    "Sets.txt",
+    "DifficultyLevels.txt",
+    "WeaponClass.txt",
+    "MonProp.txt",
+    "MonUMod.txt",
+    "PlrMode.txt",
+    "PlrType.txt",
+    "States.txt",
+    "MonStats2.txt",
+    "MonSeq.txt",
     # the items a summon wears (pd2save/summons, Forge #345), on first use
     "MonEquip.txt",
     # read only by the skill details' missile lines (pd2save/skillinfo), on first use
     "Missiles.txt",
     # superior items' bonus and the bases' automagic affix (item reader, editor and forge)
-    "QualityItems.txt", "AutoMagic.txt",
+    "QualityItems.txt",
+    "AutoMagic.txt",
     # how many potions a belt holds (item_add into a belt, D444.3), on first use
     "Belts.txt",
     # read only by the skill details' missile lines (pd2save/skillinfo), on first use
@@ -51,12 +83,26 @@ EXCEL_FILES = [
 # AnimData.d2 holds every player/monster animation's frames per direction and speed
 # (breakpoints); PD2's own copy is in pd2assets.mpq.
 OTHER_FILES = [("data\\global\\AnimData.d2", "AnimData.d2")]
-REQUIRED = ["ItemStatCost.txt", "Armor.txt", "Weapons.txt", "Misc.txt", "Skills.txt", "ItemTypes.txt"]
+REQUIRED = [
+    "ItemStatCost.txt",
+    "Armor.txt",
+    "Weapons.txt",
+    "Misc.txt",
+    "Skills.txt",
+    "ItemTypes.txt",
+]
 TBL_FILES = ["string.tbl", "expansionstring.tbl", "patchstring.tbl"]
 
-CLASSES = ["Amazon", "Sorceress", "Necromancer", "Paladin", "Barbarian", "Druid", "Assassin"]
+CLASSES = [
+    "Amazon",
+    "Sorceress",
+    "Necromancer",
+    "Paladin",
+    "Barbarian",
+    "Druid",
+    "Assassin",
+]
 CLASS_CODES = ["ama", "sor", "nec", "pal", "bar", "dru", "ass"]
-
 
 
 def copied(x):
@@ -68,7 +114,10 @@ def copied(x):
     except ValueError:
         return copy.deepcopy(x)
 
-def read_txt(path: Path, keep_blank: bool = False) -> tuple[list[str], list[dict[str, str]]]:
+
+def read_txt(
+    path: Path, keep_blank: bool = False
+) -> tuple[list[str], list[dict[str, str]]]:
     """Rows of an excel .txt. keep_blank keeps empty rows (except trailing ones) so that
     row numbers stay what the game indexes; otherwise empty lines are dropped."""
     text = path.read_bytes().decode("latin-1")
@@ -109,7 +158,9 @@ def read_tbl(data: bytes) -> dict[str, str]:
         off = hash_start + h * 17
         if off + 17 > len(data):
             break
-        used, _idx, _hv, key_off, val_off, _vlen = struct.unpack_from("<BHIIIH", data, off)
+        used, _idx, _hv, key_off, val_off, _vlen = struct.unpack_from(
+            "<BHIIIH", data, off
+        )
         if not used:
             continue
         try:
@@ -142,9 +193,15 @@ def read_tbl_texts(data: bytes) -> list[str]:
         if slot >= hash_size or off + 17 > len(data):
             texts.append("")
             continue
-        used, _idx, _hv, _key_off, val_off, _vlen = struct.unpack_from("<BHIIIH", data, off)
+        used, _idx, _hv, _key_off, val_off, _vlen = struct.unpack_from(
+            "<BHIIIH", data, off
+        )
         try:
-            texts.append(data[val_off:data.index(b"\0", val_off)].decode("latin-1") if used else "")
+            texts.append(
+                data[val_off : data.index(b"\0", val_off)].decode("latin-1")
+                if used
+                else ""
+            )
         except ValueError:
             texts.append("")
     return texts
@@ -168,9 +225,15 @@ def read_tbl_keys(data: bytes) -> list[str]:
         if slot >= hash_size or off + 17 > len(data):
             keys.append("")
             continue
-        used, _idx, _hv, key_off, _val_off, _vlen = struct.unpack_from("<BHIIIH", data, off)
+        used, _idx, _hv, key_off, _val_off, _vlen = struct.unpack_from(
+            "<BHIIIH", data, off
+        )
         try:
-            keys.append(data[key_off:data.index(b"\0", key_off)].decode("latin-1") if used else "")
+            keys.append(
+                data[key_off : data.index(b"\0", key_off)].decode("latin-1")
+                if used
+                else ""
+            )
         except ValueError:
             keys.append("")
     return keys
@@ -232,13 +295,15 @@ class ItemDef:
     questdiffcheck: bool = False
     reqstr: int = 0
     reqdex: int = 0
-    twohanded: bool = False   # Weapons.txt "2handed" (D2MOO ITEMS_CheckWeaponIfTwoHanded)
+    twohanded: bool = (
+        False  # Weapons.txt "2handed" (D2MOO ITEMS_CheckWeaponIfTwoHanded)
+    )
     mindam: int = 0
     maxdam: int = 0
     # Armor.txt mindam/maxdam: a boot's kick damage, a shield's smite damage (Forge #282)
     armor_mindam: int = 0
     armor_maxdam: int = 0
-    armor_strbonus: int = 0   # Armor.txt StrBonus/DexBonus (a boot's kick damage bonus)
+    armor_strbonus: int = 0  # Armor.txt StrBonus/DexBonus (a boot's kick damage bonus)
     armor_dexbonus: int = 0
     twohandmindam: int = 0
     twohandmaxdam: int = 0
@@ -279,21 +344,37 @@ class Tables:
     stats_by_name: dict[str, StatDef] = field(default_factory=dict)
     items: dict[str, ItemDef] = field(default_factory=dict)
     skills: dict[int, dict[str, str]] = field(default_factory=dict)
-    skilldesc: dict[str, dict[str, str]] = field(default_factory=dict)   # SkillDesc.txt by its skilldesc key
+    skilldesc: dict[str, dict[str, str]] = field(
+        default_factory=dict
+    )  # SkillDesc.txt by its skilldesc key
     uniques: list[dict[str, str]] = field(default_factory=list)
     sets: list[dict[str, str]] = field(default_factory=list)
     runes: list[dict[str, str]] = field(default_factory=list)
     charstats: list[dict[str, str]] = field(default_factory=list)
-    experience: list[int] = field(default_factory=list)   # experience[L-1] = exp at the start of level L
+    experience: list[int] = field(
+        default_factory=list
+    )  # experience[L-1] = exp at the start of level L
     max_lvl: int = 99
     strings: dict[str, str] = field(default_factory=dict)
-    tbl_keys: dict[str, list[str]] = field(default_factory=dict)   # .tbl file -> keys by string index
-    tbl_texts: dict[str, list[str]] = field(default_factory=dict)  # .tbl file -> texts by string index (D1212.1)
-    type_equiv: dict[str, tuple[str, ...]] = field(default_factory=dict)   # ItemTypes.txt Code -> Equiv1/2
+    tbl_keys: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # .tbl file -> keys by string index
+    tbl_texts: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # .tbl file -> texts by string index (D1212.1)
+    type_equiv: dict[str, tuple[str, ...]] = field(
+        default_factory=dict
+    )  # ItemTypes.txt Code -> Equiv1/2
     type_row: dict[str, dict[str, str]] = field(default_factory=dict)
-    waypoints: list[tuple[int, int, str]] = field(default_factory=list)  # (waypoint no, act 0-4, name)
-    inventory: dict[str, tuple[int, int]] = field(default_factory=dict)   # Inventory.txt class -> grid
-    inventory_rows: dict[str, dict[str, str]] = field(default_factory=dict)   # Inventory.txt class -> row
+    waypoints: list[tuple[int, int, str]] = field(
+        default_factory=list
+    )  # (waypoint no, act 0-4, name)
+    inventory: dict[str, tuple[int, int]] = field(
+        default_factory=dict
+    )  # Inventory.txt class -> grid
+    inventory_rows: dict[str, dict[str, str]] = field(
+        default_factory=dict
+    )  # Inventory.txt class -> row
     # Affix tables, one entry per row in file order, the "Expansion" row included. A saved magic
     # prefix or suffix id n is record n - 1 of the table as the game compiles it, without that
     # row (D683.1): use magic_affix(), which maps it, rather than indexing these lists by id.
@@ -301,18 +382,26 @@ class Tables:
     magic_suffixes: list[dict[str, str]] = field(default_factory=list)
     rare_prefixes: list[dict[str, str]] = field(default_factory=list)
     rare_suffixes: list[dict[str, str]] = field(default_factory=list)
-    gems: dict[str, dict[str, str]] = field(default_factory=dict)        # Gems.txt by item code
-    properties: dict[str, dict[str, str]] = field(default_factory=dict)  # Properties.txt by code
-    montypes: list[dict[str, str]] = field(default_factory=list)  # MonType.txt rows (row = id)
-    colors: list[str] = field(default_factory=list)               # Colors.txt codes (row = id)
-    hirelings: list[dict[str, str]] = field(default_factory=list)  # Hireling.txt rows (empty if absent)
+    gems: dict[str, dict[str, str]] = field(
+        default_factory=dict
+    )  # Gems.txt by item code
+    properties: dict[str, dict[str, str]] = field(
+        default_factory=dict
+    )  # Properties.txt by code
+    montypes: list[dict[str, str]] = field(
+        default_factory=list
+    )  # MonType.txt rows (row = id)
+    colors: list[str] = field(default_factory=list)  # Colors.txt codes (row = id)
+    hirelings: list[dict[str, str]] = field(
+        default_factory=list
+    )  # Hireling.txt rows (empty if absent)
     # QualityItems.txt rows (row = the 3-bit index a superior item saves) and AutoMagic.txt rows,
     # blank rows kept (a saved automagic id n is row n - 1, see `automagic_row`)
     quality_items: list[dict[str, str]] = field(default_factory=list)
     automagic: list[dict[str, str]] = field(default_factory=list)
-    monstats_path: str = ""                                      # MonStats.txt, read on first use
+    monstats_path: str = ""  # MonStats.txt, read on first use
     _monstats: dict | None = None
-    _extra: dict = field(default_factory=dict)                   # extra() cache
+    _extra: dict = field(default_factory=dict)  # extra() cache
     source: str = ""
     label: str = ""
     # The process-wide table set this one shares its parsed data with (`shared_tables`, D983.1), None for a
@@ -344,7 +433,11 @@ class Tables:
         numboxes of the row the belt's Armor.txt "belt" column numbers ("Expansion" rows are not counted,
         as the game's loader skips them), the "default" row with no belt. None when Belts.txt is not in
         the folder (D444.3)."""
-        rows = [r for r in self.extra("Belts.txt") if r.get("name", "").strip().lower() != "expansion"]
+        rows = [
+            r
+            for r in self.extra("Belts.txt")
+            if r.get("name", "").strip().lower() != "expansion"
+        ]
         if not rows:
             return None
         if belt_code:
@@ -354,7 +447,10 @@ class Tables:
             except (ValueError, IndexError):
                 return None
         else:
-            row = next((r for r in rows if r.get("name", "").strip().lower() == "default"), None)
+            row = next(
+                (r for r in rows if r.get("name", "").strip().lower() == "default"),
+                None,
+            )
         try:
             return int(row["numboxes"]) if row else None
         except (KeyError, ValueError):
@@ -363,13 +459,19 @@ class Tables:
     def beltable(self, code: str) -> bool:
         """ItemTypes.txt Beltable of the item's own type: whether it can go in the belt slots."""
         d = self.item(code)
-        row = self._index("ItemTypes.txt", "Code").get(d.type.strip().lower()) if d else None
+        row = (
+            self._index("ItemTypes.txt", "Code").get(d.type.strip().lower())
+            if d
+            else None
+        )
         return bool(row) and row.get("Beltable", "").strip() == "1"
 
     def is_type(self, code: str, target: str) -> bool:
         """True if item `code` is of ItemTypes type `target`, following Equiv1/Equiv2
         the way the game does (so a helm is 'armo', a small charm is 'char')."""
-        memo = self._extra.get("_is_type")   # kept per Tables: asked many thousand times a sheet (D357.1)
+        memo = self._extra.get(
+            "_is_type"
+        )  # kept per Tables: asked many thousand times a sheet (D357.1)
         if memo is None:
             memo = self._extra["_is_type"] = {}
         hit = memo.get((code, target))
@@ -404,7 +506,9 @@ class Tables:
         r = self.montypes[idx]
         key = r.get("strplur", "").strip()
         text = self.strings.get(key) if key else None
-        return (text or r.get("type", "").strip() or f"monster type #{idx}").rstrip("\n")
+        return (text or r.get("type", "").strip() or f"monster type #{idx}").rstrip(
+            "\n"
+        )
 
     def monster_name(self, hc_idx: int) -> str:
         """The MonStats.txt row of monster class `hc_idx` (the row number without the "Expansion" divider, not
@@ -416,9 +520,14 @@ class Tables:
             self._monstats = {}
             if self.monstats_path and Path(self.monstats_path).exists():
                 _, rows = read_txt(Path(self.monstats_path))
-                rows = [r for r in rows if r.get("Id", "").strip() != "Expansion"]   # class ids (D1257.1)
+                rows = [
+                    r for r in rows if r.get("Id", "").strip() != "Expansion"
+                ]  # class ids (D1257.1)
                 for i, r in enumerate(rows):
-                    self._monstats[i] = (r.get("NameStr", "").strip(), r.get("Id", "").strip())
+                    self._monstats[i] = (
+                        r.get("NameStr", "").strip(),
+                        r.get("Id", "").strip(),
+                    )
         name_key, ident = self._monstats.get(hc_idx, ("", ""))
         text = self.strings.get(name_key) if name_key else None
         return (text or ident or f"monster #{hc_idx}").rstrip("\n")
@@ -438,12 +547,20 @@ class Tables:
     def missile(self, name: str) -> dict[str, str] | None:
         """The Missiles.txt row named `name` (its Missile column, as SkillDesc.txt descmissile1-3
         and the miss('name'.code) calc name it; case is ignored), None if there is none."""
-        return self._index("Missiles.txt", "Missile").get((name or "").strip().lower()) if name else None
+        return (
+            self._index("Missiles.txt", "Missile").get((name or "").strip().lower())
+            if name
+            else None
+        )
 
     def monster(self, ident: str) -> dict[str, str] | None:
         """The MonStats.txt row whose Id is `ident` (as Skills.txt `summon` names it: "ClayGolem"
         for the row "claygolem", so case is ignored), None if there is none."""
-        return self._index("MonStats.txt", "Id").get((ident or "").strip().lower()) if ident else None
+        return (
+            self._index("MonStats.txt", "Id").get((ident or "").strip().lower())
+            if ident
+            else None
+        )
 
     def monster_rows(self) -> list[dict[str, str]]:
         """MonStats.txt's rows as the game numbers its monster classes: in file order without the "Expansion"
@@ -453,7 +570,11 @@ class Tables:
             return self._base.monster_rows()
         key = ("monster_rows",)
         if key not in self._extra:
-            rows = [r for r in self.extra("MonStats.txt") if r.get("Id", "").strip() != "Expansion"]
+            rows = [
+                r
+                for r in self.extra("MonStats.txt")
+                if r.get("Id", "").strip() != "Expansion"
+            ]
             self._extra[key] = rows
             self._extra[("monster_class",)] = {id(r): i for i, r in enumerate(rows)}
             by_id: dict[str, int] = {}
@@ -473,13 +594,21 @@ class Tables:
         cid = self._extra[("monster_class",)].get(id(row))
         if cid is None:
             ident = str(row.get("Id", "")).strip().lower()
-            cid = self._extra[("monster_class_id",)].get(ident, -1) if ident and ident != "expansion" else -1
+            cid = (
+                self._extra[("monster_class_id",)].get(ident, -1)
+                if ident and ident != "expansion"
+                else -1
+            )
         return cid
 
     def monster_by_class(self, class_id: int) -> dict[str, str] | None:
         """The MonStats.txt row of the game's monster class `class_id`, None past the table."""
         rows = self.monster_rows()
-        return rows[class_id] if isinstance(class_id, int) and 0 <= class_id < len(rows) else None
+        return (
+            rows[class_id]
+            if isinstance(class_id, int) and 0 <= class_id < len(rows)
+            else None
+        )
 
     def string_run(self, first: str, last: str) -> list[str] | None:
         """The strings from key `first` to key `last` by string index, as the game reads a run such
@@ -497,8 +626,8 @@ class Tables:
             if i <= j:
                 texts = self.tbl_texts.get(tbl) or []
                 if len(texts) > j:
-                    return texts[i:j + 1]
-                return [self.strings.get(k, k) for k in keys[i:j + 1]]
+                    return texts[i : j + 1]
+                return [self.strings.get(k, k) for k in keys[i : j + 1]]
         return None
 
     def item_name(self, code: str) -> str:
@@ -533,7 +662,14 @@ class Tables:
         key = "_affix_expansion_row_" + ("suf" if suffix else "pre")
         exp = self.__dict__.get(key)
         if exp is None or exp[0] is not rows:
-            at = next((i for i, r in enumerate(rows) if r.get("Name", "").strip() == "Expansion"), len(rows))
+            at = next(
+                (
+                    i
+                    for i, r in enumerate(rows)
+                    if r.get("Name", "").strip() == "Expansion"
+                ),
+                len(rows),
+            )
             exp = self.__dict__[key] = (rows, at)
         if idx < 1:
             return None
@@ -558,7 +694,10 @@ class Tables:
 
     def quality_item(self, idx: int) -> dict[str, str] | None:
         """QualityItems.txt row of a superior item's saved index (D2MOO DATATBLS_GetQualityItemsTxtRecord)."""
-        if 0 <= idx < len(self.quality_items) and self.quality_items[idx].get("mod1code", "").strip():
+        if (
+            0 <= idx < len(self.quality_items)
+            and self.quality_items[idx].get("mod1code", "").strip()
+        ):
             return self.quality_items[idx]
         return None
 
@@ -569,7 +708,10 @@ class Tables:
         DATATBLS_GetMagicAffixTxtRecord), so id n is AutoMagic.txt row n - 1 (for every save file of
         version 90 or later, which is all of 1.10+). Checked on real items: 39 = Splashing on melee
         weapons, 41 = Stabbing."""
-        if 0 < aid <= len(self.automagic) and self.automagic[aid - 1].get("Name", "").strip():
+        if (
+            0 < aid <= len(self.automagic)
+            and self.automagic[aid - 1].get("Name", "").strip()
+        ):
             return self.automagic[aid - 1]
         return None
 
@@ -623,8 +765,13 @@ class Tables:
         file is not loaded or has no such index."""
         if index is None or index < 0:
             return None
-        tbl, base = (("string.tbl", 0) if index < 10000 else ("patchstring.tbl", 10000) if index < 20000
-                     else ("expansionstring.tbl", 20000))
+        tbl, base = (
+            ("string.tbl", 0)
+            if index < 10000
+            else ("patchstring.tbl", 10000)
+            if index < 20000
+            else ("expansionstring.tbl", 20000)
+        )
         texts = self.tbl_texts.get(tbl) or []
         return texts[index - base] if index - base < len(texts) else None
 
@@ -637,7 +784,11 @@ class Tables:
         idx = self.__dict__.get("_string_index")
         if idx is None:
             idx = {}
-            for tbl, base in (("string.tbl", 0), ("expansionstring.tbl", 20000), ("patchstring.tbl", 10000)):
+            for tbl, base in (
+                ("string.tbl", 0),
+                ("expansionstring.tbl", 20000),
+                ("patchstring.tbl", 10000),
+            ):
                 for i, k in enumerate(self.tbl_keys.get(tbl) or []):
                     if k:
                         idx.setdefault((tbl, k), base + i)
@@ -695,7 +846,9 @@ class Tables:
         key = ("_class_skills", class_id)
         if key not in self._extra:
             code = CLASS_CODES[class_id]
-            ids = sorted(i for i, r in self.skills.items() if r.get("charclass", "") == code)
+            ids = sorted(
+                i for i, r in self.skills.items() if r.get("charclass", "") == code
+            )
             self._extra[key] = tuple((i, self.skill_name(i)) for i in ids)
         return list(self._extra[key])
 
@@ -714,8 +867,11 @@ class Tables:
 
     def skill_on_tree(self, sid: int) -> bool:
         d = self.skill_desc(sid)
-        return 1 <= _int(d.get("SkillPage", "")) <= 3 and _int(d.get("SkillRow", "")) >= 1 \
+        return (
+            1 <= _int(d.get("SkillPage", "")) <= 3
+            and _int(d.get("SkillRow", "")) >= 1
             and _int(d.get("SkillColumn", "")) >= 1
+        )
 
     def skill_name(self, sid: int) -> str:
         """The name the game shows: SkillDesc.txt `str name` for a skill on the tree (Skills.txt
@@ -748,7 +904,13 @@ class Tables:
         if n:
             return n
         name, desc = r.get("skill", "").strip(), key.strip()
-        if on_tree and r.get("charclass", "").strip() and name and desc and name.lower() != desc.lower():
+        if (
+            on_tree
+            and r.get("charclass", "").strip()
+            and name
+            and desc
+            and name.lower() != desc.lower()
+        ):
             return " ".join(w.capitalize() for w in desc.split())
         return r.get("skill", key)
 
@@ -769,22 +931,31 @@ class Tables:
         tabs = []
         for page in (1, 2, 3):
             raw = self.strings.get(cs.get(f"StrSkillTab{page}", "").strip(), "")
-            name = raw.replace("+%d to ", "").replace("+%d ", "").strip() or f"Skill tab {page}"
+            name = (
+                raw.replace("+%d to ", "").replace("+%d ", "").strip()
+                or f"Skill tab {page}"
+            )
             tabs.append({"page": page, "name": name})
         skills = {}
         for sid, _name in self.class_skills(class_id):
             r, d = self.skills[sid], self.skill_desc(sid)
-            page, row, col = (_int(d.get(k, "")) for k in ("SkillPage", "SkillRow", "SkillColumn"))
+            page, row, col = (
+                _int(d.get(k, "")) for k in ("SkillPage", "SkillRow", "SkillColumn")
+            )
             on_tree = self.skill_on_tree(sid)
             reqs = []
             for k in ("reqskill1", "reqskill2", "reqskill3"):
                 rid = by_name.get(r.get(k, "").strip())
                 if r.get(k, "").strip() and rid is not None:
                     reqs.append(rid)
-            skills[sid] = {"page": page if on_tree else 0, "row": row if on_tree else 0,
-                           "col": col if on_tree else 0,
-                           "icon": _int(d.get("IconCel", ""), -1) if d else -1,
-                           "reqs": reqs, "reqlevel": _int(r.get("reqlevel", ""), 1)}
+            skills[sid] = {
+                "page": page if on_tree else 0,
+                "row": row if on_tree else 0,
+                "col": col if on_tree else 0,
+                "icon": _int(d.get("IconCel", ""), -1) if d else -1,
+                "reqs": reqs,
+                "reqlevel": _int(r.get("reqlevel", ""), 1),
+            }
         return {"tabs": tabs, "icon_file": skill_icon_file(class_id), "skills": skills}
 
     def exp_for_level(self, level: int) -> int:
@@ -795,11 +966,17 @@ class Tables:
         return self.experience[level - 1]
 
     def max_level(self) -> int:
-        return min(self.max_lvl, len(self.experience)) if self.experience else self.max_lvl
+        return (
+            min(self.max_lvl, len(self.experience)) if self.experience else self.max_lvl
+        )
 
     def grid(self, page: int, class_id: int = 0) -> tuple[int, int]:
         """Grid (width, height) of a page, from the game's Inventory.txt."""
-        key = {1: CLASSES[class_id], 4: "Transmogrify Box Page 1", 6: "Big Bank Page 1"}.get(page)
+        key = {
+            1: CLASSES[class_id],
+            4: "Transmogrify Box Page 1",
+            6: "Big Bank Page 1",
+        }.get(page)
         if key is None or key not in self.inventory:
             raise ValueError(f"no Inventory.txt grid for page {page}")
         return self.inventory[key]
@@ -807,9 +984,18 @@ class Tables:
     # Inventory.txt column prefix of each equipment slot -> the slot names items use
     # (items.EQUIP_SLOTS). rArm/lArm = right/left hand (the weapon swap shows in the same
     # boxes), rHand/lHand = right/left ring.
-    EQUIP_BOXES = (("head", "head"), ("neck", "neck"), ("rArm", "right hand"), ("torso", "torso"),
-                   ("lArm", "left hand"), ("rHand", "right ring"), ("lHand", "left ring"),
-                   ("belt", "belt"), ("feet", "feet"), ("gloves", "gloves"))
+    EQUIP_BOXES = (
+        ("head", "head"),
+        ("neck", "neck"),
+        ("rArm", "right hand"),
+        ("torso", "torso"),
+        ("lArm", "left hand"),
+        ("rHand", "right ring"),
+        ("lHand", "left ring"),
+        ("belt", "belt"),
+        ("feet", "feet"),
+        ("gloves", "gloves"),
+    )
 
     def equip_layout(self, class_id: int) -> dict | None:
         """Where the game draws the equipment slots on the character's inventory panel, from
@@ -823,9 +1009,12 @@ class Tables:
             return None
         boxes = {}
         for col, slot in self.EQUIP_BOXES:
-            left, top = _int(row.get(col + "Left", ""), -1), _int(row.get(col + "Top", ""), -10**6)
+            left, top = (
+                _int(row.get(col + "Left", ""), -1),
+                _int(row.get(col + "Top", ""), -(10**6)),
+            )
             w, h = _int(row.get(col + "Width", "")), _int(row.get(col + "Height", ""))
-            if left < 0 or top == -10**6 or w <= 0 or h <= 0:
+            if left < 0 or top == -(10**6) or w <= 0 or h <= 0:
                 return None
             boxes[slot] = [left, top, w, h]
         x0 = min(b[0] for b in boxes.values())
@@ -833,9 +1022,15 @@ class Tables:
         for b in boxes.values():
             b[0] -= x0
             b[1] -= y0
-        return {"slots": boxes, "width": max(b[0] + b[2] for b in boxes.values()),
-                "height": max(b[1] + b[3] for b in boxes.values()),
-                "cell": [_int(row.get("gridBoxWidth", ""), 29), _int(row.get("gridBoxHeight", ""), 29)]}
+        return {
+            "slots": boxes,
+            "width": max(b[0] + b[2] for b in boxes.values()),
+            "height": max(b[1] + b[3] for b in boxes.values()),
+            "cell": [
+                _int(row.get("gridBoxWidth", ""), 29),
+                _int(row.get("gridBoxHeight", ""), 29),
+            ],
+        }
 
     def charstat(self, class_id: int) -> dict[str, str]:
         name = CLASSES[class_id]
@@ -857,44 +1052,72 @@ def load_tables(directory: str | os.PathLike) -> Tables:
         if r.get("ID", "").strip() == "":
             continue
         s = StatDef(
-            id=_int(r["ID"]), name=r["Stat"], csv_bits=_int(r.get("CSvBits", "")),
-            val_shift=_int(r.get("ValShift", "")), save_bits=_int(r.get("Save Bits", "")),
-            save_add=_int(r.get("Save Add", "")), param_bits=_int(r.get("Save Param Bits", "")),
-            encode=_int(r.get("Encode", "")), descfunc=_int(r.get("descfunc", "")),
-            descpriority=_int(r.get("descpriority", "")), descval=_int(r.get("descval", "")),
-            descstrpos=r.get("descstrpos", "").strip(), descstrneg=r.get("descstrneg", "").strip(),
-            descstr2=r.get("descstr2", "").strip(), dgrp=_int(r.get("dgrp", "")),
-            dgrpfunc=_int(r.get("dgrpfunc", "")), dgrpval=_int(r.get("dgrpval", "")),
-            dgrpstrpos=r.get("dgrpstrpos", "").strip(), dgrpstrneg=r.get("dgrpstrneg", "").strip(),
-            dgrpstr2=r.get("dgrpstr2", "").strip(), op=_int(r.get("op", "")),
-            op_param=_int(r.get("op param", "")), op_base=r.get("op base", "").strip(),
+            id=_int(r["ID"]),
+            name=r["Stat"],
+            csv_bits=_int(r.get("CSvBits", "")),
+            val_shift=_int(r.get("ValShift", "")),
+            save_bits=_int(r.get("Save Bits", "")),
+            save_add=_int(r.get("Save Add", "")),
+            param_bits=_int(r.get("Save Param Bits", "")),
+            encode=_int(r.get("Encode", "")),
+            descfunc=_int(r.get("descfunc", "")),
+            descpriority=_int(r.get("descpriority", "")),
+            descval=_int(r.get("descval", "")),
+            descstrpos=r.get("descstrpos", "").strip(),
+            descstrneg=r.get("descstrneg", "").strip(),
+            descstr2=r.get("descstr2", "").strip(),
+            dgrp=_int(r.get("dgrp", "")),
+            dgrpfunc=_int(r.get("dgrpfunc", "")),
+            dgrpval=_int(r.get("dgrpval", "")),
+            dgrpstrpos=r.get("dgrpstrpos", "").strip(),
+            dgrpstrneg=r.get("dgrpstrneg", "").strip(),
+            dgrpstr2=r.get("dgrpstr2", "").strip(),
+            op=_int(r.get("op", "")),
+            op_param=_int(r.get("op param", "")),
+            op_base=r.get("op base", "").strip(),
         )
         s.sets[0] = (s.save_bits, s.save_add, s.param_bits)
-        for n, cols in ((2, ("Save Bits S12", "Save Add S12", "Save Param Bits S12")),
-                        (3, ("Save Bits S13", "Save Adds S13", "Save Param Bits S13"))):
+        for n, cols in (
+            (2, ("Save Bits S12", "Save Add S12", "Save Param Bits S12")),
+            (3, ("Save Bits S13", "Save Adds S13", "Save Param Bits S13")),
+        ):
             if cols[0] in r:
                 s.sets[n] = tuple(_int(r.get(c, "")) for c in cols)
         t.stats_by_id[s.id] = s
         t.stats_by_name[s.name] = s
 
-    for fname, kind in (("Armor.txt", "armor"), ("Weapons.txt", "weapon"), ("Misc.txt", "misc")):
+    for fname, kind in (
+        ("Armor.txt", "armor"),
+        ("Weapons.txt", "weapon"),
+        ("Misc.txt", "misc"),
+    ):
         _, rows = read_txt(d / fname)
         for r in rows:
             code = r.get("code", "").strip()
             if not code or code in t.items:
                 continue
             t.items[code] = ItemDef(
-                code=code, name=r.get("name", code), kind=kind, type=r.get("type", ""),
-                type2=r.get("type2", ""), width=_int(r.get("invwidth", ""), 1),
+                code=code,
+                name=r.get("name", code),
+                kind=kind,
+                type=r.get("type", ""),
+                type2=r.get("type2", ""),
+                width=_int(r.get("invwidth", ""), 1),
                 height=_int(r.get("invheight", ""), 1),
-                stackable=_int(r.get("stackable", "")) == 1, maxstack=_int(r.get("maxstack", "")),
-                compactsave=_int(r.get("compactsave", "")) == 1, minac=_int(r.get("minac", "")),
-                maxac=_int(r.get("maxac", "")), durability=_int(r.get("durability", "")),
+                stackable=_int(r.get("stackable", "")) == 1,
+                maxstack=_int(r.get("maxstack", "")),
+                compactsave=_int(r.get("compactsave", "")) == 1,
+                minac=_int(r.get("minac", "")),
+                maxac=_int(r.get("maxac", "")),
+                durability=_int(r.get("durability", "")),
                 nodurability=_int(r.get("nodurability", "")) == 1,
-                gemsockets=_int(r.get("gemsockets", "")), namestr=r.get("namestr", "").strip(),
+                gemsockets=_int(r.get("gemsockets", "")),
+                namestr=r.get("namestr", "").strip(),
                 levelreq=_int(r.get("levelreq", "")),
-                quest=_int(r.get("quest", "")) > 0, questdiffcheck=_int(r.get("questdiffcheck", "")) > 0,
-                reqstr=_int(r.get("reqstr", "")), reqdex=_int(r.get("reqdex", "")),
+                quest=_int(r.get("quest", "")) > 0,
+                questdiffcheck=_int(r.get("questdiffcheck", "")) > 0,
+                reqstr=_int(r.get("reqstr", "")),
+                reqdex=_int(r.get("reqdex", "")),
                 twohanded=kind == "weapon" and _int(r.get("2handed", "")) == 1,
                 mindam=_int(r.get("mindam", "")) if kind == "weapon" else 0,
                 maxdam=_int(r.get("maxdam", "")) if kind == "weapon" else 0,
@@ -902,14 +1125,26 @@ def load_tables(directory: str | os.PathLike) -> Tables:
                 armor_maxdam=_int(r.get("maxdam", "")) if kind == "armor" else 0,
                 armor_strbonus=_int(r.get("StrBonus", "")) if kind == "armor" else 0,
                 armor_dexbonus=_int(r.get("DexBonus", "")) if kind == "armor" else 0,
-                twohandmindam=_int(r.get("2handmindam", "")), twohandmaxdam=_int(r.get("2handmaxdam", "")),
-                invfile=r.get("invfile", "").strip(), uniqueinvfile=r.get("uniqueinvfile", "").strip(),
+                twohandmindam=_int(r.get("2handmindam", "")),
+                twohandmaxdam=_int(r.get("2handmaxdam", "")),
+                invfile=r.get("invfile", "").strip(),
+                uniqueinvfile=r.get("uniqueinvfile", "").strip(),
                 setinvfile=r.get("setinvfile", "").strip(),
-                gemapplytype=_int(r.get("gemapplytype", "")), invtrans=_int(r.get("InvTrans", "")),
-                minmisdam=_int(r.get("minmisdam", "")), maxmisdam=_int(r.get("maxmisdam", "")),
-                tiers=tuple(c for c in (r.get("normcode", "").strip(), r.get("ubercode", "").strip(),
-                                        r.get("ultracode", "").strip()) if c),
-                qlvl=_int(r.get("level", "")), magiclvl=_int(r.get("magic lvl", "")),
+                gemapplytype=_int(r.get("gemapplytype", "")),
+                invtrans=_int(r.get("InvTrans", "")),
+                minmisdam=_int(r.get("minmisdam", "")),
+                maxmisdam=_int(r.get("maxmisdam", "")),
+                tiers=tuple(
+                    c
+                    for c in (
+                        r.get("normcode", "").strip(),
+                        r.get("ubercode", "").strip(),
+                        r.get("ultracode", "").strip(),
+                    )
+                    if c
+                ),
+                qlvl=_int(r.get("level", "")),
+                magiclvl=_int(r.get("magic lvl", "")),
                 nameable=_int(r.get("nameable", "")) != 0,
                 auto_prefix=_int(r.get("auto prefix", "")),
                 spawnstack=_int(r.get("spawnstack", "")),
@@ -919,7 +1154,11 @@ def load_tables(directory: str | os.PathLike) -> Tables:
     for r in rows:
         code = r.get("Code", "").strip()
         if code:
-            t.type_equiv[code] = tuple(x.strip() for x in (r.get("Equiv1", ""), r.get("Equiv2", "")) if x.strip())
+            t.type_equiv[code] = tuple(
+                x.strip()
+                for x in (r.get("Equiv1", ""), r.get("Equiv2", ""))
+                if x.strip()
+            )
             t.type_row[code] = r
 
     _, rows = read_txt(d / "Skills.txt")
@@ -940,13 +1179,23 @@ def load_tables(directory: str | os.PathLike) -> Tables:
     for fname, attr in (("UniqueItems.txt", "uniques"), ("SetItems.txt", "sets")):
         if (d / fname).exists():
             _, rows = read_txt(d / fname)
-            setattr(t, attr, [r for r in rows if r.get("index", "").strip() != "Expansion"])
+            setattr(
+                t, attr, [r for r in rows if r.get("index", "").strip() != "Expansion"]
+            )
     if (d / "Runes.txt").exists():
         _, rows = read_txt(d / "Runes.txt")
-        t.runes = [r for r in rows if r.get("Name", "").strip() and r.get("Name") != "Expansion"]
+        t.runes = [
+            r
+            for r in rows
+            if r.get("Name", "").strip() and r.get("Name") != "Expansion"
+        ]
 
-    for fname, attr in (("MagicPrefix.txt", "magic_prefixes"), ("MagicSuffix.txt", "magic_suffixes"),
-                        ("RarePrefix.txt", "rare_prefixes"), ("RareSuffix.txt", "rare_suffixes")):
+    for fname, attr in (
+        ("MagicPrefix.txt", "magic_prefixes"),
+        ("MagicSuffix.txt", "magic_suffixes"),
+        ("RarePrefix.txt", "rare_prefixes"),
+        ("RareSuffix.txt", "rare_suffixes"),
+    ):
         if (d / fname).exists():
             setattr(t, attr, read_txt(d / fname, keep_blank=True)[1])
 
@@ -971,7 +1220,13 @@ def load_tables(directory: str | os.PathLike) -> Tables:
         for r in rows:
             wp = _int(r.get("Waypoint", ""), 255)
             if wp < 255:
-                wps.append((wp, _int(r.get("Act", "")), r.get("LevelName", "").strip() or r.get("Name", "")))
+                wps.append(
+                    (
+                        wp,
+                        _int(r.get("Act", "")),
+                        r.get("LevelName", "").strip() or r.get("Name", ""),
+                    )
+                )
         t.waypoints = sorted(wps)
     if (d / "Inventory.txt").exists():
         _, rows = read_txt(d / "Inventory.txt")
@@ -991,10 +1246,15 @@ def load_tables(directory: str | os.PathLike) -> Tables:
             code = r.get("code", "").strip()
             if code:  # the game links property codes without regard to case
                 t.properties.setdefault(code.lower(), r)
-    if (d / "MonType.txt").exists():  # the game numbers every row, the empty first one too
+    if (
+        d / "MonType.txt"
+    ).exists():  # the game numbers every row, the empty first one too
         t.montypes = read_txt(d / "MonType.txt", keep_blank=True)[1]
     if (d / "Colors.txt").exists():
-        t.colors = [r.get("Code", "").strip() for r in read_txt(d / "Colors.txt", keep_blank=True)[1]]
+        t.colors = [
+            r.get("Code", "").strip()
+            for r in read_txt(d / "Colors.txt", keep_blank=True)[1]
+        ]
     if (d / "MonStats.txt").exists():
         t.monstats_path = str(d / "MonStats.txt")
     if (d / "Hireling.txt").exists():
@@ -1019,7 +1279,13 @@ _SHARED: dict[tuple, Tables] = {}
 
 
 def _folder_state(d: Path) -> tuple:
-    return tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in os.scandir(d) if e.is_file()))
+    return tuple(
+        sorted(
+            (e.name, e.stat().st_size, e.stat().st_mtime_ns)
+            for e in os.scandir(d)
+            if e.is_file()
+        )
+    )
 
 
 def shared_tables(directory: str | os.PathLike) -> Tables:
@@ -1036,7 +1302,11 @@ def shared_tables(directory: str | os.PathLike) -> Tables:
         if len(_SHARED) >= 4:
             _SHARED.clear()
         base = _SHARED[key] = load_tables(d)
-    own = {f.name: getattr(base, f.name) for f in fields(Tables) if f.name not in ("_extra", "_monstats", "_base")}
+    own = {
+        f.name: getattr(base, f.name)
+        for f in fields(Tables)
+        if f.name not in ("_extra", "_monstats", "_base")
+    }
     return Tables(**own, _base=base)
 
 
@@ -1071,8 +1341,11 @@ def install_mpqs(game_dir: Path) -> list[Path]:
     game_dir = Path(game_dir)
     pd2 = game_dir / "ProjectD2"
     order = [  # lowest priority first
-        game_dir / "d2data.mpq", game_dir / "d2exp.mpq",
-        pd2 / "patch_d2.mpq", pd2 / "pd2assets.mpq", pd2 / "pd2data.mpq",
+        game_dir / "d2data.mpq",
+        game_dir / "d2exp.mpq",
+        pd2 / "patch_d2.mpq",
+        pd2 / "pd2assets.mpq",
+        pd2 / "pd2data.mpq",
     ]
     existing = [p for p in order if p.exists()]
     if not any(p.name == "pd2data.mpq" for p in existing):
@@ -1115,4 +1388,3 @@ def extract_tables(game_dir: Path, out_dir: Path) -> Path:
                     found[flat] = mpq_path.name
     manifest.write_text(json.dumps({"from": found, "looked_for": wanted}, indent=1))
     return target
-
