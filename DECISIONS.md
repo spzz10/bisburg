@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: roll shorthand like "20/20 torch" is never a count
+
+- "Give me a 20/20 torch" planned 20 torches, "20/20/10 anni" 10 and "5/5 fire facet" 5: the last number before the
+  item was read as how many to make. Numbers joined by slashes are now blanked wherever a count is read (the
+  request, a count the model wrote for a new item or a copy, digits in the item's name). A count beside them
+  stays: "3 5/5 fire facets" is three. The values are not read as rolls: new uniques are made with perfect rolls
+  anyway. Every other reading still gets the request as written.
+
 ## Unreleased: "a sorc torch" is one item, not a list of two
 
 - "A sorc torch" made the right Hellfire Torch and then asked "Which item do you mean? I read "sorc"": the list

@@ -176,6 +176,15 @@ _WORD_VALUE = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five
                "nine": 9, "ten": 10, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100}
 
 
+_ROLL_GROUP = re.compile(r"\d+(?:\s*/\s*\d+)+")
+
+
+def without_rolls(text: str) -> str:
+    """The text without its slash-joined numbers ("a 20/20 torch", "3 5/5 facets"): they are an item's rolls, never
+    how many to make. Only for reading a count; every other reading takes the request as it was written."""
+    return _ROLL_GROUP.sub(" ", text)
+
+
 def number_words(text: str) -> str:
     """ "ten million" -> "10 million", "half a mil" -> "0.5 mil", "a million" -> "1 million": amounts written in
     words, as digits (only before a word for thousands or millions)."""
@@ -317,7 +326,7 @@ def _plain(request: str) -> list[list[dict]]:
     text = _MERC_LEAD.sub("", text) if merc else _LEAD.sub("", text)
     text = _TAIL.sub("", _PLACE_TAIL.sub("", text))
     cmd: dict = {"do": "give"}
-    text = bare_item(text)   # first: "max socket thresher" is about sockets, not rolls
+    text = bare_item(without_rolls(text))   # first: "max socket thresher" is about sockets, not rolls
     low = _LOW_ROLL.search(text)
     if low:   # "worst possible soj", "low roll shako"
         cmd["rolls"] = "low"
@@ -417,7 +426,7 @@ def _attr_said(field: str, toks: list[str]) -> bool:
 def count_before(item: str, request: str) -> int | None:
     """ "3 perfect skulls" for the item "skulls": the number written before the item's words; "dusk shroud x2":
     or the times written after them."""
-    ws, rs = fold(item).split(), fold(request).split()
+    ws, rs = fold(without_rolls(item)).split(), fold(without_rolls(request)).split()
     one = [_singular(w) for w in ws]
     for i in range(len(rs) - len(ws) + 1):   # "50 ber runes" for the item "ber rune": a plural is the same words
         if rs[i:i + len(ws)] == ws or [_singular(w) for w in rs[i:i + len(ws)]] == one:
@@ -955,6 +964,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
     torch_cls, request = torch_class(request)   # "a sorc torch": the item's class, not who gets it
     toks = tokens(request)
+    count_toks = tokens(without_rolls(request))   # "a 20/20 torch" says no count
     itoks = name_tokens(toks)
     raw = request.lower()
     folded = f" {fold(request)} "
@@ -994,7 +1004,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             cmd = {"do": "give", "item": cmd["item"], **who_k}
             do = "give"
             notes.append("copy -> give (no copy word in the request)")
-        if do == "copy" and cmd.get("count", 1) > 1 and not count_said(cmd["count"], toks):
+        if do == "copy" and cmd.get("count", 1) > 1 and not count_said(cmd["count"], count_toks):
             notes.append(f"copy: dropped count={cmd.pop('count')!r} (that number is not in the request)")
         if do == "new_character" and not classes_said(toks):
             # the grammar makes the model name a class; one the player did not is a guess ("make me a spirit
@@ -1126,7 +1136,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
         if "base" in cmd and "item" in cmd and set(fold(cmd["base"]).split()) <= set(fold(cmd["item"]).split()):
             drop("base", "the item's own name again")
         if "item" in cmd:   # "6 ohm runes", "eth insight", "a shako": count and ethereal belong in their fields
-            words = bare_item(cmd["item"]).split()
+            words = bare_item(without_rolls(cmd["item"])).split() or cmd["item"].split()
             while len(words) > 1 and (words[0].isdigit() or words[0].lower() in ("eth", "ethereal", "a", "an", "the")):
                 if words[0].lower() == "eth" and words[1].lower() in ("rune", "runes"):
                     break   # the Eth Rune, not an ethereal rune
@@ -1151,7 +1161,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 notes.append(f"{do}: base {cmd['base']!r} -> {' '.join(words)!r}")
                 cmd["base"] = " ".join(words)
         if do == "give" and "item" in cmd:
-            if "count" in cmd and cmd["count"] > 1 and not count_said(cmd["count"], toks):
+            if "count" in cmd and cmd["count"] > 1 and not count_said(cmd["count"], count_toks):
                 drop("count", "that number is not in the request")
             n = count_before(cmd["item"], request)
             if n and cmd.get("count", 1) != n and "count" not in cmd:
