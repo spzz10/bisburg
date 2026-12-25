@@ -874,8 +874,8 @@ def _skill_forms(name: str) -> list[list[str]]:
 
 
 def _modes_by_clause(raw: str, forms: list[list[list[str]]]) -> list[str] | None:
-    """"max blizzard, 1 point in teleport": the mode ("total", "add" or "lower") of each of a command's skills
-    or attributes (`forms`: the ways the request may write each one), read in the clause that names it. A
+    """"max blizzard, 1 point in teleport": the mode ("total", "add" or "lower") of each of a command's skills,
+    trees or attributes (`forms`: the ways the request may write each one), read in the clause that names it. A
     clause that says none takes the mode of the nearest one before it that says one ("max smite and holy
     shield"), else of the one after it. None, to read the request as a whole as before: it says no total, or
     no add and no lowering, it puts the rest of the points somewhere, or a name is in no clause or in clauses
@@ -1433,28 +1433,33 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 if had_skills and "tree" not in cmd and "all_to" not in cmd:
                     emptied.append(cmd)
                 cmd.pop("skills", None)
-        modes = _modes_by_clause(raw, [_skill_forms(s["skill"]) for s in cmd["skills"]]) \
-            if do == "skills" and cmd.get("skills") and "tree" not in cmd and "all_to" not in cmd else None
+        tree = cmd.get("tree") if do == "skills" and isinstance(cmd.get("tree"), dict) else None
+        forms = [_skill_forms(s["skill"]) for s in cmd.get("skills", [])] if do == "skills" else []
+        if tree:   # a tree by its own words, as tree_said reads it
+            forms.insert(0, [[w for w in fold(str(tree.get("tree", ""))).split() if w not in TREE_FILLER]])
+        modes = _modes_by_clause(raw, forms) if forms and "all_to" not in cmd else None
         if modes:
-            # "max smite and holy shield, 1 point in charge": each skill is a total, an add or a lowering as
-            # its own clause says, one command for each (a total has no add and no lower)
-            groups: dict[str, list] = {}
-            for s, m in zip(cmd["skills"], modes):
-                groups.setdefault(m, []).append(s)
+            # "max smite and holy shield, 1 point in charge", "max fire tree, 1 point in teleport": each skill and
+            # the tree is a total, an add or a lowering as its own clause says, one command for each (a total has
+            # no add and no lower)
+            groups: dict[str, dict] = {}
+            if tree:
+                groups[modes.pop(0)] = {"tree": tree}
+            for s, m in zip(cmd.get("skills", []), modes):
+                groups.setdefault(m, {}).setdefault("skills", []).append(s)
             was = "lower" if cmd.get("lower") else "add" if cmd.get("add") else "total"
-            for n, (m, ss) in enumerate(groups.items()):
+            base = {k: v for k, v in cmd.items() if k not in ("skills", "tree", "add", "lower")}
+            for n, (m, named) in enumerate(groups.items()):
                 if n == 0 and len(groups) == 1 and m == was:
                     break   # read as before
-                c = cmd if n == 0 else {k: v for k, v in cmd.items() if k not in ("add", "lower")}
-                c["skills"] = ss
-                c.pop("add", None)
-                c.pop("lower", None)
-                if m != "total":
-                    c[m] = True
+                part = {**base, **named, **({m: True} if m != "total" else {})}
                 if n:
-                    more.append(c)
+                    more.append(part)
+                else:   # the same command object: emptied and tree_made know it by identity
+                    cmd.clear()
+                    cmd.update(part)
             else:
-                notes.append(f"skills: {', '.join(groups)} as each skill's own clause says")
+                notes.append(f"skills: {', '.join(groups)} as each {'tree or ' if tree else ''}skill's own clause says")
             if more and any(cmd is t for t in tree_made):
                 tree_made.extend(more)   # each still joins a skill written as a tree, of its own mode
         out += [cmd, *more]

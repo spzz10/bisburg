@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a skill tree is a total or an add as its own clause says
+
+- "Max fire tree, 1 point in teleport" added 20 to every fire skill instead of setting them to 20: only skills named
+  one by one were read in their own clause, and a tree took "1 point in" from the other one. A tree is now read in
+  the clause that names it, by the same rules, and a command with a tree and skills of different modes is split.
+  When the clauses are not clear (the tree's name is in two that differ), the request is read as a whole, as before.
+  "20 points in every fire skill" is still an add.
+
 ## Unreleased: roll shorthand like "20/20 torch" is never a count
 
 - "Give me a 20/20 torch" planned 20 torches, "20/20/10 anni" 10 and "5/5 fire facet" 5: the last number before the
