@@ -1112,8 +1112,8 @@ class App:
 
     def _creatable_entry(self, rv: Resolver, e: catalog.Entry) -> bool:
         """Whether the tab can make `e`. A plain item the game only makes magic (a ring, an amulet, a charm,
-        a jewel) or a quest item is refused by pd2save.items.build_item, so it is not offered; the Horadric Cube,
-        the one quest item build_item makes, is."""
+        a jewel), a quest item or a hidden twin base (non-droppable weapon/armor base sharing its name with a
+        droppable one) is not offered; the Horadric Cube, the one quest item build_item makes, is."""
         if e.kind != "item":
             return True
         t = rv.t
@@ -1122,6 +1122,7 @@ class App:
             d is None
             or (d.quest and e.code.strip() != CUBE_CODE)
             or t.is_type(e.code, "char")
+            or charview.hidden_twin(t, e.code)
         ):
             return False
         return not any(

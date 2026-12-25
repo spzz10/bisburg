@@ -18,6 +18,8 @@ import re
 
 from pd2save import forge, merc as mercmod, sheet as sheetmod, tooltip
 from pd2save.d2s import QUEST_NAMES, Character
+from pd2save.gamedata import items as gitems
+from pd2save.gamedata.common import num
 from pd2save.items import (
     EQUIP_SLOTS,
     MODE_BELT,
@@ -36,7 +38,7 @@ from pd2save.ops import (
     stash_counter_of,
     stash_owner,
 )
-from pd2save.tables import CLASSES
+from pd2save.tables import CLASSES, Tables
 
 MAX_STEPS = 40
 # operation -> {argument: (types, required)}; anything else in a step is refused before pd2save sees it
@@ -1651,6 +1653,48 @@ def _recipe_label(r: dict) -> str:
     return out[:1].upper() + out[1:] + (" (ethereal)" if r.get("ethereal") else "")
 
 
+def _hidden_twins(t: Tables) -> frozenset[str]:
+    """Weapon and armor bases that never drop (`spawnable` <= 0, blank counting as 0) and share their
+    shown name or string key (`namestr`) with another weapon or armor base that does (`spawnable` > 0):
+    in Season 14, the hidden two-handed Phase Blade (`7cr2`) and the special-unique Boneweave (`rar`)
+    and Troll Belt (`rbe`). Wirt's Leg and quest weapons have no same-named dropped base, so they are
+    not twins. A table set without a `spawnable` column yields none."""
+    twins = t.__dict__.get("_charview_hidden_twins")
+    if twins is not None:
+        return twins
+    spawned_names: set[str] = set()
+    spawned_keys: set[str] = set()
+    non_spawnable: list[tuple[str, str, str]] = []
+    for code, d in t.items.items():
+        if d.kind not in ("weapon", "armor"):
+            continue
+        row = gitems._raw_base(t, code)
+        if "spawnable" not in row:
+            continue
+        name = tooltip.clean(t.item_name(code))
+        key = d.namestr.strip()
+        if num(row["spawnable"]) > 0:
+            if name:
+                spawned_names.add(name)
+            if key:
+                spawned_keys.add(key)
+        else:
+            non_spawnable.append((code, name, key))
+    twins = t.__dict__["_charview_hidden_twins"] = frozenset(
+        code
+        for code, name, key in non_spawnable
+        if (name and name in spawned_names) or (key and key in spawned_keys)
+    )
+    return twins
+
+
+def hidden_twin(t: Tables, code: str) -> bool:
+    """Whether `code` is a non-droppable weapon or armor base whose name (or string key) is already
+    held by a droppable one."""
+    c = (code or "").strip()
+    return bool(c) and c in _hidden_twins(t)
+
+
 def build_bases(mgr: SaveManager, query: str, quality: str) -> list[dict]:
     """The bases whose name has every word of `query` that the forge makes items of this quality from; for
     crafted, only bases some crafting recipe takes."""
@@ -1660,6 +1704,7 @@ def build_bases(mgr: SaveManager, query: str, quality: str) -> list[dict]:
         "forge_options",
         {"kind": "base", "query": query, "quality": quality, "limit": 80},
     )["results"]
+    res = [b for b in res if not hidden_twin(mgr.tables, b["code"])]
     if quality == "crafted":
         res = [b for b in res if forge.craft_recipes(mgr.tables, b["code"])]
     return [{"code": b["code"], "name": b["name"]} for b in res[:14]]

@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: Add-item search and the magic, rare or crafted builder list each base once
+
+- The Character tab's Add a new item search and its Magic, rare or crafted base list showed two identical plain
+  rows for Phase Blade, Boneweave and Troll Belt: each pair was the real dropped base (`7cr`, `uhn`, `utc`) beside
+  a hidden non-droppable twin in the Season 14 tables (the two-handed Phase Blade `7cr2`, and the special-unique
+  bases `rar` and `rbe`). A weapon or armor base whose `spawnable` cell is not above 0 (blank counting as 0) and
+  whose shown name or string key (`namestr`) belongs to another weapon or armor base with `spawnable` above 0 is
+  now treated as a hidden twin (`charview.hidden_twin`) and omitted from `charview.build_bases` and
+  `App._creatable_entry`. A table set without these rows or without a `spawnable` column filters nothing. Uniques
+  on those bases (Cage of the Unsullied, Band of Skulls), Wirt's Leg (no same-named dropped base; needed for the
+  cow portal recipe), the chat, `pd2save`'s forge options, and items already on such bases in a save are unchanged.
+
 ## Unreleased: a runeword weapon paired with a shield in one request takes a one-handed base
 
 - Asking for a runeword weapon and a shield in one request ("hoto and spirit") picked the weapon's top-ranked base,
