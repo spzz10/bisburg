@@ -1668,6 +1668,15 @@ class Resolver:
                 f"{who}: level {cur} + {n} = {level}{cut}, with the stat and skill points of the new levels",
             )
         cur = int(self._summary(who)["summary"]["level"])
+        if level == cur:
+            made = any(
+                isinstance(c, dict)
+                and c.get("do") == "new_character"
+                and catalog.fold(str(c.get("name", ""))) == catalog.fold(who)
+                for c in getattr(self, "_cmds", None) or ()
+            )
+            # "make a level 90 paladin" read as two commands: the new character has the level, nothing to ask
+            return [] if made else Ask(f"{who} is level {cur} already.")
         if level < cur:
             return Step(
                 "set_level",

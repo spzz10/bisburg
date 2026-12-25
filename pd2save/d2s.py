@@ -675,7 +675,14 @@ class Character:
                     )
         self.prefix[OFF_LEVEL] = level
         self.set_stat("level", level)
-        self.set_stat("experience", t.exp_for_level(level))
+        start, exp = t.exp_for_level(level), self.get_stat("experience")
+        # the level it already has keeps the progress made inside it (the highest level has no next one)
+        if not (
+            level == old
+            and exp >= start
+            and (level == t.max_level() or exp < t.exp_for_level(level + 1))
+        ):
+            self.set_stat("experience", start)
         if grant_points and level > old:
             # Same arithmetic as the game's level-up (D2MOO D2Game/src/PLAYER/PlayerStats.cpp):
             # max life/mana/stamina += levels * CharStats.<X>PerLevel << 6 on the raw value,

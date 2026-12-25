@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: asking for the level a character already has changes nothing
+
+- "Level 96" for a level 96 character set its experience back to the start of the level, and the plan said it came
+  "with the stat and skill points of the new levels". `Character.set_level` now keeps the experience when the level
+  stays the same and the experience is inside that level's range; experience outside the range is still set to the
+  start of the level, and a real level change works as before. The chat answers "<name> is level 96 already." and
+  still plans the rest of the request. A level command that repeats the level of a character the same request makes
+  is dropped without a question.
+
 ## Unreleased: a new character whose name is taken is asked about, and nothing of it is planned elsewhere
 
 - "Make a new level 90 paladin called PaladinHammerdi and put an enigma on him", when the folder already has a
