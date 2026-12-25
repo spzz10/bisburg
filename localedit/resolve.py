@@ -18,8 +18,11 @@ import re
 from dataclasses import dataclass, field
 
 from pd2save import forge, newchar, tooltip
+from pd2save import merc as mercmod
+from pd2save import sheet as sheetmod
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
+from pd2save.items import build_item
 from pd2save.ops import _POOLS_BY_STAT, HC_SHARED, SHARED_TABS, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
@@ -826,6 +829,83 @@ class Resolver:
                 return True
         return False
 
+    def _equip_strength(self, who: str, cmd: dict, mi: dict | None):
+        """Effective strength for equipping a runeword on `who` (or its mercenary when `mi` is set).
+
+        Returns `(cur_str, reach, str_for)` where `str_for(code)` is the effective strength on the target
+        weapon set after removing any worn items displaced by placing `code` in the target slot.
+        """
+        _, ch = self.mgr.load_char(who)
+        if mi is None:
+            ws = (
+                2
+                if cmd.get("slot") == "weapon swap"
+                else sheetmod.compute(ch, self.t)["weapon_set"]
+            )
+            slot_arg = (
+                self._swap_hand if cmd.get("slot") == "weapon swap" else cmd.get("slot")
+            )
+            pts = 0
+            for sid, raw in ch.attrs:
+                sd = self.t.stat(sid)
+                if sd and sd.name == "statpts":
+                    pts = int(raw)
+                    break
+            items = ch.items.items
+            ctx0, _ = sheetmod._eval_worn_reqs(ch, self.t, items, ws)
+            cur_str = sheetmod.total(ctx0, "strength")
+            cache: dict[tuple[int, ...], int] = {}
+
+            def str_for(code: str) -> int:
+                try:
+                    after, _, _ = sheetmod.place_for_whatif(
+                        self.t, ch, items, build_item(self.t, code), slot_arg, ws
+                    )
+                except (sheetmod.SheetError, ValueError):
+                    return cur_str
+                rem = after[:-1]
+                key = tuple(id(o) for o in rem if o.mode == sheetmod.MODE_EQUIPPED)
+                if key not in cache:
+                    ctx, _ = sheetmod._eval_worn_reqs(ch, self.t, rem, ws)
+                    cache[key] = sheetmod.total(ctx, "strength")
+                return cache[key]
+
+            return cur_str, cur_str + pts, str_for
+
+        act = mi["act"]
+        lvl = mi["level"]
+        mstats = mi["stats"]
+        worn = list(ch.merc_items.items) if ch.merc_items else []
+        _, base_have = mercmod._worn_eval(
+            self.t, act, lvl, mstats, worn, equipped_only=True, bowless_quiver=False
+        )
+        base_str = base_have["str"]
+        mcache: dict[tuple[int, ...], int] = {}
+
+        def merc_str_for(code: str) -> int:
+            try:
+                probe = build_item(self.t, code)
+                loc = mercmod.slot_for(self.t, act, probe)
+            except (mercmod.MercError, ValueError):
+                return base_str
+            after, _off = sheetmod.place_on_merc(worn, probe, loc, self.t)
+            rem = after[:-1]
+            key = tuple(id(o) for o in rem if o.mode == sheetmod.MODE_EQUIPPED)
+            if key not in mcache:
+                _, have = mercmod._worn_eval(
+                    self.t,
+                    act,
+                    lvl,
+                    mstats,
+                    rem,
+                    equipped_only=True,
+                    bowless_quiver=False,
+                )
+                mcache[key] = have["str"]
+            return mcache[key]
+
+        return base_str, None, merc_str_for
+
     def _runeword_spec(
         self,
         e: catalog.Entry,
@@ -838,10 +918,13 @@ class Resolver:
         reach: int | None = None,
         cmd: dict | None = None,
         base_code: str | None = None,
+        *,
+        str_for=None,
     ) -> tuple[dict, str] | Ask:
         """The forge spec of a runeword: the base the player named, else the best base for the class (the
         base ranking the Upgrades page uses, D872.1) that the wearer can use, on the runeword row made for
         that kind of base."""
+        eth_mode = "always" if ethereal else "never"
         if base_code:
             code = base_code
         elif base_text:
@@ -862,41 +945,28 @@ class Resolver:
                 )
             code = bm.entry.code
         else:
-            # only bases the character can hold (its strength); a shield for the left hand
-            r = baserank.rank_bases(
-                self.t, e.name, None, "auto", char_class, max_str, None
-            )
-            groups = [g for g in r.get("groups", []) if g.get("ranked")]
-            if not groups and reach and max_str is not None and reach > max_str:
-                # none it can hold now: the best one its points to spend reach (_c_equip spends them, shown)
-                r = baserank.rank_bases(
-                    self.t, e.name, None, "auto", char_class, reach, None
-                )
-                groups = [g for g in r.get("groups", []) if g.get("ranked")]
-            if (
-                not groups and max_str is not None
-            ):  # none it can hold: the best one (equip then says why not)
-                r = baserank.rank_bases(
-                    self.t, e.name, None, "auto", char_class, None, None
-                )
-                groups = [g for g in r.get("groups", []) if g.get("ranked")]
-            if (
-                not groups and char_class
-            ):  # class-only bases (Chaos, Pattern...): the best one for any class
-                r = baserank.rank_bases(self.t, e.name, None, "auto", None, None, None)
-                groups = [g for g in r.get("groups", []) if g.get("ranked")]
-            if slot == "left hand":
-                groups = [g for g in groups if g["kind"] != "weapons"] or groups
-            elif slot != "right hand":
-                # a runeword made in weapons and in armour ("fortitude", "phoenix"): the bare name is the armour,
-                # the one players mean; "fortitude weapon" or a weapon's name still chooses the weapon below
-                groups = sorted(groups, key=lambda g: g["kind"] == "weapons")
-            codes = [
-                b["code"]
-                for g in groups
-                for b in g["ranked"]
-                if merc_act is None or merc_can_use(self.t, merc_act, b["code"])
-            ]
+            ranked_cache: dict[tuple[str | None, int | None], dict] = {}
+
+            def get_ranked(cls_arg: str | None, cap_arg: int | None) -> dict:
+                key = (cls_arg, cap_arg)
+                if key not in ranked_cache:
+                    ranked_cache[key] = baserank.rank_bases(
+                        self.t, e.name, None, eth_mode, cls_arg, cap_arg, None
+                    )
+                return ranked_cache[key]
+
+            if ethereal:
+                all_r = get_ranked(None, None)
+                all_codes = [
+                    b["code"]
+                    for g in all_r.get("groups", [])
+                    for b in g.get("ranked", [])
+                ]
+                if not any(forge.can_be_ethereal(self.t, c) for c in all_codes):
+                    return Ask(
+                        f"{e.name} cannot be made ethereal: none of its bases has durability."
+                    )
+
             # "spirit shield", "infinity polearm": the kind of base the player said beside the runeword's name
             own = set(catalog.fold(e.name).split())
             said = self.cat.kinds_in(
@@ -907,39 +977,124 @@ class Resolver:
                 )
             )
 
-            def one_handed() -> list[str]:
-                weap = {
-                    b["code"]
-                    for g in groups
-                    if g["kind"] == "weapons"
-                    for b in g["ranked"]
-                }
+            def usable_codes(r: dict) -> list[str]:
                 return [
-                    c
-                    for c in codes
-                    if c in weap and not getattr(self.t.item(c), "twohanded", True)
+                    b["code"]
+                    for g in r.get("groups", [])
+                    for b in g.get("ranked", [])
+                    if (not ethereal or forge.can_be_ethereal(self.t, b["code"]))
+                    and (merc_act is None or merc_can_use(self.t, merc_act, b["code"]))
                 ]
 
-            if said:
-                codes = [c for c in codes if self.cat.is_kind(c, said)] or codes
-            elif slot == "weapon swap":
-                # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it;
-                # a shield when this request already put a weapon there ("a cta and a spirit on my swap")
-                shields = (
-                    [c for c in codes if self.t.is_type(c, "shld")]
-                    if self._swap_hand == "left hand"
-                    else []
-                )
-                codes = shields or one_handed() or codes
-            elif (
-                self._beside_shield
-                and merc_act is None
-                and slot != "left hand"
-                and codes
-                and self.t.is_type(codes[0], "weap")
-            ):
-                # paired with a shield on the main hands ("hoto and spirit"): a one-handed weapon so both end up held
-                codes = one_handed() or codes
+            usable = usable_codes(get_ranked(char_class, None))
+            if not usable and char_class:
+                usable = usable_codes(get_ranked(None, None))
+            has_said = bool(said) and any(self.cat.is_kind(c, said) for c in usable)
+            has_non_weap = any(not self.t.is_type(c, "weap") for c in usable)
+            has_shld = any(self.t.is_type(c, "shld") for c in usable)
+            has_1h = any(
+                self.t.is_type(c, "weap")
+                and not getattr(self.t.item(c), "twohanded", True)
+                for c in usable
+            )
+            prefer_non_weap = (
+                has_non_weap
+                and not has_said
+                and slot not in ("right hand", "weapon swap")
+                and not (self._beside_shield and has_shld)
+            )
+            pts_add = (
+                reach - max_str
+                if reach is not None and max_str is not None and reach > max_str
+                else 0
+            )
+
+            def pick_tier(cls_arg: str | None, str_mode: str | None) -> list[str]:
+                if str_for is None:
+                    cap_arg = (
+                        max_str
+                        if str_mode == "now"
+                        else reach
+                        if str_mode == "reach"
+                        else None
+                    )
+                    r = get_ranked(cls_arg, cap_arg)
+                else:
+                    r = get_ranked(cls_arg, None)
+                groups = [g for g in r.get("groups", []) if g.get("ranked")]
+                if (
+                    slot == "left hand" and has_non_weap and not has_said
+                ) or prefer_non_weap:
+                    groups = [g for g in groups if g["kind"] != "weapons"]
+                elif slot != "right hand":
+                    # a runeword made in weapons and in armour ("fortitude", "phoenix"): the bare name is the armour,
+                    # the one players mean; "fortitude weapon" or a weapon's name still chooses the weapon below
+                    groups = sorted(groups, key=lambda g: g["kind"] == "weapons")
+                bonus = pts_add if str_mode == "reach" else 0
+                codes = [
+                    b["code"]
+                    for g in groups
+                    for b in g["ranked"]
+                    if (not ethereal or forge.can_be_ethereal(self.t, b["code"]))
+                    and (merc_act is None or merc_can_use(self.t, merc_act, b["code"]))
+                    and (
+                        str_for is None
+                        or str_mode is None
+                        or b["needs"].get("str", 0) <= str_for(b["code"]) + bonus
+                    )
+                ]
+
+                def one_handed() -> list[str]:
+                    weap = {
+                        b["code"]
+                        for g in groups
+                        if g["kind"] == "weapons"
+                        for b in g["ranked"]
+                    }
+                    return [
+                        c
+                        for c in codes
+                        if c in weap and not getattr(self.t.item(c), "twohanded", True)
+                    ]
+
+                if has_said:
+                    codes = [c for c in codes if self.cat.is_kind(c, said)]
+                elif slot == "weapon swap":
+                    # weapon set II (a CTA, a Spirit for the switch): a one-handed weapon, so a shield fits beside it;
+                    # a shield when this request already put a weapon there ("a cta and a spirit on my swap")
+                    if self._swap_hand == "left hand" and has_shld:
+                        codes = [c for c in codes if self.t.is_type(c, "shld")]
+                    elif has_1h:
+                        codes = one_handed()
+                elif (
+                    self._beside_shield
+                    and merc_act is None
+                    and slot != "left hand"
+                    and has_1h
+                    and codes
+                    and (
+                        self.t.is_type(codes[0], "weap")
+                        or self.t.is_type(codes[0], "shld")
+                    )
+                ):
+                    # paired with a shield on the main hands ("hoto and spirit"): a one-handed weapon so both end up held
+                    codes = one_handed()
+                return codes
+
+            tiers: list[tuple[str | None, str | None]] = []
+            if max_str is not None or str_for is not None:
+                tiers.append((char_class, "now"))
+            if pts_add > 0:
+                tiers.append((char_class, "reach"))
+            tiers.append((char_class, None))
+            if char_class:
+                tiers.append((None, None))
+
+            codes: list[str] = []
+            for cls_arg, str_mode in tiers:
+                codes = pick_tier(cls_arg, str_mode)
+                if codes:
+                    break
             if not codes:
                 return Ask(f"Which base should {e.name} be made in?")
             code = codes[0]
@@ -952,7 +1107,9 @@ class Resolver:
         rid = next((i for i in e.ids if i in rows), None)
         if rid is None:
             # the bases its rows take, best first (the ranking above), each choice the request with that base
-            r = baserank.rank_bases(self.t, e.name, None, "auto", char_class, None, 10)
+            r = baserank.rank_bases(
+                self.t, e.name, None, eth_mode, char_class, None, None
+            )
             groups = sorted(
                 (g for g in r.get("groups", []) if g.get("ranked")),
                 key=lambda g: g["kind"] == "weapons",
@@ -963,6 +1120,7 @@ class Resolver:
                 if (
                     b["code"] != code
                     and n not in alts
+                    and (not ethereal or forge.can_be_ethereal(self.t, b["code"]))
                     and (merc_act is None or merc_can_use(self.t, merc_act, b["code"]))
                 ):
                     alts.append(n)
@@ -974,6 +1132,8 @@ class Resolver:
                     for n in alts
                 ],
             )
+        if ethereal and not forge.can_be_ethereal(self.t, code):
+            return Ask(f"A {catalog.clean(self.t.item_name(code))} cannot be ethereal.")
         spec = {"quality": "runeword", "id": rid, "base": code}
         if ethereal:
             spec["ethereal"] = True
@@ -991,6 +1151,8 @@ class Resolver:
         merc_act: int | None = None,
         reach: int | None = None,
         base_code: str | None = None,
+        *,
+        str_for=None,
     ) -> tuple[str, object, str] | Ask:
         """("forge", spec, label) for a unique, set item or runeword; ("code", code, label) for a plain item."""
         eth = cmd.get("ethereal")
@@ -1006,6 +1168,7 @@ class Resolver:
                 reach,
                 cmd,
                 base_code=base_code,
+                str_for=str_for,
             )
             return r if isinstance(r, Ask) else ("forge", r[0], r[1])
         if e.kind in ("unique", "set"):
@@ -2884,10 +3047,11 @@ class Resolver:
         e = self._item(cmd["item"], cmd)
         if isinstance(e, Ask):
             return e
-        # A mercenary's runeword base is ranked for no class and no strength (those are the character's).
+        # A mercenary's runeword base is ranked for no class (that is the character's).
         sm = self._summary(who)
         cls = None if merc else sm["summary"]["class"]
         act = None
+        mi = None
         if merc:
             mi = self.mgr.run("show", {"name": who, "section": "mercenary"})[
                 "mercenary"
@@ -2895,17 +3059,20 @@ class Resolver:
             if not mi.get("present"):
                 return Ask(f"{who} has no mercenary.")
             act = mi.get("act")
-        st = sm["stats"]
-        pts = int(st.get("statpts") or 0)
-        # the mercenary's own strength bounds its base ("treachery on my merc" is not a Sacred Armor it cannot wear)
-        merc_str = ((mi.get("stats") or {}).get("strength") if merc else None) or None
+        if e.kind == "runeword":
+            eff_str, reach, str_for = self._equip_strength(
+                who, cmd, mi if merc else None
+            )
+        else:
+            eff_str, reach, str_for = None, None, None
         s = self._spec(
             e,
             cmd,
             cls,
-            merc_str if merc else st.get("strength"),
+            eff_str,
             act,
-            None if merc else (st.get("strength") or 0) + pts,
+            reach,
+            str_for=str_for,
         )
         if isinstance(s, Ask):
             return s
