@@ -2,6 +2,13 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a list of item names with a place puts every item there
+
+- "Shako arach soj in my stash" failed with "I tripped over that request" when the model left a name out: the place
+  was taken out of its set for the first item, so the second had none to take. The place is now read once and every
+  item of the list goes there (inventory, stash, cube or shared stash). With no place, or two different ones, the
+  list is planned as before, and a question among the commands gets no place.
+
 ## Unreleased: asking for the level a character already has changes nothing
 
 - "Level 96" for a level 96 character set its experience back to the start of the level, and the plan said it came

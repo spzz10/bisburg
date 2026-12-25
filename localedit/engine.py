@@ -49,8 +49,9 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         names = rv.listed(plain[0][0]["item"])
         if len(names) > sum(1 for c in g if c.get("do") == "give"):   # the model left a name out
             where = {c["where"] for c in g if "where" in c}
+            place = next(iter(where)) if len(where) == 1 else None
             g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars)
-            g = [dict(c, where=where.pop()) for c in g2] if len(where) == 1 else g2
+            g = [dict(c, where=place) if place and c.get("do") == "give" else c for c in g2]
             notes = notes + ["the request is a list of item names: one of each"] + more
     more = rv.unclaimed(request, rv.expand(g, request)) if g and not any(
         c.get("do") in ("ask", "import") for c in g) else []
