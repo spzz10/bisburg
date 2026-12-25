@@ -1560,6 +1560,8 @@ class Resolver:
     def listed(self, text: str) -> list[str]:
         """ "shako arach soj", "enigma, hoto and a spirit": the names in a request that is nothing but names,
         each one the tables know by its own or a short name. Empty unless every word belongs to one."""
+        from . import ground
+
         ws = [
             w
             for w in re.split(r"[\s,;/+&]+", text.lower())
@@ -1572,6 +1574,18 @@ class Resolver:
             return []  # "arachnid mesh belt", "harlequin crest shako": one item said with more words
         out, kinds, i = [], [], 0
         while i < len(ws):
+            # the tables know "sorc" by a Corrupted Sorceress's Ear: a class word is no item of its own, only
+            # the class of the torch it stands before ("anni sorc torch", "paladin hellfire torch")
+            cls = re.sub(r"['\u2019]s$", "", ws[i])
+            if any(cls in words for words in ground.CLASS_WORDS.values()):
+                end = i + (2 if ws[i + 1 : i + 2] == ["hellfire"] else 1)
+                if ws[end : end + 1] != ["torch"]:
+                    return []  # not a plain list of item names
+                # "sorc's torch": the grounding pass reads whose it is from the request, the item is the torch
+                out.append(" ".join(ws[i + (cls != ws[i]) : end + 1]))
+                kinds.append("")
+                i = end + 1
+                continue
             for n in range(min(4, len(ws) - i), 0, -1):
                 m = self.cat.find(" ".join(ws[i : i + n]))
                 if m.ok and (

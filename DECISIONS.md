@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: "a sorc torch" is one item, not a list of two
+
+- "A sorc torch" made the right Hellfire Torch and then asked "Which item do you mean? I read "sorc"": the list
+  reading took the class word for an item of its own (the tables have a Corrupted Sorceress's Ear). In a list of
+  item names a class word now belongs to the torch right after it ("sorc torch", "paladin hellfire torch"), so
+  "anni sorc torch" is still two items. A class word with no torch after it means the text is not a plain list,
+  and the model's reading stands.
+
 ## Unreleased: a list of item names with a place puts every item there
 
 - "Shako arach soj in my stash" failed with "I tripped over that request" when the model left a name out: the place
