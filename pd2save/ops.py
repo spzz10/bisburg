@@ -6565,6 +6565,7 @@ class SaveManager:
             if o.mode == MODE_STORED
             and o.page in (PAGE_INVENTORY, PAGE_STASH)
             and not o.children
+            and (o.compact or o.flag(FLAG_IDENTIFIED))
             and self.tables.is_type(o.code, "jewl")
         }
 
@@ -7066,6 +7067,7 @@ class SaveManager:
                 and o.mode == MODE_STORED
                 and o.page in (PAGE_INVENTORY, PAGE_STASH)
                 and not o.children
+                and (o.compact or o.flag(FLAG_IDENTIFIED))
                 and (is_gem_or_rune(t, o) or itemedit.stack_of(t, o)[0] is not None)
             ):
                 owned[k] = o

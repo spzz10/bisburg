@@ -1531,6 +1531,11 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             if recharge_after_clear is not None
             else {}
         ),
+        "unidentified": bool(
+            (pv.get("before") or {}).get("unidentified")
+            or o.get("identify")
+            or o.get("identify_why")
+        ),
         "identify": bool(o.get("identify")),
         "personalize": bool(o.get("personalize")),
         **({"personalized": o["personalized"]} if o.get("personalized") else {}),
@@ -1575,6 +1580,7 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
         for i in mgr.run("items", {"owner": owner})["items"]
         if i.get("mode") == 0
         and not i.get("socketed")
+        and not i.get("unidentified")
         and i.get("key")
         and i["key"] != pv.get("key")
     ]
@@ -1620,7 +1626,7 @@ def _stack(t, i: dict) -> dict | None:
     or more, which gives all but its last one (PD2's unstack leaves a stack of one as it is). pd2save's
     itemedit.stack_of is the rule the save follows; this is what the picker lists. kind = rune or gem."""
     c, q = i["code"].strip(), i.get("quantity") or 0
-    if q < 2 or i.get("quality") not in (None, "normal"):
+    if i.get("unidentified") or q < 2 or i.get("quality") not in (None, "normal"):
         return None
     if c in t.gems:
         one, most = c, q

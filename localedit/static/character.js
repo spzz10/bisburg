@@ -1114,7 +1114,13 @@ const CV = (() => {
     let manualSock = sock ? String(so.current) : "";
     if (sock) sock.addEventListener("input", () => { if (!sock.disabled) manualSock = sock.value; });
     const isShared = S.edit.owner === "shared" || S.edit.owner === "hc shared";
-    const fill = sock && o.gems ? fillPicker(o, sock, dp, isShared) : null;
+    const box = (on, key) => (on ? draft(h("input", { type: "checkbox" }), `${dp}:${key}`, false) : null);
+    const idBox = box(o.identify, "id"), repBox = box(o.repair, "rep"), rechBox = box(o.recharge, "rech");
+    const clearRwBox = box(o.clear_runeword, "clear_rw");
+    const unid = !!(o.unidentified || o.identify || o.identify_why);
+    const canFill = () => !unid || !!(idBox && idBox.checked);
+    const fill = sock && o.gems ? fillPicker(o, sock, dp, isShared, canFill) : null;
+    if (idBox && fill) idBox.addEventListener("change", () => fill.draw());
     eth = eo.can_set || eo.can_clear ? h("input", { type: "checkbox" }) : null;
     if (eth) { eth.checked = !!eo.current; draft(eth, `${dp}:eth`, !!eo.current); }
     const qo = o.quantity, qty = qo && qo.max > 1 ? draft(num(qo.current, 1, qo.max), `${dp}:qty`, qo.current) : null;
@@ -1124,9 +1130,6 @@ const CV = (() => {
     if (qty) more.append(h("label", { class: "f" }, qtyLabel, qty));
     if (sock) more.append(h("label", { class: "f" }, sockLabel, sock));
     if (eth) more.append(h("label", { class: "chk" }, eth, "Ethereal"));
-    const box = (on, key) => (on ? draft(h("input", { type: "checkbox" }), `${dp}:${key}`, false) : null);
-    const idBox = box(o.identify, "id"), repBox = box(o.repair, "rep"), rechBox = box(o.recharge, "rech");
-    const clearRwBox = box(o.clear_runeword, "clear_rw");
     const du = o.durability;
     if (idBox) more.append(h("label", { class: "chk" }, idBox, "Identify"));
     if (repBox) more.append(h("label", { class: "chk" }, repBox, `Repair (${du ? `${du.current}/${du.max}${du.broken ? ", broken" : ""}` : "durability"})`));
@@ -1354,7 +1357,7 @@ const CV = (() => {
   }
 
   /* one picker per socket: keep what is in it, a new gem or rune by name, one the owner holds, or one off a rune or gem stack */
-  function fillPicker(o, sock, dp, isShared) {
+  function fillPicker(o, sock, dp, isShared, canFill = () => true) {
     const now = o.socketed || [], stacks = o.stacks || [], rws = o.runewords || [];
     const stackOf = (v) => stacks.find((x) => `stack:${x.key}` === v);
     const runeLabel = (c) => {
@@ -1365,20 +1368,29 @@ const CV = (() => {
     const emptyText = isShared ? "Empty (it stays in the shared stash)" : "Empty (it goes to the inventory, or stash/cube if full)";
     const rwSel = rws.length ? h("select", { "aria-label": "Make runeword" }) : null;
     const rwWrap = rwSel ? h("label", { class: "f" }, h("span", { text: "Make runeword" }), rwSel) : null;
+    const sameBtn = h("button", { type: "button", onclick: () => canFill() && sels.length && all(sels[0].value) }, "Same as socket 1 in all");
+    const emptyBtn = h("button", { type: "button", onclick: () => all("") }, "Empty all");
     let sels = [];
     const choices = (i) => {
+      const allow = canFill();
       const sel = h("select", { "aria-label": `Socket ${i + 1}` });
       sel.append(i < now.length ? h("option", { value: `from:${i}`, text: `Keep ${clean(now[i])}` }) : h("option", { value: "", text: "Empty" }));
       if (i < now.length) sel.append(h("option", { value: "", text: emptyText }));
-      if (o.owned.length) sel.append(h("optgroup", { label: "Yours (taken from where it is)" },
-        o.owned.map((x) => h("option", { value: `key:${x.key}`, text: `${x.name} (${x.where})` }))));
-      for (const [kind, label] of [["rune", "One off your rune stacks"], ["gem", "One off your gem stacks"]]) {
-        const of = stacks.filter((x) => (x.kind || "rune") === kind);
-        if (of.length) sel.append(h("optgroup", { label },
-          of.map((x) => h("option", { value: `stack:${x.key}`, text: `${x.name}, from your stack of ${x.quantity} (${x.where})` }))));
+      if (allow) {
+        if (o.owned.length) sel.append(h("optgroup", { label: "Yours (taken from where it is)" },
+          o.owned.map((x) => h("option", { value: `key:${x.key}`, text: `${x.name} (${x.where})` }))));
+        for (const [kind, label] of [["rune", "One off your rune stacks"], ["gem", "One off your gem stacks"]]) {
+          const of = stacks.filter((x) => (x.kind || "rune") === kind);
+          if (of.length) sel.append(h("optgroup", { label },
+            of.map((x) => h("option", { value: `stack:${x.key}`, text: `${x.name}, from your stack of ${x.quantity} (${x.where})` }))));
+        }
+        sel.append(h("optgroup", { label: "New gem or rune" }, o.gems.map((g) => h("option", { value: `code:${g.code}`, text: g.name }))));
+      } else if (i >= now.length) {
+        sel.disabled = true;
       }
-      sel.append(h("optgroup", { label: "New gem or rune" }, o.gems.map((g) => h("option", { value: `code:${g.code}`, text: g.name }))));
-      draft(sel, `${dp}:fill:${i}`, i < now.length ? `from:${i}` : "");
+      const baseVal = i < now.length ? `from:${i}` : "";
+      draft(sel, `${dp}:fill:${i}`, baseVal);
+      if (![...sel.options].some((opt) => opt.value === sel.value)) sel.value = baseVal;
       sel.addEventListener("change", spell);
       return sel;
     };
@@ -1393,9 +1405,18 @@ const CV = (() => {
         ...avail.map((w) => h("option", { value: String(rws.indexOf(w)), text: `${w.name} (${w.runes.map(runeLabel).join(" + ")})` }))
       );
       rwSel.value = "";
+      rwSel.disabled = !canFill();
       rwWrap.hidden = !avail.length;
     }
     function spell() {   // the runes, in order, that form a runeword in this plain base
+      const allow = canFill();
+      sameBtn.disabled = !allow;
+      emptyBtn.disabled = !allow && !now.length;
+      if (!allow && sels.length) {
+        hint.textContent = "Identify this item first to put gems, runes or jewels in its sockets.";
+        hint.className = "hint";
+        return;
+      }
       const n = sels.length, picked = sels.map((s) => s.value);
       const codes = picked.map((v) => v.startsWith("code:") ? v.slice(5)
         : v.startsWith("key:") ? (o.gems.find((g) => g.name === (o.owned.find((x) => `key:${x.key}` === v) || {}).name) || {}).code
@@ -1408,14 +1429,18 @@ const CV = (() => {
     const draw = () => {
       const n = Math.max(0, Math.min(Number(sock.max), Number(sock.value) || 0));
       const was = sels.map((s) => s.value);
-      sels = Array.from({ length: n }, (_, i) => { const s = choices(i); if (i < was.length) s.value = was[i]; return s; });
+      sels = Array.from({ length: n }, (_, i) => {
+        const s = choices(i);
+        if (i < was.length && [...s.options].some((opt) => opt.value === was[i])) s.value = was[i];
+        return s;
+      });
       box.replaceChildren(...sels.map((s, i) => h("label", { class: "f" }, h("span", { text: `Socket ${i + 1}` }), s)));
       syncRwList();
       spell();
     };
     if (rwSel) {
       rwSel.addEventListener("change", () => {
-        if (rwSel.value === "") return;
+        if (!canFill() || rwSel.value === "") return;
         const rw = rws[Number(rwSel.value)];
         if (!rw) return;
         if (!sock.disabled && Number(sock.value) !== rw.runes.length) {
@@ -1518,8 +1543,7 @@ const CV = (() => {
       spell();
     };
     const el = h("div", { class: "ed-fill" }, h("div", { class: "hint", text: "What goes in each socket" }), rwWrap, box,
-      h("div", { class: "act-row" }, h("button", { type: "button", onclick: () => sels.length && all(sels[0].value) }, "Same as socket 1 in all"),
-        h("button", { type: "button", onclick: () => all("") }, "Empty all")), hint);
+      h("div", { class: "act-row" }, sameBtn, emptyBtn), hint);
     return { el, draw, value: () => {
       const picked = sels.map((s) => s.value).filter((v) => v !== "");
       const keys = picked.filter((v) => v.startsWith("key:"));

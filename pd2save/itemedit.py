@@ -1413,6 +1413,8 @@ def stack_of(t: Tables, s: Item) -> tuple[str | None, int]:
         d = decode(s, t)
     except Exception:
         return None, 0
+    if not (d.flags >> FLAG_IDENTIFIED & 1):
+        return None, 0
     q = d.quantity or 0
     if (
         d.quality != 2 or q < 2
@@ -1665,6 +1667,21 @@ def plan(
                     )
             new_keys.append("dur")
 
+    # ---- identify
+    if changes.get("identify") is not None:
+        if changes["identify"] is not True:
+            raise EditError("identify is true (an item is not unidentified again)")
+        if not dec.flags >> FLAG_IDENTIFIED & 1:
+            if dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4:
+                # values the game keeps for this unidentified set/unique; what it does with them when it
+                # identifies the item is not known, so it does that itself (D444.1)
+                raise EditError(
+                    "identify this item in the game (Cain or a scroll): it holds values the game "
+                    "uses when it identifies it"
+                )
+            dec.flags |= 1 << FLAG_IDENTIFIED
+            norm["identify"] = True
+
     # ---- sockets, fillers and in-place runeword formation
     mxs = fg.max_sockets(t, eff_code, dec.ilvl)
     # an un-upgraded item that already has more sockets than its item level allows (a low-ilvl base an older
@@ -1715,6 +1732,11 @@ def plan(
         fl = changes["fillers"]
         if not isinstance(fl, list):
             raise EditError("fillers is a list")
+        inserting = any(not (isinstance(f, dict) and set(f) == {"from"}) for f in fl)
+        if inserting and not (dec.flags >> FLAG_IDENTIFIED & 1):
+            raise EditError(
+                "the game puts items in sockets only on identified items (identify it too)"
+            )
         new_kids, used_from, norm_fl = [], set(), list(fl)
         for i, f in enumerate(fl):
             if isinstance(f, str):
@@ -1754,6 +1776,8 @@ def plan(
                         f"item {k} is not stored on this owner (list items again)"
                     )
                 s = stored[k]
+                if not s.compact and not s.flag(FLAG_IDENTIFIED):
+                    raise EditError("only identified items go in sockets")
                 one, most = stack_of(t, s)
                 if one is not None:
                     if unstacked.get(k, 0) >= most:
@@ -2095,20 +2119,7 @@ def plan(
         if rw_rolls:
             norm.setdefault("rolls", {}).update(rw_rolls)
 
-    # ---- identify, repair, recharge, quantity, personalize
-    if changes.get("identify") is not None:
-        if changes["identify"] is not True:
-            raise EditError("identify is true (an item is not unidentified again)")
-        if not dec.flags >> FLAG_IDENTIFIED & 1:
-            if dec.unid_at and dec.unid_at[1] - dec.unid_at[0] > 4:
-                # values the game keeps for this unidentified set/unique; what it does with them when it
-                # identifies the item is not known, so it does that itself (D444.1)
-                raise EditError(
-                    "identify this item in the game (Cain or a scroll): it holds values the game "
-                    "uses when it identifies it"
-                )
-            dec.flags |= 1 << FLAG_IDENTIFIED
-            norm["identify"] = True
+    # ---- repair, recharge, quantity, personalize
     if changes.get("repair") is not None:
         if changes["repair"] is not True:
             raise EditError("repair is true")

@@ -2,6 +2,18 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: only identified gems, runes and jewels go in sockets, and only on identified items
+
+- The game only lets an identified gem, rune or jewel be socketed, and only into an identified item. `pd2save`'s item
+  editor now refuses inserting any filler into an unidentified item unless `identify: true` is in the same edit
+  (applying `identify` before socket validation), refuses taking an unidentified non-compact stored jewel, gem, rune
+  or stack as a socket filler, and keeps `stack_of` and min-max's owned-filler lists from touching unidentified
+  items. Unsocketing (`fillers: []` or keeping a subset of existing `{"from": n}` children) and bare `sockets` count
+  changes remain allowed so an outside save can still be recovered. In the Character tab's Edit item form, socket
+  fillers and Make runeword stay disabled on unidentified items until **Identify** is ticked (while existing children
+  can still be emptied), and the chat refuses to fill sockets on unidentified items and skips unidentified stored
+  fillers.
+
 ## Unreleased: Add-item search and the magic, rare or crafted builder list each base once
 
 - The Character tab's Add a new item search and its Magic, rare or crafted base list showed two identical plain

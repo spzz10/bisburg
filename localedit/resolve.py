@@ -4088,6 +4088,12 @@ class Resolver:
             return Ask(
                 f"{it['name']} is a runeword: its sockets hold its runes and do not change."
             )
+        if it.get("unidentified") or opt.get("identify") or opt.get("identify_why"):
+            return Ask(
+                f"{it['name']} is not identified"
+                + (f" ({opt['identify_why']})" if opt.get("identify_why") else "")
+                + ", and the game puts items in sockets only on identified items."
+            )
         free = n - len(now)
         if free <= 0 or len(names) > free:
             held = ", ".join(
@@ -4113,6 +4119,7 @@ class Resolver:
             for i in self.mgr.run("items", {"owner": who})["items"]
             if i.get("mode") == 0
             and not i.get("socketed")
+            and not i.get("unidentified")
             and i.get("key")
             and i["key"] != it["key"]
         ]
