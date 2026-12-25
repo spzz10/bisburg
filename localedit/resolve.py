@@ -854,7 +854,7 @@ class Resolver:
             items = ch.items.items
             ctx0, _ = sheetmod._eval_worn_reqs(ch, self.t, items, ws)
             cur_str = sheetmod.total(ctx0, "strength")
-            cache: dict[tuple[int, ...], int] = {}
+            cache: dict[tuple, int] = {}
 
             def str_for(code: str) -> int:
                 try:
@@ -863,10 +863,16 @@ class Resolver:
                     )
                 except (sheetmod.SheetError, ValueError):
                     return cur_str
-                rem = after[:-1]
-                key = tuple(id(o) for o in rem if o.mode == sheetmod.MODE_EQUIPPED)
+                d = self.t.item(code)
+                key = (
+                    tuple(
+                        id(o) for o in after[:-1] if o.mode == sheetmod.MODE_EQUIPPED
+                    ),
+                    after[-1].location,
+                    (d.type, d.type2) if d else (),
+                )
                 if key not in cache:
-                    ctx, _ = sheetmod._eval_worn_reqs(ch, self.t, rem, ws)
+                    ctx, _ = sheetmod._eval_worn_reqs(ch, self.t, after, ws)
                     cache[key] = sheetmod.total(ctx, "strength")
                 return cache[key]
 
@@ -880,7 +886,7 @@ class Resolver:
             self.t, act, lvl, mstats, worn, equipped_only=True, bowless_quiver=False
         )
         base_str = base_have["str"]
-        mcache: dict[tuple[int, ...], int] = {}
+        mcache: dict[tuple, int] = {}
 
         def merc_str_for(code: str) -> int:
             try:
@@ -889,15 +895,19 @@ class Resolver:
             except (mercmod.MercError, ValueError):
                 return base_str
             after, _off = sheetmod.place_on_merc(worn, probe, loc, self.t)
-            rem = after[:-1]
-            key = tuple(id(o) for o in rem if o.mode == sheetmod.MODE_EQUIPPED)
+            d = self.t.item(code)
+            key = (
+                tuple(id(o) for o in after[:-1] if o.mode == sheetmod.MODE_EQUIPPED),
+                after[-1].location,
+                (d.type, d.type2) if d else (),
+            )
             if key not in mcache:
                 _, have = mercmod._worn_eval(
                     self.t,
                     act,
                     lvl,
                     mstats,
-                    rem,
+                    after,
                     equipped_only=True,
                     bowless_quiver=False,
                 )
@@ -986,22 +996,19 @@ class Resolver:
                     and (merc_act is None or merc_can_use(self.t, merc_act, b["code"]))
                 ]
 
-            usable = usable_codes(get_ranked(char_class, None))
-            if not usable and char_class:
-                usable = usable_codes(get_ranked(None, None))
-            has_said = bool(said) and any(self.cat.is_kind(c, said) for c in usable)
-            has_non_weap = any(not self.t.is_type(c, "weap") for c in usable)
-            has_shld = any(self.t.is_type(c, "shld") for c in usable)
-            has_1h = any(
-                self.t.is_type(c, "weap")
-                and not getattr(self.t.item(c), "twohanded", True)
-                for c in usable
-            )
-            prefer_non_weap = (
-                has_non_weap
-                and not has_said
-                and slot not in ("right hand", "weapon swap")
-                and not (self._beside_shield and has_shld)
+            usable_cache: dict[str | None, list[str]] = {}
+
+            def get_usable(cls_arg: str | None) -> list[str]:
+                if cls_arg not in usable_cache:
+                    usable_cache[cls_arg] = usable_codes(get_ranked(cls_arg, None))
+                return usable_cache[cls_arg]
+
+            has_said = bool(said) and (
+                any(self.cat.is_kind(c, said) for c in get_usable(char_class))
+                or (
+                    bool(char_class)
+                    and any(self.cat.is_kind(c, said) for c in get_usable(None))
+                )
             )
             pts_add = (
                 reach - max_str
@@ -1010,6 +1017,22 @@ class Resolver:
             )
 
             def pick_tier(cls_arg: str | None, str_mode: str | None) -> list[str]:
+                usable = get_usable(cls_arg)
+                if not usable:
+                    return []
+                has_non_weap = any(not self.t.is_type(c, "weap") for c in usable)
+                has_shld = any(self.t.is_type(c, "shld") for c in usable)
+                has_1h = any(
+                    self.t.is_type(c, "weap")
+                    and not getattr(self.t.item(c), "twohanded", True)
+                    for c in usable
+                )
+                prefer_non_weap = (
+                    has_non_weap
+                    and not has_said
+                    and slot not in ("right hand", "weapon swap")
+                    and not (self._beside_shield and has_shld)
+                )
                 if str_for is None:
                     cap_arg = (
                         max_str
