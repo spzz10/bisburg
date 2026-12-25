@@ -62,7 +62,9 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         g = g + [dict(c, **({"character": w} if w else {})) for c in more]
         notes = notes + [f"an item the request names and the reading left out: {c['item']!r}" for c in more]
     plan = rehearse(rv, g, selected, request, strict)
-    if not plan.steps:
+    # a new character whose name is taken: the name question is the answer, no other reading of the request
+    taken = ground.NAME_TAKEN in notes
+    if not plan.steps and not taken:
         # "i might max zeal", "20 corpse explosion on bonelord": skills by name with their points, of the one
         # character the request names, else the selected one
         named = ground._named_characters(ground.tokens(request), chars)
@@ -94,7 +96,7 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
             if p2.steps and not p2.asks:
                 return Understood(p2, cmds, g2, notes + ["the request read as a plain item request"] + more,
                                   info.get("seconds", 0.0))
-    if not plan.steps:
+    if not plan.steps and not taken:
         # "can my barb get lvl 95 n all wps" answered with a question: every part is a plain thing the app does
         # the model asked back, or made a character out of a request that names no class ("make me a spirit monarch")
         asked = bool(cmds) and all(c.get("do") in ("ask", "new_character") for c in cmds)

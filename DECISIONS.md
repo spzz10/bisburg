@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a new character whose name is taken is asked about, and nothing of it is planned elsewhere
+
+- "Make a new level 90 paladin called PaladinHammerdi and put an enigma on him", when the folder already has a
+  PaladinHammerdi, asked for another name but still planned the enigma on the existing PaladinHammerdi; "give him
+  1m gold" went to the selected character. A name the save tool refuses ("Bad1") did the same in the trial. Now
+  the grounding pass drops every later command meant for the new character (no character, its name, its class
+  word or "him/her/it/them"), the chat tries no other reading of such a request, and the trial skips what follows
+  a refused new character. The answer is only the name question; earlier commands and commands for another named
+  character still stand.
+
 ## Unreleased: chat magic and rare forging uses true item-level affix windows
 
 - Chat magic and rare forging (`"magic ... with ..."`, `"rare ... with ..."`) built its candidate affix pool only

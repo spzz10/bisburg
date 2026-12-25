@@ -889,6 +889,8 @@ def _modes_by_clause(raw: str, forms: list[list[list[str]]]) -> list[str] | None
     return out
 
 
+# the note of a new character whose name is in the folder already: the request is asked back (engine._read)
+NAME_TAKEN = "new_character: the name is taken"
 _NEW_NAMED = re.compile(r"\b(?:new|create|make|roll|start)\b.*?\b(?:called|named)\s+([A-Za-z][\w-]{1,15})\b", re.I)
 _LEVEL_NUM = re.compile(r"\b(?:level|lvl|lv)\s*(?:to\s+|of\s+|at\s+|=\s*|:\s*)?(\d{1,2})\b|\b(\d{1,2})\s*(?:level|lvl|lv)\b"
                         r"|\bto\s+(?:level\s+|lvl\s+)?(\d{1,2})\b(?!\s*(?:points?|pts|stat|skill|str|dex|vit|ene|k\b|m\b))")
@@ -958,6 +960,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
     folded = f" {fold(request)} "
     notes: list[str] = []
     out: list[dict] = []
+    taken: dict[str, tuple[str, str]] = {}   # the name question of a new character -> (its name, its class)
     add_said = _any(toks, ADD_WORDS) or "+" in raw or POINTS_INTO.search(raw) is not None
     points, attrs = points_said(raw), stats_said(raw)
     words_on = fold(request).split()
@@ -1009,9 +1012,11 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
                 continue
         if cmd.get("do") == "new_character" and any(fold(c["name"]) == fold(str(cmd.get("name", ""))) for c in chars):
             # "another sorc" named after the one there is: a save is never written over
+            name_cls = (str(cmd.get("name", "")), str(cmd.get("class") or ""))
             cmd = {"do": "ask", "question": f"What should the new {cmd.get('class') or 'character'} be called? "
                                             f"There already is a {cmd.get('name')}."}
-            notes.append("new_character: the name is taken")
+            taken[cmd["question"]] = name_cls
+            notes.append(NAME_TAKEN)
         if cmd.get("do") in ("ask", "new_character"):
             out.append(cmd)
             continue
@@ -1981,9 +1986,18 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             split.append(c)
         out = split
     made, made_class = None, None
+    unmade: tuple = ()   # what names the new character whose name is taken: it is asked, what was for it is dropped
+    staying: list[dict] = []
     for c in out:
+        if c.get("do") == "ask" and c.get("question") in taken:
+            tn, tk = taken[c["question"]]
+            made, unmade = None, (fold(tn), *CLASS_WORDS.get(tk, ()), "him", "her", "it", "them", "the new character")
+        elif unmade and c.get("do") != "ask" and (not c.get("character") or fold(str(c["character"])) in unmade):
+            notes.append(f"{c.get('do')}: dropped (it was for the new character, whose name is taken)")
+            continue
+        staying.append(c)
         if c.get("do") == "new_character":
-            made, made_class = c.get("name"), c.get("class")
+            made, made_class, unmade = c.get("name"), c.get("class"), ()
         elif made and fold(str(c.get("character", ""))) in (
                 CLASS_WORDS.get(made_class, ()) + ("him", "her", "it", "them", "the new character")):
             notes.append(f"{c['do']}: character {made} for {c['character']!r}, made by this request")
@@ -1999,6 +2013,7 @@ def ground(request: str, commands: list[dict], chars: list[dict]) -> tuple[list[
             elif len(named) == 1 and not _item_word_only(c, named[0], toks, chars):
                 c["character"] = named[0]
                 notes.append(f"{c['do']}: character {named[0]} from the request")
+    out = staying
 
     # "reset my stats and put everything into vitality": every point still to spend, after what comes before it
     rest = rest_into(raw)

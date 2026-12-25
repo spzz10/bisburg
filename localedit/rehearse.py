@@ -28,6 +28,7 @@ from pathlib import Path
 from pd2save.ops import Refused, SaveManager, stash_owner
 from pd2save.tooltip import clean
 
+from .catalog import fold
 from .commands import check
 from .resolve import Ask, Resolver, Step, on_swap
 
@@ -175,7 +176,14 @@ def rehearse(
         prior_set2: dict[
             str, set[str]
         ] = {}  # keys already on weapon set II before this request touched it
+        unmade: set[str] = set()  # new characters the copy refused to make (strict)
         for cmd in cmds:
+            if (
+                unmade
+                and cmd.get("do") != "ask"
+                and (not cmd.get("character") or fold(str(cmd["character"])) in unmade)
+            ):
+                continue  # it was for the character that is not made: the refusal is the question
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
             srv._beside_shield = srv.beside_shield(cmd, cmds, cur)
             try:
@@ -199,6 +207,8 @@ def rehearse(
                     else:
                         plan.refused.append((s, str(e)))
                         if strict:
+                            if s.op == "new_character":
+                                unmade.add(fold(str(s.args.get("name", ""))))
                             plan.asks.append(
                                 _full(s, e, cmd, cmds)
                                 or Ask(f"I can't do this: {s.line}. {_reason(e)}")
