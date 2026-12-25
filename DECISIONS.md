@@ -2,6 +2,17 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: chat magic and rare forging uses true item-level affix windows
+
+- Chat magic and rare forging (`"magic ... with ..."`, `"rare ... with ..."`) built its candidate affix pool only
+  from the highest item level and the affix-count boundary levels, missing lower-`maxlevel` affixes that stop rolling
+  before those boundaries (such as `maxlevel` 20 or 41), and its failure messages read `MagicPrefix.txt` /
+  `MagicSuffix.txt` affix levels (`alvl`) as item levels (`ilvl`), ignored upper item-level caps, and counted raw
+  requested stats instead of distinct affixes when a multi-line affix satisfied more than one stat. `Resolver._forge_spec`
+  now computes each legal affix's true contiguous `[first_ilvl, last_ilvl]` window on the base across `1..ilvl_max`
+  and covers every legal affix in `charview.build_options` from highest `ilvl` down, and `Resolver._forge_why` reports
+  true item levels, disjoint item-level windows, same-level incompatibilities, and deduplicated affix counts.
+
 ## Unreleased: only identified gems, runes and jewels go in sockets, and only on identified items
 
 - The game only lets an identified gem, rune or jewel be socketed, and only into an identified item. `pd2save`'s item

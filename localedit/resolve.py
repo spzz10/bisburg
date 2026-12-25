@@ -11,6 +11,7 @@ for a runeword, the item a "remove" names, a min-max plan), all on the same Save
 
 from __future__ import annotations
 
+import bisect
 import json
 import random
 import re
@@ -4829,6 +4830,58 @@ class Resolver:
             "does (Amulet, Ring, Jewel, Grand Charm, Shako...)."
         )
 
+    def _forge_affix_windows(
+        self, code: str, qid: int, top_lv: int
+    ) -> dict[tuple[bool, int], tuple[int, int]]:
+        """Exact legal item-level window (first_ilvl, last_ilvl) in 1..top_lv for every prefix/suffix
+        that satisfies forge.affix_ok on `code` at `qid`."""
+        t = self.t
+        alvls = [forge.affix_level(t, code, lv) for lv in range(1, top_lv + 1)]
+        code_types = set(forge._types_of(t, code))
+        itypes = (
+            "itype1",
+            "itype2",
+            "itype3",
+            "itype4",
+            "itype5",
+            "itype6",
+            "itype7",
+        )
+        sock_ok: list[bool] | None = None
+        windows: dict[tuple[bool, int], tuple[int, int]] = {}
+        for suffix in (False, True):
+            rows = t.magic_suffixes if suffix else t.magic_prefixes
+            for idx in range(1, len(rows) + 1):
+                row = t.magic_affix(suffix, idx)
+                if row is None or not any(
+                    row.get(col, "").strip() in code_types for col in itypes
+                ):
+                    continue
+                lvl = forge._i(row.get("level"))
+                maxlvl = forge._i(row.get("maxlevel"))
+                first = bisect.bisect_left(alvls, lvl) + 1
+                last = bisect.bisect_right(alvls, maxlvl) if maxlvl else top_lv
+                if first > last:
+                    continue
+                first_prop = t.properties.get(
+                    row.get("mod1code", "").strip().lower(), {}
+                )
+                if first_prop.get("stat1", "").strip() == "item_numsockets":
+                    if sock_ok is None:
+                        sock_ok = [
+                            forge.max_sockets(t, code, lv) > 0
+                            for lv in range(1, top_lv + 1)
+                        ]
+                    while first <= last and not sock_ok[first - 1]:
+                        first += 1
+                    while last >= first and not sock_ok[last - 1]:
+                        last -= 1
+                    if first > last:
+                        continue
+                if forge.affix_ok(t, suffix, idx, code, first, qid) is None:
+                    windows[(suffix, idx)] = (first, last)
+        return windows
+
     def _forge_spec(self, cmd: dict, cls: str | None):
         """(spec, the affixes picked) for a "forge" command, or an Ask that says why it can't be made as asked.
         The affixes are those the Character tab's builder offers for that base (charview.build_options); the
@@ -4850,25 +4903,32 @@ class Resolver:
         base = top["base_name"]
         a_or_an = "an" if quality[0] in "aeiou" else "a"
         what = f"{a_or_an} {quality} {base}"
-        # every affix the builder offers at one of the levels where PD2's count changes (low tiers stop rolling
-        # at some item level, so the top level alone misses them)
-        levels = sorted(
-            {top["ilvl_max"], *[v for v in top["level_for"].values() if v]},
-            reverse=True,
-        )
+        qid = forge.QUALITY_IDS[quality]
+        top_lv = top["ilvl_max"]
+        ok_levels = self._forge_affix_windows(code, qid, top_lv)
+        # Cover every legal affix across 1..top_lv from highest item level down so low-maxlevel tiers are
+        # included while preserving highest-ilvl precedence.
         pool: dict = {}
-        for lv in levels:
-            o = (
-                top
-                if lv == top["ilvl_max"]
-                else charview.build_options(self.mgr, quality, code, None, lv)
-            )
+
+        def add_options(o: dict) -> None:
             for side in ("prefixes", "suffixes"):
+                sfx = side == "suffixes"
                 for a in o[side]:
-                    pool.setdefault(
-                        (side == "suffixes", a["id"]),
-                        dict(a, suffix=side == "suffixes"),
-                    )
+                    pool.setdefault((sfx, a["id"]), dict(a, suffix=sfx))
+
+        add_options(top)
+        tried = {top_lv}
+        while True:
+            missing = [
+                hi
+                for k, (_, hi) in ok_levels.items()
+                if k not in pool and hi not in tried
+            ]
+            if not missing:
+                break
+            lv = max(missing)
+            tried.add(lv)
+            add_options(charview.build_options(self.mgr, quality, code, None, lv))
         pool_l = list(pool.values())
         wants = [affixes.read(s, cls) for s in cmd["affixes"]]
         cands = []
@@ -4908,21 +4968,23 @@ class Resolver:
                 )
             cands.append(reach)
         each = top["each"]
-        qid = forge.QUALITY_IDS[quality]
         hi_any = max(
-            charview.affix_count(t, quality, code, lv)[1]
-            for lv in range(1, top["ilvl_max"] + 1)
+            charview.affix_count(t, quality, code, lv)[1] for lv in range(1, top_lv + 1)
         )
         lo_any = min(
-            charview.affix_count(t, quality, code, lv)[0]
-            for lv in range(1, top["ilvl_max"] + 1)
+            charview.affix_count(t, quality, code, lv)[0] for lv in range(1, top_lv + 1)
         )
+
+        def ok_at(lv: int, c: affixes.Cand) -> bool:
+            win = ok_levels.get((c.suffix, c.id))
+            return win is not None and win[0] <= lv <= win[1]
+
         got = affixes.solve(
             cands,
-            range(top["ilvl_max"], 0, -1),
+            range(top_lv, 0, -1),
             lambda lv: charview.affix_count(t, quality, code, lv),
             each,
-            lambda lv, c: forge.affix_ok(t, c.suffix, c.id, code, lv, qid) is None,
+            ok_at,
         )
         if got is None:
             return self._forge_why(
@@ -4930,12 +4992,14 @@ class Resolver:
                 what,
                 quality,
                 code,
+                cls,
                 wants,
                 cands,
                 each,
                 lo_any,
                 hi_any,
-                top["ilvl_max"],
+                top_lv,
+                ok_levels,
             )
         lv, picked = got
         pre = [c for c in picked if not c.suffix]
@@ -4954,7 +5018,19 @@ class Resolver:
         return spec, pre + suf
 
     def _forge_why(
-        self, cmd, what, quality, code, wants, cands, each, lo_any, hi_any, top
+        self,
+        cmd,
+        what,
+        quality,
+        code,
+        cls,
+        wants,
+        cands,
+        each,
+        lo_any,
+        hi_any,
+        top,
+        ok_levels,
     ):
         """Why no item level fits the named affixes, and what can be made instead (as the tab's card says it)."""
         t = self.t
@@ -4963,10 +5039,48 @@ class Resolver:
         offer = []
         if (quality == "rare" and n <= 2) or (quality == "magic" and n >= 3):
             alt = dict(cmd, quality=other)
-            if not isinstance(self._forge_spec(alt, self._forge_class), Ask):
+            if not isinstance(self._forge_spec(alt, cls), Ask):
                 offer = [(f"Make it {other}", alt)]
         tail = f" Or make it {other}." if offer else ""
-        if n > hi_any:
+
+        def fits_distinct(cand_lists: list[list[affixes.Cand]], limit: int) -> bool:
+            """Whether some assignment picking one candidate per wish uses at most `limit` distinct affixes."""
+            m = len(cand_lists)
+            if m <= limit:
+                return True
+            wish_keys = [{(c.suffix, c.id) for c in cs} for cs in cand_lists]
+            freq: dict[tuple[bool, int], int] = {}
+            for ks in wish_keys:
+                for k in ks:
+                    freq[k] = freq.get(k, 0) + 1
+            opts = [
+                [k for k in ks if freq[k] > 1]
+                + ([None] if any(freq[k] == 1 for k in ks) else [])
+                for ks in wish_keys
+            ]
+
+            def go(i: int, used: set[tuple[bool, int]], fresh: int) -> bool:
+                if len(used) + fresh > limit:
+                    return False
+                if i == m:
+                    return True
+                for k in opts[i]:
+                    if k is None:
+                        if len(used) + fresh < limit and go(i + 1, used, fresh + 1):
+                            return True
+                    elif k in used:
+                        if go(i + 1, used, fresh):
+                            return True
+                    elif len(used) + fresh < limit:
+                        used.add(k)
+                        if go(i + 1, used, fresh):
+                            return True
+                        used.remove(k)
+                return False
+
+            return go(0, set(), 0)
+
+        if n > hi_any and not fits_distinct(cands, hi_any):
             return self._ask(
                 f"{what[0].upper() + what[1:]} has at most {hi_any} affixes ({each} prefix"
                 f"{'es' if each > 1 else ''} and {each} suffix{'es' if each > 1 else ''}); you named "
@@ -4989,35 +5103,131 @@ class Resolver:
                         f"the game rolls one affix of that kind ({cands[i][0].line}, {cands[j][0].line})."
                     )
         for sfx, side in ((False, "prefix"), (True, "suffix")):
-            only = [
-                w.said
+            only_pairs = [
+                (w.said, cs)
                 for w, cs in zip(wants, cands)
                 if all(c.suffix == sfx for c in cs)
             ]
-            if len(only) > each:
+            if len(only_pairs) > each and not fits_distinct(
+                [cs for _, cs in only_pairs], each
+            ):
                 return self._ask(
                     f"{what[0].upper() + what[1:]} has at most {each} {side}"
                     f"{'es' if each > 1 else ''}, and "
-                    + ", ".join(f'"{x}"' for x in only)
+                    + ", ".join(f'"{x}"' for x, _ in only_pairs)
                     + f" are all {side}es.{tail}",
                     offer,
                 )
-        # the count PD2 rolls at the level the affixes need
-        need = max(min(c.level for c in cs) for cs in cands)
-        late = max(zip(wants, cands), key=lambda wc: min(c.level for c in wc[1]))
-        lo, hi = charview.affix_count(t, quality, code, max(1, min(need, top)))
+
+        def win_of(c: affixes.Cand) -> tuple[int, int]:
+            return ok_levels[(c.suffix, c.id)]
+
+        spans = [
+            (
+                w,
+                cs,
+                min(win_of(c)[0] for c in cs),
+                max(win_of(c)[1] for c in cs),
+            )
+            for w, cs in zip(wants, cands)
+        ]
+        late_w, late_cs, span_need, _ = max(spans, key=lambda x: x[2])
+        early_w, early_cs, _, span_cap = min(spans, key=lambda x: x[3])
+        if span_cap < span_need:
+            late_c = min(late_cs, key=lambda c: win_of(c)[0])
+            early_c = max(early_cs, key=lambda c: win_of(c)[1])
+            return self._ask(
+                f'"{late_w.said}" ({late_c.line}) rolls only from item level {span_need}, '
+                f'while "{early_w.said}" ({early_c.line}) rolls only up to item level {span_cap}, '
+                f"so no item level rolls both on {what}.{tail}",
+                offer,
+            )
+
+        def ok_at(lv: int, c: affixes.Cand) -> bool:
+            lo_lv, hi_lv = ok_levels[(c.suffix, c.id)]
+            return lo_lv <= lv <= hi_lv
+
+        cap_k = min(n, hi_any)
+        sig_k: dict[tuple, int | None] = {}
+        coexist: list[tuple[int, int]] = []
+        for lv in range(span_cap, span_need - 1, -1):
+            here_sig = tuple(
+                tuple((c.suffix, c.id) for c in cs if ok_at(lv, c)) for cs in cands
+            )
+            if any(not h for h in here_sig):
+                continue
+            hi_lv = charview.affix_count(t, quality, code, lv)[1]
+            cache_key = (here_sig, hi_lv)
+            if cache_key not in sig_k:
+                got = affixes.solve(cands, [lv], lambda _: (1, hi_lv), each, ok_at)
+                if got is None:
+                    sig_k[cache_key] = None
+                else:
+                    k = len(got[1])
+                    for k2 in range(min(cap_k, hi_lv), k, -1):
+                        if (
+                            affixes.solve(cands, [lv], lambda _: (k2, k2), each, ok_at)
+                            is not None
+                        ):
+                            k = k2
+                            break
+                    sig_k[cache_key] = k
+            k = sig_k[cache_key]
+            if k is not None:
+                coexist.append((lv, k))
+
+        if not coexist:
+            if n > hi_any and any(
+                affixes.solve(cands, [lv], lambda _: (1, n), each, ok_at) is not None
+                for lv in range(span_cap, span_need - 1, -1)
+            ):
+                return self._ask(
+                    f"{what[0].upper() + what[1:]} has at most {hi_any} affixes ({each} prefix"
+                    f"{'es' if each > 1 else ''} and {each} suffix{'es' if each > 1 else ''}); "
+                    f"those affixes cannot fit in {hi_any} at the same item level.{tail}",
+                    offer,
+                )
+            return self._ask(
+                f"Those affixes can't roll together at the same item level on {what}.{tail}",
+                offer,
+            )
+
+        best_k = max(k for _, k in coexist)
+        need = min(lv for lv, k in coexist if k == best_k)
+        lo, hi = charview.affix_count(t, quality, code, need)
         rng = f"{lo}" if lo == hi else f"{lo} to {hi}"
-        if n < lo == lo_any:
+        if best_k < n:
+            aff_word = "affix" if best_k == 1 else "affixes"
+            if lo == lo_any:
+                return self._ask(
+                    f"Those {n} stats come from {best_k} {aff_word} on {what}, "
+                    f"and PD2 rolls {what} with at least {lo} affixes, more at higher item levels. "
+                    f"Name {lo - best_k} more.{tail}",
+                    offer,
+                )
+            roll_phrase = "it rolls" if best_k == 1 else "they roll together"
+            return self._ask(
+                f"Those {n} stats come from {best_k} {aff_word} on {what}, "
+                f"and {roll_phrase} only from item level {need}, where PD2 rolls {what} "
+                f"with {rng} affixes. Name {lo - best_k} more.{tail}",
+                offer,
+            )
+        if lo == lo_any:
             return self._ask(
                 f"PD2 rolls {what} with at least {lo} affixes, more at higher item levels; you named "
                 f"{n}. Name {lo - n} more.{tail}",
                 offer,
             )
+        if span_need == need:
+            late_c = min(late_cs, key=lambda c: win_of(c)[0])
+            return self._ask(
+                f'"{late_w.said}" ({late_c.line}) rolls only from item level {need}, and PD2 rolls '
+                f"{what} at that level with {rng} affixes; you named {n}. Name {lo - n} more.{tail}",
+                offer,
+            )
         return self._ask(
-            f'"{late[0].said}" ({late[1][0].line}) rolls only from item level {need}, and PD2 rolls '
-            f"{what} at that level with {rng} affixes; you named {n}."
-            + (f" Name {lo - n} more." if n < lo else "")
-            + tail,
+            f"Those affixes roll together only from item level {need}, and PD2 rolls "
+            f"{what} at that level with {rng} affixes; you named {n}. Name {lo - n} more.{tail}",
             offer,
         )
 
