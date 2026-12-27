@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a word inside an item's own table name is part of the name
+
+- "Ethereal edge" planned an ethereal "edge", "minion skull" went on the mercenary, "corrupted sorceress's ear" asked
+  for a corruption and jumped to the sorceress, and "vidala's barb" was made for the only Barbarian. A word inside a
+  table name of two words or more that the request spells in full (a plural last word counts) is now part of the name
+  for the ethereal, mercenary, corruption and class-word readings. The same word outside the name reads as before:
+  "eth ethereal edge" is ethereal, "give my barb vidala's barb" is the Barbarian's. Character names, places, slots,
+  counts, sockets and rolls are still read from the whole request.
+
 ## Unreleased: apostrophes and possessives read the same everywhere
 
 - A curly apostrophe, a modifier letter or a prime is now a plain ' in the save search, the item names and every

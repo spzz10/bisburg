@@ -40,17 +40,17 @@ def understand(rv: Resolver, request: str, selected: str | None, url: str = llm.
 def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars: list[dict], cmds: list[dict],
           info: dict) -> Understood:
     request = ground.slang(request)   # "ebotd" is an eth botd, for every reading after the model's
-    g, notes = ground.ground(request, cmds, chars)
+    g, notes = ground.ground(request, cmds, chars, rv.cat)
     # A request that is nothing but names the tables know ("jah ith ber", "shako arach soj") needs no reading:
     # one of each, whatever the model made of it (it drops a name of three, or asks which to edit).
-    plain = ground.plain_requests(request)
+    plain = ground.plain_requests(request, rv.cat)
     if plain and plain[0][0]["do"] == "give" and set(plain[0][0]) == {"do", "item"} \
             and all(c.get("do") in ("give", "ask") for c in g):
         names = rv.listed(plain[0][0]["item"])
         if len(names) > sum(1 for c in g if c.get("do") == "give"):   # the model left a name out
             where = {c["where"] for c in g if "where" in c}
             place = next(iter(where)) if len(where) == 1 else None
-            g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars)
+            g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars, rv.cat)
             g = [dict(c, where=place) if place and c.get("do") == "give" else c for c in g2]
             notes = notes + ["the request is a list of item names: one of each"] + more
     more = rv.unclaimed(request, rv.expand(g, request)) if g and not any(
@@ -92,7 +92,7 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
                     alt = [{"do": "give", "item": n} for n in names]
                 elif not rv.close(alt[0]["item"]):   # "enimga": a name a letter or two off stands, the plan shows it
                     continue
-            g2, more = ground.ground(request, alt, chars)
+            g2, more = ground.ground(request, alt, chars, rv.cat)
             p2 = rehearse(rv, g2, selected, request, strict)
             if p2.steps and not p2.asks:
                 return Understood(p2, cmds, g2, notes + ["the request read as a plain item request"] + more,
@@ -103,7 +103,7 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         asked = bool(cmds) and all(c.get("do") in ("ask", "new_character") for c in cmds)
         parts = ground.simple_parts(request, chars) if asked else []
         if parts and all(c["do"] != "give" or rv.known(c["item"], request) for c in parts):
-            g2, more = ground.ground(request, parts, chars)
+            g2, more = ground.ground(request, parts, chars, rv.cat)
             p2 = rehearse(rv, g2, selected, request, strict)
             if p2.steps and not p2.asks:
                 return Understood(p2, cmds, g2, notes + ["the request read part by part"] + more,
@@ -116,7 +116,7 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
                 and not re.search(r"\b(?:know|tell|explain|wonder\w*|sell|trade|worth)\b", low):
             names = rv.named_items(request)
             if 1 <= len(names) <= 3:
-                g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars)
+                g2, more = ground.ground(request, [{"do": "give", "item": n} for n in names], chars, rv.cat)
                 p2 = rehearse(rv, g2, selected, request, strict)
                 if p2.steps and not p2.asks:
                     return Understood(p2, cmds, g2, notes + ["the items the request names"] + more,

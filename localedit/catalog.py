@@ -370,6 +370,9 @@ _WORDS = {
 }
 
 
+# stands for a word of a table name in Catalog.outside_names: on no word list, too short to start a name
+NAME_WORD = "zz"
+
 _APOSTROPHES = re.compile("[\u2018\u2019\u02bc\u2032]")
 
 
@@ -660,6 +663,55 @@ class Catalog:
         for e in self.entries:
             for w in _possessives(e.name):
                 self._poss.setdefault(w, []).append(e)
+
+        # first word -> the names of two words or more that start with it, longest first, for _spelled
+        self._phrases: dict[str, list[tuple[tuple[str, ...], str]]] = {}
+        for f, es in self.by_name.items():
+            ws = f.split()
+            ws = tuple(ws[1:] if ws and ws[0] in ("the", "a", "an") else ws)
+            if len(ws) > 1:
+                self._phrases.setdefault(ws[0], []).append((ws, es[0].name))
+        for names in self._phrases.values():
+            names.sort(key=lambda n: -len(n[0]))
+
+    # ------------------------------------------------------------ names spelled in a text
+    def _spelled(self, words: list[str]) -> list[tuple[int, int, str]]:
+        """(start, end, table name) of every name of two words or more that stands in full in the folded
+        `words`, in their order: the longest first, none over another, the last word also as a plural."""
+        hits = []
+        for i, w in enumerate(words):
+            for ws, name in self._phrases.get(w, ()):
+                got = words[i : i + len(ws)]
+                if tuple(got[:-1]) == ws[:-1] and ws[-1] in (
+                    got[-1],
+                    _singular(got[-1]),
+                ):
+                    hits.append((i, i + len(ws), name))
+        out: list[tuple[int, int, str]] = []
+        taken: set[int] = set()
+        for i, j, name in sorted(hits, key=lambda h: (h[0] - h[1], h[0])):
+            if taken.isdisjoint(range(i, j)):
+                taken.update(range(i, j))
+                out.append((i, j, name))
+        return sorted(out)
+
+    def names_in(self, text: str) -> list[str]:
+        """The table names of two words or more `text` spells in full ("2 minion skulls" -> Minion Skull)."""
+        return [name for _, _, name in self._spelled(fold(text).split())]
+
+    def outside_names(self, text: str, names: list[str] | None = None) -> str:
+        """`text` with each word of a table name it spells in full (one of `names`, when given) replaced by
+        NAME_WORD, so "minion" in "minion skull" is not read as the mercenary. The rest stays as written."""
+        text = normalize_apostrophes(text)
+        spots = [m for m in re.finditer(r"[A-Za-z0-9']+", text) if fold(m.group())]
+        words = [fold(m.group()) for m in spots]
+        if words != fold(text).split():  # colour codes and the like
+            return text if text == fold(text) else self.outside_names(fold(text), names)
+        for i, j, name in reversed(self._spelled(words)):
+            if names is None or name in names:
+                for m in reversed(spots[i:j]):
+                    text = text[: m.start()] + NAME_WORD + text[m.end() :]
+        return text
 
     # ------------------------------------------------------------ items
     def find(self, text: str, kinds: tuple[str, ...] | None = None) -> Match:

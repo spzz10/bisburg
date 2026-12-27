@@ -1655,7 +1655,7 @@ class Resolver:
         out = []
         for p in parts:
             p = re.sub(r"^.*:\s*", "", p)
-            alts = ground.plain_requests(p)
+            alts = ground.plain_requests(p, self.cat)
             if (
                 not alts
                 or alts[0][0].get("do") != "give"

@@ -20,6 +20,7 @@ from pd2save.d2s import QUEST_NAMES
 from .catalog import (
     ALIASES,
     CLASS_WORDS,
+    Catalog,
     SKILL_ALIASES,
     _WORDS as NAME_WORDS,
     _singular,
@@ -662,19 +663,34 @@ _REMOVE = re.compile(
 )
 
 
-def plain_requests(request: str) -> list[list[dict]]:
+def plain_requests(request: str, cat: Catalog | None = None) -> list[list[dict]]:
     """The request read without the model, as the one plain thing it may be: an item's name with a count
     ("20 full rejuvs", "i want hoto", "ik armor pls", "make me a grief pb"), or an item to delete ("delete the
     anni"). The engine tries these when the model's reading gives no step; whether the name is an item, or the
     character has it, is the resolver's to say. "high runes: ber, jah, cham, zod": also what follows the
-    colon of a heading."""
+    colon of a heading. With `cat`, "ethereal" in a table name spelled in full is the name's."""
     request = normalize_apostrophes(request)
-    out = _plain(request)
+    out = _plain(request, cat)
     head = re.match(r"^\s*[\w' -]{1,30}:\s*(\S.*)$", request)
-    return out + (_plain(head.group(1)) if head else [])
+    return out + (_plain(head.group(1), cat) if head else [])
 
 
-def _plain(request: str) -> list[list[dict]]:
+def _eth_in_name(words: list[str], cat: Catalog | None, names=None) -> set[int]:
+    """Where in `words` an eth/ethereal belongs to a table name spelled in full there (one of `names`, when
+    given): the first word of "ethereal edge"."""
+    if cat is None:
+        return set()
+    free = cat.outside_names(" ".join(words), names).split()
+    if len(free) != len(words):
+        return set()
+    return {
+        k
+        for k, w in enumerate(words)
+        if w.lower() in ("eth", "ethereal") and free[k] != w
+    }
+
+
+def _plain(request: str, cat: Catalog | None = None) -> list[list[dict]]:
     text = _TAIL.sub("", request.strip())
     m = _REMOVE.match(text)
     if m:
@@ -710,7 +726,11 @@ def _plain(request: str) -> list[list[dict]]:
         cmd["rolls"] = "low"
         text = (text[: low.start()] + " " + text[low.end() :]).strip()
     ws = _GOOD_ROLL.sub(" ", text).split()
-    if len(ws) > 1 and ws[-1].lower() in ("eth", "ethereal"):  # "4os archon plate eth"
+    if (
+        len(ws) > 1
+        and ws[-1].lower() in ("eth", "ethereal")
+        and len(ws) - 1 not in _eth_in_name(ws, cat)
+    ):  # "4os archon plate eth"
         ws.pop()
         cmd["ethereal"] = True
     while len(ws) > 1 and (
@@ -719,6 +739,8 @@ def _plain(request: str) -> list[list[dict]]:
         in ("a", "an", "the", "some", "one", "eth", "ethereal", "new", "another")
         + _COUNT_WORDS
     ):
+        if 0 in _eth_in_name(ws, cat):
+            break  # the unique Ethereal Edge, not an ethereal edge
         w = ws.pop(0).lower()
         if w.isdigit() and 1 <= int(w) <= GIVE_MAX:
             cmd["count"] = int(w)
@@ -981,9 +1003,12 @@ def _any(toks: list[str], words) -> bool:
     return any(t in words for t in toks)
 
 
-def _named_characters(toks: list[str], chars: list[dict]) -> list[str]:
+def _named_characters(
+    toks: list[str], chars: list[dict], ctoks: list[str] | None = None
+) -> list[str]:
     """The characters the request names: by name (or its start, 4 letters at least) or by a class word that
-    only one of them has."""
+    only one of them has. `ctoks`: the words a class is read from, when those are not all of `toks`."""
+    ctoks = toks if ctoks is None else ctoks
     out = []
     for c in chars:
         n = fold(c["name"])
@@ -992,20 +1017,22 @@ def _named_characters(toks: list[str], chars: list[dict]) -> list[str]:
         ):
             out.append(c["name"])
     for cls, words in CLASS_WORDS.items():
-        if any(t in words for t in toks):
+        if any(t in words for t in ctoks):
             of = [c["name"] for c in chars if c.get("class") == cls]
             if len(of) == 1 and of[0] not in out:
                 out.append(of[0])
     return out
 
 
-def _item_word_only(cmd: dict, who: str, toks: list[str], chars: list[dict]) -> bool:
+def _item_word_only(
+    cmd: dict, who: str, toks: list[str], chars: list[dict], ctoks: list[str]
+) -> bool:
     """True when the request names `who` only by the start of the name, and that word is part of the item this
-    command makes ("dream in a bone visage" is not for Bonelord)."""
+    command makes ("dream in a bone visage" is not for Bonelord). `ctoks`: see _named_characters."""
     ch = next((c for c in chars if c["name"] == who), {})
     n = fold(who)
     if any(t in (n, n + "s") for t in toks) or any(
-        t in CLASS_WORDS.get(ch.get("class"), ()) for t in toks
+        t in CLASS_WORDS.get(ch.get("class"), ()) for t in ctoks
     ):
         return False
     part = [t for t in toks if len(t) >= 4 and n.startswith(t)]
@@ -1022,7 +1049,9 @@ def _owner_off(x: str, chars: list[dict]) -> tuple[str, str | None]:
     return (m.group(2).strip(), who[0]) if len(who) == 1 else (x, None)
 
 
-def _char_one(value: str, toks: list[str], chars: list[dict]) -> str | None:
+def _char_one(
+    value: str, toks: list[str], chars: list[dict], ctoks: list[str]
+) -> str | None:
     """The one character `value` stands for (its name, a word for its class, the class's start) when the
     request names that character, by name or class."""
     v = fold(value)
@@ -1035,7 +1064,7 @@ def _char_one(value: str, toks: list[str], chars: list[dict]) -> str | None:
     ]
     return (
         cands[0]
-        if len(cands) == 1 and cands[0] in _named_characters(toks, chars)
+        if len(cands) == 1 and cands[0] in _named_characters(toks, chars, ctoks)
         else None
     )
 
@@ -1310,17 +1339,23 @@ def simple_parts(request: str, chars: list[dict]) -> list[dict]:
     return out
 
 
-def _char_ok(value: str, toks: list[str], chars: list[dict]) -> bool:
-    if said(value, toks):
-        return True
+def _char_ok(value: str, toks: list[str], chars: list[dict], ctoks: list[str]) -> bool:
+    """The request names the character `value`: by name in `toks`, or by a class word in `ctoks`."""
     v = fold(value)
+    q = re.sub(r"^(?:my|the|our) ", "", v)
+    by_class = not any(fold(c["name"]).startswith(q) for c in chars) and any(
+        q in words or (len(q) >= 3 and fold(cls).startswith(q))
+        for cls, words in CLASS_WORDS.items()
+    )
+    if said(value, ctoks if by_class else toks):
+        return True
     for c in chars:  # "Bonelord" for "my necro": the request names its class
         if fold(c["name"]) == v and any(
-            t in CLASS_WORDS.get(c.get("class"), ()) for t in toks
+            t in CLASS_WORDS.get(c.get("class"), ()) for t in ctoks
         ):
             return True
     return any(
-        v in words and any(t in words for t in toks) for words in CLASS_WORDS.values()
+        v in words and any(t in words for t in ctoks) for words in CLASS_WORDS.values()
     )
 
 
@@ -1701,15 +1736,50 @@ def _repeats_once(commands: list[dict], request: str) -> list[dict]:
     return out
 
 
+def _eth_name(
+    cmd: dict, names: list[str], folded: str, alone: bool, notes: list[str]
+) -> None:
+    """The item of a table name that has eth/ethereal in it ("ethereal edge"), when the request spells one of
+    `names`: whole again where the model split it (item "edge", ethereal), and ethereal only by a word beside
+    the name ("eth ethereal edge"). Another item's "eth" is not this one's: `alone` says there is no other."""
+    one = _singular(fold(cmd["item"]))
+    for name in names:
+        n = _singular(fold(name))
+        rest = re.sub(r"^eth(?:ereal)? ", "", n)
+        if rest == n or one not in (n, rest):
+            continue
+        if one == rest:
+            if not cmd.get("ethereal"):
+                continue
+            notes.append(f"{cmd['do']}: item {cmd['item']!r} -> {name!r} (its name)")
+            cmd["item"] = name
+        if cmd["do"] in ("give", "equip"):
+            if re.search(rf" eth(?:ereal)? {re.escape(n)}", folded):
+                cmd["ethereal"] = True
+            elif cmd.get("ethereal") and not alone:
+                notes.append(f"{cmd['do']}: dropped ethereal (the item's name has it)")
+                del cmd["ethereal"]
+        return
+
+
 def ground(
-    request: str, commands: list[dict], chars: list[dict]
+    request: str,
+    commands: list[dict],
+    chars: list[dict],
+    cat: Catalog | None = None,
 ) -> tuple[list[dict], list[str]]:
-    """(commands with every unsaid field dropped, notes on what was dropped or added)."""
+    """(commands with every unsaid field dropped, notes on what was dropped or added). With `cat`, a word inside
+    a table name the request spells in full ("minion skull", "vidala's barb") is the name's: it says nothing of
+    the mercenary, a character's class, a corruption or ethereal."""
     request = normalize_apostrophes(request)
     torch_cls, request = torch_class(
         request
     )  # "a sorc torch": the item's class, not who gets it
     toks = tokens(request)
+    # the request outside the table names it spells, for those four readings only
+    free = cat.outside_names(request) if cat else request
+    ctoks = tokens(free)
+    names = cat.names_in(request) if cat else []
     count_toks = tokens(without_rolls(request))  # "a 20/20 torch" says no count
     itoks = name_tokens(toks)
     raw = request.lower()
@@ -1728,8 +1798,8 @@ def ground(
         EQUIP_RE.search(raw) is not None
         or EACH_RING.search(raw) is not None
         or any(
-            a == "on" and (b in MERC_WORDS or _named_characters([b], chars))
-            for a, b in zip(words_on, words_on[1:])
+            a == "on" and (f in MERC_WORDS or _named_characters([b], chars))
+            for a, b, f in zip(words_on, words_on[1:], fold(free).split()[1:])
         )
         or re.search(
             r"\b(?:in|on)\s+(?:my|his|her|the|\w+s)\s+(?:[\w']+\s+)?(?:hands?|head|fingers?|neck|feet|offhand"
@@ -1739,7 +1809,7 @@ def ground(
         is not None
         or SWAP_SET.search(raw) is not None
     )
-    merc_said = _any(toks, MERC_WORDS) or (
+    merc_said = _any(ctoks, MERC_WORDS) or (
         "act" in toks and any(t in ("guy", "girl", "dude") for t in toks)
     )
     respec = _respec_what(toks)
@@ -1858,7 +1928,7 @@ def ground(
                         **(
                             {"character": cmd["character"]}
                             if "character" in cmd
-                            and _char_ok(str(cmd["character"]), toks, chars)
+                            and _char_ok(str(cmd["character"]), toks, chars, ctoks)
                             else {}
                         ),
                     }
@@ -1908,7 +1978,7 @@ def ground(
                         **(
                             {"character": who}
                             if who
-                            and _char_ok(who, toks, chars)
+                            and _char_ok(who, toks, chars, ctoks)
                             and not set(fold(who).split()) <= qw
                             else {}
                         ),
@@ -2018,8 +2088,10 @@ def ground(
                 "level: dropped (no level in the request)"
             )  # "max out frozen orb" is not level 99
             continue
-        if "character" in cmd and not _char_ok(str(cmd["character"]), toks, chars):
-            one = _char_one(str(cmd["character"]), toks, chars)
+        if "character" in cmd and not _char_ok(
+            str(cmd["character"]), toks, chars, ctoks
+        ):
+            one = _char_one(str(cmd["character"]), toks, chars, ctoks)
             if one:  # "barb" written for Whirly, whom the request names
                 notes.append(f"{do}: character {cmd['character']!r} -> {one}")
                 cmd["character"] = one
@@ -2064,6 +2136,8 @@ def ground(
             ):
                 if words[0].lower() == "eth" and words[1].lower() in ("rune", "runes"):
                     break  # the Eth Rune, not an ethereal rune
+                if 0 in _eth_in_name(words, cat, names):
+                    break  # the unique Ethereal Edge, not an ethereal edge
                 w = words.pop(0)
                 if (
                     w.isdigit()
@@ -2077,7 +2151,9 @@ def ground(
             mid = [
                 k
                 for k, w in enumerate(words)
-                if 0 < k < len(words) - 1 and w.lower() in ("eth", "ethereal")
+                if 0 < k < len(words) - 1
+                and w.lower() in ("eth", "ethereal")
+                and k not in _eth_in_name(words, cat, names)
             ]
             if (
                 mid and do in ("give", "equip") and "base" not in cmd
@@ -2087,6 +2163,7 @@ def ground(
             if " ".join(words) != cmd["item"]:
                 notes.append(f"{do}: item {cmd['item']!r} -> {' '.join(words)!r}")
                 cmd["item"] = " ".join(words)
+            _eth_name(cmd, names, folded, len(commands) == 1, notes)
         if (
             "base" in cmd
         ):  # "infinity in an eth thresher": the base is the thresher, ethereal is its own field
@@ -2111,7 +2188,7 @@ def ground(
             if n and cmd.get("count", 1) != n and "count" not in cmd:
                 cmd["count"] = n
                 notes.append(f"give: count {n} from the request")
-        corrupt_said = _any(toks, CORRUPT_WORDS)
+        corrupt_said = _any(ctoks, CORRUPT_WORDS)
         if "item" in cmd and fold(_singular(fold(cmd["item"]))) in (
             "wss",
             "worldstone shard",
@@ -2172,7 +2249,7 @@ def ground(
             if not keep:
                 cmd.pop("set", None)
             if cmd.get("ethereal") is False and not any(
-                t.startswith("eth") for t in toks
+                t.startswith("eth") for t in ctoks
             ):
                 drop("ethereal", "no 'eth' in the request")
             if "fill" in cmd:
@@ -2376,8 +2453,13 @@ def ground(
                     notes.append(f"{do}: add from the request")
             elif "add" in cmd:
                 drop("add", f"no add word beside the {do} in the request")
-        if cmd.get("ethereal") and not any(t.startswith("eth") for t in toks):
-            drop("ethereal", "no 'eth' in the request")
+        if cmd.get("ethereal") and not any(t.startswith("eth") for t in ctoks):
+            drop(
+                "ethereal",
+                "the word is in the item's name"
+                if any(t.startswith("eth") for t in toks)
+                else "no 'eth' in the request",
+            )
         if "sockets" in cmd and not (
             any(
                 t.startswith("sock")
@@ -3043,11 +3125,11 @@ def ground(
     merc_first = (
         any(
             t in MERC_WORDS or t.rstrip("s") in MERC_WORDS
-            for t in fold(request).split()[:3]
+            for t in fold(free).split()[:3]
         )
         or re.search(
             r"\b(?:for|on|to)\s+(?:my|the|his|her|our)\s+(?:merc|mercenary|hireling|hire)\b(?!')",
-            raw,
+            free.lower(),
         )
         is not None
     )
@@ -3649,7 +3731,7 @@ def ground(
     # the character the request names, for commands the model left without one; after a new_character, the
     # character the request makes ("a new paladin called Hammy ... put an enigma on him": not the folder's
     # paladin, whom the class word would name)
-    named = _named_characters(toks, chars)
+    named = _named_characters(toks, chars, ctoks)
     if len(named) >= 2 and not any(c.get("do") == "new_character" for c in out):
         # "strength 200 and dex 150 on bonelord, vit 300 on whirly": each attribute is for the one character
         # its own part of the request names
@@ -3734,7 +3816,9 @@ def ground(
                 rest = [n for n in named if n != c["to"]]
                 if len(rest) == 1:
                     c["character"] = rest[0]
-            elif len(named) == 1 and not _item_word_only(c, named[0], toks, chars):
+            elif len(named) == 1 and not _item_word_only(
+                c, named[0], toks, chars, ctoks
+            ):
                 c["character"] = named[0]
                 notes.append(f"{c['do']}: character {named[0]} from the request")
     out = staying
