@@ -5571,8 +5571,9 @@ def _import_info(pv: dict) -> list[dict]:
 
 
 def left_out(every: list | None) -> tuple[float, str]:
-    """(chance in %, what happens) of the corruption outcomes that replace the item, which are not made here."""
-    gone = [o for o in every or [] if not o.get("forgeable")]
+    """(chance in %, what happens) of the corruption outcomes that replace the item, which are not made here.
+    One that is `blocked` (its stats do not fit in the item's save) keeps the item, so it is not counted."""
+    gone = [o for o in every or [] if not o.get("forgeable") and not o.get("blocked")]
     what = (
         "turn it into a random rare"
         if any("random rare" in (o.get("result") or "") for o in gone)

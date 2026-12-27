@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a corruption the item's save cannot hold is not offered
+
+- Lightsabre already has Ignore Target's Defense, which an item's save holds once, but its corruption with the same
+  stat was listed as available and then refused with an internal stat name. A corruption whose stats, added to the
+  item's own, pass what the save holds at every roll is now left out of the choices, and asking for it is refused
+  in plain words. The editor still refuses rather than guesses what the game would save: nothing is cut to fit.
+  The share of slams that turn the item into a random rare counts only the outcomes that replace the item.
+
 ## Unreleased: a word inside an item's own table name is part of the name
 
 - "Ethereal edge" planned an ethereal "edge", "minion skull" went on the mercenary, "corrupted sorceress's ear" asked

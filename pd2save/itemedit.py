@@ -1558,6 +1558,14 @@ def plan(
         if view
         else fg.kept_corruption_outcomes(t, probe)
     )
+
+    def fits(o: dict) -> dict:  # marked when its stats do not fit beside the item's own
+        return fg.mark_blocked(
+            t, o, stats_now, probe["code"], dec.ilvl, dec.cols, throw
+        )
+
+    if view:
+        corr_outs = [fits(o) for o in corr_outs]
     new_props: list = [p for st in up_steps for p in st["props"]]
     cid, did = changes.get("corrupt"), changes.get("desecrate")
     if cid is not None:
@@ -1571,7 +1579,11 @@ def plan(
                 if corr_outs
                 else "no corruption outcome takes this item (CubeMain.txt)"
             )
+        if not view:
+            hit = fits(hit)
         if not hit["forgeable"]:
+            if hit.get("blocked"):
+                raise EditError(f"that corruption cannot be added: {hit['result']}")
             raise EditError(
                 f"that corruption outcome is not made here: {hit.get('result')}"
             )

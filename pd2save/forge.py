@@ -1598,6 +1598,92 @@ def _rare_outcomes(t: Tables, rare: dict) -> list[dict]:
     return out
 
 
+def outcome_block(
+    t: Tables, stats: dict, ends: tuple, cols: int, shown: dict | None = None
+) -> str | None:
+    """Why the item's save cannot hold what an outcome adds, in plain words, or None when it can. `stats`: the
+    item's main stat list {(id, param): value}, the one list a corruption's stats are saved in. `ends`: what
+    the outcome adds with every roll at its low and at its high end. A stat blocks only when both ends pass the
+    same edge of its save field: then no roll fits. `shown`: the outcome's stats as its `lines` show them."""
+    low, high = ends
+    shown = high if shown is None else shown
+    for k in sorted(low.keys() & high.keys()):
+        held = stats.get(k, 0)
+        a, b = held + low[k], held + high[k]
+        if not a or not b:
+            continue  # a stat that comes to 0 is not saved
+        bits, add, _ = _widths(t, k[0], cols)
+        if not (max(a, b) + add < 0 or min(a, b) + add >= 1 << bits):
+            continue
+        info = tooltip.stat_line_info(
+            t,
+            [
+                {
+                    "id": sid,
+                    "stat": t.stat(sid).name,
+                    "value": v,
+                    "param": param if t.stat(sid).param_bits else None,
+                }
+                for (sid, param), v in shown.items()
+            ],
+        )
+        line = "; ".join(x[0] for x in info if k[0] in x[1]) or "; ".join(
+            x[0] for x in info
+        )
+        if bits == 1 and held and line:
+            return (
+                f"the item already has {line}, and an item's save holds that only once"
+            )
+        return (
+            f"{line or 'what it adds'} on top of what the item has is more than an item's "
+            "save can hold"
+        )
+    return None
+
+
+def _outcome_adds(t: Tables, row: int, code: str, ilvl: int, throw: bool) -> tuple:
+    """(low, high, shown): the stats corruption row `row` adds to a `code` item (without corrupt/corruptnum),
+    every roll at its low end, its high end and the value its lines show. Kept per Tables: read only."""
+    key = ("_forge_outcome_adds", row, code, ilvl, throw)
+    if key not in t._extra:
+        props = [
+            p
+            for p in _cube_props(t, _cube(t)[row], "x", "corruption")
+            if p.code not in ("corrupt", "corruptnum")
+        ]
+        bdef, weapon = t.item(code), t.is_type(code, "weap")
+
+        def at(end: str) -> dict:
+            out: dict = {}
+            for p in props:
+                p.stats(t, bdef, weapon, getattr(p, end), ilvl, out, {}, throw)
+            return out
+
+        t._extra[key] = (at("lo"), at("hi"), at("perfect"))
+    return t._extra[key]
+
+
+def mark_blocked(
+    t: Tables,
+    outcome: dict,
+    stats: dict,
+    code: str,
+    ilvl: int,
+    cols: int,
+    throw: bool = True,
+) -> dict:
+    """The corruption outcome as it is, or a copy marked `blocked` (and not `forgeable`) with the reason when
+    its stats do not fit beside the item's `stats`. `cols`: the item's save-width column set. Never
+    changes `outcome`: it may be the kept, shared entry."""
+    if not outcome.get("forgeable"):
+        return outcome
+    low, high, shown = _outcome_adds(t, outcome["id"], code, ilvl, throw)
+    why = outcome_block(t, stats, (low, high), cols, shown)
+    if why is None:
+        return outcome
+    return dict(outcome, forgeable=False, blocked=True, result=why)
+
+
 def _outcome_view(t: Tables, it: dict, shown: list) -> dict:
     """Tooltip lines and rolls of a corruption or desecration outcome's properties on the item. Each roll's
     `perfect_value` is the value its lines show: `Prop.perfect` (the better end, -30 of requirements
@@ -2635,7 +2721,10 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
         "unique_id": fields["unique_id"],
         "set_id": fields["set_id"],
     }
-    outcomes = corruption_outcomes(t, pre_item) if depth == 0 else []
+    outcomes = [
+        mark_blocked(t, o, stats, code, ilvl, column_set(ITEM_VERSION))
+        for o in (corruption_outcomes(t, pre_item) if depth == 0 else [])
+    ]
     cid = spec.get("corruption")
     corrupt_stats: dict = {}
     cprops: list = []
@@ -2645,6 +2734,8 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
         if hit is None:
             raise ForgeError("that corruption outcome is not one this item can get")
         if not hit["forgeable"]:
+            if hit.get("blocked"):
+                raise ForgeError(f"that corruption cannot be added: {hit['result']}")
             raise ForgeError(
                 f"that corruption outcome cannot be forged: {hit.get('result')}"
             )
