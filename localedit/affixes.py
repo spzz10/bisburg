@@ -202,7 +202,8 @@ _CLASS = {w: c for c, ws in catalog.CLASS_WORDS.items() for w in ws if " " not i
 
 def spot(text: str) -> dict | None:
     """The "forge" command when the whole request is one magic or rare item with named affixes, else None."""
-    low = " ".join(str(text or "").lower().replace("’", "'").split()).strip(" .!?")
+    low = catalog.normalize_apostrophes(str(text or "")).lower()
+    low = " ".join(low.split()).strip(" .!?")
     low = re.sub(r"(?:\s+(?:please|pls|plz|thanks|thank you|thx|ty))+$", "", low)
     m = _REQ.match(low)
     if not m:

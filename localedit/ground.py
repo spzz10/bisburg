@@ -24,6 +24,7 @@ from .catalog import (
     _WORDS as NAME_WORDS,
     _singular,
     fold,
+    normalize_apostrophes,
     skill_nicknames,
 )
 from .commands import GIVE_MAX, MAX_GOLD, MAX_SOCKETS
@@ -165,13 +166,16 @@ SLOT_WORDS = {
     "gloves": ("gloves", "glove", "hands", "gauntlets"),
     "weapon swap": ("swap", "switch", "set", "second", "ii", "2nd"),
 }
+# whose something is: "whirly's", "bone-lord's", "Bess'" (the text's apostrophes made plain before)
+_POSS_OWNER = r"(?:[\w-]+'s|[\w-]*s')"
 # weapon set II, the one the switch key brings up: "a cta on my swap", "spirit on weapon switch", "weapon set 2",
 # "my second set"; not the verb ("swap my cta for a hoto", "i want to switch my weapon")
 SWAP_SET = re.compile(
-    r"\b(?:on|in|into|onto|for)\s+(?:(?:my|the|his|her|their|[\w']+'s)\s+)?(?:weapons?\s+)?(?:swap|switch)\b"
-    r"|\bto\s+(?:(?:my|the|his|her|their|[\w']+'s)\s+(?:weapons?\s+)?|weapons?\s+)(?:swap|switch)\b"
+    rf"\b(?:on|in|into|onto|for)\s+(?:(?:my|the|his|her|their|{_POSS_OWNER})\s+)?(?:weapons?\s+)?(?:swap|switch)\b"
+    rf"|\bto\s+(?:(?:my|the|his|her|their|{_POSS_OWNER})\s+(?:weapons?\s+)?|weapons?\s+)(?:swap|switch)\b"
     r"|\bweapons?\s+(?:swap|switch)\b|\b(?:swap|switch)\s+(?:set|slot|hand|side|weapons?)\b"
-    r"|\b(?:weapons?\s+)?set\s+(?:2|two|ii)\b|\b(?:second|2nd|other)\s+(?:weapons?\s+)?set\b"
+    r"|\b(?:weapons?\s+)?set\s+(?:2|two|ii)\b|\b(?:second|2nd|other)\s+(?:weapons?\s+)?set\b",
+    re.I,
 )
 # "a torch with 20 all res", "an amulet with +3 to all skills": an item with stats the player picks. The resolver
 # reads them from the request and sets a unique's, set item's or runeword's own rolls to them; a plain or magic
@@ -280,9 +284,10 @@ _GOLD_NONE = re.compile(
 )
 # "give my torch to whirly", "send my anni to bonelord": an item the character has goes to another character
 _GIVE_TO = re.compile(
-    r"\b(?:give|send|pass|hand|transfer|move|mail|ship)\s+(?:my|his|her|their|[\w-]+['\u2019]s)\s+"
-    r"(?P<x>.+?)\s+(?:over\s+)?to\s+(?:my\s+|the\s+)?(?P<c>[\w'\u2019-]+)$"
-    r"|\b(?:give|send|pass|hand)\s+(?:my\s+)?(?P<c2>[\w-]+)\s+(?:my|his|her)\s+(?P<x2>.+)$"
+    rf"\b(?:give|send|pass|hand|transfer|move|mail|ship)\s+(?:my|his|her|their|{_POSS_OWNER})\s+"
+    r"(?P<x>.+?)\s+(?:over\s+)?to\s+(?:my\s+|the\s+)?(?P<c>[\w'-]+)$"
+    r"|\b(?:give|send|pass|hand)\s+(?:my\s+)?(?P<c2>[\w-]+)\s+(?:my|his|her)\s+(?P<x2>.+)$",
+    re.I,
 )
 # players' one-word names for an ethereal runeword: "ebotd" is an eth Breath of the Dying
 _SLANG = re.compile(
@@ -293,7 +298,7 @@ _SLANG = re.compile(
 
 def slang(request: str) -> str:
     """The request with a one-word "ethereal X" written out ("ebotd zerker" -> "eth botd zerker")."""
-    return _SLANG.sub(lambda m: "eth " + m.group(1), request)
+    return _SLANG.sub(lambda m: "eth " + m.group(1), normalize_apostrophes(request))
 
 
 # "a soj on each ring finger", "bk rings on both fingers": one for each ring slot
@@ -396,7 +401,7 @@ _MOVE_ANY = re.compile(
     r"\b(?:move|transfer|relocate|shift)\s+(?:my\s+|the\s+|his\s+|her\s+|their\s+)?(?P<x>.+?)\s+"
     rf"(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?{_PLACES}$"
 )
-_OWNER = re.compile(r"^(?:my\s+|the\s+)?([\w-]+)['’]s\s+(.+)$")
+_OWNER = re.compile(rf"^(?:my\s+|the\s+)?({_POSS_OWNER})\s+(.+)$", re.I)
 NUMBER_WORDS = {
     "one": 1,
     "two": 2,
@@ -663,6 +668,7 @@ def plain_requests(request: str) -> list[list[dict]]:
     anni"). The engine tries these when the model's reading gives no step; whether the name is an item, or the
     character has it, is the resolver's to say. "high runes: ber, jah, cham, zod": also what follows the
     colon of a heading."""
+    request = normalize_apostrophes(request)
     out = _plain(request)
     head = re.match(r"^\s*[\w' -]{1,30}:\s*(\S.*)$", request)
     return out + (_plain(head.group(1)) if head else [])
@@ -776,7 +782,7 @@ def move_request(request: str) -> tuple[str, str] | None:
     """(the item, the place) when the request moves an item the character has: "unequip my helm" and "take off
     my boots" (to the inventory), "move my amulet to my stash", "stash my torch". None for a new item ("put a
     shako in my stash") and for wearing one ("put my shako on")."""
-    text = _TAIL.sub("", " ".join(request.lower().split()))
+    text = _TAIL.sub("", " ".join(normalize_apostrophes(request).lower().split()))
     for rx, place in (
         (_UNEQUIP, "inventory"),
         (_TAKE_OFF, "inventory"),
@@ -939,11 +945,12 @@ def classes_said(toks: list[str]) -> list[str]:
 
 
 def tokens(text: str) -> list[str]:
-    """The request's words, a possessive also as its plain word ("sorc's" -> "sorcs" and "sorc")."""
+    """The request's words, a possessive also as its plain word ("sorc's" -> "sorcs" and "sorc"). A contraction
+    is one word ("don't" -> "dont")."""
+    norm = normalize_apostrophes(text)
+    plain = re.sub(r"(?i)(?<=\w)'s\b|(?<=s)'(?!\w)", "", norm)
     out = []
-    for t in fold(
-        text.replace("'s ", " ").replace("\u2019s ", " ") + " " + text
-    ).split():
+    for t in fold(plain + " " + norm).split():
         if t not in out:
             out.append(t)
     return out
@@ -1008,8 +1015,10 @@ def _item_word_only(cmd: dict, who: str, toks: list[str], chars: list[dict]) -> 
 
 def _owner_off(x: str, chars: list[dict]) -> tuple[str, str | None]:
     """("torch", the sorceress) for "sorc's torch": an item's text without the character it is said to be of."""
+    x = normalize_apostrophes(x)
     m = _OWNER.match(x.strip())
-    who = _named_characters([fold(m.group(1))], chars) if m else []
+    owner = re.sub(r"(?i)'s?$", "", m.group(1)) if m else ""
+    who = _named_characters([fold(owner)], chars) if m else []
     return (m.group(2).strip(), who[0]) if len(who) == 1 else (x, None)
 
 
@@ -1062,10 +1071,10 @@ def torch_class(request: str) -> tuple[str | None, str]:
 def _gold_pairs(raw: str, chars: list[dict]) -> list[tuple[str, int]]:
     """(character, amount) for a request that gives each character it names an amount of its own, the name
     first ("my sorc 2m and my barb 1m") or the amount first ("2m for my sorc, 1m for my barb")."""
-    ws = re.findall(r"\d+(?:,\d{3})+(?![\d.])\w*|[\w'’.]+", raw)
+    ws = re.findall(r"\d+(?:,\d{3})+(?![\d.])\w*|[\w'.]+", normalize_apostrophes(raw))
 
     def read(order):
-        got, cur, held = {}, None, None
+        got, cur = {}, None
         for w in order:
             who = _named_characters(tokens(w), chars)
             amt = (
@@ -1090,7 +1099,7 @@ def _gold_pairs(raw: str, chars: list[dict]) -> list[tuple[str, int]]:
 def _joined_characters(raw: str, chars: list[dict]) -> list[str]:
     """The characters a request names side by side ("whirly and bonelord", "my barb, my necro and my sorc"), two
     at least; else []."""
-    ws = re.findall(r"[\w'\u2019]+|[,&+/]", raw.lower())
+    ws = re.findall(r"[\w']+|[,&+/]", normalize_apostrophes(raw).lower())
     at = [
         (i, hit[0])
         for i, w in enumerate(ws)
@@ -1391,7 +1400,7 @@ def _respec_what(toks: list[str]) -> str | None:
 # "put a ber in my shako", "socket 2 jahs into Wolfy's armor": X goes in the sockets of an item the character has
 FILL_RE = re.compile(
     r"\b(?:put|insert|socket|stick|slap|throw|place|add)\s+(?P<x>.+?)\s+(?:in|into|inside)\s+"
-    r"(?P<own>my|his|her|their|its|the|\w+'s|\w+\u2019s)\s+(?P<y>.+)",
+    rf"(?P<own>my|his|her|their|its|the|{_POSS_OWNER})\s+(?P<y>.+)",
     re.I,
 )
 _FILL_END = re.compile(r"\s*(?:\b(?:and|then|for|on|please|pls|plz)\b|[,.;!?]).*$")
@@ -1420,7 +1429,7 @@ def fill_request(request: str) -> tuple[str, list[str]] | None:
     """(the item, the names that go in its sockets) when the request puts something IN an item of the
     character's ("put a ber in my shako"); None when the place is a container ("put a ber in my stash") or
     the thing put in is sockets ("put 2 sockets in my shako")."""
-    m = FILL_RE.search(request)
+    m = FILL_RE.search(normalize_apostrophes(request))
     if not m:
         return None
     y = _FILL_END.sub("", m.group("y")).strip()
@@ -1696,6 +1705,7 @@ def ground(
     request: str, commands: list[dict], chars: list[dict]
 ) -> tuple[list[dict], list[str]]:
     """(commands with every unsaid field dropped, notes on what was dropped or added)."""
+    request = normalize_apostrophes(request)
     torch_cls, request = torch_class(
         request
     )  # "a sorc torch": the item's class, not who gets it
@@ -1722,7 +1732,7 @@ def ground(
             for a, b in zip(words_on, words_on[1:])
         )
         or re.search(
-            r"\b(?:in|on)\s+(?:my|his|her|the|\w+s)\s+(?:[\w'’]+\s+)?(?:hands?|head|fingers?|neck|feet|offhand"
+            r"\b(?:in|on)\s+(?:my|his|her|the|\w+s)\s+(?:[\w']+\s+)?(?:hands?|head|fingers?|neck|feet|offhand"
             r"|mainhand)\b",
             raw,
         )
@@ -3036,7 +3046,7 @@ def ground(
             for t in fold(request).split()[:3]
         )
         or re.search(
-            r"\b(?:for|on|to)\s+(?:my|the|his|her|our)\s+(?:merc|mercenary|hireling|hire)\b(?!['\u2019]s)",
+            r"\b(?:for|on|to)\s+(?:my|the|his|her|our)\s+(?:merc|mercenary|hireling|hire)\b(?!')",
             raw,
         )
         is not None

@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: apostrophes and possessives read the same everywhere
+
+- A curly apostrophe, a modifier letter or a prime is now a plain ' in the save search, the item names and every
+  reading of a request, so "Mara’s" pasted from a web page finds what "Mara's" finds. An owner may be written
+  "sorc's" (any case, also before a comma) or "Bess'": "give Bess' torch to whirly" moves her torch, and "a torch
+  with 20 all res in Bess' stash" ends its rolls at "res". A short name's possessive counts too ("ik's armor",
+  "bk's ring"). "+3 to sorceress' skills" is still a roll, not an owner. Moving still needs "my", "his", "her" or
+  "their" in "put ... in my stash", because a new item's name may start with a possessive ("put Mara's Kaleidoscope
+  in my stash").
+
 ## Unreleased: "delete all" removes identical copies from the last one back
 
 - "Delete all my super healing potions" with two potions planned one delete and then said the second was not found.

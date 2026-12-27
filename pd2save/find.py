@@ -16,6 +16,8 @@ With a roll filter the query may be empty: every item that passes.
 
 from __future__ import annotations
 
+import re
+
 from .items import (
     EQUIP_SLOTS,
     FLAG_ETHEREAL,
@@ -33,13 +35,14 @@ from .tooltip import clean
 
 MAX_RESULTS = 300
 SORTS = ("match", "best", "worst")
+_APOSTROPHES = re.compile("[\u2018\u2019\u02bc\u2032]")  # typed or pasted for a plain '
 ROLL_FILTERS = ("any", "variable", "perfect", "worst")
 _CONTAINERS = {PAGE_INVENTORY: "inventory", PAGE_CUBE: "cube", PAGE_STASH: "stash"}
 
 
 def _words(s: str) -> list[str]:
     out, cur = [], []
-    for ch in s.lower():
+    for ch in _APOSTROPHES.sub("'", s.lower()):
         if ch.isalnum() or ch == "'":
             cur.append(ch)
         elif cur:

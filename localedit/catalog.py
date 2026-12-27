@@ -297,6 +297,15 @@ OWNER_WORDS: dict[str, tuple[str, ...]] = {
     "mavs": ("mavina",),
     "gris": ("griswold",),
 }
+
+
+def _owner_words(w: str) -> tuple[str, ...]:
+    """The words a short owner name stands for, also as a possessive ("ik", "iks" from "ik's"); else itself."""
+    if w not in OWNER_WORDS and len(w) >= 3 and w.endswith("s"):
+        return OWNER_WORDS.get(w[:-1], (w,))
+    return OWNER_WORDS.get(w, (w,))
+
+
 _SMALL = ("the", "of", "a", "an", "s")
 # Several items players ask for under one word ("3 of each key", "a set of keys", "all the perfect gems").
 # Lower case, singular; the names are the tables'. A set's pieces are not listed here: they come from the
@@ -361,9 +370,17 @@ _WORDS = {
 }
 
 
+_APOSTROPHES = re.compile("[\u2018\u2019\u02bc\u2032]")
+
+
+def normalize_apostrophes(s: str) -> str:
+    """The text with every typographic apostrophe (curly quotes, modifier letter, prime) as a plain '."""
+    return _APOSTROPHES.sub("'", s)
+
+
 def fold(s: str) -> str:
     """Lower case, apostrophes and hyphens dropped, every other run of non-letters one space."""
-    s = clean(str(s or "")).lower().replace("'", "").replace("’", "")
+    s = normalize_apostrophes(clean(str(s or ""))).lower().replace("'", "")
     s = re.sub(r"[^a-z0-9]+", " ", s)
     return " ".join(s.split())
 
@@ -384,7 +401,7 @@ def _possessives(name: str) -> set[str]:
     """The words a table name writes as a possessive, folded: "Arreat's Face" -> {"arreats"},
     "Hsarus' Iron Heel" -> {"hsarus"}, "Bul-Kathos' Wedding Band" -> {"kathos"}."""
     out = set()
-    for tok in clean(name).replace("’", "'").split():
+    for tok in normalize_apostrophes(clean(name)).split():
         if tok.lower().endswith(("'s", "'")) and fold(tok):
             out.add(fold(tok).split()[-1])
     return out
@@ -780,7 +797,7 @@ class Catalog:
         g = self.group(text)
         if g is not None:
             return g
-        rest = [x for w in qs for x in OWNER_WORDS.get(w, (w,))]
+        rest = [x for w in qs for x in _owner_words(w)]
         groups: dict[str, list[Entry]] = {}
         for e in self.entries:
             if e.kind == "set" and e.group:
@@ -853,7 +870,9 @@ class Catalog:
         if not said or not rest:
             return None
         short = " ".join(rest)
-        for cand in dict.fromkeys((short, _singular(short))):
+        # "bk's ring": a short name's possessive too, however short
+        bare = short[:-1] if short.endswith("s") else short
+        for cand in dict.fromkeys((short, _singular(short), bare)):
             if (
                 cand in ALIASES
             ):  # "shako helm", "enigma armor": a short name with its kind said again
@@ -864,7 +883,7 @@ class Catalog:
                 ]
                 if hit:
                     return self._pick(hit, "alias")
-        rest = [x for w in rest for x in OWNER_WORDS.get(w, (w,))]
+        rest = [x for w in rest for x in _owner_words(w)]
         best, hits = 0, []
         for e in keep(self.entries):
             if e.kind not in ("unique", "set") or not self._of_kind(e, said):
@@ -900,7 +919,7 @@ class Catalog:
         q = _singular(fold(text))
         qs = [w for w in q.split() if w not in _SMALL]
         said = [KIND_WORDS[w] for w in qs if w in KIND_WORDS]
-        rest = [x for w in qs if w not in KIND_WORDS for x in OWNER_WORDS.get(w, (w,))]
+        rest = [x for w in qs if w not in KIND_WORDS for x in _owner_words(w)]
         scored = []
         for e in self.entries:
             if kinds is not None and e.kind not in kinds:

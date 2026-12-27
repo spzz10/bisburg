@@ -276,7 +276,8 @@ _ITEM_CUT = re.compile(
 )
 _CLAUSE_END = re.compile(
     r"[;.!?]|,?\s*\b(?:and|plus|also)\s+(?:a|an|the|some|another|one)\b"
-    r"|\b(?:for|on|onto|in|into|to|from)\s+(?:my|me|the|his|her|their|[a-z]+'s)\b"
+    r"|\b(?:for|on|onto|in|into|to|from)\s+(?:(?:my|me|the|his|her|their)\b"
+    r"|(?:[\w-]+'s\b|[\w-]*s'(?!\w))(?!\s+(?:\w+\s+)?skills?\b))"  # not "+3 to sorceress' skills": a roll
     r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b"
 )
 # the words that end a game stat line after "on" or "for" ("chance to cast ... on striking", "on attack", "when
@@ -1222,7 +1223,7 @@ class Resolver:
         """`request`: the player's words, to choose among several names the one the request spells out in
         full ("colossus" written for "a botd in a colossus voulge")."""
         self._said = catalog.fold(request)
-        self._raw = (request or "").lower()
+        self._raw = catalog.normalize_apostrophes(request or "").lower()
         self._slams = sum(
             1
             for c in commands
@@ -1750,7 +1751,9 @@ class Resolver:
 
         ws = [
             w
-            for w in re.split(r"[\s,;/+&]+", text.lower())
+            for w in re.split(
+                r"[\s,;/+&]+", catalog.normalize_apostrophes(text).lower()
+            )
             if w and w not in ("and", "a", "an", "the", "plus")
         ]
         if any(w in ("eth", "ethereal") for w in ws):
@@ -1762,7 +1765,7 @@ class Resolver:
         while i < len(ws):
             # the tables know "sorc" by a Corrupted Sorceress's Ear: a class word is no item of its own, only
             # the class of the torch it stands before ("anni sorc torch", "paladin hellfire torch")
-            cls = re.sub(r"['\u2019]s$", "", ws[i])
+            cls = re.sub(r"'s$|(?<=s)'$", "", ws[i])
             if any(cls in words for words in ground.CLASS_WORDS.values()):
                 end = i + (2 if ws[i + 1 : i + 2] == ["hellfire"] else 1)
                 if ws[end : end + 1] != ["torch"]:
