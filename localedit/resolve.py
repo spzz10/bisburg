@@ -4485,6 +4485,18 @@ class Resolver:
         )
         return fillers, f"{socks}: " + ", ".join(words)
 
+    @staticmethod
+    def _last_copy_first(hits: list[dict]) -> list[dict]:
+        """The hits in an order that is safe to delete in, highest copy number first. `pd2save.ops.item_keys`
+        numbers identical items K, K-2, K-3 by list order on every load, so deleting K first renumbers the
+        rest; highest number first keeps every later key valid. Hits of one number keep their order."""
+
+        def copy_number(h: dict) -> int:
+            m = re.search(r"-(\d+)$", h["key"])
+            return int(m.group(1)) if m else 1
+
+        return sorted(hits, key=copy_number, reverse=True)
+
     def _c_remove(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
@@ -4539,7 +4551,7 @@ class Resolver:
                         f"Delete {h['name']} from {who}'s {h['where'].replace('equipped ', 'equipped, ')} "
                         "(a backup is kept)",
                     )
-                    for h in worn
+                    for h in self._last_copy_first(worn)
                 ]  # "delete both sojs"
             if len(worn) > 1 and not any(
                 w in self._said.split() for w in ("left", "right")
@@ -4587,7 +4599,7 @@ class Resolver:
                     + (f" ({h['slot']})" if h.get("slot") else "")
                     + " (a backup is kept)",
                 )
-                for h in mine[:40]
+                for h in self._last_copy_first(mine[:40])
             ]
         alike = (
             self._worn_and_spare(who, mine, mine[0]["name"])

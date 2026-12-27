@@ -2,6 +2,14 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: "delete all" removes identical copies from the last one back
+
+- "Delete all my super healing potions" with two potions planned one delete and then said the second was not found.
+  Identical items are told apart by a number that follows their order in the file, given anew on each load, so
+  deleting the first copy renumbered the others and the next step named an item that was gone. When a request says
+  both, all, every or each, identical copies are now deleted highest number first, which leaves the numbers of the
+  others as they were. The cut at 40 items a request and the reading of places ("in my stash") are unchanged.
+
 ## Unreleased: a skill tree is a total or an add as its own clause says
 
 - "Max fire tree, 1 point in teleport" added 20 to every fire skill instead of setting them to 20: only skills named
