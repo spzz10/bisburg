@@ -1641,16 +1641,21 @@ def outcome_block(
     return None
 
 
+def _outcome_props(t: Tables, row: int, key: str = "x") -> list[Prop]:
+    """The properties outcome row `row` adds, without its markers (a desecration's row gives the same ones)."""
+    return [
+        p
+        for p in _cube_props(t, _cube(t)[row], key, "corruption")
+        if p.code not in ("corrupt", "corruptnum")
+    ]
+
+
 def _outcome_adds(t: Tables, row: int, code: str, ilvl: int, throw: bool) -> tuple:
-    """(low, high, shown): the stats corruption row `row` adds to a `code` item (without corrupt/corruptnum),
+    """(low, high, shown): the stats outcome row `row` adds to a `code` item (without corrupt/corruptnum),
     every roll at its low end, its high end and the value its lines show. Kept per Tables: read only."""
     key = ("_forge_outcome_adds", row, code, ilvl, throw)
     if key not in t._extra:
-        props = [
-            p
-            for p in _cube_props(t, _cube(t)[row], "x", "corruption")
-            if p.code not in ("corrupt", "corruptnum")
-        ]
+        props = _outcome_props(t, row)
         bdef, weapon = t.item(code), t.is_type(code, "weap")
 
         def at(end: str) -> dict:
@@ -1672,7 +1677,7 @@ def mark_blocked(
     cols: int,
     throw: bool = True,
 ) -> dict:
-    """The corruption outcome as it is, or a copy marked `blocked` (and not `forgeable`) with the reason when
+    """The corruption or desecration outcome as it is, or a copy marked `blocked` (and not `forgeable`) with the reason when
     its stats do not fit beside the item's `stats`. `cols`: the item's save-width column set. Never
     changes `outcome`: it may be the kept, shared entry."""
     if not outcome.get("forgeable"):
@@ -1684,7 +1689,145 @@ def mark_blocked(
     return dict(outcome, forgeable=False, blocked=True, result=why)
 
 
-def _outcome_view(t: Tables, it: dict, shown: list) -> dict:
+def _adds_fit(t: Tables, stats: dict, adds: dict, cols: int) -> bool:
+    """Whether every stat of `adds` fits its save field on top of `stats` (a sum of 0 is not saved)."""
+    for k, v in adds.items():
+        total = stats.get(k, 0) + v
+        if total:
+            bits, add, _ = _widths(t, k[0], cols)
+            if not 0 <= total + add < 1 << bits:
+                return False
+    return True
+
+
+def _roll_adds(
+    t: Tables, p: Prop, value: int, code: str, ilvl: int, throw: bool
+) -> dict:
+    """The stats property `p` alone adds to a `code` item at roll `value`."""
+    out: dict = {}
+    p.stats(t, t.item(code), t.is_type(code, "weap"), value, ilvl, out, {}, throw)
+    return out
+
+
+def _adds_line(t: Tables, adds: dict) -> str:
+    return "; ".join(
+        tooltip.stat_lines(
+            t,
+            [
+                {
+                    "id": sid,
+                    "stat": t.stat(sid).name,
+                    "value": v,
+                    "param": param if t.stat(sid).param_bits else None,
+                }
+                for (sid, param), v in adds.items()
+            ],
+        )
+    )
+
+
+def limit_rolls(
+    t: Tables,
+    outcome: dict,
+    stats: dict,
+    code: str,
+    ilvl: int,
+    cols: int,
+    throw: bool = True,
+) -> dict:
+    """The outcome as it is when every roll fits the item's save on top of its `stats`, or a copy whose rolls
+    run only over the values that fit: `perfect_value` is the fitting value nearest the table's best, and the
+    lines are shown at it. A stat's sum follows the roll, so the values that fit are one run. Never changes
+    `outcome`: it may be the kept, shared entry."""
+    if not outcome.get("forgeable") or not outcome.get("rolls"):
+        return outcome
+    low, high, _ = _outcome_adds(t, outcome["id"], code, ilvl, throw)
+    if _adds_fit(t, stats, low, cols) and _adds_fit(t, stats, high, cols):
+        return outcome
+    props = _outcome_props(t, outcome["id"], outcome["rolls"][0]["key"][0])
+    runs: dict = {}
+    best: dict = {}
+    for p in props:
+        if not p.rolls():
+            continue
+        fit = [
+            v
+            for v in range(p.lo, p.hi + 1)
+            if _adds_fit(t, stats, _roll_adds(t, p, v, code, ilvl, throw), cols)
+        ]
+        if not fit:  # its stats pass the save field at different ends: no one roll fits
+            line = _adds_line(t, _roll_adds(t, p, p.perfect, code, ilvl, throw))
+            why = (
+                f"{line or 'what it adds'} on top of what the item has is more than an "
+                "item's save can hold"
+            )
+            return dict(outcome, forgeable=False, blocked=True, result=why)
+        if len(fit) <= p.hi - p.lo:
+            runs[p.key] = {"min": fit[0], "max": fit[-1]}
+            best[p.key] = min(fit, key=lambda v: abs(v - p.perfect))
+    if not runs:
+        return outcome
+    view = _outcome_view(t, {"code": code, "ilvl": ilvl}, props, best)
+    rolls = [dict(r, **runs.get(r["key"], {})) for r in view["rolls"]]
+    return dict(outcome, lines=view["lines"], rolls=rolls)
+
+
+def fit_outcome(
+    t: Tables,
+    outcome: dict,
+    stats: dict,
+    code: str,
+    ilvl: int,
+    cols: int,
+    throw: bool = True,
+) -> dict:
+    """The outcome as the item's save can take it: blocked (`mark_blocked`), with its rolls cut to what fits
+    (`limit_rolls`), or the same object when nothing is in the way."""
+    args = (stats, code, ilvl, cols, throw)
+    return limit_rolls(t, mark_blocked(t, outcome, *args), *args)
+
+
+def fit_rolls(
+    t: Tables,
+    outcome: dict,
+    props: list[Prop],
+    asked: dict,
+    what: str,
+    code: str,
+    ilvl: int,
+    throw: bool = True,
+) -> tuple[dict, list[str]]:
+    """({roll key: value}, notes) for the rolls of a picked outcome (from `fit_outcome`) that `asked` leaves
+    out and whose best value the save cannot hold: they take the best one that fits. An asked value that does
+    not fit is refused, never cut. `what`: "corruption" or "desecration"."""
+    shown = {r["key"]: r for r in outcome.get("rolls") or []}
+    auto: dict = {}
+    notes: list[str] = []
+    for p in props:
+        r = shown.get(p.key)
+        if r is None or (r["min"], r["max"]) == (p.lo, p.hi):
+            continue
+        if p.key not in asked:
+            if r["perfect_value"] != p.perfect:
+                auto[p.key] = r["perfect_value"]
+                notes.append(
+                    f"{r['line']} is the most this item's save holds on top of what it already has"
+                )
+        elif not r["min"] <= asked[p.key] <= r["max"]:
+            line = _adds_line(t, _roll_adds(t, p, asked[p.key], code, ilvl, throw))
+            run = (
+                f"only {r['min']} fits"
+                if r["min"] == r["max"]
+                else f"{r['min']} to {r['max']} fits"
+            )
+            raise ForgeError(
+                f"that {what} roll cannot be added: {line or 'what it adds'} on top of what the "
+                f"item has is more than an item's save can hold ({run})"
+            )
+    return auto, notes
+
+
+def _outcome_view(t: Tables, it: dict, shown: list, vals: dict | None = None) -> dict:
     """Tooltip lines and rolls of a corruption or desecration outcome's properties on the item. Each roll's
     `perfect_value` is the value its lines show: `Prop.perfect` (the better end, -30 of requirements
     -30..-20, -20 of a Vitality -30..-20 drawback), which `_apply` gives every roll left out of `vals`."""
@@ -1692,7 +1835,7 @@ def _outcome_view(t: Tables, it: dict, shown: list) -> dict:
     got = _apply(
         t,
         shown,
-        {},
+        vals or {},
         t.item(it["code"]),
         t.is_type(it["code"], "weap"),
         it.get("ilvl", MAX_LEVEL),
@@ -2721,8 +2864,29 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
         "unique_id": fields["unique_id"],
         "set_id": fields["set_id"],
     }
+    save_cols = column_set(ITEM_VERSION)
+
+    def added(hit: dict, props: list, state: dict, what: str) -> dict:
+        """The stats a picked outcome adds at the rolls asked, else the best its save holds."""
+        asked = _rolls_from(props, given, used)
+        vals.update(asked)
+        auto, notes = fit_rolls(t, hit, props, asked, what, code, ilvl)
+        pl.notes.extend(notes)
+        n = len(pl.rolls)
+        got = _apply(t, props, {**asked, **auto}, bdef, is_weapon, ilvl, state, pl)
+        fit = {r["key"]: r for r in hit.get("rolls") or []}
+        for x in pl.rolls[n:]:  # the rolls list offers what the outcome does
+            r = fit.get(x["key"])
+            if r:
+                x.update(
+                    min=r["min"],
+                    max=r["max"],
+                    perfect=x["value"] == r["perfect_value"],
+                )
+        return got
+
     outcomes = [
-        mark_blocked(t, o, stats, code, ilvl, column_set(ITEM_VERSION))
+        fit_outcome(t, o, stats, code, ilvl, save_cols)
         for o in (corruption_outcomes(t, pre_item) if depth == 0 else [])
     ]
     cid = spec.get("corruption")
@@ -2748,9 +2912,8 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
             for p in _cube_props(t, _cube(t)[cid], "x", "corruption")
             if p.code != "corruptnum"
         ]
-        vals.update(_rolls_from(cprops, given, used))
         cstate: dict = {}
-        corrupt_stats = _apply(t, cprops, vals, bdef, is_weapon, ilvl, cstate, pl)
+        corrupt_stats = added(hit, cprops, cstate, "corruption")
         if "sockets" in cstate:
             got = min(max(cstate["sockets"], 1), mxs) if mxs else 0
             if qname == "runeword":
@@ -2776,7 +2939,11 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
     stats = _stat_dict_merge(stats, corrupt_stats)
 
     # desecration (D288.1): a corrupted amulet's second outcome, from the top amulet corruption tier
-    desecrations = desecration_outcomes(t, pre_item) if depth == 0 else []
+    # (`stats` has the corruption's by now, at the rolls picked)
+    desecrations = [
+        fit_outcome(t, o, stats, code, ilvl, save_cols)
+        for o in (desecration_outcomes(t, pre_item) if depth == 0 else [])
+    ]
     did = spec.get("desecration")
     dprops: list = []
     if did is not None:
@@ -2785,11 +2952,10 @@ def plan(t: Tables, spec: dict, depth: int = 0) -> dict:
         if why:
             raise ForgeError(why)
         dprops = desecration_props(t, did)
-        vals.update(_rolls_from(dprops, given, used))
-        dstate: dict = {}
-        stats = _stat_dict_merge(
-            stats, _apply(t, dprops, vals, bdef, is_weapon, ilvl, dstate, pl)
-        )
+        hit = next((o for o in desecrations if o["id"] == did), {})
+        if hit.get("blocked"):
+            raise ForgeError(f"that desecration cannot be added: {hit['result']}")
+        stats = _stat_dict_merge(stats, added(hit, dprops, {}, "desecration"))
         norm["desecration"] = did
     if vals:
         norm["rolls"] = {k: v for k, v in vals.items()}

@@ -1559,14 +1559,49 @@ def plan(
         else fg.kept_corruption_outcomes(t, probe)
     )
 
-    def fits(o: dict) -> dict:  # marked when its stats do not fit beside the item's own
-        return fg.mark_blocked(
-            t, o, stats_now, probe["code"], dec.ilvl, dec.cols, throw
-        )
+    def fits(o: dict, stats: dict) -> dict:  # blocked, or its rolls cut to what fits
+        return fg.fit_outcome(t, o, stats, probe["code"], dec.ilvl, dec.cols, throw)
 
     if view:
-        corr_outs = [fits(o) for o in corr_outs]
-    new_props: list = [p for st in up_steps for p in st["props"]]
+        corr_outs = [fits(o, stats_now) for o in corr_outs]
+    new_props: list = []
+    new_rolls: dict = {}
+    rr = changes.get("reroll")
+
+    def add_props(props: list, hit: dict | None = None, what: str = "") -> None:
+        """Add properties to the item with their rolls: asked, rolled again, or the best. `hit`: the picked
+        outcome they are of (from `fits`), whose rolls stop at what the item's save holds."""
+        shown = {r["key"]: r for r in (hit or {}).get("rolls") or []}
+        picked: dict = {}
+        for p in props:
+            if not p.rolls():
+                continue
+            if rr is True or (isinstance(rr, list) and p.key in rr):
+                r = shown.get(p.key) or {"min": p.lo, "max": p.hi}
+                picked[p.key] = rnd.randint(r["min"], r["max"])
+            if p.key in given:
+                v = fg._int_arg(given[p.key], f"roll {p.key}")
+                if not p.lo <= v <= p.hi:
+                    raise EditError(
+                        f"roll {p.key} ({p.code}): {v} is outside its range {p.lo}-{p.hi}"
+                    )
+                picked[p.key] = v
+        if hit is not None:
+            try:
+                auto, said = fg.fit_rolls(
+                    t, hit, props, picked, what, probe["code"], dec.ilvl, throw
+                )
+            except fg.ForgeError as e:
+                raise EditError(str(e)) from None
+            picked.update(auto)
+            notes.extend(said)
+        new_props.extend(props)
+        new_rolls.update(
+            {p.key: picked.get(p.key, p.perfect) for p in props if p.rolls()}
+        )
+
+    add_props([p for st in up_steps for p in st["props"]])
+    stats_then = stats_now  # the item's stats with the picked corruption's
     cid, did = changes.get("corrupt"), changes.get("desecrate")
     if cid is not None:
         cid = fg._int_arg(cid, "corrupt")
@@ -1580,18 +1615,32 @@ def plan(
                 else "no corruption outcome takes this item (CubeMain.txt)"
             )
         if not view:
-            hit = fits(hit)
+            hit = fits(hit, stats_now)
         if not hit["forgeable"]:
             if hit.get("blocked"):
                 raise EditError(f"that corruption cannot be added: {hit['result']}")
             raise EditError(
                 f"that corruption outcome is not made here: {hit.get('result')}"
             )
-        new_props += [
+        cprops = [
             p
             for p in fg._cube_props(t, fg._cube(t)[cid], "x", "corruption")
             if p.code != "corruptnum"
         ]
+        add_props(cprops, hit, "corruption")
+        cadd: dict = {}
+        for p in cprops:
+            p.stats(
+                t,
+                t.item(probe["code"]),
+                weapon,
+                new_rolls.get(p.key),
+                dec.ilvl,
+                cadd,
+                {},
+                throw,
+            )
+        stats_then = fg._stat_dict_merge(stats_now, cadd)
     des_why = fg.desecration_why(
         t,
         {
@@ -1605,7 +1654,12 @@ def plan(
         did = fg._int_arg(did, "desecrate")
         if des_why:
             raise EditError(des_why)
-        new_props += fg.desecration_props(t, did)
+        dprops = fg.desecration_props(t, did)
+        hit = next(o for o in fg.desecration_outcomes(t, probe) if o["id"] == did)
+        hit = fits(hit, stats_then)
+        if hit.get("blocked"):
+            raise EditError(f"that desecration cannot be added: {hit['result']}")
+        add_props(dprops, hit, "desecration")
     eff_code = up_steps[-1]["to"] if up_steps else dec.code
     # an enhanced-defense property the edit adds sets the base defense to max(defense + 1, maxac + 1)
     # (sub_6FD92CF0, see forge.defense_bumps): every roll in the base's range ends the same, so none is kept
@@ -1613,21 +1667,6 @@ def plan(
         dec.defense is not None and fg.defense_bumps(t, eff_code, new_props)
     )
     new_keys = [p.key for p in new_props if p.rolls()]
-    new_rolls: dict = {}
-    rr = changes.get("reroll")
-    for p in new_props:
-        if not p.rolls():
-            continue
-        v = p.perfect
-        if rr is True or (isinstance(rr, list) and p.key in rr):
-            v = rnd.randint(p.lo, p.hi)
-        if p.key in given:
-            v = fg._int_arg(given[p.key], f"roll {p.key}")
-            if not p.lo <= v <= p.hi:
-                raise EditError(
-                    f"roll {p.key} ({p.code}): {v} is outside its range {p.lo}-{p.hi}"
-                )
-        new_rolls[p.key] = v
     up_def = None
     if (
         up_steps and dec.defense is not None
@@ -2297,7 +2336,9 @@ def plan(
             **({"why": des_why} if des_why else {}),
         }
         if not desecrated_now:
-            options["desecrations"] = fg.desecration_outcomes(t, probe)
+            options["desecrations"] = [
+                fits(o, stats_then) for o in fg.desecration_outcomes(t, probe)
+            ]
             options["desecration_odds"] = fg.DESECRATION_ODDS
             options["desecration_success"] = fg.desecration_success()
     # roll views after the change

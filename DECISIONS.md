@@ -2,6 +2,16 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: desecrations and rolls stop at what the item's save holds
+
+- An amulet corrupted with Cannot Be Frozen was still offered the desecration with the same stat, which an item's save
+  holds once, and then refused it with an internal stat name. Desecrations now follow the rule of corruptions below,
+  checked on top of the corruption, also one made in the same change at the rolls picked.
+- Spellsteel's corruption with Requirements -50% to -25% fits its save only from -40%, but the default was -50%, so it
+  was refused unless a roll was given. An outcome is now offered over the rolls that fit. A roll left out takes the
+  best value the save holds, and a note says so. A value that was asked for is still refused rather than cut, with
+  the range that fits.
+
 ## Unreleased: a corruption the item's save cannot hold is not offered
 
 - Lightsabre already has Ignore Target's Defense, which an item's save holds once, but its corruption with the same
