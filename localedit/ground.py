@@ -458,12 +458,19 @@ _COUNT_SKIP = (
     "new",
     "fresh",
 )
-_AMOUNT = r"(\d+(?:,\d{3})+(?![\d.])|\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand|grand)?\b"
-_THOUSANDS = re.compile(
-    r"\d+(?:,\d{3})+"
-)  # "1,000,000": commas between groups of three digits
-_COMMA = r"(?<!\d),|,(?!\d{3}(?![\d.]))"  # a comma that splits a request (not one inside "1,000,000")
+_AMOUNT = r"(\d+(?:[.,]\d+)?)\s*(k|m|mil|mill|million|thousand|grand)?\b"
+_COMMA = r"(?<!\d),|,(?!\d{3}(?!\d))"  # a comma that splits a request (not one inside "1,000,000")
 _UNITS = r"(?:k|m|mil|mill|million|millions|thousand|grand)"
+# a number written in groups of three digits, one style of separator throughout (see plain_numbers)
+_GROUPED = re.compile(
+    r"(?<![\d.,'\u2019_])[1-9]\d{0,2}(?:"
+    r"(?:,\d{3})+"
+    r"|(?:['\u2019]\d{3})+"
+    r"|(?:\.\d{3}){2,}"
+    rf"|\.\d{{3}}(?!\.?\d|\s*{_UNITS}\b)"
+    r"|(?:[ \u00a0\u2009\u202f]\d{3})*[ \u00a0\u2009\u202f]000"
+    r")(?!\d)"
+)
 _WORD_AMOUNT = re.compile(
     r"\b(half\s+an?|quarter\s+of\s+an?|a\s+quarter|an?|one|two|three|four|five|six|seven|eight|nine|ten"
     r"|twenty|thirty|forty|fifty|hundred|(?:one|two|three|four|five|six|seven|eight|nine)\s+hundred"
@@ -499,9 +506,19 @@ def without_rolls(text: str) -> str:
     return _ROLL_GROUP.sub(" ", text)
 
 
+def plain_numbers(text: str) -> str:
+    """The text with every number written in groups of three digits as its bare digits: "1,000,000", "1'000'000",
+    "1.000.000" and "1 000 000" are all "1000000", whatever follows them. One ".ddd" group before a unit is a
+    decimal and stays ("1.250m"). Groups set apart by spaces are one number only when the last one is "000":
+    "2 500 gold" is left as it is on purpose, because terse requests write two numbers side by side ("lvl 90 200
+    vit")."""
+    return _GROUPED.sub(lambda m: re.sub(r"\D", "", m.group(0)), text)
+
+
 def number_words(text: str) -> str:
     """ "ten million" -> "10 million", "half a mil" -> "0.5 mil", "a million" -> "1 million": amounts written in
-    words, as digits (only before a word for thousands or millions)."""
+    words, as digits (only before a word for thousands or millions), and grouped numbers as bare digits
+    (plain_numbers)."""
 
     def digits(m):
         ws = m.group(1).split()
@@ -513,7 +530,9 @@ def number_words(text: str) -> str:
             return f"{_WORD_VALUE[ws[0]] * 100} "
         return f"{_WORD_VALUE[ws[0]]} "
 
-    return _WORD_AMOUNT.sub(digits, text.lower()).replace("millions", "million")
+    return _WORD_AMOUNT.sub(digits, plain_numbers(text).lower()).replace(
+        "millions", "million"
+    )
 
 
 WAYPOINT_WORDS = ("waypoint", "waypoints", "wp", "wps")
@@ -792,10 +811,7 @@ def amounts(text: str) -> list[int]:
         "million": 1e6,
     }
     return [
-        int(
-            float(n.replace(",", "" if _THOUSANDS.fullmatch(n) else "."))
-            * mult.get(u or "", 1)
-        )
+        int(float(n.replace(",", ".")) * mult.get(u or "", 1))
         for n, u in re.findall(_AMOUNT, number_words(text))
     ]
 
@@ -1099,18 +1115,15 @@ def torch_class(request: str) -> tuple[str | None, str]:
 
 def _gold_pairs(raw: str, chars: list[dict]) -> list[tuple[str, int]]:
     """(character, amount) for a request that gives each character it names an amount of its own, the name
-    first ("my sorc 2m and my barb 1m") or the amount first ("2m for my sorc, 1m for my barb")."""
-    ws = re.findall(r"\d+(?:,\d{3})+(?![\d.])\w*|[\w'.]+", normalize_apostrophes(raw))
+    first ("my sorc 2m and my barb 1m") or the amount first ("2m for my sorc, 1m for my barb"). `raw` has been
+    through number_words. An amount is a word of its own, without the period that ends a sentence."""
+    ws = re.findall(r"\d+(?:[.,]\d+)?\w*|[\w'.]+", normalize_apostrophes(raw))
 
     def read(order):
         got, cur = {}, None
         for w in order:
             who = _named_characters(tokens(w), chars)
-            amt = (
-                amounts(w)
-                if re.fullmatch(rf"\d+(?:(?:,\d{{3}})+|[.,]\d+)?{_UNITS}?", w)
-                else []
-            )
+            amt = amounts(w) if re.fullmatch(rf"\d+(?:[.,]\d+)?{_UNITS}?", w) else []
             if len(who) == 1:
                 cur = who[0]
             elif amt and (amt[0] >= 1000) and cur and cur not in got:

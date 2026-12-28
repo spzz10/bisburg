@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## Unreleased: a gold amount in groups of three digits is read as that amount
+
+- "Set my gold to 1,000,000." was not read as a million because of the period that ends the sentence, and
+  "1 000 000", "1.000.000" and "1'000'000" were read as several numbers or a small one. One rule now turns a number
+  written in groups of three digits into its bare digits before any amount is read, whatever follows it. A single
+  ".ddd" group before a unit stays a decimal: "1.250m" is 1,250,000 and "10.000 gold" is 10,000.
+- Groups set apart by spaces are one number only when the last is "000". "2 500 gold" is left as two numbers on
+  purpose: terse requests write two numbers side by side ("lvl 90 200 vit").
+
 ## Unreleased: desecrations and rolls stop at what the item's save holds
 
 - An amulet corrupted with Cannot Be Frozen was still offered the desecration with the same stat, which an item's save
