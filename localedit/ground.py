@@ -2667,13 +2667,13 @@ def ground(
                 covered = {n for x in keep for n in skill_nicknames(x["skill"])} | {
                     fold(x["skill"]) for x in keep
                 }
-                free = [
+                unread = [
                     t
                     for t in dict.fromkeys(fold(request).split())
                     if t not in covered
                     and any(t in nicks for nicks in SKILL_ALIASES.values())
                 ]
-                for t, x in zip(free, gone):
+                for t, x in zip(unread, gone):
                     keep.append({"skill": t, "points": x["points"]})
                     notes.append(f"skills: {t!r} from the request")
                 cmd["skills"] = keep
