@@ -1326,23 +1326,14 @@ def _runeword_fits_cols(
         if not p.rolls():
             continue
         if any(f in (12, 25, 36) for f, _, _ in p.funcs):
-            fitting = [
-                v
-                for v in range(p.lo, p.hi + 1)
-                if forge._adds_fit(
-                    t,
-                    rw_held,
-                    itemedit._contrib(t, p, bdef, weapon, v, ilvl, throw),
-                    cols,
-                )
-            ]
-            if not fitting:
+            v = min(p.hi, max(p.lo, p.perfect))
+            if not forge._adds_fit(
+                t,
+                rw_held,
+                itemedit._contrib(t, p, bdef, weapon, v, ilvl, throw),
+                cols,
+            ):
                 return False
-            v = (
-                p.perfect
-                if p.perfect in fitting
-                else min(fitting, key=lambda x: abs(x - p.perfect))
-            )
         else:
             bounds = itemedit._roll_bounds(t, p, rw_held, code, ilvl, cols, throw)
             if bounds is None:
@@ -1705,7 +1696,9 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             )
         else:
             opts = _choice_options(t, r)
-        if opts:
+        if opts is not None:
+            if not opts:
+                continue
             entry["choice"] = True
             entry["choices"] = opts
         rolls.append(entry)

@@ -573,6 +573,7 @@ class _WidthTables:
                 "val1": "2",
             },
             "randskill": {"func1": "12", "stat1": "item_singleskill"},
+            "skill": {"func1": "22", "stat1": "item_singleskill"},
         }
         self.uniques = [{"prop1": "vit", "min1": "10", "max1": "20"}]
         self.sets: list[dict] = []
@@ -678,6 +679,19 @@ class SaveWidthFiltering(unittest.TestCase):
             _rw_row("Shadowed", ("r03", "r04"), [("vit", "", "5", "10")]),
             _rw_row("Big Fire", ("r05", "r06"), [("fire-max", "", "1250", "1250")]),
             _rw_row("Over Roll", ("r07", "r08"), [("vit", "", "250", "300")]),
+            # choice roll 10..12 with p.perfect=12: lower choices (10, 11) fit cols=2,
+            # but fixed +6 to skill 12 makes p.perfect=12 overflow 3-bit cols=2 (6+3=9>7)
+            _rw_row(
+                "Choice Over Perfect",
+                ("r09", "r10"),
+                [("skill", "12", "6", "6"), ("randskill", "3", "10", "12")],
+            ),
+            # same range with fixed +6 on skill 10 instead: p.perfect=12 fits cols=2
+            _rw_row(
+                "Choice Fits",
+                ("r11", "r12"),
+                [("skill", "10", "6", "6"), ("randskill", "3", "10", "12")],
+            ),
         ]
 
     def test_runewords_filters_by_cols_and_does_not_fall_through_duplicate_runes(self):
@@ -686,10 +700,18 @@ class SaveWidthFiltering(unittest.TestCase):
         names_cols0 = [r["name"] for r in charview._runewords(t, "swd", 4, cols=0)]
         names_none = [r["name"] for r in charview._runewords(t, "swd", 4)]
 
-        self.assertEqual(names_cols2, ["Good Word", "Partial Roll"])
+        self.assertEqual(names_cols2, ["Good Word", "Partial Roll", "Choice Fits"])
         self.assertEqual(
             names_cols0,
-            ["Good Word", "Partial Roll", "Neg Life", "Big Fire", "Over Roll"],
+            [
+                "Good Word",
+                "Partial Roll",
+                "Neg Life",
+                "Big Fire",
+                "Over Roll",
+                "Choice Over Perfect",
+                "Choice Fits",
+            ],
         )
         self.assertEqual(names_none, names_cols0)
 
@@ -762,10 +784,12 @@ class SaveWidthFiltering(unittest.TestCase):
             o_m104 = charview.item_options(mgr, "Hero", "m104", merc=True)
 
         self.assertEqual(
-            [r["name"] for r in o_c101["runewords"]], ["Good Word", "Partial Roll"]
+            [r["name"] for r in o_c101["runewords"]],
+            ["Good Word", "Partial Roll", "Choice Fits"],
         )
         self.assertEqual(
-            [r["name"] for r in o_m101["runewords"]], ["Good Word", "Partial Roll"]
+            [r["name"] for r in o_m101["runewords"]],
+            ["Good Word", "Partial Roll", "Choice Fits"],
         )
         expected_104 = [
             "Good Word",
@@ -773,6 +797,8 @@ class SaveWidthFiltering(unittest.TestCase):
             "Neg Life",
             "Big Fire",
             "Over Roll",
+            "Choice Over Perfect",
+            "Choice Fits",
         ]
         self.assertEqual([r["name"] for r in o_c104["runewords"]], expected_104)
         self.assertEqual([r["name"] for r in o_m104["runewords"]], expected_104)
@@ -886,6 +912,86 @@ class SaveWidthFiltering(unittest.TestCase):
         self.assertEqual(
             [c["value"] for c in o_104["rolls"][0]["choices"]],
             [0, 1, 2, 3, 4, 5, 6],
+        )
+
+    def test_item_options_omits_choice_roll_when_no_option_fits_cols(self):
+        t = _WidthTables()
+        # Every option in 10..12 adds +3 on top of held +6 -> 9 overflows 3-bit cols=2 (0..7)
+        skill_prop = forge.Prop(t, "randskill", "3", 10, 12, "u2", "Test")
+        skill_roll = itemedit.Roll(
+            key="u2",
+            source="Test",
+            prop=skill_prop,
+            list="main",
+            value=11,
+            old={(107, 11): 3},
+        )
+        recs = [
+            itemedit.Record([[107, 10, 6]]),
+            itemedit.Record([[107, 11, 9]]),  # 9 - 3 (roll.old) = 6 held
+            itemedit.Record([[107, 12, 6]]),
+        ]
+        it_101 = SimpleNamespace(
+            key="s101",
+            dec=SimpleNamespace(
+                code="swd", cols=2, ilvl=85, main=recs, bonus=[], rw=None
+            ),
+        )
+        it_104 = SimpleNamespace(
+            key="s104",
+            dec=SimpleNamespace(
+                code="swd", cols=0, ilvl=85, main=recs, bonus=[], rw=None
+            ),
+        )
+
+        class _AllOverflowMgr:
+            tables = t
+
+            def _owner(self, owner: str):
+                obj = SimpleNamespace(merc_items=None)
+                return None, obj, [it_101, it_104], None
+
+            def _find(self, pool, key: str):
+                for it in pool:
+                    if it.key == key:
+                        return it
+                raise Refused(f"no item {key}")
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                return {
+                    "key": args["key"],
+                    "options": {},
+                    "rolls": [
+                        {
+                            "key": "u2",
+                            "list": "main",
+                            "source": "Test",
+                            "property": "randskill",
+                            "min": 10,
+                            "max": 12,
+                            "value": 11,
+                            "line": "+3 to SkillEleven",
+                            "editable": True,
+                            "choice": True,
+                        }
+                    ],
+                    "before": {"code": "swd", "location": "inventory"},
+                }
+
+        mgr = _AllOverflowMgr()
+        reading = itemedit.Reading(itemedit.Source({}), [skill_roll], 0)
+        with (
+            mock.patch.object(itemedit, "decode", side_effect=lambda it, tbl: it.dec),
+            mock.patch.object(itemedit, "read_rolls", return_value=reading),
+        ):
+            o_101 = charview.item_options(mgr, "Hero", "s101")
+            o_104 = charview.item_options(mgr, "Hero", "s104")
+
+        self.assertEqual(o_101["rolls"], [])
+        self.assertEqual(
+            [c["value"] for c in o_104["rolls"][0]["choices"]],
+            [10, 11, 12],
         )
 
 
