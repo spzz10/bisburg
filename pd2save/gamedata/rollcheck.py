@@ -84,34 +84,84 @@ def _list_fitting_rolls(
         return None
     cols = column_set(ITEM_VERSION)
     weapon = t.is_type(code, "weap")
-    held: dict = {}
+    base_held: dict = {}
+    rolling: list = []
     for p in props:
-        if not p.rolls() and not ie._state_only(p):
-            p.stats(t, bdef, weapon, None, ilvl, held, {})
-    if not fg._adds_fit(t, {}, held, cols):
-        return None
-    rolls: dict = {}
-    varies = False
-    for p in props:
-        if not p.rolls() or ie._state_only(p):
+        if ie._state_only(p):
             continue
-        if any(f in (12, 25, 36) for f, _, _ in p.funcs):
-            contrib = ie._contrib(t, p, bdef, weapon, p.perfect, ilvl)
-            if not fg._adds_fit(t, held, contrib, cols):
+        if p.rolls():
+            rolling.append(p)
+        else:
+            p.stats(t, bdef, weapon, None, ilvl, base_held, {})
+
+    def _is_choice(p) -> bool:
+        return any(f in (12, 25, 36) for f, _, _ in p.funcs)
+
+    shared_keys: set[str] = set()
+    if len(rolling) > 1:
+        keys_by_prop: dict[str, set] = {}
+        key_counts: dict = {}
+        for p in rolling:
+            ks = set(ie._contrib(t, p, bdef, weapon, p.lo, ilvl)) | set(
+                ie._contrib(t, p, bdef, weapon, p.hi, ilvl)
+            )
+            keys_by_prop[p.key] = ks
+            for k in ks:
+                key_counts[k] = key_counts.get(k, 0) + 1
+        shared_keys = {
+            p.key
+            for p in rolling
+            if not _is_choice(p) and any(key_counts[k] > 1 for k in keys_by_prop[p.key])
+        }
+
+    def _fit_pass(prefer_worst: bool) -> tuple[dict, int] | None:
+        held = dict(base_held)
+        rolls: dict = {}
+        varying = 0
+        for p in rolling:
+            if _is_choice(p):
+                contrib = ie._contrib(t, p, bdef, weapon, p.perfect, ilvl)
+                if not fg._adds_fit(t, held, contrib, cols):
+                    found = None
+                    for cand in range(p.lo, p.hi + 1):
+                        c = ie._contrib(t, p, bdef, weapon, cand, ilvl)
+                        if fg._adds_fit(t, held, c, cols):
+                            found = (cand, c)
+                            break
+                    if found is None:
+                        return None
+                    rolls[p.key], contrib = found
+                for k, val in contrib.items():
+                    held[k] = held.get(k, 0) + val
+                continue
+            b = ie._roll_bounds(t, p, held, code, ilvl, cols)
+            if b is None:
                 return None
-            for k, val in contrib.items():
+            target = (
+                (p.lo if p.perfect == p.hi else p.hi)
+                if prefer_worst and p.key in shared_keys
+                else p.perfect
+            )
+            v = min(b[1], max(b[0], target))
+            if v == 0 and b[0] != b[1]:
+                v = b[1] if b[1] != 0 else b[0]
+            rolls[p.key] = v
+            if b[0] != b[1]:
+                varying += 1
+            for k, val in ie._contrib(t, p, bdef, weapon, v, ilvl).items():
                 held[k] = held.get(k, 0) + val
-            continue
-        b = ie._roll_bounds(t, p, held, code, ilvl, cols)
-        if b is None:
+        if not fg._adds_fit(t, {}, held, cols):
             return None
-        v = min(b[1], max(b[0], p.perfect))
-        rolls[p.key] = v
-        if b[0] != b[1]:
-            varies = True
-        for k, val in ie._contrib(t, p, bdef, weapon, v, ilvl).items():
-            held[k] = held.get(k, 0) + val
-    return rolls, varies
+        return rolls, varying
+
+    best: tuple[dict, int] | None = None
+    for prefer_worst in (True, False) if shared_keys else (False,):
+        got = _fit_pass(prefer_worst)
+        if got is not None and (best is None or got[1] > best[1]):
+            best = got
+    if best is None:
+        return None
+    return best[0], best[1] > 0
 
 
 def _fitting_rolls(t: Tables, spec: dict) -> dict | None:
@@ -172,13 +222,18 @@ def _rw_versions(t: Tables) -> dict:
     return out
 
 
-def _rw_base(t: Tables, idx: int) -> str | None:
+def _rw_base(
+    t: Tables, idx: int, cands: list[str] | None = None, rows: dict | None = None
+) -> str | None:
     """A base the game makes the runeword of row `idx` in (the first of the runeword page's candidates): its rolls
     do not depend on which one."""
     r = t.runes[idx]
     runes = fg.runes_of(r)
-    rows = RW.by_runes(t)
-    for code in RW.candidate_bases(t):
+    if cands is None:
+        cands = RW.candidate_bases(t)
+    if rows is None:
+        rows = RW.by_runes(t)
+    for code in cands:
         if (
             fg.runeword_bases_ok(t, r, code)
             and RW.socket_level(t, code, len(runes)) is not None
@@ -225,10 +280,12 @@ def index(t: Tables) -> dict:
                 "slug": e["slug"],
             }
         )
+    rw_cands = RW.candidate_bases(t)
+    rw_rows = RW.by_runes(t)
     for s, rows in _rw_versions(t).items():
         many = len(rows) > 1
         for n, idx in enumerate(rows, 1):
-            code = _rw_base(t, idx)
+            code = _rw_base(t, idx, rw_cands, rw_rows)
             if code is None:
                 continue
             r = t.runes[idx]
@@ -309,7 +366,7 @@ def _find(t: Tables, ref: str) -> tuple[dict, dict]:
             "versions": len(rows),
             "base": clean(t.item_name(code)),
         },
-        {"quality": "runeword", "id": idx, "base": code},
+        {"quality": "runeword", "id": idx, "base": code, "automagic": 0},
     )
 
 
