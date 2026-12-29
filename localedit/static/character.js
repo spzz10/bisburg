@@ -1274,18 +1274,55 @@ const CV = (() => {
     let dsel = null; const dbox = h("div", { class: "ed-rolls" });
     if (des.length && (o.desecration_can || o.desecration_after_corrupt)) {
       const later = !o.desecration_can;   // only while a corruption is picked above
-      dsel = draft(h("select", { "aria-label": "Desecration" }, h("option", { value: "", text: "Not desecrated" }),
-        des.map((d) => h("option", { value: String(d.id), text: `${d.lines.map(clean).join("; ") || "nothing extra"}${d.chance != null ? ` (${d.chance}%)` : ""}` }))), `${dp}:des`, "");
+      const desOpts = (list) => [
+        h("option", { value: "", text: "Not desecrated" }),
+        ...list.map((d) => h("option", { value: String(d.id), text: `${d.lines.map(clean).join("; ") || "nothing extra"}${d.chance != null ? ` (${d.chance}%)` : ""}` })),
+      ];
+      const activeDes = () => {
+        const c = csel && csel.value !== "" ? activeCor().find((x) => String(x.id) === csel.value) : null;
+        return (c && c.desecrations) || des;
+      };
+      dsel = draft(h("select", { "aria-label": "Desecration" }, desOpts(des)), `${dp}:des`, "");
       dsel.addEventListener("change", () => {
-        const d = des.find((x) => String(x.id) === dsel.value);
+        const d = activeDes().find((x) => String(x.id) === dsel.value);
         din = d ? outcomeInputs(d.rolls, `${dp}:des:${d.id}`) : [];
         dbox.replaceChildren(...outcomeRows(din));
         syncDef();
       });
       if (later) {
         const sync = () => {
+          const prev = dsel.value;
           dsel.disabled = !csel || csel.value === "";
-          if (dsel.disabled && dsel.value !== "") { dsel.value = ""; dsel.dispatchEvent(new Event("change")); }
+          const list = activeDes();
+          dsel.replaceChildren(...desOpts(list));
+          const match = !dsel.disabled && prev !== "" ? list.find((x) => String(x.id) === prev) : null;
+          if (match) {
+            dsel.value = prev;
+            const nextRolls = match.rolls || [];
+            const changed = din.length !== nextRolls.length || din.some(({ r }, i) => {
+              const nr = nextRolls[i];
+              return r.key !== nr.key || r.min !== nr.min || r.max !== nr.max || bestOf(r) !== bestOf(nr) || clean(r.line) !== clean(nr.line);
+            });
+            if (changed) {
+              const prevByKey = new Map(din.map(({ r, inp }) => [r.key, inp]));
+              din = outcomeInputs(nextRolls, `${dp}:des:${match.id}`);
+              for (const { r: nr, inp } of din) {
+                const oldInp = prevByKey.get(nr.key);
+                if (oldInp && oldInp.value !== oldInp.dataset.base) {
+                  const raw = oldInp.value.trim();
+                  const n = raw !== "" ? Number(raw) : NaN;
+                  if (Number.isInteger(n)) inp.value = String(Math.max(nr.min, Math.min(nr.max, n)));
+                }
+              }
+              dbox.replaceChildren(...outcomeRows(din));
+              syncDef();
+            }
+          } else {
+            dsel.value = "";
+            din = [];
+            dbox.replaceChildren();
+            syncDef();
+          }
         };
         if (csel) csel.addEventListener("change", sync);
         sync();

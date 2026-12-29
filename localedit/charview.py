@@ -16,16 +16,19 @@ from __future__ import annotations
 import json
 import re
 
-from pd2save import forge, merc as mercmod, sheet as sheetmod, tooltip
+from pd2save import forge, itemedit, merc as mercmod, sheet as sheetmod, tooltip
 from pd2save.d2s import QUEST_NAMES, Character
 from pd2save.gamedata import items as gitems
 from pd2save.gamedata.common import num
 from pd2save.items import (
     EQUIP_SLOTS,
+    ITEM_VERSION,
     MODE_BELT,
     MODE_EQUIPPED,
     MODE_STORED,
     PAGE_INVENTORY,
+    column_set,
+    stat_id_bits,
 )
 from pd2save.ops import (
     HC_SHARED,
@@ -1326,6 +1329,19 @@ def _corruptions_view(every) -> list[dict]:
     return out
 
 
+def _desecration_views(every) -> list[dict]:
+    return [
+        {
+            "id": d["id"],
+            "chance": d.get("chance"),
+            "lines": [tooltip.clean(x) for x in d.get("lines") or []],
+            "rolls": _outcome_rolls_view(d.get("rolls")),
+        }
+        for d in every or []
+        if d.get("forgeable")
+    ]
+
+
 def _choice_options(t, r: dict) -> list[dict] | None:
     if not r.get("choice"):
         return None
@@ -1451,21 +1467,72 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
     ):  # amulets only: pd2save offers it for a corrupted amulet, or one corrupted in the same change
         can = bool(o["desecration"].get("can"))
         des = {
-            "desecrations": [
-                {
-                    "id": d["id"],
-                    "chance": d.get("chance"),
-                    "lines": [tooltip.clean(x) for x in d.get("lines") or []],
-                    "rolls": _outcome_rolls_view(d.get("rolls")),
-                }
-                for d in o.get("desecrations") or []
-                if d.get("forgeable")
-            ],
+            "desecrations": _desecration_views(o.get("desecrations")),
             "desecration_can": can,
             "desecration_why": o["desecration"].get("why"),
             "desecration_after_corrupt": not can and "corruptions" in o,
             "desecration_odds": o.get("desecration_odds"),
         }
+        if (
+            not can
+            and des["desecration_after_corrupt"]
+            and outs
+            and des["desecrations"]
+            and getattr(mgr, "tables", None) is not None
+        ):
+            _, obj, items, _ = mgr._owner(owner)
+            pool = (obj.merc_items.items if obj.merc_items else []) if merc else items
+            it = mgr._find(pool, key)
+            t = mgr.tables
+            dec = itemedit.decode(it, t)
+            stats_now = itemedit.stat_dict(dec.main)
+            probe = itemedit.corruption_probe(t, dec)
+            throw = itemedit._throw(dec, t)
+            cols = (
+                itemedit._fit_cols(dec)
+                if hasattr(itemedit, "_fit_cols")
+                else (
+                    column_set(ITEM_VERSION)
+                    if column_set(dec.version) == 3
+                    and stat_id_bits(dec.version) == stat_id_bits(ITEM_VERSION)
+                    else dec.cols
+                )
+            )
+            raw_des = forge.desecration_outcomes(t, probe)
+            bdef, is_weap = t.item(dec.code), t.is_type(dec.code, "weap")
+            for c in outs:
+                roll_vals = {
+                    r["key"]: (
+                        r["perfect_value"]
+                        if r.get("perfect_value") is not None
+                        else r.get("max")
+                    )
+                    for r in c.get("rolls") or []
+                    if r.get("key") is not None
+                }
+                cadd: dict = {}
+                for p in forge._outcome_props(t, c["id"]):
+                    p.stats(
+                        t,
+                        bdef,
+                        is_weap,
+                        roll_vals.get(p.key),
+                        dec.ilvl,
+                        cadd,
+                        {},
+                        throw,
+                    )
+                merged = forge._stat_dict_merge(stats_now, cadd)
+                fitted_des = _desecration_views(
+                    [
+                        forge.fit_outcome(
+                            t, dict(d), merged, dec.code, dec.ilvl, cols, throw
+                        )
+                        for d in raw_des
+                    ]
+                )
+                if fitted_des != des["desecrations"]:
+                    c["desecrations"] = fitted_des
     rn = o.get("rare_name") or {}
     rolls = []
     for r in pv.get("rolls") or []:
