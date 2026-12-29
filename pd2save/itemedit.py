@@ -731,6 +731,28 @@ def _contrib(
     return {k: x for k, x in out.items() if x}
 
 
+def _over_width_line(t: Tables, stats: dict, cols: int) -> str | None:
+    """The item lines of the stats in `stats` that do not fit their save field, or None when all fit."""
+    over = {k[0] for k, v in stats.items() if not fg._adds_fit(t, {}, {k: v}, cols)}
+    if not over:
+        return None
+    lines = (
+        tooltip.stat_line_info(  # all the stats, so min and max damage stay one line
+            t,
+            [
+                {
+                    "id": sid,
+                    "stat": t.stat(sid).name,
+                    "value": v,
+                    "param": param if t.stat(sid).param_bits else None,
+                }
+                for (sid, param), v in stats.items()
+            ],
+        )
+    )
+    return "; ".join(s for s, ids, _ in lines if ids & over) or "what it adds"
+
+
 def _throw(dec: "Decoded", t: Tables) -> bool:
     """Whether the item's min/max damage rolls come with their throw-damage copies 159/160, as the game's
     funcs 5 and 6 add them (D804.2), or were saved without them (forge.throw_saved, D691.7)."""
@@ -2369,6 +2391,11 @@ def plan(
             rw_rolls[p.key] = v
             rw_held = fg._stat_dict_merge(
                 rw_held, _contrib(t, p, bdef, weapon, v, dec.ilvl, throw)
+            )
+        line = _over_width_line(t, rw_held, dec.cols)
+        if line is not None:
+            raise EditError(
+                f"{rw_name} cannot be made in this item: {line} is more than this item's save format can hold"
             )
         new_keys += [p.key for p in rw_props if p.rolls()]
 
