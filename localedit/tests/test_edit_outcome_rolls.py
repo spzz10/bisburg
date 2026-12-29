@@ -11,7 +11,7 @@ from unittest import mock
 
 from localedit import charview
 from localedit.resolve import _outcome_lines
-from pd2save import forge, tooltip
+from pd2save import forge, itemedit, tooltip
 from pd2save.ops import Refused
 
 _STATS = [
@@ -556,6 +556,336 @@ class PendingWords(unittest.TestCase):
             ),
             "Change Templar Coat (inventory of Hero): upgraded to Sacred Armor, "
             "corrupted, +10% Enhanced Defense, ethereal",
+        )
+
+
+class _WidthTables:
+    """Stand-in tables with distinct format-101 (cols=2) and format-104 (cols=0) save widths."""
+
+    def __init__(self, runes: list[dict] | None = None) -> None:
+        self.properties = {
+            "hp": {"func1": "1", "stat1": "maxhp"},
+            "fire-max": {"func1": "1", "stat1": "firemaxdam"},
+            "vit": {"func1": "1", "stat1": "vitality"},
+            "randclassskill": {
+                "func1": "36",
+                "stat1": "item_addclassskills",
+                "val1": "2",
+            },
+            "randskill": {"func1": "12", "stat1": "item_singleskill"},
+        }
+        self.uniques = [{"prop1": "vit", "min1": "10", "max1": "20"}]
+        self.sets: list[dict] = []
+        self.runes = list(runes or [])
+        self.magic_prefixes: list[dict] = []
+        self.magic_suffixes: list[dict] = []
+        self.type_row: dict = {}
+        self.strings: dict[str, str] = {}
+        self.gems: dict = {}
+        self.skills = {
+            10: {"skill": "SkillTen"},
+            11: {"skill": "SkillEleven"},
+            12: {"skill": "SkillTwelve"},
+        }
+        self._stats = [
+            # cols=2: 9-bit add=32 (-32..479); cols=0: 12-bit add=500 (-500..3595)
+            SimpleNamespace(
+                id=7,
+                name="maxhp",
+                param_bits=0,
+                sets={0: (12, 500, 0), 2: (9, 32, 0)},
+            ),
+            # cols=2: 10-bit add=0 (0..1023); cols=0: 14-bit add=0 (0..16383)
+            SimpleNamespace(
+                id=49,
+                name="firemaxdam",
+                param_bits=0,
+                sets={0: (14, 0, 0), 2: (10, 0, 0)},
+            ),
+            # cols=2: 8-bit add=32 (-32..223); cols=0: 11-bit add=500 (-500..1547)
+            SimpleNamespace(
+                id=3,
+                name="vitality",
+                param_bits=0,
+                sets={0: (11, 500, 0), 2: (8, 32, 0)},
+            ),
+            # cols=2: 3-bit add=0 (0..7); cols=0: 4-bit add=0 (0..15)
+            SimpleNamespace(
+                id=83,
+                name="item_addclassskills",
+                param_bits=3,
+                sets={0: (4, 0, 3), 2: (3, 0, 3)},
+            ),
+            # cols=2: 3-bit add=0 (0..7); cols=0: 4-bit add=0 (0..15)
+            SimpleNamespace(
+                id=107,
+                name="item_singleskill",
+                param_bits=9,
+                sets={0: (4, 0, 9), 2: (3, 0, 9)},
+            ),
+        ]
+
+    def stat(self, k):
+        if isinstance(k, int):
+            return next((s for s in self._stats if s.id == k), None)
+        return next((s for s in self._stats if s.name == k), None)
+
+    def item(self, code):
+        return None
+
+    def item_name(self, code):
+        return code
+
+    def skill_name(self, sid: int) -> str:
+        return (self.skills.get(sid) or {}).get("skill", "")
+
+    def is_type(self, code, ty) -> bool:
+        return code == "swd" and ty in ("swor", "weap")
+
+    def runeword_save_id(self, row: dict) -> int:
+        return 1
+
+
+def _rw_row(
+    name: str,
+    runes: tuple[str, ...],
+    props: list[tuple[str, str, str, str]],
+) -> dict:
+    row = {
+        "Name": name,
+        "Rune Name": name,
+        "complete": "1",
+        "itype1": "swor",
+    }
+    for i, rc in enumerate(runes, 1):
+        row[f"Rune{i}"] = rc
+    for i, (code, par, lo, hi) in enumerate(props, 1):
+        row[f"T1Code{i}"] = code
+        row[f"T1Param{i}"] = par
+        row[f"T1Min{i}"] = lo
+        row[f"T1Max{i}"] = hi
+    return row
+
+
+class SaveWidthFiltering(unittest.TestCase):
+    def _sample_runes(self) -> list[dict]:
+        return [
+            _rw_row("Good Word", ("r01", "r02"), [("vit", "", "10", "20")]),
+            _rw_row("Partial Roll", ("r01", "r03"), [("vit", "", "200", "250")]),
+            _rw_row("Neg Life", ("r03", "r04"), [("hp", "", "-50", "-50")]),
+            # duplicate runes after Neg Life: game always takes the first row (Neg Life),
+            # so Shadowed must never be offered even when Neg Life is filtered out by cols=2
+            _rw_row("Shadowed", ("r03", "r04"), [("vit", "", "5", "10")]),
+            _rw_row("Big Fire", ("r05", "r06"), [("fire-max", "", "1250", "1250")]),
+            _rw_row("Over Roll", ("r07", "r08"), [("vit", "", "250", "300")]),
+        ]
+
+    def test_runewords_filters_by_cols_and_does_not_fall_through_duplicate_runes(self):
+        t = _WidthTables(self._sample_runes())
+        names_cols2 = [r["name"] for r in charview._runewords(t, "swd", 4, cols=2)]
+        names_cols0 = [r["name"] for r in charview._runewords(t, "swd", 4, cols=0)]
+        names_none = [r["name"] for r in charview._runewords(t, "swd", 4)]
+
+        self.assertEqual(names_cols2, ["Good Word", "Partial Roll"])
+        self.assertEqual(
+            names_cols0,
+            ["Good Word", "Partial Roll", "Neg Life", "Big Fire", "Over Roll"],
+        )
+        self.assertEqual(names_none, names_cols0)
+
+    def test_item_options_filters_runewords_by_item_cols_for_char_and_merc(self):
+        t = _WidthTables(self._sample_runes())
+        char_101 = SimpleNamespace(
+            key="c101",
+            dec=SimpleNamespace(
+                code="swd", cols=2, ilvl=85, main=[], bonus=[], rw=None
+            ),
+        )
+        char_104 = SimpleNamespace(
+            key="c104",
+            dec=SimpleNamespace(
+                code="swd", cols=0, ilvl=85, main=[], bonus=[], rw=None
+            ),
+        )
+        merc_101 = SimpleNamespace(
+            key="m101",
+            dec=SimpleNamespace(
+                code="swd", cols=2, ilvl=85, main=[], bonus=[], rw=None
+            ),
+        )
+        merc_104 = SimpleNamespace(
+            key="m104",
+            dec=SimpleNamespace(
+                code="swd", cols=0, ilvl=85, main=[], bonus=[], rw=None
+            ),
+        )
+
+        class _SocketMgr:
+            tables = t
+
+            def _owner(self, owner: str):
+                obj = SimpleNamespace(
+                    merc_items=SimpleNamespace(items=[merc_101, merc_104])
+                )
+                return None, obj, [char_101, char_104], None
+
+            def _find(self, pool, key: str):
+                for it in pool:
+                    if it.key == key:
+                        return it
+                raise Refused(f"no item {key}")
+
+            def run(self, cmd: str, args: dict) -> dict:
+                if cmd == "items":
+                    return {"items": []}
+                assert cmd == "item_edit_preview", cmd
+                return {
+                    "key": args["key"],
+                    "options": {
+                        "sockets": {"changeable": True, "max": 4, "current": 4}
+                    },
+                    "rolls": [],
+                    "before": {
+                        "code": "swd",
+                        "quality": "normal",
+                        "runeword": False,
+                        "socketed": [],
+                        "location": "inventory",
+                    },
+                }
+
+        mgr = _SocketMgr()
+        with mock.patch.object(itemedit, "decode", side_effect=lambda it, tbl: it.dec):
+            o_c101 = charview.item_options(mgr, "Hero", "c101", merc=False)
+            o_c104 = charview.item_options(mgr, "Hero", "c104", merc=False)
+            o_m101 = charview.item_options(mgr, "Hero", "m101", merc=True)
+            o_m104 = charview.item_options(mgr, "Hero", "m104", merc=True)
+
+        self.assertEqual(
+            [r["name"] for r in o_c101["runewords"]], ["Good Word", "Partial Roll"]
+        )
+        self.assertEqual(
+            [r["name"] for r in o_m101["runewords"]], ["Good Word", "Partial Roll"]
+        )
+        expected_104 = [
+            "Good Word",
+            "Partial Roll",
+            "Neg Life",
+            "Big Fire",
+            "Over Roll",
+        ]
+        self.assertEqual([r["name"] for r in o_c104["runewords"]], expected_104)
+        self.assertEqual([r["name"] for r in o_m104["runewords"]], expected_104)
+
+    def test_choice_options_and_item_options_omit_overflowing_choices(self):
+        t = _WidthTables()
+        # Direct _choice_options check for a func-12 random skill roll (+3 to skill 10..12)
+        skill_prop = forge.Prop(t, "randskill", "3", 10, 12, "u2", "Test")
+        skill_view = {
+            "key": "u2",
+            "property": "randskill",
+            "choice": True,
+            "min": 10,
+            "max": 12,
+        }
+        # Skill 11 already has +6 in the same stat list; +3 -> 9 overflows 3-bit cols=2 (0..7)
+        skill_held = {(107, 11): 6}
+        dec_101 = SimpleNamespace(
+            code="swd", cols=2, ilvl=85, main=[], bonus=[], rw=None
+        )
+        dec_104 = SimpleNamespace(
+            code="swd", cols=0, ilvl=85, main=[], bonus=[], rw=None
+        )
+        opts_101 = charview._choice_options(
+            t, skill_view, dec=dec_101, held=skill_held, prop=skill_prop, throw=True
+        )
+        opts_104 = charview._choice_options(
+            t, skill_view, dec=dec_104, held=skill_held, prop=skill_prop, throw=True
+        )
+        self.assertEqual([o["value"] for o in opts_101], [10, 12])
+        self.assertEqual([o["value"] for o in opts_104], [10, 11, 12])
+
+        # Full item_options check for a func-36 random class skill roll (+2 to class 0..6):
+        # main list has +6 to class 1 (another stat -> 6+2=8 overflows cols=2)
+        # and +6 to class 2 (+4 from another stat + +2 from this roll's current value ->
+        # subtracting roll.old leaves held=4, so 4+2=6 still fits cols=2).
+        cls_prop = forge.Prop(t, "randclassskill", "", 0, 6, "u1", "Test")
+        cls_roll = itemedit.Roll(
+            key="u1",
+            source="Test",
+            prop=cls_prop,
+            list="main",
+            value=2,
+            old={(83, 2): 2},
+        )
+        recs = [
+            itemedit.Record([[83, 1, 6]]),
+            itemedit.Record([[83, 2, 6]]),
+        ]
+        it_101 = SimpleNamespace(
+            key="u101",
+            dec=SimpleNamespace(
+                code="swd", cols=2, ilvl=85, main=recs, bonus=[], rw=None
+            ),
+        )
+        it_104 = SimpleNamespace(
+            key="u104",
+            dec=SimpleNamespace(
+                code="swd", cols=0, ilvl=85, main=recs, bonus=[], rw=None
+            ),
+        )
+
+        class _ChoiceMgr:
+            tables = t
+
+            def _owner(self, owner: str):
+                obj = SimpleNamespace(merc_items=None)
+                return None, obj, [it_101, it_104], None
+
+            def _find(self, pool, key: str):
+                for it in pool:
+                    if it.key == key:
+                        return it
+                raise Refused(f"no item {key}")
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                return {
+                    "key": args["key"],
+                    "options": {},
+                    "rolls": [
+                        {
+                            "key": "u1",
+                            "list": "main",
+                            "source": "Test",
+                            "property": "randclassskill",
+                            "min": 0,
+                            "max": 6,
+                            "value": 2,
+                            "line": "+2 to Necromancer Skill Levels",
+                            "editable": True,
+                            "choice": True,
+                        }
+                    ],
+                    "before": {"code": "swd", "location": "inventory"},
+                }
+
+        mgr = _ChoiceMgr()
+        reading = itemedit.Reading(itemedit.Source({}), [cls_roll], 0)
+        with (
+            mock.patch.object(itemedit, "decode", side_effect=lambda it, tbl: it.dec),
+            mock.patch.object(itemedit, "read_rolls", return_value=reading),
+        ):
+            o_101 = charview.item_options(mgr, "Hero", "u101")
+            o_104 = charview.item_options(mgr, "Hero", "u104")
+
+        self.assertEqual(
+            [c["value"] for c in o_101["rolls"][0]["choices"]],
+            [0, 2, 3, 4, 5, 6],
+        )
+        self.assertEqual(
+            [c["value"] for c in o_104["rolls"][0]["choices"]],
+            [0, 1, 2, 3, 4, 5, 6],
         )
 
 

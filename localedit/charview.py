@@ -1293,7 +1293,76 @@ def _counters(mgr: SaveManager, hc: bool) -> dict:
     }
 
 
-def _runewords(t, code: str, max_sockets: int = 6) -> list[dict]:
+def _runeword_fits_cols(
+    t,
+    row: dict,
+    code: str,
+    ilvl: int,
+    cols: int,
+    throw: bool = True,
+) -> bool:
+    """Whether `row` can be saved on base `code` under width column set `cols`."""
+    try:
+        props = forge._row_props(
+            t,
+            row,
+            ("T1Code", "T1Param", "T1Min", "T1Max"),
+            7,
+            "r",
+            forge.runeword_label(t, row),
+        )
+    except forge.ForgeError:
+        return False
+    bdef, weapon = t.item(code), t.is_type(code, "weap")
+    rw_held: dict = {}
+    for p in props:
+        if not p.rolls():
+            rw_held = forge._stat_dict_merge(
+                rw_held, itemedit._contrib(t, p, bdef, weapon, None, ilvl, throw)
+            )
+    if not forge._adds_fit(t, {}, rw_held, cols):
+        return False
+    for p in props:
+        if not p.rolls():
+            continue
+        if any(f in (12, 25, 36) for f, _, _ in p.funcs):
+            fitting = [
+                v
+                for v in range(p.lo, p.hi + 1)
+                if forge._adds_fit(
+                    t,
+                    rw_held,
+                    itemedit._contrib(t, p, bdef, weapon, v, ilvl, throw),
+                    cols,
+                )
+            ]
+            if not fitting:
+                return False
+            v = (
+                p.perfect
+                if p.perfect in fitting
+                else min(fitting, key=lambda x: abs(x - p.perfect))
+            )
+        else:
+            bounds = itemedit._roll_bounds(t, p, rw_held, code, ilvl, cols, throw)
+            if bounds is None:
+                return False
+            v = min(bounds[1], max(bounds[0], p.perfect))
+        rw_held = forge._stat_dict_merge(
+            rw_held, itemedit._contrib(t, p, bdef, weapon, v, ilvl, throw)
+        )
+    return forge._adds_fit(t, {}, rw_held, cols)
+
+
+def _runewords(
+    t,
+    code: str,
+    max_sockets: int = 6,
+    *,
+    cols: int | None = None,
+    ilvl: int = forge.MAX_LEVEL,
+    throw: bool = True,
+) -> list[dict]:
     """The enabled, usable runewords whose types take base `code` and fit in `max_sockets`."""
     out, seen = [], set()
     for r in t.runes:
@@ -1309,6 +1378,10 @@ def _runewords(t, code: str, max_sockets: int = 6) -> list[dict]:
             seen.add(
                 tuple(rr)
             )  # the game takes the first row with these runes (forge.game_runeword_id)
+            if cols is not None and not _runeword_fits_cols(
+                t, r, code, ilvl, cols, throw
+            ):
+                continue
             out.append({"name": forge.runeword_label(t, r), "runes": rr})
     return out
 
@@ -1363,19 +1436,28 @@ def _desecration_views(every) -> list[dict]:
     ]
 
 
-def _choice_options(t, r: dict) -> list[dict] | None:
-    if not r.get("choice"):
+def _choice_options(
+    t,
+    r: dict,
+    *,
+    dec=None,
+    held: dict | None = None,
+    prop=None,
+    throw: bool = True,
+) -> list[dict] | None:
+    if not r.get("choice") or t is None:
         return None
     lo, hi = r.get("min"), r.get("max")
     if not (_int(lo) and _int(hi) and 0 <= lo <= hi and hi - lo <= 120):
         return None
     row = t.properties.get(str(r.get("property") or "").strip().lower()) or {}
     funcs = {(row.get(f"func{i}") or "").strip() for i in range(1, 8)}
+    opts = None
     if "36" in funcs and hi < len(CLASSES):
-        return [{"value": v, "label": CLASSES[v]} for v in range(lo, hi + 1)]
-    if "25" in funcs and hi < len(forge.SORC_RANDOM_SKILLS):
+        opts = [{"value": v, "label": CLASSES[v]} for v in range(lo, hi + 1)]
+    elif "25" in funcs and hi < len(forge.SORC_RANDOM_SKILLS):
         # Ormus' Robes: the roll is an index into PD2's 20 random Sorceress skills
-        return [
+        opts = [
             {
                 "value": v,
                 "label": (tooltip.clean(t.skill_name(sid)) if sid in t.skills else "")
@@ -1384,8 +1466,8 @@ def _choice_options(t, r: dict) -> list[dict] | None:
             for v in range(lo, hi + 1)
             for sid in (forge.SORC_RANDOM_SKILLS[v],)
         ]
-    if "12" in funcs:
-        return [
+    elif "12" in funcs:
+        opts = [
             {
                 "value": v,
                 "label": (tooltip.clean(t.skill_name(v)) if v in t.skills else "")
@@ -1393,7 +1475,21 @@ def _choice_options(t, r: dict) -> list[dict] | None:
             }
             for v in range(lo, hi + 1)
         ]
-    return None
+    if opts is None:
+        return None
+    if dec is not None and held is not None and prop is not None:
+        bdef, weapon = t.item(dec.code), t.is_type(dec.code, "weap")
+        opts = [
+            opt
+            for opt in opts
+            if forge._adds_fit(
+                t,
+                held,
+                itemedit._contrib(t, prop, bdef, weapon, opt["value"], dec.ilvl, throw),
+                dec.cols,
+            )
+        ]
+    return opts
 
 
 def _def_roll_view(pv: dict) -> dict | None:
@@ -1418,6 +1514,18 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
     corruption outcomes it can get (only those that keep the item), all from pd2save's item editor."""
     pv = mgr.run("item_edit_preview", {"owner": owner, "key": key, "merc": bool(merc)})
     o = pv.get("options") or {}
+    t = getattr(mgr, "tables", None)
+    dec = None
+    throw = True
+    if t is not None and hasattr(mgr, "_owner") and hasattr(mgr, "_find"):
+        try:
+            _, obj, items, _ = mgr._owner(owner)
+            pool = (obj.merc_items.items if obj.merc_items else []) if merc else items
+            it = mgr._find(pool, key)
+            dec = itemedit.decode(it, t)
+            throw = itemedit._throw(dec, t)
+        except (Refused, KeyError, AttributeError):
+            dec = None
     outs = _corruptions_view(o.get("corruptions"))
     eo = o.get("ethereal") or {}
     can_flip_eth = bool(eo.get("can_set") or eo.get("can_clear"))
@@ -1505,16 +1613,11 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             and des["desecration_after_corrupt"]
             and outs
             and des["desecrations"]
-            and getattr(mgr, "tables", None) is not None
+            and dec is not None
+            and t is not None
         ):
-            _, obj, items, _ = mgr._owner(owner)
-            pool = (obj.merc_items.items if obj.merc_items else []) if merc else items
-            it = mgr._find(pool, key)
-            t = mgr.tables
-            dec = itemedit.decode(it, t)
             stats_now = itemedit.stat_dict(dec.main)
             probe = itemedit.corruption_probe(t, dec)
-            throw = itemedit._throw(dec, t)
             raw_des = forge.desecration_outcomes(t, probe)
             bdef, is_weap = t.item(dec.code), t.is_type(dec.code, "weap")
             for c in outs:
@@ -1551,6 +1654,20 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                 if fitted_des != des["desecrations"]:
                     c["desecrations"] = fitted_des
     rn = o.get("rare_name") or {}
+    roll_by_key: dict = {}
+    stat_lists: dict = {}
+    if (
+        dec is not None
+        and t is not None
+        and any(r.get("choice") and r.get("editable") for r in pv.get("rolls") or [])
+    ):
+        reading = itemedit.read_rolls(t, dec)
+        roll_by_key = {x.key: x for x in reading.rolls}
+        stat_lists = {
+            "main": itemedit.stat_dict(dec.main),
+            **{f"bonus{k}": itemedit.stat_dict(b) for k, b in enumerate(dec.bonus)},
+            **({"rw": itemedit.stat_dict(dec.rw)} if dec.rw is not None else {}),
+        }
     rolls = []
     for r in pv.get("rolls") or []:
         if not r.get("editable"):
@@ -1574,7 +1691,20 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             # saved outside its range: the editor leaves it as it is unless it is changed by hand
             entry["outside"] = True
             entry["note"] = r.get("note")
-        opts = _choice_options(mgr.tables, r)
+        roll_obj = roll_by_key.get(r.get("key"))
+        if (
+            roll_obj is not None
+            and roll_obj.list in stat_lists
+            and hasattr(roll_obj.prop, "stats")
+        ):
+            held = dict(stat_lists[roll_obj.list])
+            for sk, sv in roll_obj.old.items():
+                held[sk] = held.get(sk, 0) - sv
+            opts = _choice_options(
+                t, r, dec=dec, held=held, prop=roll_obj.prop, throw=throw
+            )
+        else:
+            opts = _choice_options(t, r)
         if opts:
             entry["choice"] = True
             entry["choices"] = opts
@@ -1631,7 +1761,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             else {}
         ),
         "corruption_left": _left_out(o.get("corruptions")),
-        **_socket_choices(mgr, owner, pv),
+        **_socket_choices(mgr, owner, pv, dec=dec, throw=throw),
     }
 
 
@@ -1648,7 +1778,13 @@ def _left_out(every) -> str:
     ) + f"In the game {gone:g}% of slams {what} instead; that outcome is not made here."
 
 
-def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
+def _socket_choices(
+    mgr: SaveManager,
+    owner: str,
+    pv: dict,
+    dec=None,
+    throw: bool | None = None,
+) -> dict:
     """What the editor offers for each socket: what is in it now, a new gem or rune of the game's tables, or a
     gem, rune or jewel the owner holds (inventory, stash, cube), and the runewords the base can spell."""
     so = (pv.get("options") or {}).get("sockets") or {}
@@ -1687,12 +1823,24 @@ def _socket_choices(mgr: SaveManager, owner: str, pv: dict) -> dict:
         "superior",
     ) and not before.get("runeword")
     max_s = so.get("max") or 0
+    runewords = []
+    if plain:
+        rw_kwargs = (
+            {
+                "cols": dec.cols,
+                "ilvl": dec.ilvl,
+                "throw": itemedit._throw(dec, t) if throw is None else throw,
+            }
+            if dec is not None
+            else {}
+        )
+        runewords = _runewords(t, before.get("code") or "", max_s, **rw_kwargs)
     return {
         "socketed": [tooltip.clean(x) for x in before.get("socketed") or []],
         "gems": gems,
         "owned": own,
         "stacks": stacks,
-        "runewords": _runewords(t, before.get("code") or "", max_s) if plain else [],
+        "runewords": runewords,
     }
 
 
