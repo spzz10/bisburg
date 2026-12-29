@@ -317,6 +317,27 @@ _ATTR_WORDS = {"all", "attribute"}
 _ATTR_LINE = re.compile(r"\b(?:strength|dexterity|vitality|energy)\b", re.I)
 
 
+def _is_int(t: str) -> bool:
+    return bool(re.fullmatch(r"-?\d+", t))
+
+
+def _coerce_roll_sign(r: dict, val: int) -> int:
+    """Map a negative player value onto a positive stored roll whose tooltip renders with a leading minus sign
+    (e.g. "-20% to Enemy Lightning Resistance" stored as 15..20: -18 -> 18, -25 -> 25)."""
+    lo, hi = sorted((r["min"], r["max"]))
+    if lo <= val <= hi:
+        return val
+    if lo >= 0 and val < 0:
+        shown = r.get("value")
+        if shown is None:
+            shown = r.get("perfect_value")
+        if shown is None:
+            shown = hi
+        if shown is not None and f"-{abs(shown)}" in tooltip.clean(r.get("line") or ""):
+            return -val
+    return val
+
+
 def _stat_name(line: str) -> str:
     """A roll's line without its number: "+60 to Vitality" -> "Vitality", "Defense 141" -> "Defense"."""
     s = " ".join(re.sub(r"[+-]?\d+%?", " ", line).split())
@@ -3164,17 +3185,43 @@ class Resolver:
         if named:
             src = t
         else:
-            src = itemwords.without(self._said, item_text) if self._slams == 1 else ""
+            src = (
+                itemwords.without(self._raw or self._said, item_text)
+                if self._slams == 1
+                else ""
+            )
         cands = [(c["id"], c.get("lines") or []) for c in outs]
         ids = itemwords.pick(src, cands, strict=named)
         by = {c["id"]: c for c in outs}
         short = item_text.strip()
-        if named and not ids:
-            can = []
-            for c in sorted(outs, key=lambda c: -c.get("chance", 0)):
-                line = "; ".join(c.get("lines") or [])
+
+        def _can_lines() -> list[str]:
+            can: list[str] = []
+            for o in sorted(outs, key=lambda o: -float(o.get("chance") or 0)):
+                line = "; ".join(o.get("lines") or [])
                 if line and line not in can:
                     can.append(line)
+            return can
+
+        if not ids and itemwords.words(src):
+            blocked = [o for o in (every or []) if o.get("blocked") and o.get("lines")]
+            b_ids = itemwords.pick(
+                src, [(o["id"], o["lines"]) for o in blocked], strict=named
+            )
+            if len(b_ids) == 1:
+                b = next(o for o in blocked if o["id"] == b_ids[0])
+                can = _can_lines()
+                return Ask(
+                    f"{name} cannot get {'; '.join(b['lines'])}: "
+                    f"{b.get('result') or 'its save cannot hold it'}. "
+                    f"It can get: {', '.join(can[:14])}"
+                    + (f" and {len(can) - 14} more." if len(can) > 14 else "."),
+                    [f"corrupt my {short} with {line}" for line in can[:8]]
+                    if own
+                    else [],
+                )
+        if named and not ids:
+            can = _can_lines()
             return Ask(
                 f'{name} cannot get a corruption like "{t}". It can get: {", ".join(can[:14])}'
                 + (f" and {len(can) - 14} more." if len(can) > 14 else ".")
@@ -3188,11 +3235,7 @@ class Resolver:
                 ],
             )
         if not ids:
-            can = []
-            for c in sorted(outs, key=lambda c: -float(c.get("chance") or 0)):
-                line = "; ".join(c.get("lines") or [])
-                if line and line not in can:
-                    can.append(line)
+            can = _can_lines()
             gone, what = left_out(every)
             why = "I do not roll a slam" + (
                 f": in the game {gone:g}% of them {what}, which I cannot make, so my roll would not be the game's. "
@@ -3210,13 +3253,91 @@ class Resolver:
                 + (f" and {len(can) - 14} more." if len(can) > 14 else ".")
             )
         c = by[ids[0]]
-        want = itemwords.numbers(src)
+        c_rolls = list(c.get("rolls") or [])
+        if not c_rolls:
+            return c, {}
+        roll_lines = {tooltip.clean(r.get("line") or "") for r in c_rolls}
+        fixed_lines = [
+            ln for ln in (c.get("lines") or []) if tooltip.clean(ln) not in roll_lines
+        ]
+        if named:
+            phrase = src
+        else:
+            raw_said = self._raw or self._said
+            phrase = src
+            if self._slams == 1 and raw_said:
+                for m in reversed(list(re.finditer(r"\bwith\b", raw_said))):
+                    tail = raw_said[m.end() :].strip()
+                    if itemwords.pick(
+                        tail, [(c["id"], c.get("lines") or [])], strict=False
+                    ):
+                        phrase = tail
+                        break
         rolls = {}
-        for r in c.get("rolls") or []:
+        for cl in re.split(r";|,|\band\b", phrase, flags=re.I):
+            cl_nums = itemwords.numbers(cl)
+            if not cl_nums:
+                continue
+            if fixed_lines:
+                if any(
+                    itemwords.words(cl) == itemwords.words(fl)
+                    and cl_nums == itemwords.numbers(fl)
+                    for fl in fixed_lines
+                ):
+                    continue
+                both_cands = [(("f", i), [fl]) for i, fl in enumerate(fixed_lines)] + [
+                    (("r", r["key"]), [r.get("line") or ""]) for r in c_rolls
+                ]
+                best_both = itemwords.pick(cl, both_cands, strict=False)
+                if best_both and all(kind == "f" for kind, _ in best_both):
+                    continue
+            r_ids = itemwords.pick(
+                cl, [(r["key"], [r.get("line") or ""]) for r in c_rolls], strict=False
+            )
+            if not r_ids and named and len(c_rolls) == 1 and not fixed_lines:
+                r_ids = [c_rolls[0]["key"]]
+            if len(r_ids) != 1:
+                continue
+            r = next(r for r in c_rolls if r["key"] == r_ids[0])
+            cand_nums = list(cl_nums)
+            line_nums = itemwords.numbers(r.get("line") or "")
+            if len(line_nums) > 1:
+                shown = r.get("value")
+                if shown is None:
+                    shown = r.get("perfect_value")
+                if shown is None:
+                    shown = max(r["min"], r["max"])
+                fixed_nums = list(line_nums)
+                if shown in fixed_nums:
+                    fixed_nums.remove(shown)
+                elif -shown in fixed_nums:
+                    fixed_nums.remove(-shown)
+                for fn in fixed_nums:
+                    if fn in cand_nums:
+                        cand_nums.remove(fn)
+            if not cand_nums:
+                continue
             lo, hi = sorted((r["min"], r["max"]))
-            hit = [v for v in want if lo <= v <= hi]
+            normed = []
+            for v in cand_nums:
+                nv = _coerce_roll_sign(r, v)
+                if hi < 0 < nv:
+                    nv = -nv
+                normed.append((v, nv))
+            hit = [nv for _, nv in normed if lo <= nv <= hi]
             if hit:
                 rolls[r["key"]] = hit[0]
+            elif named or itemwords.pick(
+                cl, [(r["key"], [r.get("line") or ""])], strict=True
+            ):
+                v, nv = normed[0]
+                run = f"{lo}" if lo == hi else f"{lo} to {hi}"
+                end = lo if nv < lo else hi
+                sname = _stat_name(r.get("line") or "")
+                return Ask(
+                    f"{sname} on {name}'s corruption can be {run}, not {v}.",
+                    [f"corrupt my {short} with {end} {sname.lower()}"] if own else [],
+                )
         return c, rolls
 
     def _dress(self, spec: dict, cmd: dict, label: str, cls: str | None = None):
@@ -3356,13 +3477,19 @@ class Resolver:
             clause = after[: end.start()] if end else after
             for piece in re.split(r",|/|&|\band\b|\bplus\b", clause):
                 group: list[str] = []
+                clean_piece = (
+                    catalog.normalize_apostrophes(tooltip.clean(piece))
+                    .lower()
+                    .replace("'", "")
+                    .replace("\u2212", "-")
+                )
                 for t in re.findall(
-                    r"\d+|[a-z]+", catalog.fold(piece)
+                    r"(?<![a-z0-9-])-\d+|\d+|[a-z]+", clean_piece
                 ):  # "20 res 50 vit": one stat a number
                     if (
-                        t.isdigit()
-                        and any(x.isdigit() for x in group)
-                        and any(not x.isdigit() for x in group)
+                        _is_int(t)
+                        and any(_is_int(x) for x in group)
+                        and any(not _is_int(x) for x in group)
                     ):
                         out += self._stat_piece(group)
                         group = []
@@ -3399,8 +3526,8 @@ class Resolver:
 
     @staticmethod
     def _stat_piece(group: list[str]) -> list[dict]:
-        nums = [int(t) for t in group if t.isdigit()]
-        words = [t for t in group if not t.isdigit()]
+        nums = [int(t) for t in group if _is_int(t)]
+        words = [t for t in group if not _is_int(t)]
         stat = " ".join(words)
         if (
             len(nums) != 1
@@ -3453,6 +3580,9 @@ class Resolver:
                 )
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
+            n = _coerce_roll_sign(r, n)
+            if n != s["value"]:
+                s["value"] = n
             if not lo <= n <= hi:
                 out.append((r["line"], lo, hi, s))
             fixed[r["key"]] = n
@@ -4121,10 +4251,13 @@ class Resolver:
                 return self._ask(f'Which stat of {it["name"]} is "{s["stat"]}"?', opts)
             r = next(r for r in rolls if r["key"] == ids[0])
             lo, hi = sorted((r["min"], r["max"]))
-            if not lo <= s["value"] <= hi:
+            val = _coerce_roll_sign(r, s["value"])
+            if val != s["value"]:
+                s["value"] = val
+            if not lo <= val <= hi:
                 wide.append((r["line"], lo, hi, s))
-            changes.setdefault("rolls", {})[r["key"]] = s["value"]
-            said.append(f"{r['line']} -> {s['value']}")
+            changes.setdefault("rolls", {})[r["key"]] = val
+            said.append(f"{r['line']} -> {val}")
         if wide:
             return self._to_range(
                 it["name"],
