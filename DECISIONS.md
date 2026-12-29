@@ -2,7 +2,7 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
-## Unreleased: a gold amount in groups of three digits is read as that amount
+## 0.44.0: a gold amount in groups of three digits is read as that amount
 
 - "Set my gold to 1,000,000." was not read as a million because of the period that ends the sentence, and
   "1 000 000", "1.000.000" and "1'000'000" were read as several numbers or a small one. One rule now turns a number
@@ -11,7 +11,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
 - Groups set apart by spaces are one number only when the last is "000". "2 500 gold" is left as two numbers on
   purpose: terse requests write two numbers side by side ("lvl 90 200 vit").
 
-## Unreleased: desecrations and rolls stop at what the item's save holds
+## 0.44.0: desecrations and rolls stop at what the item's save holds
 
 - An amulet corrupted with Cannot Be Frozen was still offered the desecration with the same stat, which an item's save
   holds once, and then refused it with an internal stat name. Desecrations now follow the rule of corruptions below,
@@ -21,7 +21,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   best value the save holds, and a note says so. A value that was asked for is still refused rather than cut, with
   the range that fits.
 
-## Unreleased: a corruption the item's save cannot hold is not offered
+## 0.44.0: a corruption the item's save cannot hold is not offered
 
 - Lightsabre already has Ignore Target's Defense, which an item's save holds once, but its corruption with the same
   stat was listed as available and then refused with an internal stat name. A corruption whose stats, added to the
@@ -29,7 +29,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   in plain words. The editor still refuses rather than guesses what the game would save: nothing is cut to fit.
   The share of slams that turn the item into a random rare counts only the outcomes that replace the item.
 
-## Unreleased: a word inside an item's own table name is part of the name
+## 0.44.0: a word inside an item's own table name is part of the name
 
 - "Ethereal edge" planned an ethereal "edge", "minion skull" went on the mercenary, "corrupted sorceress's ear" asked
   for a corruption and jumped to the sorceress, and "vidala's barb" was made for the only Barbarian. A word inside a
@@ -38,7 +38,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   "eth ethereal edge" is ethereal, "give my barb vidala's barb" is the Barbarian's. Character names, places, slots,
   counts, sockets and rolls are still read from the whole request.
 
-## Unreleased: apostrophes and possessives read the same everywhere
+## 0.44.0: apostrophes and possessives read the same everywhere
 
 - A curly apostrophe, a modifier letter or a prime is now a plain ' in the save search, the item names and every
   reading of a request, so "Mara’s" pasted from a web page finds what "Mara's" finds. An owner may be written
@@ -48,7 +48,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   "their" in "put ... in my stash", because a new item's name may start with a possessive ("put Mara's Kaleidoscope
   in my stash").
 
-## Unreleased: "delete all" removes identical copies from the last one back
+## 0.44.0: "delete all" removes identical copies from the last one back
 
 - "Delete all my super healing potions" with two potions planned one delete and then said the second was not found.
   Identical items are told apart by a number that follows their order in the file, given anew on each load, so
@@ -56,7 +56,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   both, all, every or each, identical copies are now deleted highest number first, which leaves the numbers of the
   others as they were. The cut at 40 items a request and the reading of places ("in my stash") are unchanged.
 
-## Unreleased: a skill tree is a total or an add as its own clause says
+## 0.44.0: a skill tree is a total or an add as its own clause says
 
 - "Max fire tree, 1 point in teleport" added 20 to every fire skill instead of setting them to 20: only skills named
   one by one were read in their own clause, and a tree took "1 point in" from the other one. A tree is now read in
@@ -64,7 +64,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   When the clauses are not clear (the tree's name is in two that differ), the request is read as a whole, as before.
   "20 points in every fire skill" is still an add.
 
-## Unreleased: roll shorthand like "20/20 torch" is never a count
+## 0.44.0: roll shorthand like "20/20 torch" is never a count
 
 - "Give me a 20/20 torch" planned 20 torches, "20/20/10 anni" 10 and "5/5 fire facet" 5: the last number before the
   item was read as how many to make. Numbers joined by slashes are now blanked wherever a count is read (the
@@ -72,7 +72,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   stays: "3 5/5 fire facets" is three. The values are not read as rolls: new uniques are made with perfect rolls
   anyway. Every other reading still gets the request as written.
 
-## Unreleased: "a sorc torch" is one item, not a list of two
+## 0.44.0: "a sorc torch" is one item, not a list of two
 
 - "A sorc torch" made the right Hellfire Torch and then asked "Which item do you mean? I read "sorc"": the list
   reading took the class word for an item of its own (the tables have a Corrupted Sorceress's Ear). In a list of
@@ -80,14 +80,14 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   "anni sorc torch" is still two items. A class word with no torch after it means the text is not a plain list,
   and the model's reading stands.
 
-## Unreleased: a list of item names with a place puts every item there
+## 0.44.0: a list of item names with a place puts every item there
 
 - "Shako arach soj in my stash" failed with "I tripped over that request" when the model left a name out: the place
   was taken out of its set for the first item, so the second had none to take. The place is now read once and every
   item of the list goes there (inventory, stash, cube or shared stash). With no place, or two different ones, the
   list is planned as before, and a question among the commands gets no place.
 
-## Unreleased: asking for the level a character already has changes nothing
+## 0.44.0: asking for the level a character already has changes nothing
 
 - "Level 96" for a level 96 character set its experience back to the start of the level, and the plan said it came
   "with the stat and skill points of the new levels". `Character.set_level` now keeps the experience when the level
@@ -96,7 +96,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   still plans the rest of the request. A level command that repeats the level of a character the same request makes
   is dropped without a question.
 
-## Unreleased: a new character whose name is taken is asked about, and nothing of it is planned elsewhere
+## 0.44.0: a new character whose name is taken is asked about, and nothing of it is planned elsewhere
 
 - "Make a new level 90 paladin called PaladinHammerdi and put an enigma on him", when the folder already has a
   PaladinHammerdi, asked for another name but still planned the enigma on the existing PaladinHammerdi; "give him
@@ -106,7 +106,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   a refused new character. The answer is only the name question; earlier commands and commands for another named
   character still stand.
 
-## Unreleased: chat magic and rare forging uses true item-level affix windows
+## 0.44.0: chat magic and rare forging uses true item-level affix windows
 
 - Chat magic and rare forging (`"magic ... with ..."`, `"rare ... with ..."`) built its candidate affix pool only
   from the highest item level and the affix-count boundary levels, missing lower-`maxlevel` affixes that stop rolling
@@ -117,7 +117,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   and covers every legal affix in `charview.build_options` from highest `ilvl` down, and `Resolver._forge_why` reports
   true item levels, disjoint item-level windows, same-level incompatibilities, and deduplicated affix counts.
 
-## Unreleased: only identified gems, runes and jewels go in sockets, and only on identified items
+## 0.44.0: only identified gems, runes and jewels go in sockets, and only on identified items
 
 - The game only lets an identified gem, rune or jewel be socketed, and only into an identified item. `pd2save`'s item
   editor now refuses inserting any filler into an unidentified item unless `identify: true` is in the same edit
@@ -129,7 +129,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   can still be emptied), and the chat refuses to fill sockets on unidentified items and skips unidentified stored
   fillers.
 
-## Unreleased: Add-item search and the magic, rare or crafted builder list each base once
+## 0.44.0: Add-item search and the magic, rare or crafted builder list each base once
 
 - The Character tab's Add a new item search and its Magic, rare or crafted base list showed two identical plain
   rows for Phase Blade, Boneweave and Troll Belt: each pair was the real dropped base (`7cr`, `uhn`, `utc`) beside
@@ -141,7 +141,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   on those bases (Cage of the Unsullied, Band of Skulls), Wirt's Leg (no same-named dropped base; needed for the
   cow portal recipe), the chat, `pd2save`'s forge options, and items already on such bases in a save are unchanged.
 
-## Unreleased: a runeword weapon paired with a shield in one request takes a one-handed base
+## 0.44.0: a runeword weapon paired with a shield in one request takes a one-handed base
 
 - Asking for a runeword weapon and a shield in one request ("hoto and spirit") picked the weapon's top-ranked base,
   often two-handed (Archon Staff for Heart of the Oak), so the second equip took the request's own first item off
@@ -153,7 +153,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   ("hoto in an archon staff"), a two-handed-only runeword (Infinity, Insight), two bare weapon-or-shield runewords
   ("spirit and spirit"), mercenary equips, weapon set II, and Add a new item in the Character tab are unchanged.
 
-## Unreleased: a runeword's base is never auto-picked from a base the game never drops
+## 0.44.0: a runeword's base is never auto-picked from a base the game never drops
 
 - The runeword base list skipped a base only when its Armor/Weapons/Misc.txt `spawnable` cell read "0", but the game
   reads the cell as a number, so a blank one is 0 too. Two bases have it blank: the hidden two-handed Phase Blade (a
@@ -164,7 +164,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   every base. A base the player names is unchanged ("black" in "wirt's leg" is still made in Wirt's Leg), and items
   already on these bases in a save read and edit as before.
 
-## Unreleased: "every skill" and skill names in the chat reach only the skill tree
+## 0.44.0: "every skill" and skill names in the chat reach only the skill tree
 
 - PD2 keeps some class skill slots off the skill tree (SkillDesc.txt page or row 0): the Barbarian's Sword, Mace and
   Spear Mastery, the Amazon's Avoid and Shattering Arrow, the Assassin's Blade Dance, and unused placeholders (two
@@ -173,7 +173,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   now sets only the tree's skills and leaves an off-tree slot as it is, and the chat names and "+N to every skill"
   reach only the tree. Setting every skill to 0 (respec, Reset skills) still clears the off-tree slots.
 
-## Unreleased: an armory import keeps the points of a class skill the armory does not list
+## 0.44.0: an armory import keeps the points of a class skill the armory does not list
 
 - The PD2 armory lists every Barbarian skill but Split Throw, so an imported Barbarian lost the points in it (8 or
   9 of a level 99 one's 98). The sheet does list every other class skill and the unspent points, and a
@@ -182,7 +182,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   a guess. With two or more unlisted skills it is not known which holds the points, so they are added to spend; with
   nothing missing, no skill list, or an armory that lists the skill, nothing changes.
 
-## Unreleased: the chat reads "wizzy" as Wizardspike, and a short name typed as a possessive names its item
+## 0.44.0: the chat reads "wizzy" as Wizardspike, and a short name typed as a possessive names its item
 
 - The chat read "wizzy" as The Spirit Shroud; it is now Wizardspike, the dagger the name is used for. The chat also
   made a request's last word singular before matching it, so a short name typed as a possessive lost the player's own
@@ -191,7 +191,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   was one other item ("templars": Templar Coat) the chat offers both and asks which one, instead of switching
   silently from one item to the other. A plural that is a count ("bers", "tals", "shakos", "pbs") reads as before.
 
-## Unreleased: an imported magic item keeps an affix the armory names by its table key
+## 0.44.0: an imported magic item keeps an affix the armory names by its table key
 
 - The PD2 armory names a magic item's prefix and suffix by their MagicPrefix/MagicSuffix.txt `Name` key ("Trainer's
   Grand Charm of Substinence", "Accursed Amulet of the Wolf"), and the game shows 92 of those keys as other text
@@ -202,7 +202,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   shown text, and a name that is one row's key and another row's text is still settled by the item's stats. Items
   whose affixes were already matched get the same ids as before.
 
-## Unreleased: a runeword is named by its socketed runes, as the game does
+## 0.44.0: a runeword is named by its socketed runes, as the game does
 
 - A runeword item was named, and its rolls read, by the 16-bit id in its save. A planner export (hiimpd2) saves other
   ids: its Spirit read as "Desire", Insight as "Lust", Infinity as "Lore", and Lore and Stealth as "runeword #20488" and
@@ -215,7 +215,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   changes: an edit keeps the saved id, an empty edit of a game-written item stays byte-identical, and game-written and
   forged runewords keep their names and rolls.
 
-## Unreleased: an item copied in memory keeps every decoded field
+## 0.44.0: an item copied in memory keeps every decoded field
 
 - Put on, the what-if check, item move and copy and the import carry work on a copy of the item, and each copy was
   built by hand from a few of its fields. The copy lost the rest: Put on and the what-if check did not see the level an
@@ -227,7 +227,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   what-if check now refuse that Targe with the sheet's words ("needs level 42 (has 10)") and write nothing. What a move,
   copy or put-on writes does not change: the bytes still come from the item's own bytes and its socketed items.
 
-## Unreleased: a rolled cold length stops at its save width, so Baranar's Star and Winter can be forged
+## 0.44.0: a rolled cold length stops at its save width, so Baranar's Star and Winter can be forged
 
 - Baranar's Star (`dmg-cold` 50-300) and the Winter runeword (200-320) could not be forged, and the item editor
   could not make them perfect: the forge's perfect cold length was the row's top, 300 or 320, and the stat that holds it
@@ -238,7 +238,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   damage"); only the roll range, its perfect end and the value an edit may ask for change. A value above it is refused
   as outside the range (50-255), and a range the save cannot hold at all is refused as before.
 
-## Unreleased: perfect rolls with a base upgrade also perfect the new base's defense
+## 0.44.0: perfect rolls with a base upgrade also perfect the new base's defense
 
 - An item edit that upgrades the base and asks for perfect rolls (`perfect` true, or naming `def`) now gives the
   upgraded base its top defense (maxac; on an ethereal item that x 1.25). Before, the defense kept the cube's place in the
@@ -247,7 +247,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   (D524.1), an explicit `def` roll still wins, and an enhanced-defense armour the cube maps above the new range keeps
   that value (not a roll, D595.1).
 
-## Unreleased: item requirements match the game's requirement check
+## 0.44.0: item requirements match the game's requirement check
 
 - A requirement percent (Gore Rider's -25%, a Hel rune's -15%) is applied as the game does (D2Common 6FD76DB0,
   DATATBLS_ApplyRatio 6FD511E0): truncated toward zero, not floored. Gore Rider needs 94 Strength (125 - 31), not 93;
@@ -259,7 +259,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   Barbarian warcries needs 36. A character's own item uses that character's class; a mercenary's or shared-stash item
   gets the +6, the game's non-player case.
 
-## Unreleased: set items show their partial-set bonuses, and Edit item personalizes
+## 0.44.0: set items show their partial-set bonuses, and Edit item personalizes
 
 - An item's tooltip and the change preview show a set item's own partial-set bonus lists in the game's green,
   each with what turns it on, as the game's tooltip does: "(2 Items)" for a list that counts the set's items
@@ -276,7 +276,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
 - The change preview counts a new, changed or removed name, and a changed partial-set roll, as an edit of that
   item in place (one card, old and new), never as an empty preview or an item removed and another added.
 
-## Unreleased: move items between the grids and the shared stash's counters on the Character tab
+## 0.44.0: move items between the grids and the shared stash's counters on the Character tab
 
 - **Take** beside a shared-stash counter takes one of that item off the counter into the grid open now: a
   character's inventory, stash or cube (`stash_take`, the character and the shared stash written in one step), or
@@ -302,7 +302,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   `counter` and `counter_qty`, and `describe` runs the same checks (`SaveManager.stash_put_files` /
   `stash_put_plan`) as the write, so a refusal reads the same before and on Do it.
 
-## Unreleased: one-press Perfect rolls and Min-max gear on the Character tab
+## 0.44.0: one-press Perfect rolls and Min-max gear on the Character tab
 
 - A **Gear** row under the belt has **Perfect rolls** and **Min-max gear**. Both work without the model: the app
   works out one `minmax_apply` step (`/api/minmax`) on the character as the tab shows it, unsaved changes
@@ -326,7 +326,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   change checked as an Edit item change, plus a jewel forge spec as a socket filler (the planner's jewels made
   new). The plan line reads every key and change on the files first, so a stale step is refused before it runs.
 
-## Unreleased: interactive belt with capacity, potion moves, Full Rejuv fill, and Clear
+## 0.44.0: interactive belt with capacity, potion moves, Full Rejuv fill, and Clear
 
 - `Item.describe()` now flags beltable items (`"beltable": True`, driven by `ItemTypes.txt`) and `show` /
   `charview.view()` expose `belt_boxes` from `Belts.txt` for the worn belt (or the default 4 slots with no belt
@@ -339,7 +339,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   count if already full; **Clear** empties the belt in one write and one backup (`items_remove_all` with
   `where: "belt"`, backed by `_bulk_place` / `_stored_in` supporting `MODE_BELT`).
 
-## Unreleased: socketing a plain base forms its runeword in place, and a runeword's sockets can be cleared
+## 0.44.0: socketing a plain base forms its runeword in place, and a runeword's sockets can be cleared
 
 - Filling every socket of an inferior, normal, or superior base with a valid runeword's runes in order now
   forms the runeword in place instead of leaving plain runes in the sockets. The base keeps its own stats
@@ -355,7 +355,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   character or mercenary edits still pass through the existing requirement checks so forming a higher-level
   runeword or clearing a stat-granting runeword on equipped gear is refused when requirements fail.
 
-## Unreleased: a character can be made hardcore or softcore
+## 0.44.0: a character can be made hardcore or softcore
 
 - **Make hardcore** / **Make softcore** on the Character tab is an ordinary pending change (`set_hardcore`): tried
   on the copy, saved by Do it with one backup, undone by Undo. Only the status byte's hardcore bit changes, and
@@ -370,7 +370,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
 - The **New character** form gets a **Hardcore** tick. The chat does not read "hardcore", "hc" or "softcore" on
   purpose: the model's commands are unchanged, and a word in a sentence should never decide a character's mode.
 
-## Unreleased: a New character form that needs no model, and one naming rule for every new save
+## 0.44.0: a New character form that needs no model, and one naming rule for every new save
 
 - **New character**, under the character list, takes a name, a class and a level (1 to 99) and sends the same
   `new_character` command the chat would, straight to the plan: the model is not asked, so it works while the
@@ -387,7 +387,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   refused. The copy now knows the real folder's backed-up save names, for this check only (its Backups list and
   deleted-characters list stay empty).
 
-## Unreleased: mercenary revives never deadlock, misfitting gear stores itself on type or level change, and the item inspector handles quivers and weapon set II
+## 0.44.0: mercenary revives never deadlock, misfitting gear stores itself on type or level change, and the item inspector handles quivers and weapon set II
 
 - Reviving or renaming an existing mercenary without changing its type or level no longer checks its worn gear
   or refuses when its saved level is above a lowered character's level: a dead mercenary wearing a broken item
@@ -411,7 +411,7 @@ Choices made in the app's behaviour, newest first, with the reason for each.
 - A type or level sent unchanged with a revive or rename (the same type id, the same level) counts as no change:
   no level cap, no gear check.
 
-## Unreleased: Find in saves, under the character list
+## 0.44.0: Find in saves, under the character list
 
 The search box under the character list looks through every character (inventory, stash, cube, worn, belt,
 mercenary, corpse, Iron Golem, socketed items) and both shared stashes, their counters too, and one click on a hit opens its
@@ -424,7 +424,7 @@ search the chat uses too: a `.d2s` copied or renamed in Windows (the name inside
 the character list skips it, so it no longer shows the same items twice under the old name; a Save folder with no
 softcore shared stash yet no longer lists it as unreadable; the hardcore shared stash's counters are searched.
 
-## Unreleased: Copy makes a second character from the open one
+## 0.44.0: Copy makes a second character from the open one
 
 A second character could only be made by copying its `.d2s` in Windows and pressing **Name it**, which kept every
 item's id, so the two saves held pairs of items with one id: BISburg never makes such a pair when it copies one item.
@@ -441,7 +441,7 @@ the full items (jewels) socketed in them. Compact runes and gems, ears and bit-2
 **Copy to** and the what-if copy now renew the ids of socketed jewels too. It is not an Undo step: Undo never deletes a save, and an earlier Undo kept would undo a change the player did not
 just make. The `.key`/`.ma0`-`.ma3`/`.map` files are not copied: the game makes them again for the new name.
 
-## Unreleased: a character that died shows the items on its corpse, and one press takes them back
+## 0.44.0: a character that died shows the items on its corpse, and one press takes them back
 
 A save keeps what a character wore when it died in a corpse block after its item list, and the game gives it back
 when the corpse is picked up in town. The Character tab read only the item list, so such a character showed empty
@@ -457,7 +457,7 @@ the words to make room when nothing fits, or when something does not fit and the
 (only a single corpse is rewritten). Socketed items stay in their item, the died mark is left alone (Revive is its
 own button), and the preview lists each item as moved from the corpse. The chat does not have this step.
 
-## Unreleased: Edit item renames a rare or crafted item, and repairs, recharges and identifies it
+## 0.44.0: Edit item renames a rare or crafted item, and repairs, recharges and identifies it
 
 An item imported from the PD2 armory as rare or crafted gets a default two-word name and a note to change it in the
 item editor, yet **Edit item** had no name control. It now shows the item's two name words as two lists, holding only
@@ -468,7 +468,7 @@ is ticked: the game never repairs an ethereal item, and making one ethereal alre
 **Identify** shows for an unidentified item, so it can then be worn; an unidentified set or unique item that holds
 the game's own roll values for identification (format 105) is left to the game, with the reason shown.
 
-## Unreleased: open the Save folder the game wrote last, switch Save or game folders, and keep backups per folder
+## 0.44.0: open the Save folder the game wrote last, switch Save or game folders, and keep backups per folder
 
 An install under `Program Files` can have two Save folders: `<Diablo II>\Save` and the copy Windows keeps in
 `%LOCALAPPDATA%\VirtualStore` for a game started without administrator rights. BISburg used to open the
@@ -482,7 +482,7 @@ own record of what BISburg last wrote, so a same-named character or shared stash
 in **Backups**, **Not in the Save folder any more**, or the "did you play?" warning. The backups made before this
 stay with the Save folder those builds opened.
 
-## Unreleased: read-only saves still preview cleanly, protected Save folders warn up front, and failed writes stay retryable
+## 0.44.0: read-only saves still preview cleanly, protected Save folders warn up front, and failed writes stay retryable
 
 Copying a read-only `.d2s` or `.stash` file into the throwaway preview folder used to keep its read-only bit, so
 trying a change crashed the preview instead of showing what would happen. Now the throwaway copy is always made
@@ -494,7 +494,7 @@ status chip) without mislabeling a full disk or brief file lock as a protected f
 place when **Do it** fails before writing anything so the player can fix access and press **Do it** again without
 redoing the request.
 
-## Unreleased: a character or shared stash no longer in the Save folder can be brought back from its backups
+## 0.44.0: a character or shared stash no longer in the Save folder can be brought back from its backups
 
 A character deleted (or renamed) in Windows, or a shared stash file that went missing, left its copies in BISburg's
 backups with no way to reach them: the Backups list was reached only from a file that was still there, and a Put back
@@ -507,7 +507,7 @@ change also wrote other files, a warning says so first: an item it moved between
 it does not delete the file again (its backup has no earlier copy of it, and BISburg never deletes a save file); Undo
 says so and clears itself. A save renamed in Windows still holds its character, so that name is not listed as gone.
 
-## Unreleased: Undo puts back every file of the last change in one write
+## 0.44.0: Undo puts back every file of the last change in one write
 
 Undo used to put back each file of the last change on its own. When a change had moved an item between a character
 and the shared stash and one of the two files was held by another program, the other went back alone, so the item
@@ -517,7 +517,7 @@ made (it had no earlier copy) is left as it is and named, and a character delete
 and is named; a press that can only meet such files clears Undo instead of failing every time. The warning that a
 file changed since names the hardcore shared stash as such.
 
-## Unreleased: the change preview shows defense, empty-socket, ethereal, quantity, and base-upgrade edits
+## 0.44.0: the change preview shows defense, empty-socket, ethereal, quantity, and base-upgrade edits
 
 The "What changes, from what to what" preview used to compare items by name, place and stat lines alone, so an edit
 that changed only base defense, empty sockets (`0 -> N` or `N -> 0`), ethereal state, stack quantity, or durability
@@ -527,7 +527,7 @@ rare/crafted renames) pair into a single **Changed** card showing the old-to-new
 ethereal state, quantity, durability, and requirements. When choosing a base upgrade in **Edit item**, the stack
 **Quantity** control now updates its maximum and clamps its value to the upgraded base's limit, matching **Sockets**.
 
-## Unreleased: a character that loses its Horadric Cube gets back what was inside it, and keeps one cube
+## 0.44.0: a character that loses its Horadric Cube gets back what was inside it, and keeps one cube
 
 The game cannot open a cube page without a cube, so an item left in there with no cube was lost to the player. Now
 deleting a character's Horadric Cube, moving it to another character or the shared stash, or moving every item of the
@@ -540,7 +540,7 @@ did for a move into the cube). A character's own cube still moves between its in
 inventory can still go to a shared stash tab and come back. A cube page that holds items but has no cube (a save made
 elsewhere) now says to add one so the game can open them.
 
-## Unreleased: a save renamed in Windows can take its file's name in one press
+## 0.44.0: a save renamed in Windows can take its file's name in one press
 
 A save whose file was renamed or copied in Windows keeps the old name inside it, and neither the game nor BISburg
 opens a save whose name is not its file's. The character list used to say so and stop there. Now such a save has a
@@ -551,7 +551,7 @@ Undo step and is not in the Backups list: putting the copy back would write a sa
 which every write refuses, so the press could never be undone that way. The game makes the character's other files
 (.key, .ma0-.ma3, .map) again for the new name, so they are left alone.
 
-## Unreleased: Add a new item takes a runeword's base by name, and class-only runewords no longer dead-end
+## 0.44.0: Add a new item takes a runeword's base by name, and class-only runewords no longer dead-end
 
 In the Character tab's **Add a new item** search, typing a base beside a runeword's name (in either order, with or
 without words like "in a": `spirit monarch`, `monarch spirit`, `spirit in a monarch`, `cta crystal sword`) now lists
@@ -566,7 +566,7 @@ another class (such as Chaos on a Sorceress), BISburg now picks the best base fo
 "Which base should ... be made in?", a question the Character tab had no way to answer (in chat, giving one now works,
 and equipping it still refuses with the ordinary class reason).
 
-## Unreleased: a new or imported character arrives with a Horadric Cube, and one can be added
+## 0.44.0: a new or imported character arrives with a Horadric Cube, and one can be added
 
 The cube is a quest item, and BISburg made no quest item, so a character it made or imported had no cube and nothing
 could ever be put in its cube page: the armory does not show the cube, and a new character never played Act II. Now
@@ -578,7 +578,7 @@ added by hand (**Add a Horadric Cube** on an empty cube page, the item search, o
 character and never into a shared stash, because the game gives one and a second does nothing. Every other quest item
 is still not made: each belongs to a quest's state, which a plain copy would not follow.
 
-## Unreleased: the Character tab moves or deletes every item of a grid in one change
+## 0.44.0: the Character tab moves or deletes every item of a grid in one change
 
 Emptying a full stash into the shared stash, or clearing an inventory of junk, took one drag or one **Delete item**
 per item: dozens of changes, each its own **Step back** and its own backup. Under the open grid (inventory, stash,
@@ -593,7 +593,7 @@ cube: moving an inventory into the cube leaves the cube where it is and says so,
 by any other way is refused too (a copy into the cube used to write a cube inside the cube). **Delete all** keeps the
 Horadric Cube and quest items, which are hard or impossible to get back in the game; it says which ones stayed.
 
-## Unreleased: a Character-tab change is tried as fast with forty unsaved changes as with one
+## 0.44.0: a Character-tab change is tried as fast with forty unsaved changes as with one
 
 On the Character tab, each change used to take longer the more unsaved changes came before it: with forty of them a
 single move took several seconds, because BISburg copied the Save folder again and replayed every change from the
@@ -607,7 +607,7 @@ change; the real save files are written, backed up, flushed and checked exactly 
 nothing the game would refuse also no longer works out the names of runes and jewels in sockets that pass it, which
 made every change on a character with socketed gear slower.
 
-## Unreleased: a save write that fails half-way puts back what it wrote, and says so when it cannot
+## 0.44.0: a save write that fails half-way puts back what it wrote, and says so when it cannot
 
 Some changes write two save files at once, such as moving an item between a character and the shared stash. If the
 second file could not be written (another program holding it for a moment, or a full disk), the first file was put
@@ -618,7 +618,7 @@ safe way as a normal write. If one of them still cannot be put back, BISburg nam
 others did not, and keeps **Undo** for it; **Put back** in Backups returns it too. **Put back** says when only part of
 it was put back, instead of "Nothing was put back".
 
-## Unreleased: a Project Diablo 2 update made while BISburg is open is followed
+## 0.44.0: a Project Diablo 2 update made while BISburg is open is followed
 
 When the launcher updates Project Diablo 2 while BISburg is open, BISburg now reads the game's new tables by itself,
 as it already did at start-up, within about twenty seconds of the update finishing. It waits until the game files have
@@ -627,7 +627,7 @@ it**, **Undo** and **Put back** write nothing and say why, because with the old 
 new build saved and call a good save damaged. The waiting change, the Undo and the selected character are kept, and
 the Character tab shows the character again with the new tables once they are read.
 
-## Unreleased: Add a new item finds what players call an item and makes it for the character as the tab shows it
+## 0.44.0: Add a new item finds what players call an item and makes it for the character as the tab shows it
 
 The Character tab's **Add a new item** search now lists first what the chat would take the words for: a short name
 (`shako` is Harlequin Crest ahead of the plain Shako, `soj`, `cta`, `wss`), a kind of item beside a set's name
@@ -639,20 +639,20 @@ and adding one always failed. The new item is made for the character as the tab 
 Hellfire Torch rolls the character's own class skills instead of always Assassin, and a runeword's base is picked with
 the strength the character has with its gear plus the stat points it still has to spend.
 
-## Unreleased: Edit item keeps sockets and corruptions in step and offers class and skill rolls as choices
+## 0.44.0: Edit item keeps sockets and corruptions in step and offers class and skill rolls as choices
 
 In **Edit item**, picking a corruption that adds sockets sets the socket count and socket pickers to match, so the two
 can no longer disagree. A roll that is a choice (a class or a skill, as on a Hellfire Torch) is offered as a list of
 its choices instead of a bare number, and **All perfect** leaves it as chosen, since a choice has no best value.
 
-## Unreleased: belt potions above a smaller belt go to the inventory, stash or cube
+## 0.44.0: belt potions above a smaller belt go to the inventory, stash or cube
 
 Taking off, deleting or replacing a worn belt with a smaller one now moves the potions in the rows the new belt does
 not have into the character's inventory, then stash, then cube (when it has one). Before, they were left in belt rows
 the new belt does not have. When there is no room for all of them, the change is refused with a plain message and
 nothing is written.
 
-## Unreleased: a save that does not open can still be put back from its Backups
+## 0.44.0: a save that does not open can still be put back from its Backups
 
 A character that does not open now has a Backups button in the list, and the Character tab shows its read error with
 Backups and Read again. The same goes for a shared stash that is damaged. A renamed save (whose inside name differs
@@ -660,7 +660,7 @@ from its file name) gets no Backups button because renaming the file back is the
 after a damaged save, so they must be reachable exactly then. Putting one back still goes through the same warn and
 confirm steps, and a copy that does not open is refused with a plain message and nothing is written.
 
-## Unreleased: Edit item updates sockets and corruptions for upgraded bases and checks worn gear requirements
+## 0.44.0: Edit item updates sockets and corruptions for upgraded bases and checks worn gear requirements
 
 Picking an upgraded base in **Edit item** now updates the socket cap, socket pickers, corruption outcomes, and
 corruption-odds note to match the upgraded base (and the plan line names the upgraded base's real corruption lines), so
@@ -671,7 +671,7 @@ a previously active item or raise an edited item's level, strength, or dexterity
 or mercenary has, while leaving mid-respec edits that do not raise requirements allowed and letting the Character tab
 automatically spend unspent stat points when that covers the strength or dexterity gap.
 
-## Unreleased: respec, level-up, quest rewards and carried gold stay within save bit-width limits
+## 0.44.0: respec, level-up, quest rewards and carried gold stay within save bit-width limits
 
 Respecs clamp returned unspent skill points at `255` and stat points at `1,023` (the `.d2s` bit-width ceilings) instead
 of failing when a character already holds unspent points, and the respec plan line notes the cap and how many points
@@ -682,7 +682,7 @@ Life's `maxhp` gain at the save ceiling while preserving gear-inflated hitpoints
 `0` to `33,554,431` with a plain message (noting PD2's `5,000,000` in-play cap and stash gold's `2,147,483,647` limit),
 and the Character tab's Gold input caps at `33,554,431`.
 
-## Unreleased: unsocketed gems and runes land in the first container with room, and min-max socket swaps no longer crash
+## 0.44.0: unsocketed gems and runes land in the first container with room, and min-max socket swaps no longer crash
 
 Unsocketing or replacing a gem, rune or jewel in **Edit item** now tries the character's inventory, personal stash and
 cube in order (and for a shared-stash item, its own tab followed by the other shared tabs) instead of failing whenever
@@ -691,31 +691,31 @@ stored fillers or depleted stacks taken by the edit, so a full-grid swap works a
 container where each removed filler lands. In `pd2save`, `op_minmax_apply`'s helper was renamed to `_place_unsocketed`
 so it is no longer shadowed by the shared multi-place `_place_first` method.
 
-## Unreleased: when Windows cannot say whether Diablo II is running, BISburg treats it as running
+## 0.44.0: when Windows cannot say whether Diablo II is running, BISburg treats it as running
 
 If `tasklist` fails, BISburg assumes Diablo II is running and saves nothing. A refused save can be pressed again; a save
 the game overwrites on exit cannot be undone. The check reads the output as bytes, so it works on every Windows language.
 
-## Unreleased: a backup with a damaged record stays listed and restorable
+## 0.44.0: a backup with a damaged record stays listed and restorable
 
 A backup whose `meta.json` record is damaged or cut short is still listed and restored, with its save files, checksums,
 time and change name read from the folder itself. The record is now written in one step (flushed to disk and renamed
 into place) so a crash cannot cut it short. A folder with no `meta.json` is still skipped as an unfinished backup. The
 backups are the way back after a crash, so they must survive one.
 
-## Unreleased: the Character tab reads the files again when Diablo II is closed
+## 0.44.0: the Character tab reads the files again when Diablo II is closed
 
 When the game goes from running to closed, the tab reads the character and its shared stash again, so it never shows
 the save from before the play (new items, level, gold, a hardcore death). Unsaved changes are tried again on what the
 game saved, and any that no longer work are dropped with the reason, the earlier ones kept.
 
-## Unreleased: the item editor desecrates a corrupted amulet
+## 0.44.0: the item editor desecrates a corrupted amulet
 
 The item editor desecrates an amulet with the outcomes and chances pd2save reads from the installed tables (the
 highest amulet corruption tier). Only a corrupted, not mirrored, not yet desecrated amulet qualifies, or one
 corrupted in the same change. A failed desecration (the game's random rare replacement) is not made, as with slams.
 
-## Unreleased: Character-tab changes made while one is tried are queued, and skill clicks keep their character
+## 0.44.0: Character-tab changes made while one is tried are queued, and skill clicks keep their character
 
 A drag, click or new item made while a change is being tried used to be ignored. It now waits its turn and is tried
 next, as its own Step back; if it is refused, the reason is shown and the ones after it are dropped with a note.
@@ -723,34 +723,34 @@ Skill clicks stay with the character they were made on: picking another characte
 character's line. An answer that comes after another character was picked, or the files changed, is not drawn but
 tried again. Do it never saves a plan without the player's last skill clicks: it tries them and asks for Do it again.
 
-## Unreleased: when the files change under unsaved Character-tab changes, the ones that still work are kept
+## 0.44.0: when the files change under unsaved Character-tab changes, the ones that still work are kept
 
 The game saving (also on close), an Undo or a chat Do it can make one unsaved change no longer work on the files. The tab used to drop every unsaved change then. Now the changes before the one that fails are kept and tried again, and that one and the ones after it are dropped (they may depend on it), with the reason shown. If the first change is the one that fails, all are dropped as before. The chat's plan cards are unchanged.
 
-## Unreleased: the item editor upgrades a unique or set item's base
+## 0.44.0: the item editor upgrades a unique or set item's base
 
 **Edit item** offers an Upgrade select for a unique or set item (not a runeword): only the targets the installed CubeMain upgrade recipes reach (pd2save's `options.upgrades`), with each base's level and attribute needs. Every roll is kept; the defense keeps its place in the new base's range and durability is the cube's roll (pd2save D524.1/D762.1), so the Defense roll input is off while an upgrade is chosen. The recipe's own mods are added and named in the plan line ("upgraded to <base> (the cube recipe adds: ...)"). The ingredients are shown but not taken. Runewords and items that are not unique or set get no upgrade row; an item on its highest base says so. The chat and `prompt.py` are unchanged.
 
-## Unreleased: a Character-tab Do it that stops partway keeps the changes it did not save
+## 0.44.0: a Character-tab Do it that stops partway keeps the changes it did not save
 
 When a Do it from the Character tab stops partway (a refused step, a locked file, the game started, a bug), the changes
 that were not saved stay in the tab and are tried again on the files as they are now, instead of being thrown away with
 the plan. Press Do it again once the cause is sorted out. Undo still puts back what was saved.
 
-## Unreleased: the shared stash's counters card sets every changed counter in one change
+## 0.44.0: the shared stash's counters card sets every changed counter in one change
 
 "Try these counts" is now one change however many counters you typed a number into. It writes the shared stash once and
 keeps one backup, so the Backups list shows one row per Try, and filling many counters is no longer refused as more
 than 40 changes.
 
-## Unreleased: unsaved Character-tab changes are not lost to an accidental tab close, reload or Quit
+## 0.44.0: unsaved Character-tab changes are not lost to an accidental tab close, reload or Quit
 
 Closing the tab, pressing F5 or pressing Quit used to drop tried-but-unsaved Character-tab steps (and a pending skill
 click) silently. The browser's own leave dialog now appears while any are pending, and Quit asks first. The
 self-update's automatic reload is never blocked, and cancelling the leave keeps BISburg running. The chat's own plan
 cards are deliberately not guarded: asking again is cheap and nothing was tried by hand. Discard all and a save drop the unsaved steps even when reading the character again fails.
 
-## Unreleased: a dead hardcore character shows as dead and can be revived from the Character tab
+## 0.44.0: a dead hardcore character shows as dead and can be revived from the Character tab
 
 A hardcore character that died (status byte bit 0x08 with the hardcore bit 0x04) used to be listed like any other and
 nothing could bring it back. The Character tab head now says "dead (hardcore)" and has a **Revive** button; the
@@ -760,7 +760,7 @@ as a fresh start in town has. Everything else, including the corpse and mercenar
 character is refused ("only a hardcore character stays dead"), as is one that is not dead. This is the Character
 tab only: the chat's "revive" stays the mercenary's and prompt.py is unchanged.
 
-## Unreleased: putting back a copy puts back every file its change wrote; the shared stash has its own Backups list
+## 0.44.0: putting back a copy puts back every file its change wrote; the shared stash has its own Backups list
 
 A change that moves an item between two files (from the shared stash to a character, or from one character to
 another) is one write, and the copy kept before it holds both files. The Backups card used to put back only the
@@ -778,12 +778,12 @@ The card's head has a switch between the character and the shared stash of its m
 for a hardcore character), so a deleted or edited stash item can be got back from any earlier copy, not only by
 the last Undo.
 
-## Unreleased: Step back takes back everything one Try added
+## 0.44.0: Step back takes back everything one Try added
 
 Step back on the Character tab used to remove only the last line. It now removes the whole group the last Try
 added (for example Level and Gold from one "Try these numbers", or every counter from one "Try these counts").
 
-## Unreleased: a request that mixes a total and an add adds only where its own clause says so
+## 0.44.0: a request that mixes a total and an add adds only where its own clause says so
 
 The reader used to decide add or lower once per command: one add clause anywhere ("1 point in teleport") made
 every skill or attribute of the command an add, so "max blizzard" became "+20". Now the request is cut into
@@ -805,7 +805,7 @@ tried, a skills command no longer fills in a skill that another skills command o
 
 "dex 150 and 100 more vit" is left as it is (both added): it has no clause that says a total.
 
-## Unreleased: raising Vitality or Energy adds max life, stamina and mana, as spending stat points does
+## 0.44.0: raising Vitality or Energy adds max life, stamina and mana, as spending stat points does
 
 `set_stats` (the Character tab and the chat) now moves max life and stamina by CharStats LifePerVitality and
 StaminaPerVitality per Vitality point, and max mana by ManaPerMagic per Energy point, and the current value rises
@@ -813,7 +813,7 @@ by the same amount (a raise never lowers it, so gear-inflated values survive). T
 respec or a lowering gives back what the lowering took. An explicit maxhp, hitpoints, mana, stamina (and so on)
 given in the same call replaces only that number; the other one of the pool still moves. A number a save cannot hold is refused in a plain sentence.
 
-## Unreleased: the item inspector copies into shared tabs and to other characters, by toggle or Ctrl-drop
+## 0.44.0: the item inspector copies into shared tabs and to other characters, by toggle or Ctrl-drop
 
 The old "Copy into" row became a "Copy (this one stays where it is)" checkbox. While it is on, the Move to,
 Shared tab and Give to rows copy instead (Give to reads "Copy to") and the Wear row is hidden. Holding Ctrl
@@ -822,7 +822,7 @@ toggle is not a draft: it resets on another character, Do it, Discard all and Re
 doll slots and the belt never copy. With the toggle on, dragging that selected item onto a grid
 copies it too, while other items still move unless Ctrl is held.
 
-## Unreleased: an unexpected error keeps Undo for what was saved and is written to errors.log
+## 0.44.0: an unexpected error keeps Undo for what was saved and is written to errors.log
 
 A bug in the middle of a plan used to lose the record of the steps already written, so Undo was gone for
 them. Now `apply()` remembers the saved steps first, says "BISburg hit a bug (Type: message)" with what was
@@ -833,7 +833,7 @@ answers a 500 with the same pointer to the log. The page no longer stops polling
 answer: it shows "BISburg stopped", retries every 5 s and recovers (not after Quit); a state error shows a
 "BISburg error" chip; Undo with no answer says "BISburg did not answer." The chat's Do it and the page's other buttons now say when BISburg did not answer instead of hanging.
 
-## Unreleased: the Character tab keeps what you typed until you try it; an empty number box changes nothing
+## 0.44.0: the Character tab keeps what you typed until you try it; an empty number box changes nothing
 
 Every redraw of the tab (clicking an item, another stash tab, a refused "Try this") rebuilt the page and threw
 away numbers and picks that were typed but not tried yet. Now each such control (level, attributes, gold,
