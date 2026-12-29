@@ -12,6 +12,7 @@ from unittest import mock
 from localedit import charview
 from localedit.resolve import _outcome_lines
 from pd2save import forge, tooltip
+from pd2save.ops import Refused
 
 _STATS = [
     "item_req_percent",
@@ -197,6 +198,107 @@ class EditorOptions(unittest.TestCase):
         self.assertEqual(d["rolls"][0]["line"], "+30% Enhanced Damage")
         self.assertTrue(o["desecration_after_corrupt"])
 
+    def test_item_options_all_upgrades_refused_returns_editor_with_reason(self):
+        class _RefusedUpgradeMgr:
+            tables = None
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                ch = args.get("changes") or {}
+                if ch.get("upgrade") == "xui":
+                    raise Refused(
+                        "that upgrade cannot be applied: saved defense exceeds field width."
+                    )
+                if ch.get("upgrade") == "uui":
+                    raise Refused("that upgrade cannot be applied: second tier.")
+                return {
+                    "options": {
+                        "upgrades": [
+                            {"base": "xui", "name": "Exceptional Armor"},
+                            {"base": "uui", "name": "Elite Armor"},
+                        ],
+                        "corruptions": [_COR],
+                        "sockets": {"changeable": True, "max": 4, "current": 0},
+                        "needs_repair": True,
+                        "needs_recharge": True,
+                        "personalize": True,
+                    },
+                    "rolls": [
+                        {
+                            "key": "r1",
+                            "list": "main",
+                            "source": "affix",
+                            "min": 10,
+                            "max": 20,
+                            "value": 15,
+                            "perfect_value": 20,
+                            "line": "+15 to Strength",
+                            "editable": True,
+                            "below_best": True,
+                        }
+                    ],
+                    "before": {
+                        "name": "Armor",
+                        "where": "inventory",
+                        "location": "inventory",
+                    },
+                }
+
+        with mock.patch.object(charview, "_socket_choices", return_value={}):
+            o = charview.item_options(_RefusedUpgradeMgr(), "Hero", "k1")
+        self.assertEqual(o["upgrades"], [])
+        self.assertEqual(
+            o["upgrade_why"],
+            "that upgrade cannot be applied: saved defense exceeds field width",
+        )
+        self.assertEqual([r["key"] for r in o["rolls"]], ["r1"])
+        self.assertEqual([c["id"] for c in o["corruptions"]], [5])
+        self.assertEqual(o["sockets"], {"changeable": True, "max": 4, "current": 0})
+        self.assertTrue(o["repair"])
+        self.assertTrue(o["recharge"])
+        self.assertTrue(o["personalize"])
+
+    def test_item_options_keeps_fitting_upgrade_tier_when_higher_tier_refused(self):
+        class _PartialUpgradeMgr:
+            tables = None
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                ch = args.get("changes") or {}
+                if ch.get("upgrade") == "xui":
+                    return {
+                        "options": {
+                            "sockets": {"changeable": True, "max": 3, "current": 0},
+                            "corruptions": [_COR],
+                        },
+                        "rolls": [],
+                    }
+                if ch.get("upgrade") == "uui":
+                    raise Refused(
+                        "that upgrade cannot be applied: saved defense exceeds field width."
+                    )
+                return {
+                    "options": {
+                        "upgrades": [
+                            {"base": "xui", "name": "Exceptional Armor"},
+                            {"base": "uui", "name": "Elite Armor"},
+                        ],
+                        "corruptions": [_COR],
+                    },
+                    "rolls": [],
+                    "before": {
+                        "name": "Armor",
+                        "where": "inventory",
+                        "location": "inventory",
+                    },
+                }
+
+        with mock.patch.object(charview, "_socket_choices", return_value={}):
+            o = charview.item_options(_PartialUpgradeMgr(), "Hero", "k1")
+        self.assertEqual([u["base"] for u in o["upgrades"]], ["xui"])
+        self.assertEqual(o["upgrades"][0]["name"], "Exceptional Armor")
+        self.assertIsNone(o["upgrade_why"])
+
 
 class PendingWords(unittest.TestCase):
     def words(self, change: dict) -> str:
@@ -244,6 +346,217 @@ class PendingWords(unittest.TestCase):
         self.assertEqual(
             charview._rolled_outcome_lines(out, {}), out["lines"]
         )  # no roll in the preview: the outcome's own lines
+
+    def test_combined_upgrade_roll_corrupt_succeeds_when_bare_upgrade_refused(self):
+        upgraded_cor = {
+            "id": 12,
+            "forgeable": True,
+            "chance": 5.0,
+            "lines": ["+30% Enhanced Damage"],
+            "rolls": [
+                {
+                    "key": "x1",
+                    "min": 20,
+                    "max": 30,
+                    "perfect_value": 30,
+                    "line": "+30% Enhanced Damage",
+                }
+            ],
+        }
+        full_changes = {
+            "rolls": {"r1": 10, "x1": 25},
+            "upgrade": "uui",
+            "corrupt": 12,
+        }
+
+        class _CombinedMgr:
+            tables = None
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                ch = args.get("changes") or {}
+                if not ch:
+                    return {
+                        "options": {
+                            "upgrades": [{"base": "uui", "name": "Sacred Armor"}],
+                            "corruptions": [_COR],
+                        },
+                        "rolls": [],
+                        "before": {"name": "Templar Coat", "where": "inventory"},
+                    }
+                if ch == {"upgrade": "uui"}:
+                    raise Refused(
+                        "that upgrade cannot be applied: saved defense exceeds field width."
+                    )
+                assert ch == full_changes, ch
+                return {
+                    "changes": full_changes,
+                    "before": {"name": "Templar Coat", "where": "inventory"},
+                    "after": {},
+                    "rolls": [
+                        {
+                            "key": "r1",
+                            "source": "affix",
+                            "line": "+10% Enhanced Defense",
+                        },
+                        {
+                            "key": "x1",
+                            "source": "corruption",
+                            "line": "+25% Enhanced Damage",
+                        },
+                    ],
+                    "options": {"corruptions": [upgraded_cor]},
+                }
+
+        self.assertEqual(
+            charview._edit_words(
+                _CombinedMgr(),
+                {"owner": "Hero", "key": "k1", "changes": full_changes},
+            ),
+            "Change Templar Coat (inventory of Hero): upgraded to Sacred Armor, "
+            "corrupted: +25% Enhanced Damage, +10% Enhanced Defense",
+        )
+
+    def test_edit_words_prefers_preview_options_over_stale_was_options(self):
+        was_cor = {
+            "id": 5,
+            "forgeable": True,
+            "chance": 4.5,
+            "lines": ["Cannot Be Frozen", "Requirements -30%"],
+            "rolls": [],
+        }
+        pv_cor = {
+            "id": 5,
+            "forgeable": True,
+            "chance": 4.5,
+            "lines": ["Cannot Be Frozen", "Requirements -20%"],
+            "rolls": [],
+        }
+        changes = {"corrupt": 5, "rolls": {"r1": 10}}
+
+        class _UpdatedOptionsMgr:
+            tables = None
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                if not args.get("changes"):
+                    return {
+                        "options": {"corruptions": [was_cor]},
+                        "rolls": [],
+                        "before": {"name": "Amulet", "where": "inventory"},
+                    }
+                return {
+                    "changes": changes,
+                    "before": {"name": "Amulet", "where": "inventory"},
+                    "after": {},
+                    "rolls": [
+                        {
+                            "key": "r1",
+                            "source": "affix",
+                            "line": "+10 to Strength",
+                        }
+                    ],
+                    "options": {"corruptions": [pv_cor]},
+                }
+
+        self.assertEqual(
+            charview._edit_words(
+                _UpdatedOptionsMgr(),
+                {"owner": "Hero", "key": "k1", "changes": changes},
+            ),
+            "Change Amulet (inventory of Hero): corrupted: Cannot Be Frozen; "
+            "Requirements -20%, +10 to Strength",
+        )
+
+    def test_combined_upgrade_fallback_passes_pre_outcome_changes_and_handles_refused(
+        self,
+    ):
+        upgraded_cor = {
+            "id": 12,
+            "forgeable": True,
+            "chance": 5.0,
+            "lines": ["+30% Enhanced Damage"],
+            "rolls": [
+                {
+                    "key": "x1",
+                    "min": 20,
+                    "max": 30,
+                    "perfect_value": 30,
+                    "line": "+30% Enhanced Damage",
+                }
+            ],
+        }
+        full_changes = {
+            "rolls": {"r1": 10, "def": 500, "dur": 40, "x1": 25},
+            "ethereal": True,
+            "upgrade": "uui",
+            "corrupt": 12,
+        }
+        seen_fallback: list[dict] = []
+
+        class _FallbackMgr:
+            tables = None
+
+            def __init__(self, refuse_fallback: bool) -> None:
+                self.refuse_fallback = refuse_fallback
+
+            def run(self, cmd: str, args: dict) -> dict:
+                assert cmd == "item_edit_preview", cmd
+                ch = args.get("changes") or {}
+                if not ch:
+                    return {
+                        "options": {
+                            "upgrades": [{"base": "uui", "name": "Sacred Armor"}],
+                            "corruptions": [_COR],
+                        },
+                        "rolls": [],
+                        "before": {"name": "Templar Coat", "where": "inventory"},
+                    }
+                if ch == full_changes:
+                    # minimal preview double that omits options
+                    return {
+                        "changes": full_changes,
+                        "before": {"name": "Templar Coat", "where": "inventory"},
+                        "after": {},
+                        "rolls": [
+                            {
+                                "key": "r1",
+                                "source": "affix",
+                                "line": "+10% Enhanced Defense",
+                            },
+                            {
+                                "key": "x1",
+                                "source": "corruption",
+                                "line": "+25% Enhanced Damage",
+                            },
+                        ],
+                    }
+                seen_fallback.append(ch)
+                if self.refuse_fallback:
+                    raise Refused("fallback upgrade refused")
+                return {"options": {"corruptions": [upgraded_cor]}}
+
+        self.assertEqual(
+            charview._edit_words(
+                _FallbackMgr(refuse_fallback=False),
+                {"owner": "Hero", "key": "k1", "changes": full_changes},
+            ),
+            "Change Templar Coat (inventory of Hero): upgraded to Sacred Armor, "
+            "corrupted: +25% Enhanced Damage, +10% Enhanced Defense, ethereal",
+        )
+        self.assertEqual(
+            seen_fallback,
+            [{"upgrade": "uui", "ethereal": True, "rolls": {"r1": 10}}],
+        )
+        # even if the fallback upgrade preview raises Refused, _edit_words does not raise
+        self.assertEqual(
+            charview._edit_words(
+                _FallbackMgr(refuse_fallback=True),
+                {"owner": "Hero", "key": "k1", "changes": full_changes},
+            ),
+            "Change Templar Coat (inventory of Hero): upgraded to Sacred Armor, "
+            "corrupted, +10% Enhanced Defense, ethereal",
+        )
 
 
 if __name__ == "__main__":

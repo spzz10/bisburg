@@ -1129,23 +1129,47 @@ def _edit_words(mgr: SaveManager, a: dict) -> str:
             + (f" (the cube recipe adds: {'; '.join(add)})" if add else "")
         )
     rolls = {r["key"]: r for r in pv.get("rolls") or []}
-    # where an outcome is listed: the unchanged item, else this change's own preview
-    srcs = [was, pv]
-    if ch.get("upgrade") and (
-        ch.get("corrupt") is not None or ch.get("desecrate") is not None
-    ):  # pd2save upgrades the base first: the upgraded base's outcomes come first
-        srcs.insert(
-            0,
-            mgr.run(
+    # where an outcome is listed: this change's own preview first (already post-ethereal, post-rolls,
+    # post-upgrade save-fitted), else the unchanged item
+    srcs = [pv, was]
+    pv_opts = pv.get("options") or {}
+    if (
+        ch.get("upgrade")
+        and (ch.get("corrupt") is not None or ch.get("desecrate") is not None)
+        and any(
+            ch.get(kind) is not None
+            and not any(x.get("id") == ch[kind] for x in pv_opts.get(list_key) or [])
+            for kind, list_key in (
+                ("corrupt", "corruptions"),
+                ("desecrate", "desecrations"),
+            )
+        )
+    ):  # fallback for minimal previews whose options omit or predate the upgraded base
+        up_changes: dict = {"upgrade": ch["upgrade"]}
+        if "ethereal" in ch:
+            up_changes["ethereal"] = ch["ethereal"]
+        base_rolls = {
+            k: v
+            for k, v in (ch.get("rolls") or {}).items()
+            if rolls.get(k, {}).get("source") not in ("corruption", "desecration")
+            and k not in ("def", "dur")
+        }
+        if base_rolls:
+            up_changes["rolls"] = base_rolls
+        try:
+            upv = mgr.run(
                 "item_edit_preview",
                 {
                     "owner": a["owner"],
                     "key": a["key"],
-                    "changes": {"upgrade": ch["upgrade"]},
+                    "changes": up_changes,
                     "merc": merc,
                 },
-            ),
-        )
+            )
+        except Refused:
+            pass
+        else:
+            srcs.insert(1, upv)
     for kind, list_key, word in (
         ("corrupt", "corruptions", "corrupted"),
         ("desecrate", "desecrations", "desecrated"),
@@ -1398,16 +1422,22 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
     eo = o.get("ethereal") or {}
     can_flip_eth = bool(eo.get("can_set") or eo.get("can_clear"))
     upgrades = []
+    upgrade_refused = None
     for u in o.get("upgrades") or []:
-        upv = mgr.run(
-            "item_edit_preview",
-            {
-                "owner": owner,
-                "key": key,
-                "changes": {"upgrade": u["base"]},
-                "merc": bool(merc),
-            },
-        )
+        try:
+            upv = mgr.run(
+                "item_edit_preview",
+                {
+                    "owner": owner,
+                    "key": key,
+                    "changes": {"upgrade": u["base"]},
+                    "merc": bool(merc),
+                },
+            )
+        except Refused as e:
+            if not upgrade_refused:
+                upgrade_refused = str(e).rstrip(".")
+            continue
         uo = upv.get("options") or {}
         # the new base's defense roll: its range, the cube's place (D524.1) and its top; None when the new base's
         # defense is fixed or an enhanced-defense armour's mapped value is above that range (D595.1)
@@ -1573,7 +1603,8 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
         "ethereal": o.get("ethereal"),
         "fillers": len(o.get("fillers") or []),
         "upgrades": upgrades,
-        "upgrade_why": o.get("upgrade_why"),
+        "upgrade_why": o.get("upgrade_why")
+        or (upgrade_refused if not upgrades else None),
         "repair": bool(o.get("needs_repair")),
         "quantity": o.get("quantity"),
         "corruptions": outs,
