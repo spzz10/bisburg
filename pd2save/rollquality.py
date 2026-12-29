@@ -35,7 +35,9 @@ DASH = "–"
 
 def best_worst(lo: int, hi: int, best: int) -> tuple[int, int]:
     """(best, worst) ends of a range lo..hi whose best end is `best`."""
-    return (best, lo if best == hi else hi)
+    lo, hi = min(lo, hi), max(lo, hi)
+    b = min(hi, max(lo, best))
+    return (b, lo if b == hi else hi)
 
 
 def position(value: int, lo: int, hi: int, best: int) -> float | None:
@@ -83,7 +85,7 @@ def _pos(r) -> float:
         r.value is None
     ):  # outside its range with no single value: nearest end unknown, count worst
         return 0.0
-    return position(r.value, r.lo, r.hi, r.prop.perfect)
+    return position(r.value, r.lo, r.hi, getattr(r, "perfect", r.prop.perfect))
 
 
 def _stat_entries(t, contrib: dict, sign: int = 1) -> list[dict]:

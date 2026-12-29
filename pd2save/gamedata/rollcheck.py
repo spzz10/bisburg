@@ -29,6 +29,7 @@ import re
 from .. import forge as fg
 from .. import itemedit as ie
 from .. import rollquality as rq
+from ..items import ITEM_VERSION, column_set
 from ..tables import Tables
 from ..tooltip import clean
 from . import dropfinder as DF
@@ -36,25 +37,122 @@ from . import items as I
 from . import runewords as RW
 
 REF_RE = re.compile(r"^(unique|set|runeword):([a-z0-9][a-z0-9-]{0,119})(?::([2-9]))?$")
-KEY_RE = re.compile(r"^(?:[a-z]{1,2}\d{1,2}[ab]?|def)$")   # itemedit's roll keys: u3, s1, b2a, r4, def
+KEY_RE = re.compile(
+    r"^(?:[a-z]{1,2}\d{1,2}[ab]?|def)$"
+)  # itemedit's roll keys: u3, s1, b2a, r4, def
 VALUE_RE = re.compile(r"^[+-]?\d{1,6}$")
 MAX_VALUES = 40
-GROUPS = {"main": "Item", "rw": "Runeword", "defense": "Base defense"}   # bonus<k>: "Set bonus"
+GROUPS = {
+    "main": "Item",
+    "rw": "Runeword",
+    "defense": "Base defense",
+}  # bonus<k>: "Set bonus"
 
 
-def _set_bonus_props(t: Tables, row: dict) -> list:
+def _set_bonus_lists(t: Tables, row: dict) -> list[list]:
+    """Each non-empty set-bonus stat list (aprop{n}a / aprop{n}b, n=1..5) in order."""
     out = []
     for n in range(1, 6):
+        lst = []
         for ab in ("a", "b"):
             pc = row.get(f"aprop{n}{ab}", "").strip()
             if pc:
-                out.append(fg.Prop(t, pc, row.get(f"apar{n}{ab}", ""), row.get(f"amin{n}{ab}"),
-                                   row.get(f"amax{n}{ab}"), f"b{n}{ab}", "set bonus"))
+                lst.append(
+                    fg.Prop(
+                        t,
+                        pc,
+                        row.get(f"apar{n}{ab}", ""),
+                        row.get(f"amin{n}{ab}"),
+                        row.get(f"amax{n}{ab}"),
+                        f"b{n}{ab}",
+                        "set bonus",
+                    )
+                )
+        if lst:
+            out.append(lst)
     return out
 
 
-def _rolls_any(t: Tables, props: list) -> bool:
-    return any(rq.roll_range(p) is not None for p in props)
+def _list_fitting_rolls(
+    t: Tables, code: str, props: list, ilvl: int = fg.MAX_LEVEL
+) -> tuple[dict, bool] | None:
+    """Fitting sample roll values and whether any non-choice roll varies across >1 value for one
+    stat list (`main`, one set-bonus pair, or `rw`) under the current item format's save widths;
+    None if the stat list cannot fit the save at any legal roll."""
+    bdef = t.item(code)
+    if bdef is None:
+        return None
+    cols = column_set(ITEM_VERSION)
+    weapon = t.is_type(code, "weap")
+    held: dict = {}
+    for p in props:
+        if not p.rolls() and not ie._state_only(p):
+            p.stats(t, bdef, weapon, None, ilvl, held, {})
+    if not fg._adds_fit(t, {}, held, cols):
+        return None
+    rolls: dict = {}
+    varies = False
+    for p in props:
+        if not p.rolls() or ie._state_only(p):
+            continue
+        if any(f in (12, 25, 36) for f, _, _ in p.funcs):
+            contrib = ie._contrib(t, p, bdef, weapon, p.perfect, ilvl)
+            if not fg._adds_fit(t, held, contrib, cols):
+                return None
+            for k, val in contrib.items():
+                held[k] = held.get(k, 0) + val
+            continue
+        b = ie._roll_bounds(t, p, held, code, ilvl, cols)
+        if b is None:
+            return None
+        v = min(b[1], max(b[0], p.perfect))
+        rolls[p.key] = v
+        if b[0] != b[1]:
+            varies = True
+        for k, val in ie._contrib(t, p, bdef, weapon, v, ilvl).items():
+            held[k] = held.get(k, 0) + val
+    return rolls, varies
+
+
+def _fitting_rolls(t: Tables, spec: dict) -> dict | None:
+    """Fitting sample roll values across all stat lists of a unique, set or runeword spec, or None."""
+    kind, rid = spec["quality"], spec["id"]
+    try:
+        if kind == "unique":
+            row = t.uniques[rid]
+            code = row.get("code", "").strip()
+            name = row.get("index", "").strip()
+            lists = [
+                fg._row_props(t, row, ("prop", "par", "min", "max"), 12, "u", name)
+            ]
+        elif kind == "set":
+            row = t.sets[rid]
+            code = row.get("item", "").strip()
+            name = row.get("index", "").strip()
+            main = fg._row_props(t, row, ("prop", "par", "min", "max"), 9, "s", name)
+            lists = [main] + _set_bonus_lists(t, row)
+        elif kind == "runeword":
+            row = t.runes[rid]
+            code = spec["base"]
+            name = row.get("Name", "").strip()
+            lists = [
+                fg._row_props(
+                    t, row, ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r", name
+                )
+            ]
+        else:
+            return None
+    except fg.ForgeError:
+        return None
+    if not code or t.item(code) is None:
+        return None
+    fit_rolls: dict = {}
+    for lst in lists:
+        got = _list_fitting_rolls(t, code, lst)
+        if got is None:
+            return None
+        fit_rolls.update(got[0])
+    return fit_rolls
 
 
 def _has_defense_roll(t: Tables, code: str, props: list) -> bool:
@@ -81,8 +179,11 @@ def _rw_base(t: Tables, idx: int) -> str | None:
     runes = fg.runes_of(r)
     rows = RW.by_runes(t)
     for code in RW.candidate_bases(t):
-        if (fg.runeword_bases_ok(t, r, code) and RW.socket_level(t, code, len(runes)) is not None
-                and RW.game_row(t, runes, code, rows) == idx):
+        if (
+            fg.runeword_bases_ok(t, r, code)
+            and RW.socket_level(t, code, len(runes)) is not None
+            and RW.game_row(t, runes, code, rows) == idx
+        ):
             return code
     return None
 
@@ -93,31 +194,67 @@ def index(t: Tables) -> dict:
     for e in DF._index(t).items:
         if e["kind"] not in ("unique", "set"):
             continue
+        if not fg.forgeable_base(t, e["code"]):
+            continue
         row = (t.uniques if e["kind"] == "unique" else t.sets)[e["row"]]
         try:
-            props = fg._row_props(t, row, ("prop", "par", "min", "max"), 12 if e["kind"] == "unique" else 9,
-                                  e["kind"][0], e["name"])
-            if e["kind"] == "set":
-                props += _set_bonus_props(t, row)
+            main_props = fg._row_props(
+                t,
+                row,
+                ("prop", "par", "min", "max"),
+                12 if e["kind"] == "unique" else 9,
+                e["kind"][0],
+                e["name"],
+            )
+            bonus_lists = _set_bonus_lists(t, row) if e["kind"] == "set" else []
         except fg.ForgeError:
             continue
-        if not fg.forgeable_base(t, e["code"]) or not (_rolls_any(t, props) or _has_defense_roll(t, e["code"], props)):
+        fits = [
+            _list_fitting_rolls(t, e["code"], lst) for lst in [main_props, *bonus_lists]
+        ]
+        if any(f is None for f in fits):
             continue
-        items.append({"ref": f"{e['kind']}:{e['slug']}", "kind": e["kind"], "name": e["name"],
-                      "base": e.get("base") or "", "slug": e["slug"]})
+        if not (any(f[1] for f in fits) or _has_defense_roll(t, e["code"], main_props)):
+            continue
+        items.append(
+            {
+                "ref": f"{e['kind']}:{e['slug']}",
+                "kind": e["kind"],
+                "name": e["name"],
+                "base": e.get("base") or "",
+                "slug": e["slug"],
+            }
+        )
     for s, rows in _rw_versions(t).items():
         many = len(rows) > 1
         for n, idx in enumerate(rows, 1):
+            code = _rw_base(t, idx)
+            if code is None:
+                continue
             r = t.runes[idx]
             try:
-                props = fg._row_props(t, r, ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r", s)
+                rw_props = fg._row_props(
+                    t, r, ("T1Code", "T1Param", "T1Min", "T1Max"), 7, "r", s
+                )
             except fg.ForgeError:
                 continue
-            if not _rolls_any(t, props):
+            fit = _list_fitting_rolls(t, code, rw_props)
+            if fit is None or not fit[1]:
                 continue
-            types = [I._type_name(t, r.get(f"itype{i}", "").strip()) for i in range(1, 7) if r.get(f"itype{i}", "").strip()]
-            items.append({"ref": f"runeword:{s}" + (f":{n}" if n > 1 else ""), "kind": "runeword",
-                          "name": I._rw_name(t, r), "base": ", ".join(types) if many else "", "slug": s})
+            types = [
+                I._type_name(t, r.get(f"itype{i}", "").strip())
+                for i in range(1, 7)
+                if r.get(f"itype{i}", "").strip()
+            ]
+            items.append(
+                {
+                    "ref": f"runeword:{s}" + (f":{n}" if n > 1 else ""),
+                    "kind": "runeword",
+                    "name": I._rw_name(t, r),
+                    "base": ", ".join(types) if many else "",
+                    "slug": s,
+                }
+            )
     order = {"unique": 0, "set": 1, "runeword": 2}
     items.sort(key=lambda x: (order[x["kind"]], x["name"].lower(), x["ref"]))
     return {"items": items, "count": len(items)}
@@ -143,18 +280,37 @@ def _find(t: Tables, ref: str) -> tuple[dict, dict]:
         e = DF._index(t).item_by_slug.get(slug)
         if e is None or e["kind"] != kind:
             raise ValueError(f"no {kind} item {slug!r} in the installed tables")
-        return ({"kind": kind, "name": e["name"], "slug": slug, "base": e.get("base") or ""},
-                {"quality": kind, "id": e["row"]})
+        return (
+            {
+                "kind": kind,
+                "name": e["name"],
+                "slug": slug,
+                "base": e.get("base") or "",
+            },
+            {"quality": kind, "id": e["row"]},
+        )
     rows = _rw_versions(t).get(slug) or []
     if not 1 <= ver <= len(rows):
-        raise ValueError(f"no runeword {slug!r}" + (f" version {ver}" if ver > 1 else "") + " in the installed tables")
+        raise ValueError(
+            f"no runeword {slug!r}"
+            + (f" version {ver}" if ver > 1 else "")
+            + " in the installed tables"
+        )
     idx = rows[ver - 1]
     code = _rw_base(t, idx)
     if code is None:
         raise ValueError(f"no base makes the runeword {slug!r} in the installed tables")
-    return ({"kind": "runeword", "name": I._rw_name(t, t.runes[idx]), "slug": slug, "version": ver,
-             "versions": len(rows), "base": clean(t.item_name(code))},
-            {"quality": "runeword", "id": idx, "base": code})
+    return (
+        {
+            "kind": "runeword",
+            "name": I._rw_name(t, t.runes[idx]),
+            "slug": slug,
+            "version": ver,
+            "versions": len(rows),
+            "base": clean(t.item_name(code)),
+        },
+        {"quality": "runeword", "id": idx, "base": code},
+    )
 
 
 def _value(v) -> tuple[int | None, str]:
@@ -182,23 +338,60 @@ def check(t: Tables, ref: str, values: dict | None = None) -> dict:
     entry, spec = _find(t, ref)
     try:
         it, _plan = fg.build(t, spec)
-    except fg.ForgeError as e:   # the forge cannot make it (a value the save cannot hold): nothing to read the rolls of
-        return {**entry, "ref": ref, "rolls": [], "typed": 0, "perfect": 0, "worst": 0, "share_perfect": None,
-                "refused": str(e)}
+    except (
+        fg.ForgeError
+    ) as e:  # retry with save-fitted sample rolls before refusing the item
+        fit_rolls = _fitting_rolls(t, spec)
+        if not fit_rolls:
+            return {
+                **entry,
+                "ref": ref,
+                "rolls": [],
+                "typed": 0,
+                "perfect": 0,
+                "worst": 0,
+                "share_perfect": None,
+                "refused": str(e),
+            }
+        try:
+            it, _plan = fg.build(t, {**spec, "rolls": fit_rolls})
+        except fg.ForgeError as e2:
+            return {
+                **entry,
+                "ref": ref,
+                "rolls": [],
+                "typed": 0,
+                "perfect": 0,
+                "worst": 0,
+                "share_perfect": None,
+                "refused": str(e2),
+            }
     dec = ie.decode(it, t)
     reading = ie.read_rolls(t, dec)
-    if entry["kind"] == "runeword":   # its Runes row's rolls only: the base's own (defense, automagic) are not its
+    if (
+        entry["kind"] == "runeword"
+    ):  # its Runes row's rolls only: the base's own (defense, automagic) are not its
         rolls = [r for r in reading.rolls if rq._variable(r) and r.list == "rw"]
     else:
-        rolls = [r for r in reading.rolls if rq._variable(r) and (r.list in GROUPS or r.list.startswith("bonus"))]
+        rolls = [
+            r
+            for r in reading.rolls
+            if rq._variable(r) and (r.list in GROUPS or r.list.startswith("bonus"))
+        ]
     out_rolls: list[dict] = []
     typed = perfect = worst = 0
     for r in rolls:
-        lo, hi, best = r.lo, r.hi, r.prop.perfect
+        lo, hi, best = r.lo, r.hi, getattr(r, "perfect", r.prop.perfect)
         bst, wst = rq.best_worst(lo, hi, best)
         v, bad = _value(values.get(r.key, ""))
-        e: dict = {"key": r.key, "group": GROUPS.get(r.list, "Set bonus"), "min": lo, "max": hi, "best_value": bst,
-                   "worst_value": wst}
+        e: dict = {
+            "key": r.key,
+            "group": GROUPS.get(r.list, "Set bonus"),
+            "min": lo,
+            "max": hi,
+            "best_value": bst,
+            "worst_value": wst,
+        }
         if r.shares:
             e["shares"] = list(r.shares)
         if bad:
@@ -217,9 +410,21 @@ def check(t: Tables, ref: str, values: dict | None = None) -> dict:
     # (the best end when none or an impossible one is typed); a roll per character level shows another number
     for at in ("line_worst", "line_best", "line"):
         for r, e in zip(rolls, out_rolls):
-            r.value = (e["worst_value"] if at == "line_worst" else e["best_value"] if at == "line_best" or
-                       not e.get("possible") else e["value"])
+            r.value = (
+                e["worst_value"]
+                if at == "line_worst"
+                else e["best_value"]
+                if at == "line_best" or not e.get("possible")
+                else e["value"]
+            )
         for e, line in zip(out_rolls, ie.roll_view(t, rolls, dec, None)):
             e[at] = line.get("line") or ""
-    return {**entry, "ref": ref, "rolls": out_rolls, "typed": typed, "perfect": perfect, "worst": worst,
-            "share_perfect": round(perfect / typed, 4) if typed else None}
+    return {
+        **entry,
+        "ref": ref,
+        "rolls": out_rolls,
+        "typed": typed,
+        "perfect": perfect,
+        "worst": worst,
+        "share_perfect": round(perfect / typed, 4) if typed else None,
+    }
