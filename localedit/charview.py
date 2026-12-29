@@ -22,13 +22,10 @@ from pd2save.gamedata import items as gitems
 from pd2save.gamedata.common import num
 from pd2save.items import (
     EQUIP_SLOTS,
-    ITEM_VERSION,
     MODE_BELT,
     MODE_EQUIPPED,
     MODE_STORED,
     PAGE_INVENTORY,
-    column_set,
-    stat_id_bits,
 )
 from pd2save.ops import (
     HC_SHARED,
@@ -1488,16 +1485,6 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
             stats_now = itemedit.stat_dict(dec.main)
             probe = itemedit.corruption_probe(t, dec)
             throw = itemedit._throw(dec, t)
-            cols = (
-                itemedit._fit_cols(dec)
-                if hasattr(itemedit, "_fit_cols")
-                else (
-                    column_set(ITEM_VERSION)
-                    if column_set(dec.version) == 3
-                    and stat_id_bits(dec.version) == stat_id_bits(ITEM_VERSION)
-                    else dec.cols
-                )
-            )
             raw_des = forge.desecration_outcomes(t, probe)
             bdef, is_weap = t.item(dec.code), t.is_type(dec.code, "weap")
             for c in outs:
@@ -1526,7 +1513,7 @@ def item_options(mgr: SaveManager, owner: str, key: str, merc: bool = False) -> 
                 fitted_des = _desecration_views(
                     [
                         forge.fit_outcome(
-                            t, dict(d), merged, dec.code, dec.ilvl, cols, throw
+                            t, dict(d), merged, dec.code, dec.ilvl, dec.cols, throw
                         )
                         for d in raw_des
                     ]
