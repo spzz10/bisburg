@@ -530,6 +530,8 @@ class Roll:
     shares: list = field(
         default_factory=list
     )  # other rolls' keys whose stats add up with this one's
+    _lo: int | None = None
+    _hi: int | None = None
 
     @property
     def choice(self) -> bool:
@@ -542,11 +544,15 @@ class Roll:
 
     @property
     def lo(self) -> int:
-        return self.prop.lo
+        return self.prop.lo if self._lo is None else self._lo
 
     @property
     def hi(self) -> int:
-        return self.prop.hi
+        return self.prop.hi if self._hi is None else self._hi
+
+    @property
+    def perfect(self) -> int:
+        return min(self.hi, max(self.lo, self.prop.perfect))
 
 
 def below_best(r: Roll) -> bool:
@@ -557,13 +563,145 @@ def below_best(r: Roll) -> bool:
     if r.choice:
         return False
     if not r.outside:
-        return r.value is not None and r.value != r.prop.perfect
-    best = r.prop.perfect
+        return r.value is not None and r.value != r.perfect
+    best = r.perfect
     return (
         r.value is not None
         and r.lo != r.hi
         and ((best == r.hi and r.value < best) or (best == r.lo and r.value > best))
     )
+
+
+def _roll_bounds(
+    t: Tables,
+    prop,
+    held: dict,
+    code: str,
+    ilvl: int,
+    cols: int,
+    throw: bool = True,
+) -> tuple[int, int] | None:
+    """Contiguous [lo, hi] subrange of prop.lo..prop.hi whose contribution fits `cols` on top of
+    `held`, or None if no value in prop.lo..prop.hi fits."""
+    bdef = t.item(code)
+    weapon = t.is_type(code, "weap")
+
+    def ok(v: int) -> bool:
+        return fg._adds_fit(
+            t, held, _contrib(t, prop, bdef, weapon, v, ilvl, throw), cols
+        )
+
+    c_lo = _contrib(t, prop, bdef, weapon, prop.lo, ilvl, throw)
+    c_hi = _contrib(t, prop, bdef, weapon, prop.hi, ilvl, throw)
+    lo_ok = fg._adds_fit(t, held, c_lo, cols)
+    hi_ok = fg._adds_fit(t, held, c_hi, cols)
+    if lo_ok and hi_ok:
+        return (prop.lo, prop.hi)
+    if prop.hi - prop.lo + 1 <= MAX_BRUTE:
+        fit_lo = None
+        fit_hi = None
+        for v in range(prop.lo, prop.hi + 1):
+            if ok(v):
+                if fit_lo is None:
+                    fit_lo = v
+                fit_hi = v
+        return None if fit_lo is None else (fit_lo, fit_hi)
+    if lo_ok:
+        pivot = prop.lo
+    elif hi_ok:
+        pivot = prop.hi
+    else:
+        iv_lo, iv_hi = prop.lo, prop.hi
+        span = prop.hi - prop.lo
+        for k in set(c_lo) | set(c_hi):
+            a, b = c_lo.get(k, 0), c_hi.get(k, 0)
+            bits, add, _ = _widths(t, k[0], cols)
+            h = held.get(k, 0)
+            min_need, max_need = -add - h, (1 << bits) - 1 - add - h
+            if a == b:
+                if h + a != 0 and not (min_need <= a <= max_need):
+                    return None
+                continue
+            d = b - a
+            if d > 0:
+                s_lo = prop.lo + ((min_need - a) * span) // d - 1
+                s_hi = prop.lo + ((max_need - a) * span + d - 1) // d + 1
+            else:
+                pos_d = -d
+                s_lo = prop.lo + ((a - max_need) * span) // pos_d - 1
+                s_hi = prop.lo + ((a - min_need) * span + pos_d - 1) // pos_d + 1
+            iv_lo = max(iv_lo, s_lo)
+            iv_hi = min(iv_hi, s_hi)
+        if iv_lo > iv_hi:
+            return None
+        pivot = None
+        for cand in ((iv_lo + iv_hi) // 2, iv_lo, iv_hi):
+            if ok(cand):
+                pivot = cand
+                break
+        if pivot is None:
+            if iv_hi - iv_lo + 1 <= MAX_BRUTE:
+                for cand in range(iv_lo, iv_hi + 1):
+                    if ok(cand):
+                        pivot = cand
+                        break
+            if pivot is None:
+                return None
+    if lo_ok:
+        fit_lo = prop.lo
+    else:
+        lo, hi = prop.lo, pivot
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if ok(mid):
+                hi = mid
+            else:
+                lo = mid + 1
+        fit_lo = lo
+    if hi_ok:
+        fit_hi = prop.hi
+    else:
+        lo, hi = pivot, prop.hi
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if ok(mid):
+                lo = mid
+            else:
+                hi = mid - 1
+        fit_hi = lo
+    return (fit_lo, fit_hi)
+
+
+def _bound_rolls(
+    t: Tables,
+    rolls: list[Roll],
+    dec: Decoded,
+    lists: dict[str, dict],
+    throw: bool,
+    code_by_key: dict[str, str] | None = None,
+) -> None:
+    """Restrict each editable non-choice stat roll's [lo, hi] to values that fit `dec.cols` on top of
+    the item's other stats in the same list."""
+    for r in rolls:
+        if r.list not in lists or r.why or r.choice or not hasattr(r.prop, "stats"):
+            continue
+        held = dict(lists[r.list])
+        for k, v in r.old.items():
+            held[k] = held.get(k, 0) - v
+        bounds = _roll_bounds(
+            t,
+            r.prop,
+            held,
+            (code_by_key or {}).get(r.key, dec.code),
+            dec.ilvl,
+            dec.cols,
+            throw,
+        )
+        if bounds is None:
+            r.outside = False
+            r.why = "no value in this roll's range fits this item's save format"
+        else:
+            r._lo, r._hi = bounds
 
 
 class _Def:
@@ -1152,6 +1290,7 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
                 "its stats are not in the item's own list (an older season's bonus, or an item made "
                 "elsewhere); not changed"
             )
+    _bound_rolls(t, best.rolls, dec, lists, throw)
     main_props = best.source.lists.get("main", [])
     upgraded = fg.upgraded_from(t, dec.quality, dec.unique_id, dec.set_id, dec.code)
     if upgraded:
@@ -1198,7 +1337,7 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
             "min": r.lo,
             "max": r.hi,
             "value": r.value,
-            "perfect_value": r.prop.perfect,
+            "perfect_value": r.perfect,
             "editable": r.editable,
         }
         if r.choice:
@@ -1455,7 +1594,8 @@ def plan(
     )  # from the module's generator: a seeded run repeats
     dec = decode(it, t)
     had_maxdur = bool(dec.maxdur)  # before an upgrade to a base without durability
-    bdef = t.item(dec.code)
+    orig_code = dec.code
+    orig_bdef = bdef = t.item(dec.code)
     weapon = t.is_type(dec.code, "weap")
     throw = _throw(dec, t)  # new props follow the item's saved style too
     reading = reading if reading is not None else read_rolls(t, dec)
@@ -1511,15 +1651,29 @@ def plan(
             norm["ethereal"] = want
             eth_now = want
 
-    # ---- corrupt / desecrate in place (D288.3): which outcome, and the rolls it adds
-    given = changes.get("rolls") or {}
-    if not isinstance(given, dict):
+    # ---- validate roll-argument types up front
+    given = changes.get("rolls")
+    if given is None:
+        given = {}
+    elif not isinstance(given, dict):
         raise EditError("rolls is an object {roll key: value}")
-    stats_now = stat_dict(dec.main)
-    corrupted_now, desecrated_now = (
-        _has(t, stats_now, "corrupted"),
-        _has(t, stats_now, "desecrated"),
-    )
+    else:
+        given = dict(given)
+    pf = changes.get("perfect")
+    if not (
+        pf is None
+        or isinstance(pf, bool)
+        or (isinstance(pf, list) and all(isinstance(x, str) for x in pf))
+    ):
+        raise EditError("perfect is true or a list of roll keys")
+    rr = changes.get("reroll")
+    if not (
+        rr is None
+        or isinstance(rr, bool)
+        or (isinstance(rr, list) and all(isinstance(x, str) for x in rr))
+    ):
+        raise EditError("reroll is true or a list of roll keys")
+
     probe = corruption_probe(t, dec)
     upgrades = (
         fg.upgrade_view(t, probe)
@@ -1527,7 +1681,7 @@ def plan(
         else []
     )
 
-    # ---- upgrade the base in place (D308.1), before any corruption in the same change
+    # ---- upgrade target (resolved early so existing-roll edits and upgrade mods precede corrupt / desecrate)
     up = changes.get("upgrade")
     up_steps: list = []
     new_bdef = None
@@ -1550,6 +1704,238 @@ def plan(
             r for r in editable if r.key != "def"
         ]  # the old base's defense roll is gone
         keys = [r.key for r in editable]
+
+    # ---- existing stat-list rolls (before upgrade mods, corrupt and desecrate see stats_now)
+    up_props = [p for st in up_steps for p in st["props"]]
+    up_roll_keys = {p.key for p in up_props if p.rolls()}
+    editable_stats = [r for r in editable if r.list != "defense"]
+    by_key = {r.key: r for r in editable_stats}
+    if isinstance(pf, list):
+        for r in editable_stats:
+            if r.key in pf and r.key not in up_roll_keys and r.choice:
+                raise EditError(
+                    f"roll {r.key} picks a skill or class; it has no perfect value"
+                )
+    stat_lists = {
+        "main": dec.main,
+        **{f"bonus{k}": b for k, b in enumerate(dec.bonus)},
+    }
+    if dec.rw is not None:
+        stat_lists["rw"] = dec.rw
+    cur_stats = {lname: stat_dict(recs) for lname, recs in stat_lists.items()}
+    cur_old = {r.key: dict(r.old) for r in editable_stats}
+
+    def _held_for(r: Roll) -> dict:
+        held = dict(cur_stats[r.list])
+        for sk, sv in cur_old[r.key].items():
+            held[sk] = held.get(sk, 0) - sv
+        return held
+
+    def _set_stat_roll(r: Roll, v: int) -> None:
+        c = _contrib(t, r.prop, orig_bdef, weapon, v, dec.ilvl, throw)
+        st = cur_stats[r.list]
+        for sk, sv in cur_old[r.key].items():
+            st[sk] = st.get(sk, 0) - sv
+        for sk, sv in c.items():
+            st[sk] = st.get(sk, 0) + sv
+        cur_old[r.key] = c
+
+    new_vals = {r.key: r.value for r in editable_stats}
+    asked: set = set()
+    parsed_given: list[tuple[Roll, int]] = []
+    for r in editable_stats:
+        if r.key not in given or r.key in up_roll_keys:
+            continue
+        parsed_given.append((r, fg._int_arg(given[r.key], f"roll {r.key}")))
+    for r, v in parsed_given:
+        if not r.choice and r.prop.lo <= v <= r.prop.hi:
+            _set_stat_roll(r, v)
+    for r, v in parsed_given:
+        if r.choice:
+            if not r.lo <= v <= r.hi:
+                raise EditError(
+                    f"roll {r.key} ({r.prop.code}): {v} is outside its range {r.lo}-{r.hi}"
+                )
+            _set_stat_roll(r, v)
+        else:
+            bounds = _roll_bounds(
+                t, r.prop, _held_for(r), orig_code, dec.ilvl, dec.cols, throw
+            )
+            if bounds is None:
+                raise EditError(
+                    f"roll {r.key} ({r.prop.code}): no value in its range fits this item's save format"
+                )
+            lo, hi = bounds
+            if not lo <= v <= hi:
+                raise EditError(
+                    f"roll {r.key} ({r.prop.code}): {v} is outside its range {lo}-{hi}"
+                )
+        new_vals[r.key] = v
+        asked.add(r.key)
+    given_stat_keys = {r.key for r, _ in parsed_given}
+    rerolled: set = set()
+    for r in editable_stats:
+        if r.key in given_stat_keys:
+            continue
+        if not (
+            rr is True
+            or (isinstance(rr, list) and r.key in rr and r.key not in up_roll_keys)
+        ):
+            continue
+        if r.choice:
+            lo, hi = r.lo, r.hi
+        else:
+            bounds = _roll_bounds(
+                t, r.prop, _held_for(r), orig_code, dec.ilvl, dec.cols, throw
+            )
+            if bounds is None:
+                if rr is True:
+                    continue
+                raise EditError(
+                    f"roll {r.key} ({r.prop.code}): no value in its range fits this item's save format"
+                )
+            lo, hi = bounds
+        v = rnd.randint(lo, hi)
+        new_vals[r.key] = v
+        asked.add(r.key)
+        rerolled.add(r.key)
+        if r.shares:
+            _set_stat_roll(r, v)
+    for r in editable_stats:
+        if r.key in given_stat_keys or r.key in rerolled or r.choice:
+            continue
+        if not (
+            pf is True
+            or (isinstance(pf, list) and r.key in pf and r.key not in up_roll_keys)
+        ):
+            continue
+        bounds = _roll_bounds(
+            t, r.prop, _held_for(r), orig_code, dec.ilvl, dec.cols, throw
+        )
+        if bounds is None:
+            if pf is True:
+                continue
+            raise EditError(
+                f"roll {r.key} ({r.prop.code}): no value in its range fits this item's save format"
+            )
+        lo, hi = bounds
+        best = min(hi, max(lo, r.prop.perfect))
+        if pf is True:
+            live_below = (
+                (r.value is not None and r.value != best)
+                if not r.outside
+                else (
+                    r.value is not None
+                    and lo != hi
+                    and (
+                        (best == hi and r.value < best)
+                        or (best == lo and r.value > best)
+                    )
+                )
+            )
+            if not live_below:
+                continue
+        new_vals[r.key] = best
+        asked.add(r.key)
+        if r.shares:
+            _set_stat_roll(r, best)
+    changed = {
+        k: new_vals[k]
+        for k in sorted(asked)
+        if new_vals[k] != by_key[k].value or by_key[k].outside
+    }
+    for lname, recs in stat_lists.items():
+        delta: dict = {}
+        for r in editable_stats:
+            if r.list != lname or r.key not in changed:
+                continue
+            for sk, sv in r.old.items():
+                delta[sk] = delta.get(sk, 0) - sv
+            for sk, sv in _contrib(
+                t, r.prop, orig_bdef, weapon, changed[r.key], dec.ilvl, throw
+            ).items():
+                delta[sk] = delta.get(sk, 0) + sv
+        if not any(delta.values()):
+            continue
+        have = stat_dict(recs)
+        for sk, sv in delta.items():
+            have[sk] = have.get(sk, 0) + sv
+        new = set_stats(t, recs, have, dec.cols)
+        if lname == "main":
+            dec.main = new
+        elif lname == "rw":
+            dec.rw = new
+        else:
+            dec.bonus[int(lname[5:])] = new
+    if (
+        dec.maxdur
+        and dec.dur is not None
+        and any(
+            f == 13
+            for r in editable_stats
+            if r.key in changed
+            for f, _, _ in getattr(r.prop, "funcs", ())
+        )
+    ):
+        dec.dur = _effective_maxdur(
+            t, dec
+        )  # a durability percent sets the durability to the new max
+        if dec.dur:
+            dec.flags &= ~(1 << FLAG_BROKEN)  # durability left: no longer broken
+
+    # ---- upgrade mods, then corrupt / desecrate in place (D288.3)
+    stats_now = stat_dict(dec.main)
+    corrupted_now, desecrated_now = (
+        _has(t, stats_now, "corrupted"),
+        _has(t, stats_now, "desecrated"),
+    )
+    new_props: list = []
+    new_rolls: dict = {}
+    if up_props:
+        up_bdef = t.item(probe["code"])
+        up_held = dict(stats_now)
+        uadd: dict = {}
+        for p in up_props:
+            if p.rolls():
+                is_choice = any(f in (12, 25, 36) for f, _, _ in p.funcs)
+                if isinstance(pf, list) and p.key in pf and is_choice:
+                    raise EditError(
+                        f"roll {p.key} picks a skill or class; it has no perfect value"
+                    )
+                if is_choice:
+                    lo, hi = p.lo, p.hi
+                else:
+                    bounds = _roll_bounds(
+                        t, p, up_held, probe["code"], dec.ilvl, dec.cols, throw
+                    )
+                    if bounds is None:
+                        c = _contrib(t, p, up_bdef, weapon, p.perfect, dec.ilvl, throw)
+                        why = fg.outcome_block(t, up_held, (c, c), dec.cols)
+                        raise EditError(
+                            f"that upgrade cannot be applied: {why or "what it adds on top of what the item has is more than an item's save can hold"}"
+                        )
+                    lo, hi = bounds
+                v = min(hi, max(lo, p.perfect))
+                if rr is True or (isinstance(rr, list) and p.key in rr):
+                    v = rnd.randint(lo, hi)
+                if p.key in given:
+                    v = fg._int_arg(given[p.key], f"roll {p.key}")
+                    if not lo <= v <= hi:
+                        raise EditError(
+                            f"roll {p.key} ({p.code}): {v} is outside its range {lo}-{hi}"
+                        )
+                new_rolls[p.key] = v
+            c = _contrib(t, p, up_bdef, weapon, new_rolls.get(p.key), dec.ilvl, throw)
+            uadd = fg._stat_dict_merge(uadd, c)
+            up_held = fg._stat_dict_merge(up_held, c)
+        if not fg._adds_fit(t, stats_now, uadd, dec.cols):
+            why = fg.outcome_block(t, stats_now, (uadd, uadd), dec.cols)
+            raise EditError(
+                f"that upgrade cannot be applied: {why or "what it adds on top of what the item has is more than an item's save can hold"}"
+            )
+        new_props.extend(up_props)
+        stats_now = fg._stat_dict_merge(stats_now, uadd)
+
     # a candidate's plan (no view) only looks its outcome up, so it reads the kept list, not a copy (D976.7)
     corr_outs = (
         []
@@ -1564,9 +1950,6 @@ def plan(
 
     if view:
         corr_outs = [fits(o, stats_now) for o in corr_outs]
-    new_props: list = []
-    new_rolls: dict = {}
-    rr = changes.get("reroll")
 
     def add_props(props: list, hit: dict | None = None, what: str = "") -> None:
         """Add properties to the item with their rolls: asked, rolled again, or the best. `hit`: the picked
@@ -1576,6 +1959,14 @@ def plan(
         for p in props:
             if not p.rolls():
                 continue
+            if (
+                isinstance(pf, list)
+                and p.key in pf
+                and any(f in (12, 25, 36) for f, _, _ in p.funcs)
+            ):
+                raise EditError(
+                    f"roll {p.key} picks a skill or class; it has no perfect value"
+                )
             if rr is True or (isinstance(rr, list) and p.key in rr):
                 r = shown.get(p.key) or {"min": p.lo, "max": p.hi}
                 picked[p.key] = rnd.randint(r["min"], r["max"])
@@ -1600,7 +1991,6 @@ def plan(
             {p.key: picked.get(p.key, p.perfect) for p in props if p.rolls()}
         )
 
-    add_props([p for st in up_steps for p in st["props"]])
     stats_then = stats_now  # the item's stats with the picked corruption's
     cid, did = changes.get("corrupt"), changes.get("desecrate")
     if cid is not None:
@@ -1673,24 +2063,22 @@ def plan(
     ):  # the defense keeps its place in the new base's range (D524.1)
         dp = _Def(new_bdef)
         up_def = fg.upgrade_defense(t, up_steps, dec.defense, eth_now)  # D633.1
-        if def_bumped:
+        has_up_def_roll = dp.lo != dp.hi and up_def <= dp.hi
+        if not has_up_def_roll:
+            if "def" in given:
+                raise EditError("no roll def on this item (see the rolls list)")
+        elif def_bumped:
             # the enhanced defense fixes the new base's defense: a roll asked for is checked, not kept
             # (above the new range, D595.1, the cube's mapped defense is what the bump raises)
             if "def" in given:
                 v = fg._int_arg(given["def"], "roll def")
-                if dp.lo == dp.hi or up_def > dp.hi:
-                    raise EditError("no roll def on this item (see the rolls list)")
                 if not dp.lo <= v <= dp.hi:
                     raise EditError(
                         f"roll def (defense): {v} is outside the new base's range {dp.lo}-{dp.hi}"
                     )
+            new_keys.append("def")
         else:
-            pf = changes.get("perfect")
-            if (
-                (pf is True or (isinstance(pf, list) and "def" in pf))
-                and dp.lo != dp.hi
-                and up_def <= dp.hi
-            ):
+            if pf is True or (isinstance(pf, list) and "def" in pf):
                 up_def = dp.perfect  # perfect reaches the new base's defense roll; above its range is no roll (D595.1)
             if rr is True or (isinstance(rr, list) and "def" in rr):
                 up_def = rnd.randint(dp.lo, dp.hi)
@@ -1700,7 +2088,35 @@ def plan(
                     raise EditError(
                         f"roll def (defense): {up_def} is outside the new base's range {dp.lo}-{dp.hi}"
                     )
-        new_keys.append("def")
+            new_keys.append("def")
+    elif not up_steps:
+        def_roll = next((r for r in editable if r.key == "def"), None)
+        if def_roll is not None:
+            def_val = def_roll.value
+            def_asked = False
+            if (
+                pf is True or (isinstance(pf, list) and "def" in pf)
+            ) and not def_bumped:
+                if pf is not True or below_best(def_roll):
+                    def_val = def_roll.perfect
+                    def_asked = True
+            if (
+                rr is True or (isinstance(rr, list) and "def" in rr)
+            ) and not def_bumped:
+                def_val = rnd.randint(def_roll.lo, def_roll.hi)
+                def_asked = True
+            if "def" in given:
+                v = fg._int_arg(given["def"], "roll def")
+                if not def_roll.lo <= v <= def_roll.hi:
+                    raise EditError(
+                        f"roll def (defense): {v} is outside its range {def_roll.lo}-{def_roll.hi}"
+                    )
+                if not def_bumped:
+                    def_val = v
+                    def_asked = True
+            if def_asked and (def_val != def_roll.value or def_roll.outside):
+                changed["def"] = def_val
+                dec.defense = ethereal_defense(def_val) if eth_now else def_val
     up_dur = None
     if (
         up_steps and dec.dur_at is not None
@@ -1916,52 +2332,55 @@ def plan(
             )
         except fg.ForgeError as e:
             raise EditError(str(e)) from None
+        rw_held: dict = {}
+        for p in rw_props:
+            if not p.rolls():
+                rw_held = fg._stat_dict_merge(
+                    rw_held, _contrib(t, p, bdef, weapon, None, dec.ilvl, throw)
+                )
         for p in rw_props:
             if not p.rolls():
                 continue
-            v = p.perfect
+            is_choice = any(f in (12, 25, 36) for f, _, _ in p.funcs)
+            if isinstance(pf, list) and p.key in pf and is_choice:
+                raise EditError(
+                    f"roll {p.key} picks a skill or class; it has no perfect value"
+                )
+            if is_choice:
+                lo, hi = p.lo, p.hi
+            else:
+                bounds = _roll_bounds(
+                    t, p, rw_held, dec.code, dec.ilvl, dec.cols, throw
+                )
+                if bounds is None:
+                    raise EditError(
+                        f"roll {p.key} ({p.code}): no value in its range fits this item's save format"
+                    )
+                lo, hi = bounds
+            v = min(hi, max(lo, p.perfect))
             if rr is True or (isinstance(rr, list) and p.key in rr):
-                v = rnd.randint(p.lo, p.hi)
+                v = rnd.randint(lo, hi)
             if p.key in given:
                 v = fg._int_arg(given[p.key], f"roll {p.key}")
-                if not p.lo <= v <= p.hi:
+                if not lo <= v <= hi:
                     raise EditError(
-                        f"roll {p.key} ({p.code}): {v} is outside its range {p.lo}-{p.hi}"
+                        f"roll {p.key} ({p.code}): {v} is outside its range {lo}-{hi}"
                     )
             rw_rolls[p.key] = v
+            rw_held = fg._stat_dict_merge(
+                rw_held, _contrib(t, p, bdef, weapon, v, dec.ilvl, throw)
+            )
         new_keys += [p.key for p in rw_props if p.rolls()]
-
-    given = {k: v for k, v in given.items() if k not in new_keys}
 
     def _old_keys(arg):  # perfect / reroll lists may name the new outcome's rolls too
         return [k for k in arg if k not in new_keys] if isinstance(arg, list) else arg
 
-    # ---- rolls
-    new_vals = {r.key: r.value for r in editable}
-    asked: set = set()
-    for k in _keys_arg(_old_keys(changes.get("perfect")), keys, "perfect"):
-        if def_bumped and k == "def":
-            continue  # the enhanced defense sets the base defense whatever its roll
-        r = next(x for x in editable if x.key == k)
-        if r.choice:
-            if changes.get("perfect") is not True:
-                raise EditError(
-                    f"roll {k} picks a skill or class; it has no perfect value"
-                )
+    # ---- validate remaining roll keys
+    _keys_arg(_old_keys(pf), keys, "perfect")
+    _keys_arg(_old_keys(rr), keys, "reroll")
+    for k in given:
+        if k in new_keys or k in keys:
             continue
-        if changes.get("perfect") is True and not below_best(r):
-            # every roll perfect never lowers or guesses one: a roll saved outside its range on the better
-            # side, or one whose value cannot be told, stays (naming the roll still sets it into range)
-            continue
-        new_vals[k] = r.prop.perfect
-        asked.add(k)
-    for k in _keys_arg(_old_keys(changes.get("reroll")), keys, "reroll"):
-        if def_bumped and k == "def":
-            continue
-        r = next(x for x in editable if x.key == k)
-        new_vals[k] = rnd.randint(r.lo, r.hi)
-        asked.add(k)
-    for k, v in given.items():
         r = next((x for x in reading.rolls if x.key == k), None)
         if r is None:
             raise EditError(f"no roll {k} on this item (see the rolls list)")
@@ -1971,66 +2390,8 @@ def plan(
             raise EditError(
                 f"roll {k} cannot be changed: {r.why or 'its value cannot be told'}"
             )
-        v = fg._int_arg(v, f"roll {k}")
-        if not r.lo <= v <= r.hi:
-            raise EditError(
-                f"roll {k} ({r.prop.code}): {v} is outside its range {r.lo}-{r.hi}"
-            )
-        if def_bumped and k == "def":
-            continue  # checked, but the enhanced defense sets the base defense whatever its roll
-        new_vals[k] = v
-        asked.add(k)
-    was = {r.key: r for r in editable}
-    changed = {
-        k: new_vals[k]
-        for k in sorted(asked)
-        if new_vals[k] != was[k].value or was[k].outside
-    }
     if changed:
-        norm["rolls"] = changed
-    lists = {"main": dec.main, **{f"bonus{k}": b for k, b in enumerate(dec.bonus)}}
-    if dec.rw is not None:
-        lists["rw"] = dec.rw
-    for lname in lists:
-        delta: dict = {}
-        for r in editable:
-            if r.list != lname or r.key not in changed:
-                continue
-            for k, v in r.old.items():
-                delta[k] = delta.get(k, 0) - v
-            for k, v in _contrib(
-                t, r.prop, bdef, weapon, changed[r.key], dec.ilvl, throw
-            ).items():
-                delta[k] = delta.get(k, 0) + v
-        if not any(delta.values()):
-            continue
-        have = stat_dict(lists[lname])
-        for k, v in delta.items():
-            have[k] = have.get(k, 0) + v
-        new = set_stats(t, lists[lname], have, dec.cols)
-        if lname == "main":
-            dec.main = new
-        elif lname == "rw":
-            dec.rw = new
-        else:
-            dec.bonus[int(lname[5:])] = new
-    if (
-        dec.maxdur
-        and dec.dur is not None
-        and any(
-            f == 13
-            for r in editable
-            if r.key in changed
-            for f, _, _ in getattr(r.prop, "funcs", ())
-        )
-    ):
-        dec.dur = _effective_maxdur(
-            t, dec
-        )  # a durability percent sets the durability to the new max
-        if dec.dur:
-            dec.flags &= ~(1 << FLAG_BROKEN)  # durability left: no longer broken
-    if "def" in changed:
-        dec.defense = ethereal_defense(changed["def"]) if eth_now else changed["def"]
+        norm["rolls"] = {k: changed[k] for k in sorted(changed)}
     added_rolls: list = []
     if up_steps:
         dec.code = up_steps[-1]["to"]
@@ -2349,6 +2710,11 @@ def plan(
         if clear_rw and r.list == "rw":
             continue
         if r.key in changed:
+            old = (
+                _contrib(t, r.prop, orig_bdef, weapon, changed[r.key], dec.ilvl, throw)
+                if hasattr(r.prop, "stats")
+                else {}
+            )
             nr = Roll(
                 r.key,
                 r.source,
@@ -2357,6 +2723,7 @@ def plan(
                 changed[r.key],
                 r.why,
                 False,
+                old,
                 shares=list(r.shares),
             )
         else:
@@ -2373,7 +2740,14 @@ def plan(
                 list(r.shares),
             )
         after.append(nr)
+    code_by_key = {nr.key: orig_code for nr in after}
     after += added_rolls
+    final_lists = {"main": stat_dict(dec.main)}
+    for k, lst in enumerate(dec.bonus):
+        final_lists[f"bonus{k}"] = stat_dict(lst)
+    if dec.rw is not None:
+        final_lists["rw"] = stat_dict(dec.rw)
+    _bound_rolls(t, after, dec, final_lists, throw, code_by_key)
     return Plan(
         dec,
         kids,
