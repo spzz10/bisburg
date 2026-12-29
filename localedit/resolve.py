@@ -333,7 +333,7 @@ def _coerce_roll_sign(r: dict, val: int) -> int:
             shown = r.get("perfect_value")
         if shown is None:
             shown = hi
-        if shown is not None and f"-{abs(shown)}" in tooltip.clean(r.get("line") or ""):
+        if shown is not None and -abs(shown) in itemwords.numbers(r.get("line") or ""):
             return -val
     return val
 
@@ -3256,7 +3256,12 @@ class Resolver:
         c_rolls = list(c.get("rolls") or [])
         if not c_rolls:
             return c, {}
-        roll_lines = {tooltip.clean(r.get("line") or "") for r in c_rolls}
+        r_parts = {
+            r["key"]: [p for p in tooltip.clean(r.get("line") or "").split("; ") if p]
+            or [tooltip.clean(r.get("line") or "")]
+            for r in c_rolls
+        }
+        roll_lines = {p for parts in r_parts.values() for p in parts}
         fixed_lines = [
             ln for ln in (c.get("lines") or []) if tooltip.clean(ln) not in roll_lines
         ]
@@ -3286,21 +3291,31 @@ class Resolver:
                 ):
                     continue
                 both_cands = [(("f", i), [fl]) for i, fl in enumerate(fixed_lines)] + [
-                    (("r", r["key"]), [r.get("line") or ""]) for r in c_rolls
+                    (("r", r["key"]), [p]) for r in c_rolls for p in r_parts[r["key"]]
                 ]
                 best_both = itemwords.pick(cl, both_cands, strict=False)
                 if best_both and all(kind == "f" for kind, _ in best_both):
                     continue
-            r_ids = itemwords.pick(
-                cl, [(r["key"], [r.get("line") or ""]) for r in c_rolls], strict=False
+            r_ids = list(
+                dict.fromkeys(
+                    itemwords.pick(
+                        cl,
+                        [(r["key"], [p]) for r in c_rolls for p in r_parts[r["key"]]],
+                        strict=False,
+                    )
+                )
             )
             if not r_ids and named and len(c_rolls) == 1 and not fixed_lines:
                 r_ids = [c_rolls[0]["key"]]
             if len(r_ids) != 1:
                 continue
             r = next(r for r in c_rolls if r["key"] == r_ids[0])
+            sub_hits = itemwords.pick(
+                cl, [(p, [p]) for p in r_parts[r["key"]]], strict=False
+            )
+            r_line = sub_hits[0] if sub_hits else r_parts[r["key"]][0]
             cand_nums = list(cl_nums)
-            line_nums = itemwords.numbers(r.get("line") or "")
+            line_nums = itemwords.numbers(r_line)
             if len(line_nums) > 1:
                 shown = r.get("value")
                 if shown is None:
@@ -3328,12 +3343,12 @@ class Resolver:
             if hit:
                 rolls[r["key"]] = hit[0]
             elif named or itemwords.pick(
-                cl, [(r["key"], [r.get("line") or ""])], strict=True
+                cl, [(r["key"], [p]) for p in r_parts[r["key"]]], strict=True
             ):
                 v, nv = normed[0]
                 run = f"{lo}" if lo == hi else f"{lo} to {hi}"
                 end = lo if nv < lo else hi
-                sname = _stat_name(r.get("line") or "")
+                sname = _stat_name(r_line)
                 return Ask(
                     f"{sname} on {name}'s corruption can be {run}, not {v}.",
                     [f"corrupt my {short} with {end} {sname.lower()}"] if own else [],
