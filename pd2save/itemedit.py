@@ -1067,10 +1067,13 @@ def _solve_list(
     lname: str,
     locked: str,
     throw: bool = True,
+    left: set | None = None,
 ) -> tuple[list[Roll], int]:
     """Rolls of one stat list and a score of how badly the reading fits: 1000 per roll that cannot be
     told at all, 10 per roll saved outside its range, 1 per stat the item has that a fixed property
-    gives with another value (0 = fully explained)."""
+    gives with another value (0 = fully explained). `left`, when given, receives the stats of the list
+    that neither the fixed properties nor the solved rolls explain and that the score does not count as
+    a fixed property's other value."""
     rest = dict(have)
     rolls: list[Roll] = []
     rolling = []
@@ -1124,9 +1127,10 @@ def _solve_list(
     rolling_keys = (
         set().union(*(tables[p.key][2] for p in rolling)) if rolling else set()
     )
-    score += sum(
-        1 for k in (fixed_keys - rolling_keys) & set(have) if rest.get(k, 0) != 0
-    )
+    mismatched = {
+        k for k in (fixed_keys - rolling_keys) & set(have) if rest.get(k, 0) != 0
+    }
+    score += len(mismatched)
     unsolved = []
     for g in groups:
         keys = set().union(*(tables[p.key][2] for p in g))
@@ -1180,6 +1184,8 @@ def _solve_list(
                     if len(g) == 1
                     else "the saved stats do not match these rolls' ranges"
                 )
+    if left is not None:
+        left |= {k for k in have if rest.get(k, 0) != 0} - mismatched
     return rolls, score
 
 
@@ -1260,7 +1266,8 @@ class Reading:
 
 
 def read_rolls(t: Tables, dec: Decoded) -> Reading:
-    """The item's rolls, from the reading of its sources that explains the most."""
+    """The item's rolls, from the reading of its sources that explains the most: the lowest score of
+    _solve_list, then the fewest stats left without a source, then the first one."""
     bdef = t.item(dec.code)
     weapon = t.is_type(dec.code, "weap")
     throw = _throw(dec, t)
@@ -1269,13 +1276,18 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
         lists[f"bonus{k}"] = stat_dict(lst)
     if dec.rw is not None:
         lists["rw"] = stat_dict(dec.rw)
-    best = None
+    # the item's state, not what a recipe or an affix gave it: never counted as left over
+    markers = {
+        sd.id for n in ("corrupted", "desecrated", "mirrored") if (sd := t.stat(n))
+    }
+    best, best_left = None, 0
     for src in sources(t, dec, lists["main"]):
         if src.refused:
             best = best or Reading(src, [], 0)
             continue
-        rolls, unknown = [], 0
+        rolls, unknown, unexplained = [], 0, 0
         for lname, have in lists.items():
+            left: set = set()
             r, u = _solve_list(
                 t,
                 src.lists.get(lname, []),
@@ -1286,13 +1298,19 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
                 lname,
                 src.unknown if lname == "main" else "",
                 throw,
+                left,
             )
             rolls += r
             unknown += u
+            unexplained += sum(1 for sid, _ in left if sid not in markers)
         cand = Reading(src, rolls, unknown)
-        if best is None or best.source.refused or unknown < best.unknown:
-            best = cand
-        if unknown == 0:
+        if (
+            best is None
+            or best.source.refused
+            or (unknown, unexplained) < (best.unknown, best_left)
+        ):
+            best, best_left = cand, unexplained
+        if unknown == 0 and unexplained == 0:
             break
     if best is None:
         best = Reading(Source({}), [], 0)
