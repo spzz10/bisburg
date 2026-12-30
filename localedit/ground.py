@@ -973,6 +973,35 @@ def count_before(item: str, request: str) -> int | None:
     return None
 
 
+_TWO = re.compile(
+    r"(?<!\ba )\b(?:2|two|both|dual|twin)\s+(?!sockets?\b|os\b|sox\b|soc\b|open\b|levels?\b|points?\b"
+    r"|hand(?:ed)?\b)((?:(?!with\b)[\w']+\s+){0,3}?[\w']+s)\b"
+)
+
+
+def _two_said(item: str, raw: str, cat: Catalog | None) -> bool:
+    """The request asks for two of the item it equips ("2 sojs", "my barb with two grandfathers"), and does not
+    count what goes in it ("a shako with 2 perfect topazes", "... and put 2 bers in it")."""
+    own = {_singular(w) for w in fold(item).split()} - {"of", "the"}
+    mine = cat.find(item).entry if cat else None
+    for m in _TWO.finditer(raw):
+        ws = fold(m.group(1)).split()
+        found = [cat.find(" ".join(ws[i:])) for i in range(len(ws))] if cat else []
+        es = [f.entry for f in found if f.ok and f.how != "close"]
+        if mine and mine in es:
+            return True
+        if any(
+            e.kind == "item" and (e.code in cat.t.gems or cat.t.is_type(e.code, "jewl"))
+            for e in es
+        ):
+            continue
+        # after "with" the count is of the item only when the words name it
+        clause = re.split(r"[;.!?]", raw[: m.start()])[-1]
+        if not re.search(r"\bwith\b", clause) or own & {_singular(w) for w in ws}:
+            return True
+    return False
+
+
 def points_said(raw: str) -> dict:
     """ "10 skill points", "set unspent stat points to 50": the points to spend the request gives a number.
     Not "20 skill points in whirlwind": those are spent on a skill."""
@@ -3909,11 +3938,7 @@ def ground(
         len(equips) == 1
         and not equips[0].get("merc")
         and "slot" not in equips[0]
-        and re.search(
-            r"\b(?:2|two|both|dual|twin)\s+(?!sockets?\b|os\b|sox\b|soc\b|open\b|levels?\b|points?\b"
-            r"|hand(?:ed)?\b)(?:[\w']+\s+){0,3}?[\w']+s\b",
-            raw,
-        )
+        and _two_said(str(equips[0].get("item", "")), raw, cat)
     ):
         out.insert(
             next(i for i, c in enumerate(out) if c is equips[0]) + 1, dict(equips[0])

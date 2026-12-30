@@ -7,7 +7,7 @@ from __future__ import annotations
 import random
 import unittest
 
-from localedit import engine, rehearse
+from localedit import engine, ground, rehearse
 from localedit.resolve import Resolver
 
 # no test data: the tests are skipped, also when this file is run alone
@@ -117,6 +117,82 @@ class NewItemFillers(Sandbox):
         self.assertEqual(plan.steps[-2].op, "equip_item")
         it = self.check(self.write(plan), SHAKO, 1, UM)
         self.assertEqual(it.mode, 1)
+
+    def test_equip_with_two_fillers(self):
+        """The 2 counts the fillers, not the item: one is put on, with both in it."""
+        sword, two = "7gd", "with 2 perfect topazes in it"
+        for request, cmd, code, inside in (
+            (f"equip a shako {two}", equip("shako"), SHAKO, TOPAZ),
+            (f"equip a shako {two}", equip("harlequin crest"), SHAKO, TOPAZ),
+            (
+                "equip a crown of ages with 2 ber runes",
+                equip("crown of ages"),
+                CROWN,
+                BER,
+            ),
+            (
+                "equip a 2 socketed crown of ages with two bers",
+                equip("crown of ages", sockets=2),
+                CROWN,
+                BER,
+            ),
+            (
+                "equip a grandfather with 2 bers in it",
+                equip("grandfather"),
+                sword,
+                BER,
+            ),
+            (
+                "equip a 2 socket monarch with 2 perfect diamonds",
+                equip("monarch", sockets=2),
+                MONARCH,
+                DIAMOND,
+            ),
+        ):
+            with self.subTest(request, item=cmd["item"]):
+                file = self.save / f"{WHO}.d2s"
+                keep = file.read_bytes()
+                plan = self.read(request, cmd)
+                ops = [s.op for s in plan.steps if s.op != "set_stats"]
+                self.assertEqual(ops, ["equip_item", "item_edit"])
+                it = self.check(self.write(plan), code, 2, inside, inside)
+                self.assertEqual(it.mode, 1)
+                file.write_bytes(keep)
+
+    def test_equip_and_put_two_in_it(self):
+        plan = self.read(
+            "equip a shako and put 2 perfect topazes in it",
+            equip("shako"),
+            fill("shako", "perfect topaz", "perfect topaz"),
+        )
+        self.check(self.write(plan), SHAKO, 2, TOPAZ, TOPAZ)
+
+    def test_equip_two_of_an_item(self):
+        for request, item in (
+            ("equip 2 sojs", "soj"),
+            ("equip two sojs", "soj"),
+            ("equip both sojs", "stone of jordan"),
+            ("equip Ninety with 2 sojs", "stone of jordan"),
+            ("equip Ninety with 2 stones of jordan", "stone of jordan"),
+        ):
+            with self.subTest(request):
+                plan = self.read(request, equip(item))
+                self.assertEqual([a.question for a in plan.asks], [])
+                ops = [s.op for s in plan.steps if s.op != "set_stats"]
+                self.assertEqual(ops, ["equip_item", "equip_item"])
+
+    def test_two_weapons_are_still_two(self):
+        for request in (
+            "dual wield grandfathers",
+            "equip dual grandfathers",
+            "equip Ninety with two eth grandfathers",
+        ):
+            with self.subTest(request):
+                rv = Resolver(self.mgr)
+                got, _ = ground.ground(
+                    request, [equip("grandfather")], rv.characters(), rv.cat
+                )
+                self.assertEqual([c["do"] for c in got], ["equip", "equip"])
 
     def test_equip_on_the_mercenary(self):
         act2 = next(
@@ -269,6 +345,8 @@ class NewItemFillers(Sandbox):
             with self.subTest(request):
                 q = self.asks(request, give("shako", count=2))
                 self.assertIn("one new item at a time", q)
+        q = self.asks("equip 2 shakos with a perfect topaz in each", equip("shako"))
+        self.assertIn("one new item at a time", q)
 
     def test_how_many(self):
         q = self.asks("give me a mask with perfect topazes", give("mask"))
