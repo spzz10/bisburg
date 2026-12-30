@@ -1319,8 +1319,12 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
         # an upgrade applied no property again: only a later corruption or desecration raised its defense
         main_props = [p for p in main_props if p.key.startswith(("x", "d"))]
     bumps = fg.defense_bumps(t, dec.code, main_props)
+    # each of these properties sets the base defense above maxac. The item's own may not have raised its saved
+    # defense before a corruption did, so it can be fewer than `bumps` above
     fixed_def = (
-        dec.defense is not None and bumps and _base_defense(dec) == bdef.maxac + bumps
+        dec.defense is not None
+        and bumps
+        and bdef.maxac < _base_defense(dec) <= bdef.maxac + bumps
     )
     if (
         upgraded
