@@ -1437,20 +1437,7 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
                     t, r.prop, bdef, weapon, r.value, dec.ilvl, _throw(dec, t)
                 )
             )
-            e["line"] = tooltip.roll_line(
-                t,
-                [
-                    {
-                        "id": k[0],
-                        "stat": t.stat(k[0]).name,
-                        "value": x,
-                        "param": k[1] if t.stat(k[0]).param_bits else None,
-                    }
-                    for k, x in c.items()
-                ],
-                level,
-                r.prop.code,
-            )
+            e["line"] = fg.roll_label(t, r.prop, c, r.value, level)
         if r.why:
             e["why"] = r.why
         if r.shares:

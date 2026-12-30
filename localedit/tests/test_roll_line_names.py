@@ -10,11 +10,11 @@ from unittest import mock
 
 from localedit import engine
 from localedit.resolve import Resolver
-from pd2save import tooltip
+from pd2save import forge, tooltip
 
 # no test data: the tests are skipped, also when this file is run alone
 try:
-    from localedit.tests.support import BASE_STRINGS, EEEEE, TABLES, Sandbox, text
+    from localedit.tests.support import BASE_STRINGS, EEEEE, TABLES, Sandbox, base, text
 except unittest.SkipTest as e:
     Sandbox, NO_DATA, BASE_STRINGS, TABLES = unittest.TestCase, str(e), False, None
 else:
@@ -38,8 +38,8 @@ STATS = {
 }
 
 
-def unique(row: int, **more) -> dict:
-    return {"quality": "unique", "id": row, **more}
+def unique(row: int) -> dict:
+    return {"quality": "unique", "id": row}
 
 
 def label(code: str, value: int, plain: str | None) -> str:
@@ -90,13 +90,14 @@ class RollLineNames(Sandbox):
             "new_character", {"name": WHO, "char_class": "Paladin", "level": 90}
         )
 
-    def make(self, row: int, **more) -> dict:
+    def forged(self, spec: dict, name: str) -> dict:
         """The item, made in the inventory: {"owner", "key"} for an edit."""
-        spec = unique(row, **more)
         self.mgr.run("forge_item", {"owner": WHO, "spec": spec, "where": "inventory"})
-        name = text(TABLES.uniques[row]["index"])
         (hit,) = Resolver(self.mgr)._mine(WHO, name)
         return {"owner": WHO, "key": hit["key"]}
+
+    def make(self, row: int) -> dict:
+        return self.forged(unique(row), text(TABLES.uniques[row]["index"]))
 
     def preview(self, item: dict, **changes) -> dict:
         return self.mgr.run("item_edit_preview", {**item, "changes": changes})
@@ -127,6 +128,31 @@ class RollLineNames(Sandbox):
                 pv = self.preview(self.make(row))
                 # the editor does not list a unique's own socket roll
                 self.check(pv["rolls"], names, set(names) - {"sock"})
+
+    def test_a_socket_corruption_on_a_superior_base(self):
+        spec = {
+            "quality": "superior",
+            "base": "uit",
+            "id": forge.superior_rows(TABLES, "uit")[0],
+        }
+        item = self.forged(spec, base("uit"))
+        cor, roll = next(
+            (c, r)
+            for c in self.preview(item)["options"]["corruptions"]
+            if c.get("forgeable")
+            for r in c.get("rolls") or []
+            if r["line"].lower().startswith("sock")
+        )
+        for rolls in ({}, {roll["key"]: 3}):
+            with self.subTest(rolls=rolls):
+                pv = self.preview(
+                    item, corrupt=cor["id"], **({"rolls": rolls} if rolls else {})
+                )
+                (got,) = [r for r in pv["rolls"] if r.get("property") == "sock"]
+                self.assertEqual(
+                    got["value"], rolls.get(roll["key"], roll["perfect_value"])
+                )
+                self.assertEqual(got["line"], f"Sockets {got['value']}")
 
     def test_the_tooltip_still_has_one_fire_damage_line(self):
         item = self.make(SUN)

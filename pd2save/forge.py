@@ -2369,6 +2369,25 @@ def _rolls_from(props: list[Prop], given: dict, used: set) -> dict:
     return vals
 
 
+def roll_label(
+    t: Tables, p: Prop, stats: dict, value: int | None, level: int | None
+) -> str:
+    """The line that names the roll of `p` (tooltip.roll_line): `stats` = {(id, param): v} it gives at `value`.
+    A socket roll (func 14) sets the item's sockets, not a stat, so it is named by the socket stat."""
+    if not stats and value is not None and any(f == 14 for f, _, _ in p.funcs):
+        stats = {(t.stat("item_numsockets").id, None): value}
+    shown = [
+        {
+            "id": k[0],
+            "stat": t.stat(k[0]).name,
+            "value": v,
+            "param": k[1] if t.stat(k[0]).param_bits else None,
+        }
+        for k, v in stats.items()
+    ]
+    return tooltip.roll_line(t, shown, level, p.code)
+
+
 def _apply(
     t: Tables,
     props: list[Prop],
@@ -2388,19 +2407,6 @@ def _apply(
             out[k] = out.get(k, 0) + v
         if p.rolls():
             value = vals.get(p.key, p.perfect)
-            shown = [
-                {
-                    "id": k[0],
-                    "stat": t.stat(k[0]).name,
-                    "value": v,
-                    "param": k[1] if t.stat(k[0]).param_bits else None,
-                }
-                for k, v in one.items()
-            ]
-            if not shown and any(f == 14 for f, _, _ in p.funcs):
-                # a socket roll sets the item's sockets (`state`), not a stat: named by the socket stat
-                sd = t.stat("item_numsockets")
-                shown = [{"id": sd.id, "stat": sd.name, "value": value, "param": None}]
             plan.rolls.append(
                 {
                     "key": p.key,
@@ -2410,7 +2416,7 @@ def _apply(
                     "max": p.hi,
                     "value": value,
                     "perfect": value == p.perfect,
-                    "line": tooltip.roll_line(t, shown, level, p.code),
+                    "line": roll_label(t, p, one, value, level),
                 }
             )
     return out
