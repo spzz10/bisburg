@@ -5370,14 +5370,25 @@ class Resolver:
                     f"{it['name']} already has the most sockets it can have ({want})."
                 )
         if cmd.get("fill"):
+            names: list[str] = []
+            for x in cmd["fill"]:
+                got = (
+                    []
+                    if _PIN.search(x)
+                    else self._filler_piece(catalog.normalize_apostrophes(x).lower())
+                )
+                if len(got) > 1 or (len(got) == 1 and (got[0][1] or 1) > 1):
+                    names += [n for n, k in got for _ in range(k or 1)]
+                else:
+                    names.append(x)
             f = self._fill(
                 it["owner"],
                 dict(it, said=cmd["item"]),
-                cmd["fill"],
+                names,
                 opt,
                 changes.get("sockets"),
                 (pv.get("before") or {}).get("socketed"),
-                cmd,
+                dict(cmd, fill=names),
             )
             if isinstance(f, Ask):
                 return f
