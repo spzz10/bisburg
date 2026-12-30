@@ -2388,19 +2388,19 @@ def _apply(
             out[k] = out.get(k, 0) + v
         if p.rolls():
             value = vals.get(p.key, p.perfect)
-            lines = tooltip.stat_lines(
-                t,
-                [
-                    {
-                        "id": k[0],
-                        "stat": t.stat(k[0]).name,
-                        "value": v,
-                        "param": k[1] if t.stat(k[0]).param_bits else None,
-                    }
-                    for k, v in one.items()
-                ],
-                level,
-            )
+            shown = [
+                {
+                    "id": k[0],
+                    "stat": t.stat(k[0]).name,
+                    "value": v,
+                    "param": k[1] if t.stat(k[0]).param_bits else None,
+                }
+                for k, v in one.items()
+            ]
+            if not shown and any(f == 14 for f, _, _ in p.funcs):
+                # a socket roll sets the item's sockets (`state`), not a stat: named by the socket stat
+                sd = t.stat("item_numsockets")
+                shown = [{"id": sd.id, "stat": sd.name, "value": value, "param": None}]
             plan.rolls.append(
                 {
                     "key": p.key,
@@ -2410,7 +2410,7 @@ def _apply(
                     "max": p.hi,
                     "value": value,
                     "perfect": value == p.perfect,
-                    "line": "; ".join(lines) or p.code,
+                    "line": tooltip.roll_line(t, shown, level, p.code),
                 }
             )
     return out

@@ -1437,7 +1437,7 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
                     t, r.prop, bdef, weapon, r.value, dec.ilvl, _throw(dec, t)
                 )
             )
-            lines = tooltip.stat_lines(
+            e["line"] = tooltip.roll_line(
                 t,
                 [
                     {
@@ -1449,8 +1449,8 @@ def roll_view(t: Tables, rolls: list, dec: Decoded, level: int | None) -> list[d
                     for k, x in c.items()
                 ],
                 level,
+                r.prop.code,
             )
-            e["line"] = "; ".join(lines) or r.prop.code
         if r.why:
             e["why"] = r.why
         if r.shares:

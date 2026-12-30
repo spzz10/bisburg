@@ -417,6 +417,36 @@ def stat_lines(
     return [x[0] for x in stat_line_info(t, stats, level, armory, **item)]
 
 
+# Names for a roll of a stat the tables give no description (descfunc 0): roll_line.
+_ROLL_NAMES = {
+    "coldlength": "Cold Length {} frames",
+    "poisonlength": "Poison Length {} frames",
+    "maxdurability": "{:+d} to Maximum Durability",
+    "item_extrablood": "Extra Blood {}",
+    "item_numsockets": "Sockets {}",
+}
+
+
+def roll_line(t: Tables, stats: list[dict], level: int | None, code: str) -> str:
+    """The label of one roll: the tooltip lines of its `stats`, joined. A roll of one stat that the game's
+    tooltip never shows on its own (a maximum fire damage, a cold length) is named by the stat's own
+    description, else by _ROLL_NAMES, with the stored value as its only number; else by its property `code`.
+    For naming a roll only: an item's tooltip is stat_lines, which hides these stats as the game does."""
+    lines = stat_lines(t, stats, level)
+    if lines:
+        return "; ".join(lines)
+    if len(stats) == 1:
+        s = stats[0]
+        sd = t.stat(s["id"])
+        if sd.descfunc and sd.descstrpos:
+            line = clean(stat_line(t, sd, s["value"], s.get("param"), level) or "")
+            if line:
+                return line
+        if sd.name in _ROLL_NAMES:
+            return _ROLL_NAMES[sd.name].format(s["value"])
+    return code
+
+
 def _line_colour(raw: str) -> int | None:
     """The game colour a line's own string gives the whole line: a leading colour code (ÿc + the colour's
     character, '0' + index: 0 white, 1 red, 4 gold, ...) and no other but one at its very end (the string
