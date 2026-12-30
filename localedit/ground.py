@@ -506,6 +506,36 @@ def without_rolls(text: str) -> str:
     return _ROLL_GROUP.sub(" ", text)
 
 
+# "level 30", "ilvl: 6", "item level 8", "tier 3": a label and the number that belongs to it, with only spaces or
+# one of ":=-" between them. `max` is set for "max level 2 sojs": that level has its value, the number is another's
+_NUM_WORD = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_LABELLED = re.compile(
+    r"\b(?P<max>(?:max(?:ed|imum)?|top|full|highest)[\s-]+)?(?:(?:item|character)[\s-]+)?"
+    r"(?:level|lvl|lv|ilvl|clvl|tier)[^\S\n]*[:=-]?[^\S\n]*"
+    r"(?:\d+\b(?!\s*/\s*\d)|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+    rf"(?:[ -]{_NUM_WORD})?|{_NUM_WORD}|ten)\b)",
+    re.I,
+)
+
+
+def _label_parts(text: str) -> list[tuple[str, bool]]:
+    """The text cut at its labelled numbers: (part, the part is a label with its number)."""
+    out, at = [], 0
+    for m in _LABELLED.finditer(text):
+        if not m["max"]:
+            out += [(text[at : m.start()], False), (m[0], True)]
+            at = m.end()
+    return out + [(text[at:], False)]
+
+
+def _only_labelled(n: int, request: str) -> bool:
+    """The number is in the request, and only as a level's or a tier's ("a level 30 stone of jordan")."""
+    rest = tokens(" ".join(p for p, label in _label_parts(request) if not label))
+    return count_said_exact(n, tokens(request)) and not (
+        count_said_exact(n, rest) or f"{n}x" in rest or f"x{n}" in rest
+    )
+
+
 def plain_numbers(text: str) -> str:
     """The text with every number written in groups of three digits as its bare digits: "1,000,000", "1'000'000",
     "1.000.000" and "1 000 000" are all "1000000", whatever follows them. One ".ddd" group before a unit is a
@@ -895,8 +925,15 @@ def _attr_said(field: str, toks: list[str]) -> bool:
 
 def count_before(item: str, request: str) -> int | None:
     """ "3 perfect skulls" for the item "skulls": the number written before the item's words; "dusk shroud x2":
-    or the times written after them."""
-    ws, rs = fold(without_rolls(item)).split(), fold(without_rolls(request)).split()
+    or the times written after them. The number of a level or a tier is stepped over ("3 level 5 monarchs")."""
+    ws = fold(without_rolls(item)).split()
+    rs: list[str] = []
+    labelled: set[int] = set()  # where in rs a label and its number stand
+    for part, label in _label_parts(request):
+        words = fold(without_rolls(part)).split()
+        if label:
+            labelled.update(range(len(rs), len(rs) + len(words)))
+        rs += words
     one = [_singular(w) for w in ws]
     for i in range(
         len(rs) - len(ws) + 1
@@ -918,7 +955,9 @@ def count_before(item: str, request: str) -> int | None:
                 return int(m.group(1) or m.group(2))
             j = i - 1
             while j >= 0 and (
-                rs[j] in _COUNT_SKIP or re.fullmatch(rf"\d{_SOCK}", rs[j])
+                j in labelled
+                or rs[j] in _COUNT_SKIP
+                or re.fullmatch(rf"\d{_SOCK}", rs[j])
             ):  # "two 4os monarchs"
                 j -= 1
             if j >= 0 and rs[j].isdigit() and 2 <= int(rs[j]) <= GIVE_MAX:
@@ -2197,6 +2236,8 @@ def ground(
                 and not count_said(cmd["count"], count_toks)
             ):
                 drop("count", "that number is not in the request")
+            elif cmd.get("count", 1) > 1 and _only_labelled(cmd["count"], request):
+                drop("count", "that number is a level or a tier, not how many")
             n = count_before(cmd["item"], request)
             if n and cmd.get("count", 1) != n and "count" not in cmd:
                 cmd["count"] = n
