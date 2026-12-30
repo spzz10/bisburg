@@ -707,8 +707,10 @@ def _bound_rolls(
 class _Def:
     code, funcs = "defense", ()
 
-    def __init__(self, bdef):
+    def __init__(self, bdef, inferior: bool = False):
         self.lo, self.hi = min(bdef.minac, bdef.maxac), max(bdef.minac, bdef.maxac)
+        if inferior:  # a low-quality armour has 3/4 of its base's defense, rounded down
+            self.lo, self.hi = self.lo * 3 // 4, self.hi * 3 // 4
         self.min, self.max = self.lo, self.hi
         self.perfect = self.hi  # more base defense is better
 
@@ -1360,13 +1362,14 @@ def read_rolls(t: Tables, dec: Decoded) -> Reading:
         and _base_defense(dec) > max(bdef.minac, bdef.maxac)
     ):
         fixed_def = True  # the cube mapped an enhanced-defense armour above the new range: no roll (D595.1)
-    if dec.defense is not None and bdef and bdef.minac != bdef.maxac and not fixed_def:
+    if dec.defense is not None and bdef and not fixed_def:
         # (an armour whose enhanced defense set its base defense, as the game does, has no defense roll)
-        dp = _Def(bdef)
-        base = _base_defense(dec)
-        r = Roll("def", "base", dp, "defense", base)
-        r.outside = not dp.lo <= base <= dp.hi
-        best.rolls.append(r)
+        dp = _Def(bdef, inferior=dec.quality == 1)
+        if dp.lo != dp.hi:
+            base = _base_defense(dec)
+            r = Roll("def", "base", dp, "defense", base)
+            r.outside = not dp.lo <= base <= dp.hi
+            best.rolls.append(r)
     return best
 
 
