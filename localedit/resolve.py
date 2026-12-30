@@ -586,14 +586,29 @@ class Resolver:
         it: the page sends it back as it is, so the choice is not read by the model a second time. `make`
         (name -> command) builds each choice's command instead, for a name that sits elsewhere in it (a
         socket filler in "fill")."""
+
+        def named(e: catalog.Entry) -> str:
+            """The bare name, or "Name #row" when an item of another kind has it too (Crescent Moon, a unique
+            and a runeword): the bare name would only ask the same question again."""
+            twins = self.cat.by_name.get(catalog.fold(e.name), [])
+            if (
+                e.kind != "item"
+                and e.id is not None
+                and any(o.kind not in ("item", e.kind) for o in twins)
+            ):
+                return f"{e.name} #{e.id}"
+            return e.name
+
         es = entries[:8]
         if make:
-            return self._ask(question, [(e.label(), make(e.name)) for e in es])
+            return self._ask(question, [(e.label(), make(named(e))) for e in es])
         picks = (
             [
                 {
                     "label": e.label(),
-                    "commands": [self._keep_rolls(dict(cmd, **{key: e.name}), cmd, e)],
+                    "commands": [
+                        self._keep_rolls(dict(cmd, **{key: named(e)}), cmd, e)
+                    ],
                 }
                 for e in es
             ]

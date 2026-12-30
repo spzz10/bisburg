@@ -722,11 +722,13 @@ class Catalog:
         row = re.fullmatch(r"(.+?)\s*#(\d+)", str(text).strip())
         if (
             row
-        ):  # a choice the app offered among rows of one name ("Rainbow Facet #393")
+        ):  # a choice the app offered among entries of one name ("Rainbow Facet #393")
             hit = [
                 e
                 for e in self.by_name.get(fold(row.group(1)), [])
-                if e.id == int(row.group(2)) and e.kind != "item"
+                if e.id == int(row.group(2))
+                and e.kind != "item"
+                and (kinds is None or e.kind in kinds)
             ]
             if len(hit) == 1:
                 return Match(hit[0], [], "exact")
