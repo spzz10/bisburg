@@ -290,6 +290,31 @@ _CLAUSE_END = re.compile(
     r"|(?:[\w-]+'s\b|[\w-]*s'(?!\w))(?!\s+(?:\w+\s+)?skills?\b))"  # not "+3 to sorceress' skills": a roll
     r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b"
 )
+# A quality of an item no command can carry: a new item asked for with one is asked back (_quality_ask), by the
+# word the question says. "Perfect", "ethereal" and "corrupted" are not here: those are made.
+_QUALITY = {
+    "upgraded": "upgraded",
+    "upped": "upgraded",
+    "superior": "superior",
+    "low quality": "low quality",
+    "inferior": "inferior",
+    "crude": "crude",
+    "cracked": "cracked",
+    "unidentified": "unidentified",
+    "unid": "unidentified",
+    "desecrated": "desecrated",
+    "personalized": "personalized",
+    "personalised": "personalized",
+}
+_QUALITY_RE = re.compile(
+    r"\b(?:" + "|".join(q.replace(" ", r"[\s-]+") for q in _QUALITY) + r")\b", re.I
+)
+# what may stand between such a word and the item's name ("a superior eth 4 socket monarch")
+_QUALITY_GAP = re.compile(rf"a|an|the|eth|ethereal|perfect|[0-6]|[0-6]?{_SOCK}")
+# where the words of another item start: also a comma and an article ("a vipermagi upgraded, a shako")
+_QUALITY_CUT = re.compile(
+    _ITEM_CUT.pattern + r"|,\s*(?:a|an|the|some|another|one|my)\b"
+)
 # What goes in a new item's sockets, in its "with ..." clause: "a shako with a perfect topaz in it", "socketed with 2
 # bers", "filled with perfect diamonds". `how` tells the last one, which fills every socket.
 _FILL_WITH = re.compile(r"\b(?:(?P<how>socketed|filled)\s+)?with\b")
@@ -452,6 +477,7 @@ class Resolver:
         self.fetch = armory.both  # (armory answer, pd2.tools' copy) for a name or link: the import's only fetch
         self._info: list[dict] = []
         self._pin: str | None = None
+        self._cmd: dict | None = None  # the command being resolved, as it is in _cmds
         self._raw = ""
         # the hand of weapon set II that this request's earlier set II item left free (rehearse sets it): "a cta
         # and a spirit shield on my swap" is one weapon and one shield, side by side
@@ -470,6 +496,8 @@ class Resolver:
         self._new_item: dict | None = None
         # what _with_fillers read, by name: the fillers of new items and the items asked back
         self._filled: set[str] = set()
+        # the quality words expand took out of the names the model wrote, by the folded name without them
+        self._worded: dict[str, list[str]] = {}
 
     def _ask(self, question: str, opts: list, more: str = "") -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
@@ -1344,7 +1372,7 @@ class Resolver:
             if bad:
                 out.asks.append(Ask(f"I could not read that request ({bad})."))
                 continue
-            self._pin = None
+            self._pin, self._cmd = None, cmd
             m = _PIN.search(str(cmd.get("item") or ""))
             if m:  # a choice the player clicked: that copy of the item and no other
                 self._pin = m.group(1)
@@ -1365,10 +1393,12 @@ class Resolver:
         self._raw = catalog.normalize_apostrophes(request or "").lower()
         self._raised: set = set()
         self._filled = set()
+        self._worded = {}
         out: list[dict] = []
         cmds = [c for c in commands if isinstance(c, dict)]
         if any(_PIN.search(str(c.get("item") or "")) for c in cmds):
             return cmds  # a choice the player clicked: that item, as it is
+        cmds = [self._unworded(c) for c in cmds]
         # "skullders ire" written by the model as "skulldirs": the item the request names in full, not the
         # nearest guess at the model's spelling (a Skull)
         makes = [c for c in cmds if c.get("do") in ("give", "equip") and c.get("item")]
@@ -1603,6 +1633,16 @@ class Resolver:
                 c = {
                     k: v for k, v in dict(c, item=c["base"]).items() if k != "base"
                 }  # item "griswold", base "griswold set"
+            if (
+                c.get("do") in ("give", "equip")
+                and "item" in c
+                and not c.get("base")
+                and self._whole(c["item"])
+                and self.cat.pieces(c["item"])
+                and self._qualities(c, "item", None)
+            ):  # "an unid tal rasha set": one question for the set, not one a piece
+                out.append(c)
+                continue
             if (
                 c.get("do") in ("give", "equip")
                 and "item" in c
@@ -3319,7 +3359,10 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         e = self._item(cmd["item"], cmd)
+        quality = self._quality_ask(cmd, e)
         if isinstance(e, Ask):
+            if quality:
+                return quality
             pts = cmd.get("count") or (20 if "max" in self._said.split() else None)
             if (
                 pts
@@ -3352,6 +3395,8 @@ class Resolver:
                 f'own. Name them and I make it: "magic {e.name.lower()} with ..." or "rare '
                 f'{e.name.lower()} with ...", then the affixes ("+2 skills, 20 strength").'
             )
+        if quality:
+            return quality
         where = cmd.get("where", "inventory")
         owner = self._shared(who) if where == "shared stash" else who
         sm = self._summary(who)["summary"]
@@ -3462,6 +3507,9 @@ class Resolver:
         if spare is not None:
             return spare
         e = self._item(cmd["item"], cmd)
+        quality = self._quality_ask(cmd, e)
+        if quality:
+            return quality
         if isinstance(e, Ask):
             return e
         # A mercenary's runeword base is ranked for no class (that is the character's).
@@ -4421,6 +4469,127 @@ class Resolver:
                     return True
         return False
 
+    # ------------------------------------------------------------ qualities a new item cannot be given here
+    def _unworded(self, cmd: dict) -> dict:
+        """A give or equip without the quality word the model left in a name ("superior archon plate"), which
+        _worded keeps for the question. Only when the name is known without the word and not with it."""
+        if cmd.get("do") not in ("give", "equip"):
+            return cmd
+        for k, find in (("base", self.cat.base), ("item", self.cat.find)):
+            text = str(cmd.get(k) or "")
+            words = [_QUALITY[catalog.fold(w)] for w in _QUALITY_RE.findall(text)]
+            rest = " ".join(_QUALITY_RE.sub(" ", text).split())
+            if not words or not rest or (m := find(text)).ok or m.choices:
+                continue
+            m = find(rest)
+            if k == "item" and not (m.ok or m.choices):
+                m = find(self._mend({**cmd, "item": rest})["item"])
+            if m.ok or m.choices or (k == "item" and self.cat.pieces(rest)):
+                cmd = {**cmd, k: rest}
+                self._worded[catalog.fold(rest)] = words
+        return cmd
+
+    def _quality_mentions(self, item: str, entry) -> list[tuple[bool, list[str]]]:
+        """Each place the request names the item: (it is the player's own, "my ...", the quality words just
+        before the name, with only an article, "eth", "perfect" or a socket count between)."""
+        out, raw = [], self._raw
+        cuts = [0, *(m.start() for m in _QUALITY_CUT.finditer(raw)), len(raw)]
+        for a, b in zip(cuts, cuts[1:]):
+            ws = catalog.fold(raw[a:b]).replace("low quality", "low_quality").split()
+            ws = [w.replace("_", " ") for w in ws]
+            i = 0
+            while i < len(ws):
+                n = 0
+                if ws[i] not in _QUALITY and not _QUALITY_GAP.fullmatch(ws[i]):
+                    n = self._name_length(ws[i:], item, entry)
+                if not n:
+                    i += 1
+                    continue
+                j, words = i, []
+                while j and (
+                    ws[j - 1] in _QUALITY or _QUALITY_GAP.fullmatch(ws[j - 1])
+                ):
+                    j -= 1
+                    if ws[j] in _QUALITY:
+                        # "superior monarch" as a table's own name is that item
+                        m = self.cat.find(" ".join(ws[j : i + n]))
+                        if not (m.ok and m.how in ("exact", "alias")):
+                            words.insert(0, _QUALITY[ws[j]])
+                own = j > 0 and ws[j - 1] in ("my", "his", "her", "their")
+                if j and ws[j - 1] in ("not", "non", "no", "without"):
+                    words = []  # "a non upgraded shako"
+                out.append((own, list(dict.fromkeys(words))))
+                i += n
+        return out
+
+    def _name_length(self, ws: list[str], item: str, entry) -> int:
+        """How many of the words `ws` start with name the item; 0 when they name another ("plate mail" is not
+        the Archon Plate) or none."""
+        end = next((k for k, w in enumerate(ws[:4]) if w in _QUALITY), 4)
+        for n in range(min(end, len(ws)), 0, -1):
+            m = self.cat.find(" ".join(ws[:n]))
+            if m.ok and entry is not None and m.entry.name == entry.name:
+                return n
+            if m.ok and m.how != "close" and n > 1:
+                return 0
+        if not self._says_item(ws, item, entry):
+            return 0
+        own, n = set(catalog.fold(item).split()) | {"of", "the"}, 1
+        while n < len(ws) and ws[n] in own:
+            n += 1
+        return n
+
+    def _qualities(self, cmd: dict, key: str, entry) -> list[str]:
+        """The quality words the player gives the item (`key` "item") or the runeword base ("base") that this
+        give or equip makes, read from the request, else from the name the model wrote."""
+        text = str(cmd.get(key) or "")
+        if not text:
+            return []
+        got = []
+        if _QUALITY_RE.search(self._raw):
+            got = self._quality_mentions(text, entry)
+        if not any(words for _, words in got):
+            return self._worded.get(catalog.fold(text), [])
+        # "a superior monarch and a monarch": as many commands for it as mentions, each has its own
+        same = [
+            c
+            for c in self._cmds
+            if c.get(key) and catalog.fold(c[key]) == catalog.fold(text)
+        ]
+        at = next((i for i, c in enumerate(same) if c is self._cmd), None)
+        if at is not None and len(same) == len(got):
+            return got[at][1]
+        new = [words for own, words in got if not own]
+        return next((w for w in new or [words for _, words in got] if w), [])
+
+    def _quality_ask(self, cmd: dict, e) -> Ask | None:
+        """The question for a new item asked for with a quality it cannot be given here, with one choice that
+        makes it without; None when the request has no such word for it. `e`: what _item gave for its name."""
+        entry = None if isinstance(e, Ask) else e
+        if entry is None and not e.choices and not self.cat.pieces(cmd["item"]):
+            return None  # not a name the tables know: that is the question
+        base = self.cat.base(cmd["base"]) if cmd.get("base") else None
+        name = entry.name if entry else cmd["item"]
+        of_item = self._qualities(cmd, "item", entry)
+        of_base = self._qualities(cmd, "base", base.entry) if base else []
+        if not of_item and not of_base:
+            return None
+        if of_item:
+            what = f"a new {name.removeprefix('The ')} {' and '.join(of_item)}"
+        else:
+            on = base.entry.name if base.ok else cmd["base"]
+            what = f"the {on} of a new {name} {' and '.join(of_base)}"
+        pick = dict(cmd)
+        if entry and (
+            (m := self.cat.find(cmd["item"])).entry != entry or not m.ok
+        ):  # the request told which one ("cold die facet"): the click has no request
+            named = entry.kind != "item" and entry.id is not None
+            pick["item"] = f"{entry.name} #{entry.id}" if named else entry.name
+        return self._ask(
+            f"I cannot make {what} from the chat. Make it without that?",
+            [("Yes, make it without that", self._keep_rolls(pick, cmd, entry))],
+        )
+
     def _spare(self, cmd: dict, who: str, merc: bool):
         """An item the player already has, to be put on as it is: only when the request says it is theirs ("my
         shako", "my spare soj", "the shako in my stash", "the insight from the shared stash"). A Step when one
@@ -4438,7 +4607,9 @@ class Resolver:
                 w in ("my", "spare")
             ):  # "my shako", "my spare soj", "the spare shako"; not "my merc an insight"
                 j = i + 1
-                while j < len(said) and said[j] in _SPARE_WORDS:
+                while j < len(said) and (
+                    said[j] in _SPARE_WORDS or said[j] in _QUALITY
+                ):
                     j += 1
                 if self._says_item(said[j : j + 3], cmd["item"], entry):
                     owned = True
