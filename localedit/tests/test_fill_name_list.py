@@ -296,6 +296,19 @@ class FillNameList(Sandbox):
         monarch = self.coded(self.write(plan), MONARCH)[0]
         self.assertEqual([c.code.strip() for c in monarch.children], [TAL, "jew"])
 
+    def test_huge_repeat_count_is_capped(self):
+        ask = self.asks(
+            "put two 999999999 ber in my monarch", {"do": "edit", "item": "monarch"}
+        )
+        self.assertIn("has 4 free sockets, not 6", ask.question)
+
+        plan = Resolver(self.mgr).resolve(
+            [{"do": "edit", "item": "monarch", "fill": ["999999999 ber"]}], WHO
+        )
+        self.assertEqual([s.line for s in plan.steps], [])
+        self.assertEqual(len(plan.asks), 1, [a.question for a in plan.asks])
+        self.assertIn("has 4 free sockets, not 6", plan.asks[0].question)
+
 
 if __name__ == "__main__":
     unittest.main()

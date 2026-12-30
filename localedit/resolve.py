@@ -5378,7 +5378,7 @@ class Resolver:
                     else self._filler_piece(catalog.normalize_apostrophes(x).lower())
                 )
                 if len(got) > 1 or (len(got) == 1 and (got[0][1] or 1) > 1):
-                    names += [n for n, k in got for _ in range(k or 1)]
+                    names += [n for n, k in got for _ in range(min(k or 1, 6))]
                 else:
                     names.append(x)
             f = self._fill(
