@@ -86,6 +86,19 @@ _ALIAS = {
     "edef": ("enhanced", "defense"),
     "edmg": ("enhanced", "damage"),
 }
+# phrases read as the game's words only when the player's own words match no line: a map's "Magic and Gold Find"
+# must be found as said, so these are not in _NORM or _ALIAS
+_PHRASES = {
+    "magic find": "magic items",
+    "gold find": "extra gold",
+    "fr": "fire resist",
+    "cr": "cold resist",
+    "lr": "lightning resist",
+    "pr": "poison resist",
+    "xp": "experience",
+    "exp": "experience",
+}
+_PHRASE = re.compile(r"\b(?:" + "|".join(_PHRASES) + r")\b")
 _FILLER = frozenset(
     (
         "to",
@@ -228,7 +241,18 @@ def pick(said: str, cands: list[tuple[object, list[str]]], strict: bool = True) 
     strict (the player's own few words for one stat): every word must be about the candidate. Not strict (a
     whole request, read for a stat it may mention): at least half of a candidate's words must be in it.
     Candidates that differ only in their numbers ("Sockets (1)", "Sockets (2)") are one stat: the number the
-    player gave chooses, else the biggest."""
+    player gave chooses, else the biggest.
+    Words that fit nothing are tried once more with the phrases of _PHRASES written as the game does."""
+    ids = _match(said, cands, strict)
+    if ids:
+        return ids
+    plain = " ".join(_split(said))
+    game = _PHRASE.sub(lambda m: _PHRASES[m[0]], plain)
+    return _match(game, cands, strict) if game != plain else []
+
+
+def _match(said: str, cands: list[tuple[object, list[str]]], strict: bool) -> list:
+    """`pick` for the words exactly as given."""
     sw = words(said)
     if not sw:
         return []
