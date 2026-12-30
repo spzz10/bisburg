@@ -198,6 +198,80 @@ class EditNamedPlace(Sandbox):
         self.write(self.read("add a socket to my shako", edit(sockets=1)))
         self.changed("equipped", request, edit(fill=["ber"]))
 
+    def edited(self, request: str, *cmds: dict) -> list[str]:
+        """The keys of the plan's edit steps, for a request with other commands or several edits in it."""
+        plan = self.read(request, *cmds)
+        self.assertEqual([a.question for a in plan.asks], [])
+        keys = [s.args["key"] for s in plan.steps if s.op == "item_edit"]
+        self.assertTrue(keys)
+        return keys
+
+    def test_the_place_of_a_new_item(self):
+        give = {"do": "give", "item": "shako", "where": "stash"}
+        for request in (
+            "give me a shako in my stash and make my shako ethereal",
+            "make a shako in my stash and make my shako ethereal",
+            "give me a low roll shako in my stash and make my worn shako ethereal",
+        ):
+            with self.subTest(request):
+                got = self.edited(request, give, edit(ethereal=True))
+                self.assertEqual(got, [self.key("equipped")])
+
+    def test_a_new_item_and_the_one_in_the_place(self):
+        give = {"do": "give", "item": "shako", "where": "inventory"}
+        for request in (
+            "give me a shako in my inventory and make the shako in my stash ethereal",
+            "make the shako in my stash ethereal and give me a shako in my inventory",
+        ):
+            with self.subTest(request):
+                got = self.edited(request, give, edit(ethereal=True))
+                self.assertEqual(got, [self.key("stash")])
+
+    def test_the_place_of_a_copy(self):
+        old = self.key("stash")
+        cmds = {"do": "copy", "item": "shako", "where": "stash"}, edit(ethereal=True)
+        for request in (
+            "make a copy of my shako in my stash and make it ethereal",
+            "copy the shako in my stash and make it ethereal",
+            "duplicate my shako in my stash and make my shako ethereal",
+        ):
+            with self.subTest(request):
+                self.assertNotIn(old, self.edited(request, *cmds))
+
+    def test_the_place_it_is_put_in(self):
+        request = "put my shako in my stash and make it ethereal"
+        got = self.edited(request, edit(ethereal=True))
+        self.assertEqual(got, [self.key("equipped")])
+
+    def test_also_named_without_the_place(self):
+        """Which of the two an edit is about is not known: planned as when no place is said."""
+        worn = self.key("equipped")
+        self.mgr.run(
+            "item_edit",
+            {"owner": WHO, "key": worn, "changes": {"rolls": {"def": 100}}},
+        )
+        worn, old = self.key("equipped"), self.key("stash")
+        eth, perfect = edit(ethereal=True), edit(rolls="perfect")
+        for request in (
+            "make the shako in my stash ethereal and my worn shako perfect",
+            "make my worn shako perfect and the shako in my stash ethereal",
+            "make the shako in my stash ethereal and make my harlequin crest perfect",
+        ):
+            with self.subTest(request):
+                got = self.edited(request, eth, perfect)
+                self.assertNotIn(old, got)
+                self.assertIn(worn, got)
+
+    def test_a_name_of_several_words_is_one_mention(self):
+        for name in ("harlequin crest", "harlequin crest shako"):
+            request = f"make the {name} in my stash ethereal"
+            with self.subTest(request):
+                for item in ("shako", "harlequin crest"):
+                    got = self.read(request, dict(edit(ethereal=True), item=item))
+                    if got.steps:  # else asked back: a name not in the request
+                        self.assertEqual(got.steps[0].args["key"], self.key("stash"))
+                self.assertTrue(got.steps)
+
     def test_no_copy_there(self):
         request = "make the shako in my cube ethereal"
         self.changed("equipped", request, edit(ethereal=True))

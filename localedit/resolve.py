@@ -115,6 +115,15 @@ _PLACE_WORD = {
 _PLACE_WORD["shared stash"] = "shared"
 # after an item's name, these start another item: "my shako with a ber from my stash" is the Ber's place
 _NEXT_ITEM = re.compile(r" (?:with|using|and|an?|my)\b|(?<! of) the\b")
+# a new clause; "my soj and the shako" is a list inside one
+_CLAUSE = re.compile(r"\b(?:and|then|also|but)\b(?! (?:the|my|his|her|an?)\b)")
+_COPY_ASKED = re.compile(r"(?<!\bthe )\b(?:cop(?:y|ies)|duplicate|dupe|clone)\b")
+_NEW_ASKED = re.compile(r"\b(?:(?:give|get|make) me|gimme|create|spawn)\b")
+# "put my shako in my stash": the place it goes to; "put a ber in the shako in my stash" is not
+_PUT_ASKED = re.compile(
+    r"\b(?:put|place|store|drop)\b(?!.*\b(?:in|to|of|on|into|inside)\b)"
+)
+_PREPOSITIONS = ("in", "to", "of", "on", "into", "inside", "from", "with", "for", "and")
 # words between "my" and an item's name that keep it the player's: "my spare soj", "my other shako"
 _SPARE_WORDS = ("spare", "extra", "other", "own", "old", "second", "2nd", "backup")
 _FILLER = {"the", "a", "an", "of", "my"}
@@ -4236,20 +4245,74 @@ class Resolver:
             )
         return f"{who}'s {h.get('container')}"
 
-    def _named_places(self, item: str) -> set[str]:
-        """The character's own places the request names right after the item's name: "the shako in my stash"."""
+    def _mentions(self, item: str) -> list[tuple[int, int]]:
+        """Where the request names the item, as (first word, word after it): a name of several words, or two names
+        in a row ("harlequin crest shako"), is one mention."""
         full = self.cat.find(item)
         entry = full.entry if full.ok and full.how in ("exact", "alias") else None
+        rolls = {"perfect", "low", "random", "eth", "ethereal"}
+        own = set(catalog.fold(item).split()) - _FILLER - rolls - set(_QUALITY)
+        ws = self._said.split()
+        out: list[tuple[int, int]] = []
+        i = 0
+        while i < len(ws):
+            for n in range(0 if ws[i] in _FILLER else min(4, len(ws) - i), 0, -1):
+                es = self.cat._named(" ".join(ws[i : i + n]), list)
+                if (n == 1 and ws[i] in own) or (
+                    entry is not None and any(e.name == entry.name for e in es)
+                ):
+                    if out and set(ws[out[-1][1] : i]) <= {"of", "the"}:
+                        out[-1] = (out[-1][0], i + n)
+                    else:
+                        out.append((i, i + n))
+                    i += n
+                    break
+            else:
+                i += 1
+        return out
+
+    def _asks_new(self, before: str) -> bool:
+        """Is the item named after the words `before` a new one, or one to copy, and not one to change: "give me a
+        shako", "make a copy of my shako"."""
+        clause = _CLAUSE.split(before)[-1]
+        if _COPY_ASKED.search(clause):
+            return True
+        said = ""  # "a" of "a low roll shako", "the" of "the shako"
+        for w in reversed(clause.split()):
+            if w in _PREPOSITIONS:
+                break
+            if w in ("a", "an", "another", "the", "my", "his", "her", "this", "that"):
+                said = w
+                break
+        if said and said not in ("a", "an", "another"):
+            return False
+        made = any(c.get("do") in ("give", "equip") for c in self._cmds)
+        return bool(_NEW_ASKED.search(clause) or (said and made))
+
+    def _named_places(self, item: str) -> set[str]:
+        """The character's own place the request names right after the item's name: "the shako in my stash". None
+        when the place is where a new item, a copy or the item itself goes, or when the item is also named without
+        that place ("... and my worn shako perfect"): which of the two a command is about is not known here."""
+        ws = self._said.split()
         out = set()
-        for m in _OWNED_PLACE.finditer(self._said):
-            before = self._said[: m.start()].split()[-4:]
-            if any(
-                self._says_item(before[k:], item, entry)
-                and not _NEXT_ITEM.search(" ".join(before[k:]))
-                for k in range(len(before))
-            ):
+        for i, j in self._mentions(item):
+            before = " ".join(ws[:i])
+            if self._asks_new(before):
+                continue
+            rest = " ".join(ws[j:])
+            m = _OWNED_PLACE.search(rest)
+            gap = rest[: m.start()] if m else ""
+            near = m and j - i + len(gap.split()) <= 4
+            goes = (
+                near
+                and m.group().startswith("in")
+                and _PUT_ASKED.search(_CLAUSE.split(before)[-1])
+            )
+            if near and not goes and not _NEXT_ITEM.search(" " + gap):
                 out.add(_PLACE_WORD[m.group("p")])
-        return out - {"shared"}
+            else:
+                out.add("")
+        return out if len(out) == 1 and not out & {"", "shared"} else set()
 
     def _own_item(self, cmd: dict, who: str, stash: bool = False, placed: bool = False):
         """The item of `who` the command names (worn first, then carried, stashed, the mercenary's; with `stash`
