@@ -113,6 +113,8 @@ _PLACE_WORD = {
     "cube": "cube",
 }
 _PLACE_WORD["shared stash"] = "shared"
+# after an item's name, these start another item: "my shako with a ber from my stash" is the Ber's place
+_NEXT_ITEM = re.compile(r" (?:with|using|and|an?|my)\b|(?<! of) the\b")
 # words between "my" and an item's name that keep it the player's: "my spare soj", "my other shako"
 _SPARE_WORDS = ("spare", "extra", "other", "own", "old", "second", "2nd", "backup")
 _FILLER = {"the", "a", "an", "of", "my"}
@@ -4234,10 +4236,26 @@ class Resolver:
             )
         return f"{who}'s {h.get('container')}"
 
-    def _own_item(self, cmd: dict, who: str, stash: bool = False):
+    def _named_places(self, item: str) -> set[str]:
+        """The character's own places the request names right after the item's name: "the shako in my stash"."""
+        full = self.cat.find(item)
+        entry = full.entry if full.ok and full.how in ("exact", "alias") else None
+        out = set()
+        for m in _OWNED_PLACE.finditer(self._said):
+            before = self._said[: m.start()].split()[-4:]
+            if any(
+                self._says_item(before[k:], item, entry)
+                and not _NEXT_ITEM.search(" ".join(before[k:]))
+                for k in range(len(before))
+            ):
+                out.add(_PLACE_WORD[m.group("p")])
+        return out - {"shared"}
+
+    def _own_item(self, cmd: dict, who: str, stash: bool = False, placed: bool = False):
         """The item of `who` the command names (worn first, then carried, stashed, the mercenary's; with `stash`
         the shared stash's too, see _mine): its key, its owner (the character or a shared stash), whether the
-        mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
+        mercenary wears it, and words for it. The tables' name is tried too ("hoto"). With `placed`, only the
+        copies in the place the request names for it, when there are any."""
 
         if self._new_item:
             return dict(self._new_item)
@@ -4250,6 +4268,7 @@ class Resolver:
             w for w in cmd["item"].split() if w.lower() not in ("left", "right")
         ] or cmd["item"].split()
         cmd = dict(cmd, item=" ".join(ws))
+        places = self._named_places(cmd["item"]) if placed and not self._pin else set()
         got = []
         merc_said = any(
             w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling")
@@ -4268,7 +4287,9 @@ class Resolver:
             )
             for h in got:
                 h.update(container="equipped", slot=slot1[0])
-            if got:
+            if got and not (
+                places and any(h.get("container") in places for h in mine(cmd["item"]))
+            ):
                 ws = []
         full = self.cat.find(cmd["item"])
         named = full.ok and full.how in ("exact", "alias") and full.entry.kind != "item"
@@ -4285,6 +4306,7 @@ class Resolver:
                     got = mine(m.entry.name)
             if got:
                 break
+        got = [h for h in got if h.get("container") in places] or got
         side = [h for h in got if (h.get("container") == "mercenary") == merc_said]
         if side and len(side) < len(got):
             got = (
@@ -5024,7 +5046,8 @@ class Resolver:
     def _edit_item(self, cmd: dict, who: str):
         """The item an edit or a corruption is about: the character's, or the shared stash's (the hardcore one
         for a hardcore character) when the request says it is there or a choice for it was clicked."""
-        return self._own_item(cmd, who, stash=self._says_shared() or bool(self._pin))
+        stash = self._says_shared() or bool(self._pin)
+        return self._own_item(cmd, who, stash=stash, placed=True)
 
     @staticmethod
     def _at(who: str, it: dict) -> str:
