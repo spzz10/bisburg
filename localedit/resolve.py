@@ -2912,13 +2912,31 @@ class Resolver:
                 pass
         return ok
 
+    @staticmethod
+    def _own_sockets(pv: dict) -> tuple[str | None, dict[int, int]]:
+        """An item's own socket roll in its forge preview (Tomb Reaver's 3 to 5): its key and {sockets: the roll
+        that gives them}, at most what the base takes. (None, {}) when the item has no such roll."""
+        top = pv.get("max_sockets") or 0
+        for r in pv.get("rolls") or []:
+            if (
+                r.get("property") == "sock"
+                and r.get("source") != "corruption"
+                and r["min"] != r["max"]
+            ):
+                gives: dict[int, int] = {}
+                for v in range(r["min"], r["max"] + 1):
+                    gives.setdefault(min(max(v, 1), top), v)
+                return r["key"], gives
+        return None, {}
+
     def _sockets(self, kind: str, what, cmd: dict, label: str):
         """The sockets the player asked for on a new item, a count or "max": (what, words for the plan's line,
         the command as it now stands) or an Ask. A plain base gets them up to its table maximum (ItemTypes
-        MaxSock, gemsockets). A runeword has the sockets of its runes. A unique or set item gets a count the
-        game's socket recipes give it; a count only a socket corruption gives is made with that corruption
-        (the item is then corrupted, and the line says so), unless the player named another corruption. Sockets
-        that cannot be had are left off, and the line says so."""
+        MaxSock, gemsockets). A runeword has the sockets of its runes. A unique or set item gets a count its own
+        socket roll can have (that roll is then set to it), else one the game's socket recipes give it; a count
+        only a socket corruption gives is made with that corruption (the item is then corrupted, and the line
+        says so), unless the player named another corruption. Sockets that cannot be had are left off, and the
+        line says so."""
         n = cmd.get("sockets")
         if not n:
             return what, "", cmd
@@ -2949,13 +2967,20 @@ class Resolver:
         named = cmd.get("corrupt") is not None and catalog.fold(
             str(cmd["corrupt"])
         ) not in ("random", "any", "")
+        pv = self.mgr.run("forge_preview", {"spec": what})
+        own, gives = self._own_sockets(pv)
         if (
-            named and not most
+            named and not most and not own
         ):  # the count after the slam: the forge checks it with the corruption
             return dict(what, sockets=n), _socks(n), cmd
-        pv = self.mgr.run("forge_preview", {"spec": what})
-        plain = self._plain_sockets(what, pv.get("max_sockets") or 0)
-        slam: dict[int, int] = {}  # sockets -> the corruption outcome that gives them
+        plain = (
+            sorted(gives)
+            if own
+            else self._plain_sockets(what, pv.get("max_sockets") or 0)
+        )
+        # sockets -> the corruption outcome that gives them. The game's socket corruptions take only an item
+        # without sockets, so one that rolls its own gets none of them, named or not.
+        slam: dict[int, int] = {}
         for c in [] if named else pv.get("corruptions") or []:
             for line in c.get("lines") or []:
                 m = re.fullmatch(r"Sockets \((\d+)\)", line)
@@ -2967,8 +2992,14 @@ class Resolver:
                 return what, "no sockets: it cannot have any", none
         best = ", the most it can have" if most else ""
         if n in plain:
+            spec = dict(what, sockets=n)
+            # perfect rolls that give this count anyway need no roll set
+            if own and (
+                cmd.get("rolls") not in (None, "perfect") or pv["spec"]["sockets"] != n
+            ):
+                spec["rolls"] = {**(what.get("rolls") or {}), own: gives[n]}
             return (
-                dict(what, sockets=n),
+                spec,
                 _socks(n)
                 + best
                 + (" beside that corruption" if most and named else ""),
@@ -3438,7 +3469,8 @@ class Resolver:
         itself the forge makes perfect rolls and no corruption. `cls`: the class a random-class-skills roll
         (Hellfire Torch) picks: the one the request names ("a sorc torch"), else the receiving character's;
         None (a mercenary's) leaves that roll as the forge makes it. `level`: the character's the item goes to,
-        None for a mercenary or the shared stash; the numbers chosen are the ones the item shows there."""
+        None for a mercenary or the shared stash; the numbers chosen are the ones the item shows there. Rolls
+        already in `spec` (the sockets asked for) stay."""
         mode, want, chosen = cmd.get("rolls"), cmd.get("corrupt"), cmd.get("set") or []
         cls = cmd.get("class") or cls
         named = ""
@@ -3459,19 +3491,19 @@ class Resolver:
         said = {"random": "random rolls", "low": "lowest rolls"}.get(
             mode, "perfect rolls"
         )
-        fixed: dict = {}
+        fixed: dict = dict(spec.get("rolls") or {})
         if chosen:
             eth = bool((pv.get("spec") or {}).get("ethereal"))
             rolls = [self._at_level(r, level) for r in pv.get("rolls") or []]
             c = self._chosen_rolls(chosen, rolls, label, cmd, eth, level)
             if isinstance(c, Ask):
                 return c
-            fixed = c
+            fixed.update(c)
             pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
             lines = [
                 self._at_level(r, level)["line"]
                 for r in pv.get("rolls") or []
-                if r["key"] in fixed
+                if r["key"] in c
             ]
             rest = len(pv.get("rolls") or []) > len(fixed)
             said = ", ".join(lines) + (
