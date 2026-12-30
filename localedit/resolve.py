@@ -3591,11 +3591,40 @@ class Resolver:
                         and any(_is_int(x) for x in group)
                         and any(not _is_int(x) for x in group)
                     ):
-                        out += self._stat_piece(group)
+                        out += self._stat_piece(self._without_base(group, cmd))
                         group = []
                     group.append(t)
-                out += self._stat_piece(group)
+                out += self._stat_piece(self._without_base(group, cmd))
         return out
+
+    def _without_base(self, group: list[str], cmd: dict) -> list[str]:
+        """One stat's words of a "with ..." clause without the base the item is made in: "30 fcr in a monarch" is
+        "30 fcr" when the command's base is a Monarch. Only words after in/on that name that same base to the end
+        are cut, so a stat's own "on striking" stays."""
+        if not cmd.get("base"):
+            return group
+        for i, w in enumerate(group):
+            if w not in ("in", "on", "into", "onto"):
+                continue
+            j = i + 2 if group[i + 1 : i + 2] in (["a"], ["an"], ["the"]) else i + 1
+            said = self._base_code(" ".join(group[j:]))
+            if said and said == self._base_code(str(cmd["base"])):
+                return group[:i]
+        return group
+
+    def _base_code(self, text: str) -> str | None:
+        """The code of the one base `text` names, also with its kind said again ("monarch shield"); else None."""
+        m = self.cat.base(text)
+        if m.ok:
+            return m.entry.code
+        name, _, kind = text.strip().rpartition(" ")
+        said = self.cat.kinds_in(kind)
+        m = self.cat.base(name)
+        return (
+            m.entry.code
+            if said and m.ok and self.cat.is_kind(m.entry.code, said)
+            else None
+        )
 
     def _names_end(self, after: str) -> int | None:
         """Where "on/for/onto <character>" starts in a "with ..." clause ("with 15 all res on pal"), so a name
