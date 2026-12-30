@@ -3343,8 +3343,6 @@ class Resolver:
             )
         c = by[ids[0]]
         c_rolls = list(c.get("rolls") or [])
-        if not c_rolls:
-            return c, {}
         r_parts = {
             r["key"]: [p for p in tooltip.clean(r.get("line") or "").split("; ") if p]
             or [tooltip.clean(r.get("line") or "")]
@@ -3354,11 +3352,12 @@ class Resolver:
         fixed_lines = [
             ln for ln in (c.get("lines") or []) if tooltip.clean(ln) not in roll_lines
         ]
-        if named:
-            phrase = src
-        else:
+        phrase = src
+        # are the phrase's numbers the corruption's own? In a whole request they may be a level or a count: there
+        # only the words after "with", when all of them are about this corruption
+        clear = named
+        if not named:
             raw_said = self._raw or self._said
-            phrase = src
             if self._slams == 1 and raw_said:
                 for m in reversed(list(re.finditer(r"\bwith\b", raw_said))):
                     tail = raw_said[m.end() :].strip()
@@ -3366,6 +3365,13 @@ class Resolver:
                         tail, [(c["id"], c.get("lines") or [])], strict=False
                     ):
                         phrase = tail
+                        clear = bool(
+                            itemwords.pick(
+                                itemwords.without(tail, item_text),
+                                [(c["id"], c.get("lines") or [])],
+                                strict=True,
+                            )
+                        )
                         break
         rolls = {}
         for cl in re.split(r";|,|\band\b", phrase, flags=re.I):
@@ -3383,7 +3389,15 @@ class Resolver:
                     (("r", r["key"]), [p]) for r in c_rolls for p in r_parts[r["key"]]
                 ]
                 best_both = itemwords.pick(cl, both_cands, strict=False)
+                if not best_both and named:  # few of a long line's words: "9 cast"
+                    best_both = itemwords.pick(cl, both_cands, strict=True)
                 if best_both and all(kind == "f" for kind, _ in best_both):
+                    if clear:
+                        lines = [fixed_lines[i] for _, i in best_both]
+                        own_cl = cl if named else itemwords.without(cl, item_text)
+                        ask = _fixed_ask(own_cl, lines, c, outs, name, short, own)
+                        if ask and (named or itemwords.pick(own_cl, [(0, lines)])):
+                            return ask
                     continue
             r_ids = list(
                 dict.fromkeys(
@@ -5962,6 +5976,87 @@ def left_out(every: list | None) -> tuple[float, str]:
         else "turn it into another item"
     )
     return round(sum(float(o.get("chance") or 0) for o in gone), 2), what
+
+
+def _fixed_ask(
+    said: str, lines: list[str], c: dict, outs: list[dict], name: str, short: str, own
+) -> Ask | None:
+    """The question for a number that a fixed line of corruption `c` does not have ("2 sockets" on an item whose
+    corruptions give 3 to 6), or None when the number fits. `said`: the player's words for that line, `lines`:
+    the lines of `c` they fit equally well, `outs`: the item's outcomes, `own`: offer each value as a request."""
+    has = [{abs(n) for n in itemwords.numbers(ln)} for ln in lines]
+    asked = itemwords.numbers(said)
+    if not asked or not all(has) or any(abs(n) in h for n in asked for h in has):
+        return None
+    if not itemwords.pick(said, [(0, lines[:1])]):
+        # the words are about other lines of `c` too ("fcr 5 cold skill damage"): a number of those is not wrong
+        fits = {abs(n) for ln in c["lines"] for n in itemwords.numbers(ln)}
+        spans = [sorted((abs(r["min"]), abs(r["max"]))) for r in c.get("rolls") or []]
+        asked = [
+            n
+            for n in asked
+            if abs(n) not in fits and not any(lo <= abs(n) <= hi for lo, hi in spans)
+        ]
+        if not asked:
+            return None
+    n, line = asked[0], lines[0]
+    stat = set(itemwords.words(line))
+
+    def same(ln: str) -> bool:
+        return set(itemwords.words(ln)) == stat
+
+    def value(ln: str) -> str:
+        nums = itemwords.numbers(ln)
+        return str(nums[0]) if len(nums) == 1 else f'"{ln}"'
+
+    # (lowest, highest, both without a sign, how it is written) -> the outcomes that give it
+    can: dict[tuple[int, int, str], list[dict]] = {}
+    for o in outs:
+        rolled = set()
+        for r in o.get("rolls") or []:
+            for part in tooltip.clean(r.get("line") or "").split("; "):
+                if same(part):
+                    rolled.add(part)
+                    lo, hi = sorted((r["min"], r["max"]))
+                    a, b = sorted((abs(lo), abs(hi)))
+                    can.setdefault((a, b, _span(lo, hi)), []).append(o)
+        for ln in map(tooltip.clean, o.get("lines") or []):
+            nums = itemwords.numbers(ln)
+            if ln not in rolled and nums and same(ln):
+                can.setdefault((abs(nums[0]), abs(nums[0]), value(ln)), []).append(o)
+    spans = [k for k in can if k[0] < k[1]]
+    keys = sorted(
+        k for k in can if k in spans or not any(a <= k[0] <= b for a, b, _ in spans)
+    )
+    texts = [k[2] for k in keys]
+    where = ""
+    if any(a <= abs(n) <= b for a, b, _ in keys):
+        # another corruption has that number, but not together with the rest of this one
+        rest = [ln for ln in map(tooltip.clean, c["lines"]) if not same(ln)]
+        where = f" with {'; '.join(rest)}" if rest else ""
+        texts = [value(tooltip.clean(line))]
+    values = (
+        f"can be {', '.join(texts[:-1])} or {texts[-1]}"
+        if len(texts) > 1
+        else f"can be {texts[0]}"
+        if " to " in texts[0] and not texts[0].startswith('"')
+        else f"can only be {texts[0]}"
+    )
+    cands = [(o["id"], o.get("lines") or []) for o in outs]
+    opts = []
+    # also the asked corruption itself when its own value lies in another one's range
+    mine = [k for k in sorted(can) if k not in keys and c in can[k]]
+    for k in mine + keys if own else []:
+        # this corruption when it has the value, else the one that adds the least beside it
+        for o in sorted(
+            can[k], key=lambda o: (o["id"] != c["id"], len(o.get("lines") or []))
+        ):
+            text = "; ".join(o["lines"])
+            if itemwords.pick(text, cands) == [o["id"]]:
+                opts.append(f"corrupt my {short} with {text}")
+                break
+    sname = re.sub(r"\s*[(]\s*[)]", "", _stat_name(tooltip.clean(line)))
+    return Ask(f"{sname} on {name}'s corruption{where} {values}, not {n}.", opts[:8])
 
 
 def _outcome_lines(c: dict, rolls: dict, pv_rolls: list[dict] | None = None) -> str:
