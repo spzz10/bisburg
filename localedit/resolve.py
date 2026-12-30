@@ -341,7 +341,7 @@ def _coerce_roll_sign(r: dict, val: int) -> int:
 def _stat_name(line: str) -> str:
     """A roll's line without its number: "+60 to Vitality" -> "Vitality", "Defense 141" -> "Defense"."""
     s = re.sub(r"\s*[(]ethereal x5/4[)]", "", line)
-    s = " ".join(re.sub(r"[+-]?\d+%?", " ", s).split())
+    s = " ".join(re.sub(r"[+-]?\d+(?:\.\d+)?%?", " ", s).split())
     s = re.sub(r"^to\s+", "", s)
     return re.sub(r"\s+by$", "", s) or line
 
@@ -358,6 +358,24 @@ def _shown(t, r: dict, v: int, ethereal: bool, level: int | None) -> int:
     return v
 
 
+def _stored(r: dict, to: dict[int, int], n: int) -> tuple[int | None, int | None]:
+    """(stored value, None) of the roll `r` for the shown number `n`, `to` = {stored value: shown number}; the
+    best one when several show it. (None, the nearest number it can show) for a number inside the shown range
+    that no value shows, and (None, None) for one outside it."""
+    shown = to.values()
+    if n in shown:
+        best = r.get("perfect_value", r["max"])
+        same = [v for v, x in to.items() if x == n]
+        return min(same, key=lambda v: abs(v - best)), None
+    if min(shown) == max(shown) and n in to:
+        # so low a level that every value shows one number: the stored value is the only way to say it
+        return n, None
+    if not min(shown) <= n <= max(shown):
+        return None, None
+    best = to[r["max"] if r.get("perfect_value") == r["max"] else r["min"]]
+    return None, min(shown, key=lambda x: (abs(x - n), abs(x - best)))
+
+
 def _span(lo: int, hi: int) -> str:
     return f"{lo} to {hi}" if lo != hi else f"{lo}"
 
@@ -368,9 +386,9 @@ def _ranged(r: dict) -> str:
     line = r.get("line") or ""
     m = re.search(rf"(?<!\d){r.get('value')}(?!\d)", line)
     return (
-        f"{line[: m.start()]}{lo}-{hi}{line[m.end() :]}"
+        f"{line[: m.start()]}{lo if lo == hi else f'{lo}-{hi}'}{line[m.end() :]}"
         if m
-        else f"{line} ({lo} to {hi})"
+        else f"{line} ({_span(lo, hi)})"
     )
 
 
@@ -3024,7 +3042,10 @@ class Resolver:
             )
         where = cmd.get("where", "inventory")
         owner = self._shared(who) if where == "shared stash" else who
-        cls = self._summary(who)["summary"]["class"]
+        sm = self._summary(who)["summary"]
+        cls = sm["class"]
+        # a shared stash shows per-level stats as the rate, a character's own places at its level
+        level = sm.get("level") if owner == who else None
         s = self._spec(e, cmd, cls)
         if isinstance(s, Ask):
             return s
@@ -3057,7 +3078,7 @@ class Resolver:
         if kind == "forge":
             out = []
             for i in range(n):  # each its own rolls when they are random
-                d = self._dress(what, cmd, label, cls)
+                d = self._dress(what, cmd, label, cls, level)
                 if isinstance(d, Ask):
                     return d
                 words = d[1] + (f"; {sock}" if sock else "")
@@ -3170,7 +3191,8 @@ class Resolver:
         what, sock, cmd = sk
         made = f" (new, {sock})" if sock else " (new)"
         if kind == "forge":
-            d = self._dress(what, cmd, label, cls)
+            level = None if merc else sm["summary"].get("level")
+            d = self._dress(what, cmd, label, cls, level)
             if isinstance(d, Ask):
                 return d
             what, made = d[0], f" (new, {d[1]}" + (f"; {sock})" if sock else ")")
@@ -3392,11 +3414,32 @@ class Resolver:
                 )
         return c, rolls
 
-    def _dress(self, spec: dict, cmd: dict, label: str, cls: str | None = None):
+    def _at_level(self, r: dict, level: int | None) -> dict:
+        """A forge preview's roll with its per-level line as the item shows it on a character of `level`: "+135
+        to Life (Based on Character Level)" for "+1.5 to Life per character level". The forge lists its rolls
+        for no character."""
+        row = self.t.properties.get(str(r.get("property") or "").strip().lower()) or {}
+        sd = self.t.stat(str(row.get("stat1") or "").strip())
+        if not (level and sd and sd.op_base == "level") or r.get("value") is None:
+            return r
+        stat = {"id": sd.id, "stat": sd.name, "value": r["value"], "param": None}
+        if "; ".join(tooltip.stat_lines(self.t, [stat])) != r.get("line"):
+            return r  # the line says more than this one stat
+        return dict(r, line="; ".join(tooltip.stat_lines(self.t, [stat], level)))
+
+    def _dress(
+        self,
+        spec: dict,
+        cmd: dict,
+        label: str,
+        cls: str | None = None,
+        level: int | None = None,
+    ):
         """A new item's rolls and corruption as the player asked: (spec, words for the plan's line). Left to
         itself the forge makes perfect rolls and no corruption. `cls`: the class a random-class-skills roll
         (Hellfire Torch) picks: the one the request names ("a sorc torch"), else the receiving character's;
-        None (a mercenary's) leaves that roll as the forge makes it."""
+        None (a mercenary's) leaves that roll as the forge makes it. `level`: the character's the item goes to,
+        None for a mercenary or the shared stash; the numbers chosen are the ones the item shows there."""
         mode, want, chosen = cmd.get("rolls"), cmd.get("corrupt"), cmd.get("set") or []
         cls = cmd.get("class") or cls
         named = ""
@@ -3419,12 +3462,18 @@ class Resolver:
         )
         fixed: dict = {}
         if chosen:
-            c = self._chosen_rolls(chosen, pv.get("rolls") or [], label, cmd)
+            eth = bool((pv.get("spec") or {}).get("ethereal"))
+            rolls = [self._at_level(r, level) for r in pv.get("rolls") or []]
+            c = self._chosen_rolls(chosen, rolls, label, cmd, eth, level)
             if isinstance(c, Ask):
                 return c
             fixed = c
             pv = self.mgr.run("forge_preview", {"spec": dict(spec, rolls=fixed)})
-            lines = [r["line"] for r in pv.get("rolls") or [] if r["key"] in fixed]
+            lines = [
+                self._at_level(r, level)["line"]
+                for r in pv.get("rolls") or []
+                if r["key"] in fixed
+            ]
             rest = len(pv.get("rolls") or []) > len(fixed)
             said = ", ".join(lines) + (
                 f"; other rolls {said.split()[0]}" if rest else ""
@@ -3590,15 +3639,36 @@ class Resolver:
         return [{"stat": stat, "value": nums[0]}]
 
     def _chosen_rolls(
-        self, chosen: list[dict], rolls: list[dict], label: str, cmd: dict
+        self,
+        chosen: list[dict],
+        rolls: list[dict],
+        label: str,
+        cmd: dict,
+        ethereal: bool = False,
+        level: int | None = None,
     ):
         """{roll key: value} for the stats the player chose on a new item, each matched to the item's own rolls
         as the edit command matches them (itemwords.pick). A stat the item does not roll, a tie, or a number
         out of the roll's range is an Ask naming what it can be, with one choice: the same request at the range's
         end (_to_range); nothing is clamped without that click. A roll that picks a skill or a class (the
         Hellfire Torch's class, Ormus' Robes' Sorceress skill) is not a number a player chooses: "with 15 fire"
-        on Ormus' Robes is its Fire Skill Damage, not a rolled Fire Bolt."""
+        on Ormus' Robes is its Fire Skill Damage, not a rolled Fire Bolt. A number is the one the item will
+        show (`ethereal`, on a character of `level`), and so are the ranges in a question; the values returned
+        are the stored ones."""
         rolls = [r for r in rolls if not self._choice(r)]
+        shows: dict = {}  # roll key -> {stored value: shown number}, where the two differ
+        seen: dict = {}  # roll key -> the roll with its shown range and value
+        for r in rolls:
+            seen[r["key"]] = r
+            to = self._shown_values(r, ethereal, ethereal, level)
+            if to:
+                shows[r["key"]] = to
+                seen[r["key"]] = dict(
+                    r,
+                    min=min(to.values()),
+                    max=max(to.values()),
+                    value=_shown(self.t, r, r["value"], ethereal, level),
+                )
         fixed: dict = {}
         out: list = []
         for s in chosen:
@@ -3612,7 +3682,9 @@ class Resolver:
                         f"{label} has no rolls to choose: its stats are always the same. I can make it as it "
                         "is, with perfect rolls."
                     )
-                attrs = [r for r in rolls if _ATTR_LINE.search(r.get("line") or "")]
+                attrs = [
+                    r for r in seen.values() if _ATTR_LINE.search(r.get("line") or "")
+                ]
                 if set(itemwords.words(stat)) <= _ATTR_WORDS and attrs:
                     return Ask(
                         f"{label} has no roll for all attributes: it rolls "
@@ -3622,22 +3694,29 @@ class Resolver:
                     )
                 return Ask(
                     f'{label} has no roll like "{n} {stat}", and I can\'t add stats an item does not have. '
-                    "It rolls: " + "; ".join(_ranged(r) for r in rolls) + "."
+                    "It rolls: " + "; ".join(_ranged(r) for r in seen.values()) + "."
                 )
             if len(ids) > 1:
                 return Ask(
                     f'Which roll of {label} is "{stat}": '
-                    + " or ".join(_ranged(r) for r in rolls if r["key"] in ids)
+                    + " or ".join(_ranged(r) for k, r in seen.items() if k in ids)
                     + "? Say it with that roll's name."
                 )
-            r = next(r for r in rolls if r["key"] == ids[0])
+            r, to = seen[ids[0]], shows.get(ids[0])
             lo, hi = sorted((r["min"], r["max"]))
             n = _coerce_roll_sign(r, n)
             if n != s["value"]:
                 s["value"] = n
-            if not lo <= n <= hi:
+            stored, near = n, None
+            if to:
+                whole = next(x for x in rolls if x["key"] == ids[0])
+                # the preview's own value is the best one: no roll was chosen for it
+                stored, near = _stored(dict(whole, perfect_value=whole["value"]), to, n)
+            if near is not None:
+                out.append((r["line"], lo, hi, s, near))
+            elif stored is None or not (to or lo <= n <= hi):
                 out.append((r["line"], lo, hi, s))
-            fixed[r["key"]] = n
+            fixed[r["key"]] = stored
         return self._to_range(label, out, cmd) if out else fixed
 
     def _mine(self, who: str, q: str, stash: bool = False) -> list[dict]:
@@ -4349,21 +4428,11 @@ class Resolver:
             val = _coerce_roll_sign(as_shown, s["value"])
             if val != s["value"]:
                 s["value"] = val
-            stored = val
-            if to and val in to.values():
-                best = r.get("perfect_value", r["max"])
-                stored = min(
-                    (v for v, n in to.items() if n == val), key=lambda v: abs(v - best)
-                )
-            elif to and lo == hi and val in to:
-                # so low a level that every value shows one number: the stored value is the only way to say it
-                pass
-            elif not lo <= val <= hi:
-                wide.append((r["line"], lo, hi, s))
-            elif to:
-                best = to[r["max"] if r.get("perfect_value") == r["max"] else r["min"]]
-                near = min(to.values(), key=lambda n: (abs(n - val), abs(n - best)))
+            stored, near = _stored(r, to, val) if to else (val, None)
+            if near is not None:
                 wide.append((r["line"], lo, hi, s, near))
+            elif stored is None or not (to or lo <= val <= hi):
+                wide.append((r["line"], lo, hi, s))
             changes.setdefault("rolls", {})[r["key"]] = stored
             said.append(f"{r['line']} -> {to[stored] if stored in (to or ()) else val}")
         if wide:
