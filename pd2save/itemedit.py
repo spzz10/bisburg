@@ -1073,8 +1073,10 @@ def _solve_list(
     told at all, 10 per roll saved outside its range, 1 per stat the item has that a fixed property
     gives with another value (0 = fully explained). `left`, when given, receives the stats of the list
     that neither the fixed properties nor the solved rolls explain and that the score does not count as
-    a fixed property's other value."""
+    a fixed property's other value. The save drops a stat whose total is 0, so a missing stat can also mean
+    that a roll exactly cancels a fixed property: a group with no other solution is tried that way."""
     rest = dict(have)
+    gone: dict = {}  # what the fixed properties give of stats the item does not carry
     rolls: list[Roll] = []
     rolling = []
     fixed_keys: set = set()
@@ -1090,6 +1092,8 @@ def _solve_list(
                     k in rest
                 ):  # a fixed stat the item does not carry is not taken off (corruptor)
                     rest[k] -= v
+                else:
+                    gone[k] = gone.get(k, 0) + v
     tables = {}
     for p in rolling:
         n = p.hi - p.lo + 1
@@ -1144,6 +1148,11 @@ def _solve_list(
                 r.why = f"the item also has {locked}, which may share these stats"
             continue
         sols = _group_solutions(g, tables, rest, keys)
+        if not sols and keys & set(gone):
+            zero = {**rest, **{k: -gone[k] for k in keys & set(gone)}}
+            sols = _group_solutions(g, tables, zero, keys)
+            if sols:
+                rest = zero
         if not sols:
             unsolved.append((g, mine, keys))
             continue
