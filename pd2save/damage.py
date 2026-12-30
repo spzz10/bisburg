@@ -92,6 +92,7 @@ from __future__ import annotations
 import copy
 import re
 
+from .items import weapon_base
 from .sheet import _ratio, main_weapon
 
 # The damage record's hit flag that stops AllocCombat filling it again (6FCFDE0F; brain
@@ -1028,9 +1029,9 @@ class Damage:
                 two = False  # bows and crossbows: two-handed, with only the one pair (Weapons.txt)
             lo, hi = (d.twohandmindam, d.twohandmaxdam) if two else (d.mindam, d.maxdam)
             eth = bool(w.item.flag(sh.FLAG_ETHEREAL))
-            if eth:  # PD2 x5/4 (sheet.ETHEREAL_DAMAGE, DECISIONS 51)
-                num, den = sh.ETHEREAL_DAMAGE
-                lo, hi = lo * num // den, hi * num // den
+            low = w.item.quality == 1
+            # low quality x3/4, ethereal x5/4 (sheet.ETHEREAL_DAMAGE, DECISIONS 51)
+            lo, hi = weapon_base(lo, hi, ethereal=eth, inferior=low)
             fmin, fmax = (
                 ("secondary_mindamage", "secondary_maxdamage")
                 if two
@@ -1045,6 +1046,7 @@ class Damage:
             parts.append(
                 {
                     "from": f"{w.name}: base {lo}-{hi}"
+                    + (" (low quality)" if low else "")
                     + (" (ethereal)" if eth else "")
                     + (f", +{edmax}% enhanced damage" if edmax else ""),
                     "kind": "item",

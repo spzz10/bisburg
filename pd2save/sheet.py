@@ -83,6 +83,7 @@ from .items import (
     MODE_STORED,
     PAGE_INVENTORY,
     Item,
+    weapon_base,
 )
 from .skillinfo import SkillCalc, Unevaluable
 from .tables import CLASS_CODES, CLASSES, Tables, _int, copied
@@ -733,8 +734,9 @@ def weapon_damage(
     t: Tables, w: Worn, worn: list[Worn] | tuple[Worn, ...] = ()
 ) -> dict | None:
     """One weapon's own damage per way of using it: one_handed / two_handed / throw, each [min, max] =
-    ethereal-raised base + base x enhanced damage / 100 (truncated) + the item's flat damage (own lists,
-    sockets, and active partial-set bonus lists when `worn` is given). As op 13 gives it (brain
+    base (reduced when low quality, raised when ethereal: items.weapon_base) + base x enhanced
+    damage / 100 (truncated) + the item's flat damage (own lists, sockets, and
+    active partial-set bonus lists when `worn` is given). As op 13 gives it (brain
     stat-total-itemstatcost-ops-1-to-13, D707.4) the max end takes item_maxdamage_percent and the min
     end item_mindamage_percent; the tooltip shows one "Enhanced Damage" (item_maxdamage_percent), so a
     min that differs is reported. Per-level damage is a character stat (op 4), not on the tooltip range.
@@ -748,7 +750,6 @@ def weapon_damage(
             if not x.get("param"):
                 agg[x["stat"]] = agg.get(x["stat"], 0) + x["value"]
     eth = bool(w.item.flag(FLAG_ETHEREAL))
-    num, den = ETHEREAL_DAMAGE if eth else (1, 1)
     ed = agg.get("item_maxdamage_percent", 0)
     ed_min = agg.get("item_mindamage_percent", 0)
     out: dict = {"ethereal": eth, "enhanced_damage": ed}
@@ -774,7 +775,7 @@ def weapon_damage(
     ):
         if not hi:
             continue
-        blo, bhi = lo * num // den, hi * num // den
+        blo, bhi = weapon_base(lo, hi, ethereal=eth, inferior=w.item.quality == 1)
         base[key] = [blo, bhi]
         ranges[key] = [
             blo + _ratio(blo, ed_min, 100) + agg.get(flo, 0),

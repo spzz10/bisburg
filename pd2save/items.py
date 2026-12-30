@@ -35,6 +35,9 @@ FLAG_PERSONALIZED, FLAG_RUNEWORD = 24, 26
 # "Ethereal bonus reduced from 50% to 25%", the base defense of every ethereal armour in the PD2 armory and in
 # real saves, DECISIONS 68). Same factor as the weapon damage (sheet.ETHEREAL_DAMAGE, DECISIONS 51).
 ETHEREAL_DEFENSE = (5, 4)
+# A low-quality (quality 1, "inferior") weapon's base damage x num/den, as its armour's base defense
+# (itemedit._Def): the game's rule for low-quality items.
+INFERIOR_DAMAGE = (3, 4)
 
 
 def ethereal_defense(base: int) -> int:
@@ -47,6 +50,21 @@ def defense_before_ethereal(saved: int) -> int:
     """The base defense of an ethereal armour that saves `saved` (inverse of ethereal_defense)."""
     num, den = ETHEREAL_DEFENSE
     return (den * saved + num - 1) // num
+
+
+def weapon_base(lo: int, hi: int, *, ethereal: bool, inferior: bool) -> tuple[int, int]:
+    """The base damage pair an item has of its base's Weapons.txt pair `lo`-`hi`, before enhanced and flat
+    damage: x 3/4 when low quality (the low end at least 1), then x 5/4 when ethereal, each rounded down.
+    A pair the base does not have (`hi` 0) stays as it is."""
+    from .sheet import ETHEREAL_DAMAGE  # sheet imports this module
+
+    if inferior and hi > 0:
+        num, den = INFERIOR_DAMAGE
+        lo, hi = max(lo * num // den, 1), hi * num // den
+    if ethereal:
+        num, den = ETHEREAL_DAMAGE
+        lo, hi = lo * num // den, hi * num // den
+    return lo, hi
 
 
 def base_max_durability(d, ethereal: bool = False) -> int:
@@ -771,9 +789,10 @@ class Item:
         its own lists and what its sockets add; `active_set`: its partial-set bonus lists that are
         on, as describe works them out), as the game draws them.
 
-        `damage`, per way of using a weapon ("one", "two", "throw"): the base (x 5/4 when
-        ethereal), plus enhanced damage of that base (truncated toward zero), plus the flat
-        damage, as sheet.weapon_damage; a min above the max shows as min-min (damage.py).
+        `damage`, per way of using a weapon ("one", "two", "throw"): the base (x 3/4 when
+        low quality, x 5/4 when ethereal: weapon_base), plus enhanced damage of that base
+        (truncated toward zero), plus the flat damage, as
+        sheet.weapon_damage; a min above the max shows as min-min (damage.py).
         `total_defense`: the saved defense plus its enhanced and flat defense, as
         sheet.item_defense, only when they change it (`defense` stays the saved value).
         `durability`: the current value against STATLIST_GetMaxDurabilityFromUnit, as
@@ -781,7 +800,7 @@ class Item:
         not 69/60) and of the partial-set bonus lists only those that are on; the saved pair
         stays on the item. `indestructible`: the item has the stat (the game then draws no
         durability). Every value counts the partial-set bonus lists that are on (`active_set`)."""
-        from .sheet import ETHEREAL_DAMAGE, _ratio  # sheet imports this module
+        from .sheet import _ratio  # sheet imports this module
 
         counted = own + [s for lst in active_set for s in lst]
         agg: dict[str, int] = {}
@@ -790,7 +809,6 @@ class Item:
                 agg[x["stat"]] = agg.get(x["stat"], 0) + x["value"]
         out: dict = {}
         if bdef is not None and (bdef.kind == "weapon" or t.is_type(self.code, "weap")):
-            num, den = ETHEREAL_DAMAGE if self.flag(FLAG_ETHEREAL) else (1, 1)
             ed_min = agg.get("item_mindamage_percent", 0)
             ed_max = agg.get("item_maxdamage_percent", 0)
             dmg = {}
@@ -802,7 +820,12 @@ class Item:
                 if hi <= 0:
                     continue
                 flo, fhi = _FLAT_DAMAGE[key]
-                blo, bhi = lo * num // den, hi * num // den
+                blo, bhi = weapon_base(
+                    lo,
+                    hi,
+                    ethereal=self.flag(FLAG_ETHEREAL),
+                    inferior=self.quality == 1,
+                )
                 mn = blo + _ratio(blo, ed_min, 100) + agg.get(flo, 0)
                 mx = bhi + _ratio(bhi, ed_max, 100) + agg.get(fhi, 0)
                 dmg[key] = [mn, max(mx, mn)]

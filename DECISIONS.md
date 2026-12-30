@@ -2,6 +2,15 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## 0.44.0: a low-quality weapon's damage is 3/4 of its base's
+
+- A new character's Hand Axe is low quality and does 2-4 in the game, but the tooltip, the character sheet and the
+  damage numbers used the normal base's 3-6. Each end of a low-quality weapon's base damage (one-hand, two-hand and
+  throw) is now 3/4 of the base's, rounded down, with a low end of at least 1. Enhanced and flat damage are added to
+  that reduced base. The pages that describe a base, not an item, keep the base's own numbers.
+- Where the rule comes from: the armour half (3/4 of the defense) was read from a save the game wrote. A save does
+  not store a weapon's damage, so the weapon half is the game's documented rule for low-quality items.
+
 ## 0.44.0: a gold amount in groups of three digits is read as that amount
 
 - "Set my gold to 1,000,000." was not read as a million because of the period that ends the sentence, and
