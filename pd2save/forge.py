@@ -585,7 +585,8 @@ def mapped_defense(old, new, defense: int, ethereal: bool = False) -> int:
     So the place is not held at 1: an enhanced-defense armour's maxac + 1 has a > 1 and no roll, and maps
     above the new maxac. Where the game does roll (two or more steps), pd2save takes the band's middle,
     (d - minac) / R, half rounded up, so an edit is repeatable (D524.1), with d the exact saved x 4/5 there,
-    not its float, so an exact half rounds up (D633.2)."""
+    not its float, so an exact half rounds up (D633.2). The middle is held at the band's low end 0: an
+    ethereal item's saved x 4/5 can be a little under minac."""
     lo, hi = min(old.minac, old.maxac), max(old.minac, old.maxac)
     nlo, nhi = min(new.minac, new.maxac), max(new.minac, new.maxac)
     top = hi if hi != lo else hi + 1
@@ -599,7 +600,8 @@ def mapped_defense(old, new, defense: int, ethereal: bool = False) -> int:
         x = (
             Fraction(defense * 4, 5) if ethereal else Fraction(defense)
         )  # pd2save's own pick (D633.2)
-        return nlo + floor((x - lo) * (nhi - nlo) / r + Fraction(1, 2))
+        place = max((x - lo) / r, Fraction(0))
+        return nlo + floor(place * (nhi - nlo) + Fraction(1, 2))
     x = _f32(_f32(nhi - nlo) * a)
     return nlo + int(x + 0.5)  # roundf, x >= 0
 
