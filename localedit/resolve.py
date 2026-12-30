@@ -308,7 +308,6 @@ _NOT_A_ROLL = (
     "ethereal",
     "eth",
     "perfect",
-    "maximum",
     "random",
     "low",
     "lowest",
@@ -3554,8 +3553,8 @@ class Resolver:
         """The rolls the request chooses for this new item, read from the player's words and not the model's:
         the numbers of the "with ..." clause written after the item's name ("a torch with 20 all res and 50
         vitality" -> [{"stat": "all res", "value": 20}, {"stat": "vitality", "value": 50}]). An edit's own
-        stats when it brings them (a new item asked for as an edit). Sockets, "perfect rolls" and a corruption
-        are not rolls chosen here."""
+        stats when it brings them (a new item asked for as an edit). Sockets, "perfect rolls", "max rolls" and a
+        corruption are not rolls chosen here; "35 max mana" is (_stat_piece)."""
         if cmd.get("set"):
             return list(cmd["set"])
         if cmd.get("corrupt"):
@@ -3627,16 +3626,27 @@ class Resolver:
 
     @staticmethod
     def _stat_piece(group: list[str]) -> list[dict]:
+        """The roll one piece of a "with ..." clause chooses, [] for none: exactly one number and a stat. "max" is
+        part of the stat when another stat word stands beside it ("35 max mana", "max 20 all res"); alone, or
+        without a number ("max rolls", "max mf"), it chooses no roll. Nor do sockets or ethereal, with "max" or
+        without ("4 max sockets")."""
         nums = [int(t) for t in group if _is_int(t)]
-        words = [t for t in group if not _is_int(t)]
-        stat = " ".join(words)
-        if (
-            len(nums) != 1
-            or not itemwords.words(stat)
-            or any(w in _NOT_A_ROLL for w in itemwords.words(stat))
-        ):
+        stat = " ".join(t for t in group if not _is_int(t))
+        said = [w for w in itemwords.words(stat) if w != "maximum"]
+        if len(nums) != 1 or not said or any(w in _NOT_A_ROLL for w in said):
             return []
         return [{"stat": stat, "value": nums[0]}]
+
+    @staticmethod
+    def _pick_roll(stat: str, cands: list[tuple[object, list[str]]]) -> list:
+        """itemwords.pick for the stat as the player said it; only when nothing fits, again without the words that
+        may be grammar or emphasis: "increase(d)", then "max(imum)", then both."""
+        grammar, emphasis = "increase increased", "max maximum"
+        for drop in ("", grammar, emphasis, f"{grammar} {emphasis}"):
+            ids = itemwords.pick(itemwords.without(stat, drop), cands)
+            if ids:
+                return ids
+        return []
 
     def _chosen_rolls(
         self,
@@ -3648,13 +3658,14 @@ class Resolver:
         level: int | None = None,
     ):
         """{roll key: value} for the stats the player chose on a new item, each matched to the item's own rolls
-        as the edit command matches them (itemwords.pick). A stat the item does not roll, a tie, or a number
-        out of the roll's range is an Ask naming what it can be, with one choice: the same request at the range's
-        end (_to_range); nothing is clamped without that click. A roll that picks a skill or a class (the
-        Hellfire Torch's class, Ormus' Robes' Sorceress skill) is not a number a player chooses: "with 15 fire"
-        on Ormus' Robes is its Fire Skill Damage, not a rolled Fire Bolt. A number is the one the item will
-        show (`ethereal`, on a character of `level`), and so are the ranges in a question; the values returned
-        are the stored ones."""
+        as the edit command matches them (itemwords.pick), and if none fits, without "increased" or "max"
+        (_pick_roll: "max 141 defense" is Defense 141). A stat the item does not roll, a tie, or a number out of
+        the roll's range is an Ask naming what it can be, with one choice: the same request at the range's end
+        (_to_range); nothing is clamped without that click. A roll that picks a skill or a class (the Hellfire
+        Torch's class, Ormus' Robes' Sorceress skill) is not a number a player chooses: "with 15 fire" on Ormus'
+        Robes is its Fire Skill Damage, not a rolled Fire Bolt. A number is the one the item will show (`ethereal`,
+        on a character of `level`), and so are the ranges in a question; the values returned are the stored
+        ones."""
         rolls = [r for r in rolls if not self._choice(r)]
         shows: dict = {}  # roll key -> {stored value: shown number}, where the two differ
         seen: dict = {}  # roll key -> the roll with its shown range and value
@@ -3673,7 +3684,7 @@ class Resolver:
         out: list = []
         for s in chosen:
             stat, n = str(s["stat"]), s["value"]
-            ids = itemwords.pick(
+            ids = self._pick_roll(
                 stat, [(r["key"], [r.get("line") or ""]) for r in rolls]
             )
             if not ids:
