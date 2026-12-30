@@ -315,6 +315,44 @@ _QUALITY_GAP = re.compile(rf"a|an|the|eth|ethereal|perfect|[0-6]|[0-6]?{_SOCK}")
 _QUALITY_CUT = re.compile(
     _ITEM_CUT.pattern + r"|,\s*(?:a|an|the|some|another|one|my)\b"
 )
+# The changes of an item the player has that no chat command makes, by the word _QUALITY has for their result: an
+# edit asked for together with one is asked back (_undone_ask).
+_UNDONE = {
+    "upgraded": "upgrade",
+    "desecrated": "desecrate",
+    "personalized": "personalize",
+}
+_UNDONE_VERBS = {**{v: q for q, v in _UNDONE.items()}, "personalise": "personalized"}
+_UNDONE_WORDS = {w: q for w, q in _QUALITY.items() if q in _UNDONE}
+_UNDONE_RE = re.compile(rf"\b(?:{'|'.join([*_UNDONE_VERBS, *_UNDONE_WORDS])})\b")
+_PART_CUT = re.compile(r"[;.!?,&]|\b(?:and|n|then|also|plus|but|while)\b")
+_NOT = {"not", "dont", "never", "without", "no", "non", "cant", "cannot"}
+_ONE = {"it", "its", "itself"}
+_MANY = {"them", "both", "those", "these"}
+_MAKES = {"make", "get", "want"}  # "make my X perfect and upgraded": the result follows
+_EDITS = {"perfect", "max", "maximize", "reroll", "roll", "corrupt", "slam"}
+_OWNER = {"my", "the", "his", "her", "their", "a", "an", "this", "that"}
+_BEFORE_NAME = _OWNER | {"left", "right", "old", "current", "merc", "mercs", "both"}
+_PHRASE_END = set(
+    "to into with on in from for like as than so using at by if when because please pls plz "
+    "too now first again i that which".split()
+)
+_TIER = {
+    "elite",
+    "exceptional",
+    "highest",
+    "next",
+    "top",
+    "tier",
+    "base",
+    "max",
+    "best",
+}
+# what may follow the item in "upgrade my vipermagi ...": not a stat or its rolls, which an edit does change
+_UPGRADE_ON = (_PHRASE_END - {"to", "into", "with", "by"}) | _MAKES | _EDITS
+_SAME = " already is like that."  # an edit that changes nothing
+# what `resolve` keeps of the request it reads
+_READING = ("_said", "_raw", "_slams", "_info", "_pin", "_cmd")
 # What goes in a new item's sockets, in its "with ..." clause: "a shako with a perfect topaz in it", "socketed with 2
 # bers", "filled with perfect diamonds". `how` tells the last one, which fills every socket.
 _FILL_WITH = re.compile(r"\b(?:(?P<how>socketed|filled)\s+)?with\b")
@@ -4590,6 +4628,234 @@ class Resolver:
             [("Yes, make it without that", self._keep_rolls(pick, cmd, entry))],
         )
 
+    # ------------------------------------------------------------ changes of an item no command makes
+    def _undone(self, cmd: dict, it: dict, code: str) -> list[str]:
+        """The changes no command makes ("upgraded", "desecrated", "personalized") that the request asks for on the
+        item `it` of an edit, in its words' order: the verb with the item or "it" as its object, or the result
+        after "make my X". A word that describes the item ("my upgraded vipermagi") or is about another is none."""
+        if not _UNDONE_RE.search(self._raw):
+            return []
+        mine, own = set(), set()  # its names in the tables, and the words of its name
+        for n in (cmd["item"], re.sub(r" [(][^)]*[)]$", "", catalog.clean(it["name"]))):
+            ws = catalog.fold(_QUALITY_RE.sub(" ", n)).split()
+            ws = [w for w in ws if w not in ("left", "right")]
+            if ws:
+                m = self.cat.find(" ".join(ws))
+                mine |= {m.entry.name} if m.ok else set()
+                own |= set(ws) - _FILLER
+
+        def named(ws: list[str]) -> tuple[bool, int] | None:
+            """(it is this item, how many words) when `ws` start with an item's name. Whole and short names only:
+            the catalog's search for a near one is too slow for every word of a request."""
+            if not ws or ws[0] in _QUALITY or ws[0] in _BEFORE_NAME:
+                return None
+            for n in range(min(4, len(ws)), 0, -1):
+                text = " ".join(ws[:n])
+                es = self.cat._named(text, list)
+                ours = any(e.name in mine for e in es) or (
+                    n == 1
+                    and (
+                        text in own
+                        or not es
+                        and any(len(w) > 4 and catalog._alike(text, w) for w in own)
+                    )
+                )
+                if ours:
+                    while n < len(ws) and ws[n] in own | {"of", "the"}:
+                        n += 1
+                    return True, n
+                if es and not self._is_filler(text):
+                    return False, n
+            return None
+
+        last: bool | None = None  # is "it" this item; None before any item is named
+        seen = False
+
+        def thing(ws: list[str], i: int) -> tuple[bool | None, int] | None:
+            """(is it this item, where the words after it start) of the object at `i`; None when there is none."""
+            if i >= len(ws) or ws[i] in _PHRASE_END:
+                return None
+            if ws[i] in _ONE:
+                return last, i + 1
+            if ws[i] in _MANY:
+                return seen or last, i + 1
+            if ws[i] in _OWNER and ws[i + 1 : i + 2] in (["item"], ["piece"], ["base"]):
+                return last, i + 2
+            other = None
+            for j in range(i, min(i + 6, len(ws))):
+                if ws[j] in _PHRASE_END or ws[j] in _UNDONE_VERBS:
+                    break
+                hit = named(ws[j:])
+                if hit and hit[0]:
+                    return True, j + hit[1]
+                other = other or (hit and (False, j + hit[1]))
+            return other or (False, i + 1)
+
+        def upgrades(ws: list[str]) -> bool:
+            """Is "upgrade my X" + `ws` about its base ("to elite"), not its rolls or another item to wear."""
+            while ws and (
+                ws[0] == "base" or any(ws[0] in v for v in SLOT_WORDS.values())
+            ):
+                ws = ws[1:]
+            if not ws or ws[0] not in ("to", "into"):
+                return not ws or ws[0] in _UPGRADE_ON
+            to = [w for w in ws[1:] if w not in _OWNER and w not in _ONE]
+            if not to or to[0] in _TIER:
+                return bool(to) and not {"roll", "rolls", "stats", "sockets"} & set(to)
+            tiers = {c.strip() for c in self.t.item(code).tiers or ()}
+            return any(
+                (m := self.cat.base(" ".join(to[:n]))).ok and m.entry.code in tiers
+                for n in range(min(3, len(to)), 0, -1)
+            )
+
+        def results(ws: list[str]) -> list[str]:
+            """The result words in what follows "make my X"; not "like my upgraded shako"."""
+            return [
+                _UNDONE_WORDS[w]
+                for k, w in enumerate(ws)
+                if w in _UNDONE_WORDS
+                and not (set(ws[:k]) & (_NOT | _OWNER | {"like", "as"}))
+                and not named(ws[k + 1 :])
+                and (ws[k + 1 : k + 2] != ["to"] or upgrades(ws[k + 1 :]))
+            ]
+
+        got: list[str] = []
+        raw = re.sub(r"\([^)]*\)", " ", self._raw)
+        parts = [ws for p in _PART_CUT.split(raw) if (ws := catalog.fold(p).split())]
+        verb = None  # the change the last part asks for, for "upgrade my arach and my vipermagi"
+        making: bool | None = False  # is what "make" is about this item
+        chain = False  # the last verb is "make"
+        bare = False  # "make my X" with nothing after it yet
+        for at, ws in enumerate(parts):
+            i, before, mute = 0, last, False
+            events = {*_UNDONE_VERBS, *_MAKES}
+            lead = next((k for k, w in enumerate(ws) if w not in _BEFORE_NAME), len(ws))
+            if ws[0] in _UNDONE_WORDS:
+                if making is not False:
+                    got += results(ws)
+            elif hit := named(ws[lead:]):  # one more item of the same verb
+                rest = ws[lead + hit[1] :]
+                if verb and hit[0] and (not rest or rest[0] in _PHRASE_END):
+                    got.append(verb)
+                if chain:
+                    making = hit[0] or (bare and making)
+                    bare = bare and not rest
+                    got += results(rest) if making else []
+            while i < len(ws):
+                w = ws[i]
+                if w in events and not (i and ws[i - 1] in _OWNER | {"any"}):
+                    obj, mute = thing(ws, i + 1), False
+                    if w in _MAKES:
+                        verb, chain = None, True
+                        making = obj[0] if obj else False
+                        rest = ws[obj[1] :] if obj else []
+                        bare = bool(obj) and not rest
+                        if making is not False:
+                            got += results(rest)
+                    else:
+                        verb, making, chain = _UNDONE_VERBS[w], False, False
+                        rest = ws[obj[1] :] if obj else ws[i + 1 :]
+                        if set(ws[:i]) & _NOT or (
+                            verb == "upgraded" and not upgrades(rest)
+                        ):
+                            verb = None
+                        about = obj[0] if obj else last
+                        if not obj or about is None:  # "upgrade and perfect my X"
+                            for nxt in parts[at + 1 :]:
+                                if last is not None and nxt[0] not in (
+                                    _EDITS | _UNDONE_VERBS.keys()
+                                ):
+                                    break
+                                o = thing(nxt, 1)
+                                if o:
+                                    about = o[0]
+                                    break
+                        if verb and about is not False:
+                            got.append(verb)
+                    if obj and any(named(ws[k:]) for k in range(i + 1, obj[1])):
+                        last = obj[0]
+                        seen = seen or bool(last)
+                    i = obj[1] if obj else i + 1
+                    continue
+                if w in ("with", "like", "as", "than", "to", "into"):
+                    mute = True  # "with a perfect topaz": not what "it" is after
+                if w in _ONE:
+                    last = before
+                elif not mute and (hit := named(ws[i:])):
+                    last, seen = hit[0], seen or hit[0]
+                    i += hit[1]
+                    continue
+                i += 1
+        return list(dict.fromkeys(got))
+
+    def _undone_ask(
+        self, cmd, selected, it: dict, opt: dict, parts: list
+    ) -> Ask | list:
+        """The question for an edit asked for together with changes no command makes: why each is not made or
+        where it can be, and one choice that makes the rest, when the rest changes something."""
+
+        def listed(ws: list[str]) -> str:
+            return ", ".join(ws[:-1]) + (" and " if ws[1:] else "") + ws[-1]
+
+        # "make it perfect and eth" written as two edits of the item is one question, with both in its choice
+        same = [
+            c
+            for c in self._cmds
+            if c.get("do") == "edit"
+            and catalog.fold(c["item"]) == catalog.fold(cmd["item"])
+            and c.get("character") == cmd.get("character")
+        ]
+        rest = dict(cmd)
+        if any(c is self._cmd for c in same):
+            fields = [
+                k for c in same for k in c if k not in ("do", "item", "character")
+            ]
+            if len(fields) == len(set(fields)):
+                if same[0] is not self._cmd:
+                    return []
+                rest = {k: v for c in same for k, v in c.items()}
+        name = catalog.clean(it["name"])
+        rest["item"] = (not it["merc"] and _pinned(name, it["key"])) or re.sub(
+            r" [(][^)]*[)]$", "", name
+        )
+        why = {
+            "upgraded": opt.get("upgrade_why"),
+            "desecrated": (opt.get("desecration") or {}).get("why"),
+        }
+        can = {
+            "upgraded": opt.get("upgrades"),
+            "desecrated": (opt.get("desecration") or {}).get("can"),
+            "personalized": opt.get("personalize"),
+        }
+        offered = [_UNDONE[q] for q in parts if can[q]]
+        q = f"I cannot {listed([_UNDONE[q] for q in parts])} {name} from the chat."
+        if offered:
+            q += " Edit item on the Character tab can" + (
+                "." if len(offered) == len(parts) else f" {listed(offered)} it."
+            )
+        for p in parts:
+            if not can[p] and why.get(p):
+                q += f" It cannot be {p}: {why[p]}."
+        if not rest.keys() - {"do", "item", "character"}:
+            return Ask(q)
+        # the rest as the click will read it, without the request
+        kept = {k: getattr(self, k) for k in _READING}
+        try:
+            r = self.resolve([rest], selected)
+        finally:
+            for k, v in kept.items():
+                setattr(self, k, v)
+        if any(s.args.get("key") != it["key"] for s in r.steps):  # another copy
+            return Ask(f"{q} Ask for the other change alone.")
+        if not r.steps and not r.asks[0].picks:
+            if r.asks[0].question.endswith(_SAME):
+                return Ask(f"{q} The rest is already as you asked.")
+            return Ask(f"{q} {r.asks[0].question}")
+        return self._ask(
+            f"{q} Make only the other change?",
+            [("Yes, make only the other change", rest)],
+        )
+
     def _spare(self, cmd: dict, who: str, merc: bool):
         """An item the player already has, to be put on as it is: only when the request says it is theirs ("my
         shako", "my spare soj", "the shako in my stash", "the insight from the shared stash"). A Step when one
@@ -4888,6 +5154,9 @@ class Resolver:
         )
         rolls = [r for r in pv.get("rolls") or [] if r.get("editable")]
         opt = pv.get("options") or {}
+        undone = self._undone(cmd, it, pv["before"]["code"])
+        if undone:
+            return self._undone_ask(cmd, selected, it, opt, undone)
         changes: dict = {}
         said: list[str] = []
         mode = cmd.get("rolls")
@@ -5054,7 +5323,7 @@ class Resolver:
             },
         )
         if not p2.get("changes"):
-            return Ask(f"{it['name']} already is like that.")
+            return Ask(f"{it['name']}{_SAME}")
         line = f"Change {it['name']} ({self._at(who, it)}): " + ", ".join(said)
         if not (p2.get("before") or {}).get("runeword") and (p2.get("after") or {}).get(
             "runeword"
