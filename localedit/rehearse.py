@@ -150,6 +150,84 @@ class Trial:
             d.cleanup()
 
 
+class _NewFill:
+    """A new item and the edit that fills its sockets, tried as one: the edit is of the item just made, and when
+    either half cannot be done neither is, so no item is made with its fillers left off."""
+
+    def __init__(self, plan: Plan, srv: Resolver, make: dict, edit: dict, cur, placed):
+        self.plan, self.srv, self.make, self.edit = plan, srv, make, edit
+        self.asked, self.stepped = len(plan.asks), len(plan.steps)
+        self.placed = placed
+        self.was = list(placed)
+        d = srv.mgr.save_dir
+        self.files = {f: f.read_bytes() for g in SAVE_GLOBS for f in d.glob(g)}
+        self.who = srv._who(make, cur)
+        self.before = {r["key"] for r in self._rows()}
+
+    def _rows(self) -> list[dict]:
+        if isinstance(self.who, Ask):
+            return []
+        run, out = self.srv.mgr.run, []
+        if self.make.get("merc"):
+            m = run("show", {"name": self.who, "section": "mercenary"})["mercenary"]
+            out = [dict(r, owner=self.who) for r in m.get("items", [])]
+        else:
+            for o in (self.who, self.srv._shared(self.who)):
+                with contextlib.suppress(Refused):  # no shared stash file
+                    out += [
+                        dict(r, owner=o) for r in run("items", {"owner": o})["items"]
+                    ]
+        return [r for r in out if r.get("key")]
+
+    def made(self) -> dict | None:
+        """The item just made, as Resolver._own_item gives one; None when it was not (its question stands)."""
+        if len(self.plan.asks) > self.asked:
+            return None
+        new = [r for r in self._rows() if r["key"] not in self.before]
+        if len(new) != 1:
+            name = self.make["item"]
+            self.plan.asks.append(
+                Ask(f"I can't tell the new {name} from the others. Make it first.")
+            )
+            return None
+        r, merc = new[0], bool(self.make.get("merc"))
+        where = "the mercenary" if merc else r["where"].split(" (")[0]
+        tab = re.search(r"\d+$", where)
+        return {
+            "key": r["key"],
+            "merc": merc,
+            "name": r["name"],
+            "place": where,
+            "owner": r["owner"],
+            "from": self.srv._from(
+                self.who, dict(r, container=where, tab=tab and tab.group())
+            ),
+        }
+
+    def close(self, new: dict | None, res: dict | None) -> None:
+        """After the edit: with a question, everything is put back and each choice carries both commands."""
+        asks = self.plan.asks[self.asked :]
+        if not asks:
+            for p in self.placed:  # the filled item has another key
+                if new and res and p["key"] == new["key"]:
+                    p["key"] = res["key"]
+            return
+        for f, data in self.files.items():
+            f.write_bytes(data)
+        del self.plan.steps[self.stepped :]
+        self.placed[:] = self.was
+        for a in asks:
+            for pick in a.picks:
+                if len(pick["commands"]) != 1:
+                    continue  # the whole request, with a place in it (_full)
+                c = pick["commands"][0]
+                pick["commands"] = (
+                    [self.make, dict(c, item=self.make["item"])]
+                    if c.get("do") == "edit"
+                    else [c, dict(self.edit, item=c["item"])]
+                )
+
+
 def rehearse(
     rv: Resolver,
     commands: list[dict],
@@ -168,6 +246,12 @@ def rehearse(
         srv = Resolver(sb, rv.cat)
         cur = selected
         cmds = srv.swap_order(srv.expand(commands, request))
+        fills = {id(e): (c, e) for c, e in srv.new_fills(cmds)}
+        makes = {id(c): (c, e) for c, e in fills.values()}
+        cmds = [  # each such edit right after the item it fills
+            x for c in cmds if id(c) not in fills for x in makes.get(id(c), (c,))
+        ]
+        pair = new = done = None
         srv._cmds = cmds  # "max blizzard, 1 point in teleport": each skills command sees the others
         srv._shield_cache = {}
         placed: list[
@@ -184,6 +268,14 @@ def rehearse(
                 and (not cmd.get("character") or fold(str(cmd["character"])) in unmade)
             ):
                 continue  # it was for the character that is not made: the refusal is the question
+            if id(cmd) in makes:
+                pair = _NewFill(plan, srv, *makes[id(cmd)], cur, placed)
+            elif id(cmd) in fills:
+                new = pair.made()
+                if new is None:
+                    pair.close(None, None)
+                    continue
+                srv._new_item = new
             srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
             srv._beside_shield = srv.beside_shield(cmd, cmds, cur)
             try:
@@ -191,6 +283,7 @@ def rehearse(
             finally:
                 srv._swap_hand = None
                 srv._beside_shield = False
+                srv._new_item = None
             plan.asks += res.asks
             plan.info += res.info
             for s in res.steps:
@@ -199,9 +292,17 @@ def rehearse(
                         who = s.args["name"]
                         if who not in prior_set2:
                             prior_set2[who] = set(_set2(sb, who))
-                    _pin_tab(s, sb.run(s.op, s.args))
+                    # written with the same seed, a new item has the key the later steps of this plan name it by
+                    s.seed = s.seed or f"{random.getrandbits(64):016x}"
+                    random.seed(s.seed)
+                    try:
+                        done = sb.run(s.op, s.args)
+                    finally:
+                        random.seed()
+                    _pin_tab(s, done)
                 except Refused as e:
                     fix = _with_points(sb, s, e)
+                    random.seed()
                     if fix:
                         plan.steps += fix
                     else:
@@ -241,6 +342,8 @@ def rehearse(
                         "name"
                     ]  # what follows without a name is about the new character
                     plan.created.append(cur)
+            if id(cmd) in fills:
+                pair.close(new, done)
         _finish(plan, real, sb, before)
     return plan
 

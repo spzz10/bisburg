@@ -36,7 +36,17 @@ from .commands import (
     REST_POINTS,
     check,
 )
-from .ground import DIFF_WORDS, QUEST_WORDS, SLOT_WORDS, WAYPOINT_WORDS, quests_named
+from .ground import (
+    _SOCK,
+    DIFF_WORDS,
+    FILL_RE,
+    MAX_SOCK,
+    QUEST_WORDS,
+    SLOT_WORDS,
+    SOCK_COUNT,
+    WAYPOINT_WORDS,
+    quests_named,
+)
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
 # level (the stock game's are the level x 10,000 and 2,500,000; brain inventory-gold-limit-5-million and
@@ -280,6 +290,25 @@ _CLAUSE_END = re.compile(
     r"|(?:[\w-]+'s\b|[\w-]*s'(?!\w))(?!\s+(?:\w+\s+)?skills?\b))"  # not "+3 to sorceress' skills": a roll
     r"|\b(?:please|pls|plz|thanks|thx|ty)\b|\b(?:corrupted|slammed|eth|ethereal)\b"
 )
+# What goes in a new item's sockets, in its "with ..." clause: "a shako with a perfect topaz in it", "socketed with 2
+# bers", "filled with perfect diamonds". `how` tells the last one, which fills every socket.
+_FILL_WITH = re.compile(r"\b(?:(?P<how>socketed|filled)\s+)?with\b")
+_FILL_SEP = re.compile(
+    r"\s*(?:,|/|&|\+|\b(?:and|plus)\b|\b(?:(?P<how>socketed|filled)\s+)?with\b)\s*"
+)
+_IN_IT = re.compile(
+    r"\b(?:in|into|inside)\s+(?:(?:it|that|there|them|both)\b|(?P<all>(?:each|every)\s+(?:socket|hole)\b)"
+    r"|(?P<each>each|every)\b|(?:its|the|their)\s+(?:sockets?|holes?)\b)|\binside\b(?!\s+(?:my|the|his|her)\b)"
+)
+_FILL_END = re.compile(
+    r"[;.!?]|\b(?:for|on|onto|to|from|in|into)\s+(?:my|me|the|his|her|their|[\w-]+'s)\b"
+    r"|\b(?:please|pls|plz|thanks|thx|ty|then)\b"
+)
+# a piece of the clause that starts another item or another command, not one more thing in the sockets
+_FILL_OTHER = re.compile(
+    r"(?:a|an|the|another|some|one|give|gimme|get|make|add|put|equip|wear|set|i)\s"
+)
+
 # the words that end a game stat line after "on" or "for" ("chance to cast ... on striking", "on attack", "when
 # struck"): a character with one of these names does not end the clause, the stat does
 _STAT_TAILS = frozenset(
@@ -437,6 +466,10 @@ class Resolver:
         )
         # every command of the request (rehearse sets it while it resolves them one at a time)
         self._cmds: list[dict] = []
+        # the item a request just made, for the edit that fills its sockets (rehearse sets it): that one and no other
+        self._new_item: dict | None = None
+        # what _with_fillers read, by name: the fillers of new items and the items asked back
+        self._filled: set[str] = set()
 
     def _ask(self, question: str, opts: list, more: str = "") -> Ask:
         """A question whose choices are (label, command with the choice in it). Each choice's button then sends
@@ -1329,7 +1362,9 @@ class Resolver:
         "3 of each key") is one command per piece, "the runes for enigma" one per rune, and an item with a base
         that is an item of its own is two items. Each is then resolved and tried in its turn."""
         self._said = catalog.fold(request)
+        self._raw = catalog.normalize_apostrophes(request or "").lower()
         self._raised: set = set()
+        self._filled = set()
         out: list[dict] = []
         cmds = [c for c in commands if isinstance(c, dict)]
         if any(_PIN.search(str(c.get("item") or "")) for c in cmds):
@@ -1610,7 +1645,253 @@ class Resolver:
                 )
             )
 
-        return [c for c in out if not once(c)]
+        return self._with_fillers([c for c in out if not once(c)])
+
+    # ------------------------------------------------------------ gems, runes and jewels in a new item
+    def _is_filler(self, name: str) -> bool:
+        """`name` is a gem, skull, rune or jewel that goes in a socket (also one of several of a name: a facet)."""
+        q = catalog.fold(name)
+        if q in ("eth", "ethereal"):
+            return False  # a word about the item, not the Eth Rune
+        if q.split()[-1:] in (["facet"], ["facets"]):
+            return True  # "fire facet": which one is asked when it goes in
+        m = self.cat.find(name)
+        es = [m.entry] if m.ok else m.choices if m.how in ("exact", "alias") else []
+        return bool(es) and all(
+            (e.kind == "item" and e.code in self.t.gems and m.how != "close")
+            or (
+                e.kind in ("item", "unique")
+                and m.how in ("exact", "alias")
+                and self.t.is_type(e.code, "jewl")
+            )
+            for e in es
+        )
+
+    def _filler_piece(self, text: str) -> list[tuple[str, int | None]]:
+        """ "2 ber runes" -> [("ber runes", 2)], "tal thul" -> [("tal", 1), ("thul", 1)], a plural without a number
+        -> None as its count; [] when the piece is not only things that go in a socket."""
+        ws, n = _IN_IT.sub(" ", text).split(), None
+        while ws and (ws[0].isdigit() or ws[0] in _FEW or ws[0] in _FILLER):
+            w = ws.pop(0)
+            n = int(w) if w.isdigit() else _FEW.get(w, n)
+        name = " ".join(ws)
+        if not name or n == 0:
+            return []
+        if n is None and ws[1:] and all(w == "eth" or self._is_filler(w) for w in ws):
+            return [(w, 1) for w in ws]  # "ber ber ber", "tal eth": a rune a word
+        if self._is_filler(name):
+            return [(name, n or (None if name.endswith("s") else 1))]
+        names = self.listed(name) if n is None else []
+        return [(x, 1) for x in names] if all(map(self._is_filler, names)) else []
+
+    def _fillers_said(self, cmd: dict, entry) -> dict | None:
+        """What the "with ..." clause of this new item puts in its sockets: {"names": [(name, count or None)],
+        "all": they fill every socket, "each": they go in each of several items, "rest": the request without
+        them}. Stats and socket counts beside them are left to their own reading; another item ends them."""
+        raw = self._raw
+        for m in _FILL_WITH.finditer(raw):
+            before = raw[: m.start()]
+            cuts = list(_ITEM_CUT.finditer(before))
+            ws = catalog.fold(before[cuts[-1].end() :] if cuts else before).split()
+            if not any(
+                self._says_item(ws[i:], cmd["item"], entry) for i in range(len(ws))
+            ):
+                continue
+            after = raw[m.end() :]
+            stop, into = _FILL_END.search(after), _IN_IT.search(after)
+            end = min(
+                stop.start() if stop else len(after),
+                len(after) if (at := self._names_end(after)) is None else at,
+            )
+            if into and into.start() <= end:
+                end = into.start()
+            else:
+                into = None
+            names, last, pos, how = [], 0, 0, m["how"]
+            for sep in [*_FILL_SEP.finditer(after, 0, end), None]:
+                piece = after[pos : sep.start() if sep else end].strip()
+                got = self._filler_piece(piece)
+                if got:
+                    names += got
+                    last = sep.start() if sep else into.end() if into else end
+                elif not re.search(rf"\b\d*{_SOCK}\b", piece) and (
+                    _FILL_OTHER.match(piece + " ")
+                    or self.cat.find(piece).how in ("exact", "alias")
+                ):
+                    break
+                if sep:
+                    pos, how = sep.end(), sep["how"] or how
+            if names:
+                return {
+                    "names": names,
+                    "all": how == "filled" or bool(into and into["all"]),
+                    "each": bool(into and into["each"]),
+                    "rest": before + " , " + after[last:],
+                }
+        return None
+
+    def _same_new(self, a: dict, b: dict) -> bool:
+        """Two commands name the same item."""
+        if catalog.fold(a["item"]) == catalog.fold(b["item"]):
+            return True
+        x, y = (self.cat.find(self._mend(dict(c))["item"]) for c in (a, b))
+        return x.ok and y.ok and x.entry == y.entry
+
+    def _with_fillers(self, cmds: list[dict]) -> list[dict]:
+        """The commands, with an edit that fills the sockets after each new item whose clause names fillers, and
+        the item made with the sockets they need. A question stands for an item they do not fit in."""
+        out = list(cmds)
+        for c in cmds:
+            if (
+                not any(x is c for x in out)
+                or c.get("do") not in ("give", "equip")
+                or not c.get("item")
+                or "base" in (made := self._mend(dict(c)))
+            ):
+                continue
+            m = self.cat.find(made["item"])
+            es = [m.entry] if m.ok else m.choices
+            if not es or any(
+                e.kind == "runeword"
+                or (
+                    e.kind == "item"
+                    and self.t.items[e.code].kind not in ("weapon", "armor")
+                )
+                for e in es
+            ):
+                continue
+            entry = m.entry if m.ok else None
+            edit = next((e for x, e in self.new_fills(out) if x is c), None)
+            said = self._fillers_said(c, entry)
+            if not said:
+                if edit and "sockets" not in c:  # "a shako and put a ber in it"
+                    at = next(i for i, x in enumerate(out) if x is c)
+                    out[at] = dict(c, sockets=len(edit["fill"]))
+                continue
+            twins = [
+                x
+                for x in out
+                if x is not c
+                and x.get("do") in ("give", "equip")
+                and x.get("item")
+                and self._same_new(x, c)
+            ]
+            got = (
+                "I can fill the sockets of one new item at a time. Ask for one "
+                f"{entry.name if entry else c['item']} with what goes in it, then for the next."
+                if c.get("count", 1) > 1 or twins or said["each"]
+                else self._fill_plan(c, entry, said)
+            )
+            names = {
+                f.entry.name for n, _ in said["names"] if (f := self.cat.find(n)).ok
+            }
+            loose = {  # "... and a perfect topaz": one more, beside the one in the socket
+                f.entry.name
+                for p in re.split(r",|&|\+|\band\b|\bplus\b", said["rest"])
+                for n, _ in self._filler_piece(p.strip())
+                if (f := self.cat.find(n)).ok
+            }
+            self._filled |= names - loose
+            if isinstance(got, str) and entry:
+                self._filled.add(entry.name)  # asked back, not left out
+            drop = [*twins, *([edit] if edit else [])]
+            extra: dict[str, list] = {}
+            for x in out:
+                if x.get("do") in ("give", "equip") and x.get("item"):
+                    f = self.cat.find(x["item"])
+                    if f.ok and f.entry.name in names:
+                        extra.setdefault(f.entry.name, []).append(x)
+            for name, xs in extra.items():
+                drop += xs[:-1] if name in loose else xs
+            new = [{"do": "ask", "question": got}] if isinstance(got, str) else got
+            out = [
+                y
+                for x in out
+                if not any(x is d for d in drop)
+                for y in (new if x is c else [x])
+            ]
+        return out
+
+    def _fill_plan(self, c: dict, entry, said: dict) -> list[dict] | str:
+        """The new item with the sockets its fillers need and the edit that fills them, or why that cannot be."""
+        label = entry.name if entry else c["item"]
+        # a count only when the player gave one, not the model's own guess
+        asked = c.get("sockets")
+        if not SOCK_COUNT.search(self._raw) and not MAX_SOCK.search(self._raw):
+            asked = None
+        kind = what = None
+        if entry:
+            kind, what, _ = self._spec(entry, c, None)
+
+        def have(n) -> int:
+            """The sockets a new one gets when `n` (or "max") are asked for, 0 when it cannot have them."""
+            r = self._sockets(kind, what, dict(c, sockets=n), label)
+            if isinstance(r, Ask) or "sockets" not in r[2]:
+                return 0
+            return int(re.match(r"\d+", r[1]).group())
+
+        most = have(MAX_SOCKETS) if entry else 6
+        if not most:
+            return f"{label} cannot have sockets, so nothing can go in it."
+        need = sum(n or 0 for _, n in said["names"])
+        rest = [name for name, n in said["names"] if n is None]
+        total = most if asked == MAX_SOCKETS else asked
+        if rest:
+            if total is None and said["all"] and entry:
+                total = most
+                if kind == "forge":  # as many as it has without a corruption
+                    pv = self.mgr.run("forge_preview", {"spec": what})
+                    total = pv["spec"].get("sockets") or max(
+                        self._plain_sockets(what, pv.get("max_sockets") or 0), default=0
+                    )
+            if len(rest) > 1 or not total:
+                return f"How many {' and how many '.join(rest)} go in {label}? Say a number for each."
+            need = max(total, need + 1)
+        total = need if total is None else total
+        if need > total or (total != most and entry and not have(total)):
+            return (
+                f"{need} do not fit in {label} with {_socks(total)}."
+                if need > total
+                else f"{label} cannot have {_socks(total)}."
+            ) + f" The most it can have is {most}."
+        left = need - sum(n or 0 for _, n in said["names"])
+        fill = [x for x, n in said["names"] for _ in range(left if n is None else n)]
+        new = dict(c, sockets=asked or total)
+        stats = self._asked_stats(c, entry) if entry else []
+        if stats:  # a question's button sends the command without the request
+            new["set"] = stats
+        who = {"character": c["character"]} if "character" in c else {}
+        return [new, {"do": "edit", "item": c["item"], "fill": fill, **who}]
+
+    def new_fills(self, cmds: list[dict]) -> list[tuple[dict, dict]]:
+        """(the give or equip of one new item, the later edit that fills its sockets): the edit is of the item just
+        made, whatever else of that name the character has. Not when the request says whose item it fills ("give me
+        a shako and put a ber in my shako")."""
+        m = FILL_RE.search(self._raw)
+        own = ""
+        if m and m["own"] not in ("the", "its"):
+            own = catalog.fold(m["y"])
+        out = []
+        for i, e in enumerate(cmds):
+            if e.get("do") != "edit" or not e.get("fill") or not e.get("item"):
+                continue
+            makes = [
+                c
+                for c in cmds[:i]
+                if c.get("do") in ("give", "equip")
+                and c.get("item")
+                and not c.get("base")
+                and self._same_new(c, e)
+            ]
+            f = self.cat.find(e["item"])
+            if (
+                len(makes) == 1
+                and makes[0].get("count", 1) == 1
+                and not (f.ok and f.entry.kind == "runeword")
+                and not (own and self._says_item(own.split(), e["item"], f.entry))
+            ):
+                out.append((makes[0], e))
+        return out
 
     def _makes(self, rw: catalog.Entry, code: str) -> bool:
         """The runeword has a row for that base."""
@@ -1727,6 +2008,7 @@ class Resolver:
             and "item" in c
             for f in (entry, any_way)
         } | {catalog.fold(c.get("base", "")) for c in commands}
+        have |= self._filled  # "with 25 all res and 2 ber runes": in its sockets
         out = []
         for p in parts:
             p = re.sub(r"^.*:\s*", "", p)
@@ -3621,8 +3903,13 @@ class Resolver:
                 end = None
                 after = after[:named]
             clause = after[: end.start()] if end else after
+            clause = _IN_IT.split(clause, maxsplit=1)[0]
             for piece in re.split(r",|/|&|\band\b|\bplus\b", clause):
+                if re.match(r"\s*(?:put|insert|stick)\b", piece):
+                    break  # "with 3 sockets and put 3 topazes in it": what goes in, not a stat
                 group: list[str] = []
+                if entry and entry.kind != "runeword" and self._filler_piece(piece):
+                    continue  # it goes in a socket (_with_fillers)
                 clean_piece = (
                     catalog.normalize_apostrophes(tooltip.clean(piece))
                     .lower()
@@ -3865,6 +4152,9 @@ class Resolver:
         """The item of `who` the command names (worn first, then carried, stashed, the mercenary's; with `stash`
         the shared stash's too, see _mine): its key, its owner (the character or a shared stash), whether the
         mercenary wears it, and words for it. The tables' name is tried too ("hoto")."""
+
+        if self._new_item:
+            return dict(self._new_item)
 
         def mine(q: str) -> list[dict]:
             return self._mine(who, q, stash)
