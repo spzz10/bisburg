@@ -22,7 +22,7 @@ from pd2save import merc as mercmod
 from pd2save import sheet as sheetmod
 from pd2save.gamedata import baserank
 from pd2save.d2s import QUEST_NAMES
-from pd2save.items import build_item
+from pd2save.items import build_item, ethereal_defense
 from pd2save.ops import _POOLS_BY_STAT, HC_SHARED, SHARED_TABS, Refused, SaveManager
 from pd2save.tables import CLASSES as TABLE_CLASSES
 
@@ -340,9 +340,26 @@ def _coerce_roll_sign(r: dict, val: int) -> int:
 
 def _stat_name(line: str) -> str:
     """A roll's line without its number: "+60 to Vitality" -> "Vitality", "Defense 141" -> "Defense"."""
-    s = " ".join(re.sub(r"[+-]?\d+%?", " ", line).split())
+    s = re.sub(r"\s*[(]ethereal x5/4[)]", "", line)
+    s = " ".join(re.sub(r"[+-]?\d+%?", " ", s).split())
     s = re.sub(r"^to\s+", "", s)
     return re.sub(r"\s+by$", "", s) or line
+
+
+def _shown(t, r: dict, v: int, ethereal: bool, level: int | None) -> int:
+    """The number an item shows for the stored value `v` of its roll `r`: an ethereal armour's defense after
+    x5/4, a per-level stat at its wearer's `level` (Fortitude's life 12 is +135 at level 90), else `v`."""
+    if r["key"] == "def":
+        return ethereal_defense(v) if ethereal else v
+    row = t.properties.get(str(r.get("property") or "").strip().lower()) or {}
+    sd = t.stat(str(row.get("stat1") or "").strip())
+    if level and sd and 2 <= sd.op <= 5 and sd.op_base == "level":
+        return (v * level) >> sd.op_param
+    return v
+
+
+def _span(lo: int, hi: int) -> str:
+    return f"{lo} to {hi}" if lo != hi else f"{lo}"
 
 
 def _ranged(r: dict) -> str:
@@ -426,14 +443,19 @@ class Resolver:
     ) -> Ask:
         """Rolls asked outside their range ("torch with 30 all res"), `out` = [(roll line, lo, hi, the "set"
         entry)]: each range, and one choice that sends the same command with each such roll at the top of its
-        range (the bottom, for a number under it), the other rolls as they were asked. `item`: the pinned name
-        of the copy an edit changes."""
+        range (the bottom, for a number under it), the other rolls as they were asked. An entry with a fifth
+        value is a number inside the range that the roll cannot show, and that value the nearest it can.
+        `item`: the pinned name of the copy an edit changes."""
         to: dict = {}
         said, lab = [], []
-        for line, lo, hi, s in out:
+        for line, lo, hi, s, *near in out:
             n, name = s["value"], _stat_name(line)
-            to[id(s)] = v = hi if n > hi else lo
-            said.append(f"{name} on {what} can be {lo} to {hi}, not {n}")
+            to[id(s)] = v = near[0] if near else hi if n > hi else lo
+            said.append(
+                f"{name} on {what} cannot be exactly {n}: the nearest it can be is {v}"
+                if near
+                else f"{name} on {what} can be {_span(lo, hi)}, not {n}"
+            )
             lab.append(f"{name} {v}")
         c = dict(
             cmd,
@@ -443,9 +465,9 @@ class Resolver:
             c["item"] = item
         word = (
             "the most it can roll"
-            if all(s["value"] > hi for _, _, hi, s in out)
+            if all(s["value"] > hi for _, _, hi, s, *_ in out)
             else "the least it can roll"
-            if all(s["value"] < lo for _, lo, _, s in out)
+            if all(s["value"] < lo for _, lo, _, s, *_ in out)
             else "the nearest it can roll"
         )
         return self._ask(
@@ -4175,6 +4197,30 @@ class Resolver:
             + _outcome_lines(c, rolls, p2.get("rolls")),
         )
 
+    def _level_shown(self, who: str, it: dict) -> int | None:
+        """The level an item's per-level lines are shown at: its character's, or the mercenary's own. None in a
+        shared stash, whose lines give the rate."""
+        if it["merc"]:
+            mi = self.mgr.run("show", {"name": who, "section": "mercenary"})
+            return (mi.get("mercenary") or {}).get("level")
+        if it["owner"] in ("shared", HC_SHARED):
+            return None
+        return self._summary(it["owner"])["summary"].get("level")
+
+    def _shown_values(
+        self, r: dict, eth_now: bool, eth_after: bool, level: int | None
+    ) -> dict[int, int] | None:
+        """{stored value: the number the item shows for it after the edit} over a roll's range, or None when
+        the two are the same or the roll's line does not show its current value that way."""
+        if r.get("value") is None:
+            return None
+        now = _shown(self.t, r, r["value"], eth_now, level)
+        if not {now, -now} & set(itemwords.numbers(r.get("line") or "")):
+            return None
+        lo, hi = sorted((r["min"], r["max"]))
+        to = {v: _shown(self.t, r, v, eth_after, level) for v in range(lo, hi + 1)}
+        return to if any(v != n for v, n in to.items()) else None
+
     def _c_edit(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
@@ -4245,6 +4291,15 @@ class Resolver:
                 }
                 said.append("every roll at its lowest")
         wide: list = []  # rolls asked outside their range: one question for all of them
+        # a number the player gives is the one the item shows, which for some rolls is not the stored one
+        shows: dict = {}
+        if cmd.get("set"):
+            eth = bool((opt.get("ethereal") or {}).get("current"))
+            level = self._level_shown(who, it)
+            for r in rolls:
+                to = self._shown_values(r, eth, cmd.get("ethereal", eth), level)
+                if to:
+                    shows[r["key"]] = to
         for s in cmd.get("set", []):
             pin = _ROLL_PIN.search(s["stat"])
             ids = (
@@ -4256,7 +4311,9 @@ class Resolver:
             )
             if not ids:
                 has = ", ".join(
-                    f"{r['line']} ({min(r['min'], r['max'])} to {max(r['min'], r['max'])})"
+                    f"{r['line']} ({_span(min(to.values()), max(to.values()))})"
+                    if (to := shows.get(r["key"]))
+                    else f"{r['line']} ({min(r['min'], r['max'])} to {max(r['min'], r['max'])})"
                     for r in rolls
                 )
                 return Ask(
@@ -4280,14 +4337,35 @@ class Resolver:
                         opts.append((r["line"], dict(c, item=item) if item else c))
                 return self._ask(f'Which stat of {it["name"]} is "{s["stat"]}"?', opts)
             r = next(r for r in rolls if r["key"] == ids[0])
-            lo, hi = sorted((r["min"], r["max"]))
-            val = _coerce_roll_sign(r, s["value"])
+            to = shows.get(r["key"])
+            if to:
+                lo, hi = min(to.values()), max(to.values())
+                # the sign is read against the numbers of the line, so against the shown ones
+                now = _shown(self.t, r, r["value"], eth, level)
+                as_shown = dict(r, min=lo, max=hi, value=now)
+            else:
+                lo, hi = sorted((r["min"], r["max"]))
+                as_shown = r
+            val = _coerce_roll_sign(as_shown, s["value"])
             if val != s["value"]:
                 s["value"] = val
-            if not lo <= val <= hi:
+            stored = val
+            if to and val in to.values():
+                best = r.get("perfect_value", r["max"])
+                stored = min(
+                    (v for v, n in to.items() if n == val), key=lambda v: abs(v - best)
+                )
+            elif to and lo == hi and val in to:
+                # so low a level that every value shows one number: the stored value is the only way to say it
+                pass
+            elif not lo <= val <= hi:
                 wide.append((r["line"], lo, hi, s))
-            changes.setdefault("rolls", {})[r["key"]] = val
-            said.append(f"{r['line']} -> {val}")
+            elif to:
+                best = to[r["max"] if r.get("perfect_value") == r["max"] else r["min"]]
+                near = min(to.values(), key=lambda n: (abs(n - val), abs(n - best)))
+                wide.append((r["line"], lo, hi, s, near))
+            changes.setdefault("rolls", {})[r["key"]] = stored
+            said.append(f"{r['line']} -> {to[stored] if stored in (to or ()) else val}")
         if wide:
             return self._to_range(
                 it["name"],
