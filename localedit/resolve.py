@@ -15,7 +15,7 @@ import bisect
 import json
 import random
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pd2save import forge, newchar, tooltip
 from pd2save import merc as mercmod
@@ -5556,6 +5556,7 @@ class Resolver:
         pool_l = list(pool.values())
         wants = [affixes.read(s, cls) for s in cmd["affixes"]]
         cands = []
+        sockets = None  # the socket count asked for
         for w in wants:
             reach, hit = affixes.candidates(pool_l, w)
             if not hit:
@@ -5590,6 +5591,52 @@ class Resolver:
                     f"Make it with {best.line}?",
                     [(f"Yes, with {best.line}", dict(cmd, affixes=fixed))],
                 )
+            if w.number is not None and reach[0].line.startswith("Sockets ("):
+                # a socket count is the count made, not the least: each socket affix only at the item levels
+                # where its own roll makes that count
+                if sockets not in (None, w.number):
+                    keep = [x.said for x in wants if x.words != w.words]
+                    return self._ask(
+                        f"{sockets} or {w.number} sockets?",
+                        [
+                            (_socks(k), dict(cmd, affixes=[*keep, _socks(k)]))
+                            for k in (sockets, w.number)
+                        ],
+                    )
+                sockets = w.number
+                can: set = set()
+                for c in hit:
+                    key = (c.suffix, c.id)
+                    if key not in ok_levels:
+                        continue
+                    first, last = ok_levels[key]
+                    at = []
+                    for lv in range(first, last + 1):
+                        made = forge.affix_sockets(t, c.suffix, c.id, code, lv)
+                        can.update(made)
+                        if sockets in made:
+                            at.append(lv)
+                    if at:
+                        ok_levels[key] = (at[0], at[-1])
+                    else:
+                        del ok_levels[key]
+                reach = [c for c in reach if (c.suffix, c.id) in ok_levels]
+                if not reach:
+                    return self._ask(
+                        f"No affix gives {what} {_socks(sockets)}. How many sockets?",
+                        [
+                            (
+                                _socks(k),
+                                dict(
+                                    cmd,
+                                    affixes=[
+                                        _socks(k) if x is w else x.said for x in wants
+                                    ],
+                                ),
+                            )
+                            for k in sorted(can)
+                        ],
+                    )
             cands.append(reach)
         each = top["each"]
         hi_any = max(
@@ -5639,7 +5686,27 @@ class Resolver:
             a, b = forge.rare_names(t, code)
             if a and b:
                 spec["rare_name"] = [random.choice(a), random.choice(b)]
-        return spec, pre + suf
+        picked = pre + suf
+        for i, c in enumerate(picked):
+            made = forge.affix_sockets(t, c.suffix, c.id, code, lv)
+            if not made:
+                continue
+            n = made[-1] if sockets is None else sockets
+            if n != made[-1]:  # not the perfect roll
+                try:
+                    rolls = self.mgr.run("forge_preview", {"spec": spec})["rolls"]
+                except (Refused, forge.ForgeError, ValueError) as e:
+                    return Ask(f"I can't make that: {e}.")
+                key = next((x["key"] for x in rolls if x["property"] == "sock"), None)
+                if key is None:
+                    return Ask(f"{c.name} can't give {what} {_socks(n)}.")
+                spec["rolls"] = {key: n}
+            # the pool's line is of another item level, where the base can have another number of sockets
+            lines = [
+                f"Sockets ({n})" if ln.startswith("Sockets (") else ln for ln in c.lines
+            ]
+            picked[i] = replace(c, lines=lines)
+        return spec, picked
 
     def _forge_why(
         self,

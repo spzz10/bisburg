@@ -1829,6 +1829,30 @@ def fit_rolls(
     return auto, notes
 
 
+def _sockets_made(t: Tables, n: int, code: str, ilvl: int) -> int:
+    """The sockets a "sock" property of value `n` makes on the base: at least 1, at most what it can have."""
+    return min(max(n, 1), max_sockets(t, code, ilvl))
+
+
+def _socket_lines(t: Tables, state: dict, code: str, ilvl: int) -> list[str]:
+    """The line of the sockets that `_apply` left in `state`; they are no stat, so stat_lines has none."""
+    if "sockets" not in state:
+        return []
+    return [f"Sockets ({_sockets_made(t, state['sockets'], code, ilvl)})"]
+
+
+def affix_sockets(t: Tables, suffix: bool, idx: int, code: str, ilvl: int) -> list[int]:
+    """Every socket count the affix's own roll can make on the base at this item level, [] when it gives none."""
+    out = set()
+    for p in _affix_props(t, t.magic_affix(suffix, idx), "m", ""):
+        if p.code == "sock":
+            for v in range(p.lo, p.hi + 1):
+                state: dict = {}
+                p.stats(t, t.item(code), t.is_type(code, "weap"), v, ilvl, {}, state)
+                out.add(_sockets_made(t, state["sockets"], code, ilvl))
+    return sorted(out)
+
+
 def _outcome_view(t: Tables, it: dict, shown: list, vals: dict | None = None) -> dict:
     """Tooltip lines and rolls of a corruption or desecration outcome's properties on the item. Each roll's
     `perfect_value` is the value its lines show: `Prop.perfect` (the better end, -30 of requirements
@@ -1856,11 +1880,7 @@ def _outcome_view(t: Tables, it: dict, shown: list, vals: dict | None = None) ->
             for k, v in got.items()
         ],
     )
-    if "sockets" in st:
-        n = min(
-            max(st["sockets"], 1), max_sockets(t, it["code"], it.get("ilvl", MAX_LEVEL))
-        )
-        lines.insert(0, f"Sockets ({n})")
+    lines = _socket_lines(t, st, it["code"], it.get("ilvl", MAX_LEVEL)) + lines
     return {
         "lines": lines,
         "rolls": [
@@ -3454,7 +3474,7 @@ def options(
                 name = tooltip.clean(t.magic_affix_name(suffix, i))
                 try:
                     props = _affix_props(t, r, "m", name)
-                    tmp_plan = Plan()
+                    tmp_plan, state = Plan(), {}
                     st = _apply(
                         t,
                         props,
@@ -3462,10 +3482,10 @@ def options(
                         t.item(base),
                         t.is_type(base, "weap"),
                         lv,
-                        {},
+                        state,
                         tmp_plan,
                     )
-                    lines = tooltip.stat_lines(
+                    lines = _socket_lines(t, state, base, lv) + tooltip.stat_lines(
                         t,
                         [
                             {

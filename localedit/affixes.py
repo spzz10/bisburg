@@ -152,6 +152,10 @@ _WORD = {
     "items": "item",
     "kills": "kill",
     "regenerate": "replenish",
+    "os": "socket",
+    "soc": "socket",
+    "socs": "socket",
+    "socketed": "socket",
 }
 _STOP = {
     "to",
