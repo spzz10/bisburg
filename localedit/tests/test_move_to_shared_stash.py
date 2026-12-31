@@ -246,10 +246,9 @@ class MoveToSharedStash(Sandbox):
         self.assertEqual(self.read("unequip my helm", move).steps, [])
 
     def test_the_copy_in_another_place(self):
-        """Not planned yet, and never the worn copy in place of the one in the stash."""
+        """The one in the stash, never the worn copy in its place."""
         request = "put the shako in my stash in the shared stash"
-        for cmd in (models("shared stash")[0], models("shared stash")[2]):
-            self.assertEqual(self.read(request, cmd).steps, [])
+        self.moved(request, "stash", SHARED, models("shared stash"))
 
     def test_a_new_one(self):
         plan = self.read("put a shako in my stash", models("stash")[1])

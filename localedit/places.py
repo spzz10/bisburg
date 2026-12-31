@@ -56,6 +56,10 @@ _NOT_VERB = "".join(
 _ANY_MOVE = re.compile(
     rf"^(?:.*\s)?{_NOT_VERB}(?P<v>{VERB})\s+(?:(?:{_DET}|an?)\s+)?(?P<x>.+?)\s+(?P<to>{DEST_PLACE})$"
 )
+# "put the shako in my stash in the cube": one the character has too, as only such an item is somewhere already
+_THE_MOVE = re.compile(
+    rf"^(?:.*\s)?{_NOT_VERB}(?:{'|'.join(_PUT)})\s+the\s+(?P<x>.+?)\s+(?P<to>{DEST_PLACE})$"
+)
 # "put my shako", "move the shako", "put it": surely an item the character has, going somewhere. "drop the shako in
 # the shared stash" may be about the one lying there
 _SURE = re.compile(rf"(?:{'|'.join(_MOVE_ONLY)})\s|{VERB}\s+(?:{OWNER}|it|them)\s")
@@ -70,6 +74,7 @@ _MORE = re.compile(
     r"|reroll|upgrade|change|turn|insert|replace|swap|create|spawn|use|fix|repair)\b"
     r"|(?<!\band)(?<!\bof)(?<!\ball)(?<!\bboth)\s(?:the|an?)\s"
 )
+_TO_PLACE = re.compile(rf"\b{DEST_PLACE}\b")
 # what follows the place an item is in: "the shako in the shared stash to my inventory", "... on my merc", "... away"
 _ONWARD = re.compile(
     r"\s+(?:(?:over|back)\s+)?(?:in|into|inside|to|on|onto|away|out)\b"
@@ -92,12 +97,15 @@ def place_named(words: str) -> str:
 
 def read_move(text: str, owned: bool = False) -> Move | None:
     """The move clause `text` ends with: "put my shako in my stash". With `owned`, only one that is surely about
-    an item the character has: "put my ..." or "move ...", not "put a ..."."""
-    for rx in _OWNED_MOVES if owned else (_ANY_MOVE,):
+    an item the character has: "put my ..." or "move ...", not "put a ...", and "put the ..." only when it names
+    the item's place too."""
+    for rx in (*_OWNED_MOVES, _THE_MOVE) if owned else (_ANY_MOVE,):
         m = rx.search(text)
         if m:
             said = m.group("x").strip()
             src = _FROM.match(said)
+            if rx is _THE_MOVE and not (src and not _MORE.search(src.group("x"))):
+                continue
             return Move(
                 src.group("x") if src else said,
                 place_named(src.group("p")) if src else None,
@@ -111,11 +119,21 @@ def read_move(text: str, owned: bool = False) -> Move | None:
     return None
 
 
+def read_moves(text: str) -> list[Move]:
+    """Every move clause of `text` about one item or a list of them, in order."""
+    out = []
+    for m in _TO_PLACE.finditer(text):
+        mv = None if _ONWARD.match(text, m.end()) else read_move(text[: m.end()])
+        if mv and mv.at == m.start() and not _MORE.search(mv.item):
+            out.append(mv)
+    return out
+
+
 def is_destination(text: str, start: int, end: int, moving: bool = False) -> bool:
     """Is the place phrase text[start:end] where a move puts its item ("put my shako in the shared stash"), and
     not where the item is ("put a ber in the shako in the shared stash", "move the shako in the shared stash to
     my inventory"). Not said of a move that names its source too ("put the shako in my stash in the shared
-    stash"): which copy goes is not read from the source yet, and another one must not go in its place.
+    stash"): the copy there is found by that source (read_moves), and another one must not go in its place.
     "drop the shako in the shared stash" can mean either: a destination only with `moving`, for a command that is
     a move."""
     mv = read_move(text[:end])

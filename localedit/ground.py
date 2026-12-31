@@ -836,8 +836,9 @@ def amounts(text: str) -> list[int]:
 
 def move_request(request: str) -> tuple[str, str] | None:
     """(the item, the place) when the request moves an item the character has: "unequip my helm" and "take off
-    my boots" (to the inventory), "move my amulet to my stash", "stash my torch". None for a new item ("put a
-    shako in my stash") and for wearing one ("put my shako on")."""
+    my boots" (to the inventory), "move my amulet to my stash", "stash my torch", "put the shako in my stash in
+    the cube" (the shako). None for a new item ("put a shako in my stash") and for wearing one ("put my shako
+    on")."""
     text = _TAIL.sub("", " ".join(normalize_apostrophes(request).lower().split()))
     m = _UNEQUIP.search(text)
     if m:
@@ -845,7 +846,7 @@ def move_request(request: str) -> tuple[str, str] | None:
     elif m := _TAKE_OFF.search(text):
         x, where = m.group("x"), "inventory"
     elif mv := read_move(text, owned=True):
-        x, where = mv.said, mv.dest  # the source is not used yet
+        x, where = mv.item, mv.dest  # the resolver reads the source, for the copy there
     elif m := _STASH_IT.search(text):
         x, where = m.group("x"), "stash"
     else:

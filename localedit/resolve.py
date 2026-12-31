@@ -47,7 +47,7 @@ from .ground import (
     WAYPOINT_WORDS,
     quests_named,
 )
-from .places import OWNED_PLACE, is_destination, place_named
+from .places import OWNED_PLACE, is_destination, place_named, read_moves
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
 # level (the stock game's are the level x 10,000 and 2,500,000; brain inventory-gold-limit-5-million and
@@ -4304,11 +4304,34 @@ class Resolver:
                 out.add("")
         return out if len(out) == 1 and not out & {"", "shared"} else set()
 
-    def _own_item(self, cmd: dict, who: str, stash: bool = False, placed: bool = False):
+    def _move_source(self, item: str) -> str | None:
+        """The character's own place a move request says the item is in: "stash" for "move the shako in my stash to
+        my inventory". None when it names none, or when the item is also named without that place: which of the
+        two a command is about is not known here."""
+        spans = []  # each move's item, as (first word, word after it), and its source
+        for mv in read_moves(self._said):
+            i = len(self._said[: mv.at].split()) - len(mv.said.split())
+            spans.append((i, i + len(mv.item.split()), mv.source))
+        out = {
+            next((src for a, b, src in spans if a <= i and j <= b), None)
+            for i, j in self._mentions(item)
+        } or {src for _, _, src in spans}  # a misspelt name is no mention
+        src = out.pop() if len(out) == 1 else None
+        return None if src == "shared stash" else src  # that one: see _says_shared
+
+    def _own_item(
+        self,
+        cmd: dict,
+        who: str,
+        stash: bool = False,
+        placed: bool = False,
+        source: str | None = None,
+    ):
         """The item of `who` the command names (worn first, then carried, stashed, the mercenary's; with `stash`
         the shared stash's too, see _mine): its key, its owner (the character or a shared stash), whether the
         mercenary wears it, and words for it. The tables' name is tried too ("hoto"). With `placed`, only the
-        copies in the place the request names for it, when there are any."""
+        copies in the place the request names for it, and with `source` only those in that place of the
+        character's, when there are any."""
 
         if self._new_item:
             return dict(self._new_item)
@@ -4316,7 +4339,10 @@ class Resolver:
         moving = cmd.get("do") == "move"
 
         def mine(q: str) -> list[dict]:
-            return self._mine(who, q, stash, moving)
+            there = [
+                h for h in self._mine(who, q) if source and h.get("container") == source
+            ]
+            return there or self._mine(who, q, stash, moving)
 
         sides = [w for w in ("left", "right") if w in self._said.split()]
         ws = [
@@ -4324,6 +4350,8 @@ class Resolver:
         ] or cmd["item"].split()
         cmd = dict(cmd, item=" ".join(ws))
         places = self._named_places(cmd["item"]) if placed and not self._pin else set()
+        if source:
+            places = {source}
         got = []
         merc_said = any(
             w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling")
@@ -6001,7 +6029,8 @@ class Resolver:
                     )
                 )
             return out
-        it = self._own_item(cmd, who, stash=True)
+        source = None if self._pin or to != who else self._move_source(cmd["item"])
+        it = self._own_item(cmd, who, stash=True, source=source)
         if isinstance(it, Ask):
             if (
                 "no item matching" in it.question
