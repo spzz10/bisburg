@@ -354,13 +354,19 @@ _MERC_HAS = set(
 )
 _MERC_AT = {"on", "off", "from", "of", "by", "in", "out"}
 _PUTS = {"put", "place", "equip", "wear", "throw", "stick", "slap"}
-# words that end what is said of the mercenary's item: another owner, another verb, something that is no item
-_MERC_STOP = set(
-    "my his her their to into with for like as than so if when because but then while is are "
+_HIS = {"his", "her", "their", "its"}
+_MERC_VERBS = set(
     "delete remove destroy trash drop sell toss make give get move copy duplicate dupe clone corrupt slam "
-    "unequip take put equip wear revive resurrect edit change set reroll upgrade swap level lvl levels "
-    "name type aura please pls plz thanks now too".split()
+    "unequip take put equip wear revive resurrect edit change set reroll upgrade swap".split()
 )
+# words that end what is said of the mercenary's item: another owner, another verb, something that is no item
+_MERC_STOP = _MERC_VERBS | set(
+    "my his her their to into with for like as than so if when because but then while is are "
+    "level lvl levels name type aura please pls plz thanks now too".split()
+)
+# "keep my weapon", "my weapon stays": not the item a command is about
+_KEEPS = {"keep", "leave", "skip", "except"}
+_STAYS = {"stays", "stay", "alone", "fine", "ok", "okay"}
 _TIER = {
     "elite",
     "exceptional",
@@ -522,6 +528,15 @@ def _pinned(name: str, key: str | None) -> str | None:
         r" [(][^)]*[)]$", "", catalog.clean(name or "")
     )  # "Shako (ethereal)": the name the search knows
     return f"{name} @{pin}" if pin and len(name) + len(pin) + 2 <= 60 else None
+
+
+def _click_item(it: dict) -> str | None:
+    """The item name a choice's command carries, which is read without the request: the pin of the character's
+    copy, or "merc Insight" (the search gives no key for the mercenary's, see Resolver._on_merc)."""
+    if not it.get("merc"):
+        return _pinned(it["name"], it["key"])
+    name = re.sub(r" [(][^)]*[)]$", "", catalog.clean(it["name"] or ""))
+    return f"merc {name}"[:60].strip()
 
 
 def on_swap(c: dict) -> bool:
@@ -4347,11 +4362,16 @@ class Resolver:
         "the weapon my merc has"? A mercenary in another clause does not count ("delete my weapon and revive my
         merc"). A clicked choice says itself which item it is."""
         ws = self._said.split()
+        named = catalog.fold(item).split()
+        if not self._pin and len(named) > 1 and (_MERC | _MERCS) & set(named):
+            return (
+                True  # also a clicked choice's "merc insight", read without the request
+            )
         if self._pin or not (_MERC | _MERCS) & set(ws):
             return False
-        named = catalog.fold(item).split()
-        if len(named) > 1 and (_MERC | _MERCS) & set(named):
-            return True
+        while len(named) > 1 and named[0] in _OWNER | _HIS:  # "his weapon"
+            named.pop(0)
+        item = " ".join(named)
         # the words that follow a comma, and those that follow the end of a sentence
         cuts, stops, n = set(), set(), 0
         for part in re.split(r"([;.!?,])", self._raw):
@@ -4362,6 +4382,13 @@ class Resolver:
             else:
                 n += len(catalog.fold(part).split())
 
+        def someone(between: list[str]) -> bool:
+            """Do these words name a character or a class, whose "his weapon" may then be?"""
+            text = f" {' '.join(between)} "
+            names = {catalog.fold(c["name"]) for c in self.characters()}
+            names.update(w for v in catalog.CLASS_WORDS.values() for w in v)
+            return any(f" {n} " in text or f" {n}s " in text for n in names if n)
+
         def tied(i: int, j: int, loose: bool = False) -> bool:
             """Is the item named by the words i to j the mercenary's? `loose`: these words may be no item."""
             d = i - 1
@@ -4369,8 +4396,8 @@ class Resolver:
                 d -= 1
             det = ws[d] if d >= 0 else ""
             before = [k for k in range(i) if ws[k] in _MERC | _MERCS]
-            if det in ("his", "her", "their") and before:
-                return "character" not in (self._cmd or {})
+            if det in _HIS and before and not someone(ws[before[-1] + 1 : i]):
+                return True  # "revive my merc and delete his weapon"
             for k in range(i - 1, max(-1, i - 10), -1):  # "my mercs helm and boots"
                 if k + 1 in stops or ws[k] in _MERC_STOP:
                     break
@@ -4394,7 +4421,6 @@ class Resolver:
                 while e < len(ws) and ws[e] in _MERC_AT:
                     e += 1
                 if e > k:
-                    puts = ws[k] in ("on", "in") and _PUTS & set(ws[:i])
                     while e < len(ws) and e < k + 6 and ws[e] not in _MERC | _MERCS:
                         if ws[e] not in _OWNER | _MERC_ADJ | {"act", "dead"} and not (
                             ws[e].isdigit()
@@ -4402,7 +4428,20 @@ class Resolver:
                             break
                         e += 1
                     on = e < len(ws) and ws[e] in _MERC | _MERCS
-                    return bool(on and not puts and k not in cuts)
+                    if ws[k] == "of" and k > j and not on:
+                        continue  # "the fortitude and crown of ages on my merc"
+                    # "put my helm on my merc", not "put the helm on my merc in my stash"
+                    v = i - 1
+                    while v >= 0 and ws[v] in _OWNER | _MERC_ADJ:
+                        v -= 1
+                    puts = (
+                        ws[k] in ("on", "in")
+                        and v >= 0
+                        and ws[v] in _PUTS
+                        and not {"away", "in", "into", "to", "inside"}
+                        & set(ws[e + 1 : e + 2])
+                    )
+                    return on and not puts and k not in cuts
                 # "the weapon (that) my merc has", not "my helm, my merc has a better one"
                 e += ws[e] in ("that", "which")
                 e += e < len(ws) and ws[e] in ("my", "the")
@@ -4415,6 +4454,31 @@ class Resolver:
                     break
             return False
 
+        def kept(i: int, j: int) -> bool:
+            """Is the item of the words i to j one the request leaves as it is: "keep my weapon", "my weapon
+            stays"?"""
+            for k in range(i - 1, -1, -1):
+                if k + 1 in cuts or ws[k] in ("then", "but"):
+                    break
+                if ws[k] in _NOT | _KEEPS:
+                    return True
+                if ws[k] in _MERC_VERBS:  # "dont delete my weapon"
+                    if _NOT & set(ws[max(0, k - 2) : k]):
+                        return True
+                    break
+                plain = _OWNER | _MERC_ADJ | _MERC | _MERCS
+                if ws[k] == "and" and not set(ws[k + 1 : i]) <= plain:
+                    break
+            skip = _MERC_AT | _OWNER | _MERC | _MERCS | _MERC_HAS
+            skip |= {"can", "should", "must", "is"}
+            while j < len(ws) and j not in cuts and ws[j] in skip:
+                j += 1
+            return j < len(ws) and j not in cuts and ws[j] in _STAYS
+
+        def bare(name: str) -> str:
+            words = catalog.fold(name or "").split()
+            return " ".join(w for w in words if w not in _MERC | _MERCS | _OWNER)
+
         at = self._mentions(item)
         if not at:  # "helmet" where the command says "helm"
             same = {w for v in SLOT_WORDS.values() if set(named) & set(v) for w in v}
@@ -4423,7 +4487,7 @@ class Resolver:
             others = {
                 k
                 for c in self._cmds
-                if c.get("item") and catalog.fold(c["item"]) != catalog.fold(item)
+                if c.get("item") and bare(c["item"]) != bare(item)
                 for i, j in self._mentions(c["item"])
                 for k in range(i, j)
             }
@@ -4433,12 +4497,10 @@ class Resolver:
                 if w in _MERC_STOP | _MERC | _MERCS | _MERC_AT | _OWNER | {"and"}
             }
             return any(tied(k, k + 1, True) for k in range(len(ws)) if k not in skip)
+        same = [c for c in self._cmds if bare(c.get("item")) == bare(item)]
+        if len(same) != len(at):
+            at = [m for m in at if not kept(*m)] or at
         said = [tied(i, j) for i, j in at]
-        same = [
-            c
-            for c in self._cmds
-            if catalog.fold(c.get("item") or "") == catalog.fold(item)
-        ]
         n = next((k for k, c in enumerate(same) if c is self._cmd), 0)
         # "make my merc's weapon ethereal and delete my weapon": each command its own mention
         return said[n if len(same) == len(said) else 0]
@@ -4446,11 +4508,12 @@ class Resolver:
     def _merc_item(self, cmd: dict, who: str):
         """The item of `who`'s mercenary the command names, as _own_item gives it: what it wears in the slot
         named, else the one with that name. An Ask when it has none; never the character's own item."""
-        text = " ".join(
-            w
-            for w in catalog.fold(cmd["item"]).split()
-            if w not in _MERC | _MERCS | _FILLER
-        )
+        ws = [w for w in catalog.fold(cmd["item"]).split() if w not in _MERC | _MERCS]
+        while ws and ws[0] in _OWNER | _HIS:  # "his weapon", "my merc's weapon"
+            ws.pop(0)
+        while ws and ws[-1] in _OWNER | _MERC_AT:  # "the helm on my merc"
+            ws.pop()
+        text = " ".join(ws)
         mi = self.mgr.run("show", {"name": who, "section": "mercenary"}).get(
             "mercenary"
         )
@@ -5089,9 +5152,7 @@ class Resolver:
                     return []
                 rest = {k: v for c in same for k, v in c.items()}
         name = catalog.clean(it["name"])
-        rest["item"] = (not it["merc"] and _pinned(name, it["key"])) or re.sub(
-            r" [(][^)]*[)]$", "", name
-        )
+        rest["item"] = _click_item(it) or re.sub(r" [(][^)]*[)]$", "", name)
         why = {
             "upgraded": opt.get("upgrade_why"),
             "desecrated": (opt.get("desecration") or {}).get("why"),
@@ -5397,9 +5458,9 @@ class Resolver:
         if isinstance(who, Ask):
             return who
         # "set fist of the heavens to 20" read as an item: a skill's name is a skill, unless an item has that name
-        if isinstance(
-            self.cat.skill(cmd["item"], self._class_id(who)), tuple
-        ) and not self._mine(who, cmd["item"]):
+        if isinstance(self.cat.skill(cmd["item"], self._class_id(who)), tuple) and not (
+            self._on_merc(cmd["item"]) or self._mine(who, cmd["item"])
+        ):
             pts = (
                 [s["value"] for s in cmd.get("set", [])]
                 or [n for n in itemwords.numbers(self._said) if n <= 99]
@@ -5499,7 +5560,7 @@ class Resolver:
             if len(ids) > 1:
                 # each choice: the command with that roll pinned by its place among the item's rolls, and the
                 # item pinned too when its key is known, so the click changes that roll of that item
-                item = _pinned(it["name"], it["key"]) if not it["merc"] else None
+                item = _click_item(it)
                 opts = []
                 for k, r in enumerate(rolls):
                     if r["key"] in ids:
@@ -5537,7 +5598,7 @@ class Resolver:
                 it["name"],
                 wide,
                 cmd,
-                _pinned(it["name"], it["key"]) if not it["merc"] else None,
+                _click_item(it),
             )
         if "sockets" in cmd:
             so = opt.get("sockets") or {}
@@ -5552,7 +5613,7 @@ class Resolver:
                     it["name"],
                     so.get("max", 0),
                     cmd,
-                    _pinned(it["name"], it["key"]) if not it["merc"] else None,
+                    _click_item(it),
                 )
             if want != so.get("current"):
                 changes["sockets"] = want
@@ -5782,7 +5843,7 @@ class Resolver:
                     for k, x in enumerate(cmd["fill"])
                 ],
             )
-            item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
+            item = _click_item(it)
             return dict(c, item=item) if item else c
 
         def fill_name(ni: int, name: str) -> dict | None:
@@ -5793,7 +5854,7 @@ class Resolver:
             c = dict(
                 cmd, fill=[name if k == ni else x for k, x in enumerate(cmd["fill"])]
             )
-            item = _pinned(it["name"], it["key"]) if not it.get("merc") else None
+            item = _click_item(it)
             c = dict(c, item=item) if item and len(item) <= 60 else c
             return None if check(c) else c
 

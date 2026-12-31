@@ -6,7 +6,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from localedit import engine
+from localedit import engine, rehearse
 from localedit.resolve import Resolver
 
 # no test data: the tests are skipped, also when this file is run alone
@@ -61,6 +61,14 @@ class MercItemPlans(unittest.TestCase):
             self.assertEqual(plan.steps, [])
             self.assertIn(says, " ".join(a.question for a in plan.asks))
 
+    def asks_only(self, request: str, *cmds: dict) -> None:
+        """The weapon is Insight, and no step takes the character's own."""
+        with self.subTest(request):
+            plan = self.read(request, *cmds)
+            taken = [s.args.get("key") for s in plan.steps]
+            self.assertNotIn(self.worn["right hand"], taken)
+            self.assertIn("Insight", " ".join(a.question for a in plan.asks))
+
     def deletes(self, request: str, slot: str, *cmds: dict) -> list[str]:
         """The one item deleted is what the character wears in `slot`; the ops of the other steps."""
         plan = self.read(request, *cmds)
@@ -110,6 +118,73 @@ class MercItemPlans(unittest.TestCase):
         request = f"delete my boots and make my merc level {level['level']}"
         others = self.deletes(request, "feet", remove("boots"), level)
         self.assertEqual(others, ["set_mercenary"])
+
+    def test_put_and_throw_words(self):
+        for request in (
+            "throw away the weapon on my merc",
+            "delete my mercs weapon and equip my shako",
+        ):
+            self.asks_only(request, remove("weapon"))
+        shako = {"do": "equip", "item": "shako"}
+        request = "equip my shako and delete the weapon on my merc"
+        self.asks_only(request, shako, remove("weapon"))
+        move = {"do": "move", "item": "weapon", "where": "stash"}
+        self.asks_only("put the weapon on my merc in my stash", move)
+
+    def test_the_item_named_twice(self):
+        for request in (
+            "my weapon stays, delete my merc's weapon",
+            "keep my weapon, delete my merc's weapon",
+            "keep my weapon and delete my merc's weapon",
+        ):
+            self.asks_only(request, remove("weapon"))
+        for request in (
+            "my merc's weapon stays, delete my weapon",
+            "delete my weapon but not my merc's weapon",
+        ):
+            self.deletes(request, "right hand", remove("weapon"))
+
+    def test_his_weapon(self):
+        for request in (
+            "revive my paladin's merc and delete his weapon",
+            f"{WHO}: revive my merc and delete his weapon",
+        ):
+            self.asks_only(request, REVIVE, remove("weapon"))
+            self.asks_only(request, REVIVE, remove("his weapon"))
+        request = "revive my merc, level my paladin to 80 and delete his weapon"
+        level = {"do": "level", "level": 80}
+        self.deletes(request, "right hand", REVIVE, level, remove("weapon"))
+
+    def test_a_clicked_choice_changes_the_mercenarys_item(self):
+        keys = {i["where"]: i["key"] for i in self.merc["items"]}
+        for request, more in (
+            (
+                "set enhanced damage on my merc's weapon to 1",
+                {"set": [{"stat": "enhanced damage", "value": 1}]},
+            ),
+            ("make my merc's helm 6 sockets", {"sockets": 6}),
+            (
+                "upgrade my merc's weapon and make it ethereal",
+                {"ethereal": True},
+            ),
+        ):
+            with self.subTest(request):
+                helm = "helm" in request
+                item, name = (
+                    ("helm", "Bitter Casque") if helm else ("weapon", "Insight")
+                )
+                key = keys["equipped head"] if helm else self.insight
+                plan = self.read(request, {"do": "edit", "item": item, **more})
+                self.assertEqual(plan.steps, [])
+                self.assertEqual(len(plan.asks[0].picks), 1, plan.asks[0].question)
+                cmds = plan.asks[0].picks[0]["commands"]
+                self.assertEqual(cmds[0]["item"], f"merc {name}")
+                plan = rehearse.rehearse(self.rv, cmds, WHO)
+                self.assertEqual(
+                    [(s.op, s.args["key"], s.args.get("merc")) for s in plan.steps],
+                    [("item_edit", key, True)],
+                    [a.question for a in plan.asks],
+                )
 
     def test_no_mercenary_or_a_dead_one(self):
         manager = type(self.box.mgr)  # a request is tried on a copy of the manager
