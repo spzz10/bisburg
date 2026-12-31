@@ -145,6 +145,10 @@ _PART_FROM = re.compile(
 _PART_DET = re.compile(
     rf"(?:(?:{_DET}|its|this|that|these|those|any|all|both|every|each|an?|one|two|three|four|five|six|\d+|of)\s+)+"
 )
+# between a thing and where it is: "the runes that are in", "the ber i put in"
+_RELATIVE = re.compile(
+    r"(?:\s+(?:that|thats|that's|which|are|is|were|was|i|i've|ive|have|had|got|put|socketed|currently|now|still))+$"
+)
 # where the clause ends: another change, or words after the item
 _PART_END = re.compile(
     rf"[.;!?](?:\s|$)|{_NEXT}(?={_CLAUSE}|{_PART_VERB}\b|un-?(?:socket|corrupt)|put\b)"
@@ -169,6 +173,7 @@ _NOT_ETHEREAL = re.compile(
 # a place or a character the things lie with, not an item they are part of: "the ber in my cube", "off my sorc"
 _HOLDER = re.compile(
     rf"(?:personal\s+|private\s+)?(?:{_PLACE}|tab|page|storage|account|save|game|ground|floor)\b"
+    r"|(?:me|him|her|myself|himself|herself)$"
     rf"|(?:.*\s)?(?:{_PLACE}|char|character|merc|mercenary|hireling|mule|tab|page)(?:\s+\d+)?$"
 )
 _LIES = re.compile(rf"\s+(?:in|inside|on|from)\s+(?:{_DET}\s+)?(?={_HOLDER.pattern})")
@@ -346,13 +351,35 @@ def _undetermined(text: str) -> str:
     return (text[m.end() :] if m else text).strip(" ,")
 
 
-def _part_items(text: str) -> list[str]:
-    """The items of "my lore and my boots in my stash", without those words that are a place or a character."""
-    at = _LIES.search(text)
-    names = [
-        _undetermined(x) for x in _LISTED.split(text[: at.start()] if at else text)
-    ]
-    return [x for x in names if x and not _HOLDER.match(x)]
+def _part_names(text: str) -> list[str]:
+    """The things of "the runes and gems that are" (what stands before "in my lore")."""
+    names = [_undetermined(x) for x in _LISTED.split(_RELATIVE.sub("", text))]
+    return [x for x in names if x]
+
+
+def _part_items(text: str, is_part: Callable[[str], bool]) -> tuple[list[str], str]:
+    """The items of "my lore and my boots", none when the first is a place or a character, and the rest of `text`
+    from the first later entry that says where it is itself: "jah from my shako" of "my lore, jah from my shako"."""
+    at = [0, *(m.end() for m in _LISTED.finditer(text))]
+    entries = [_LISTED.sub("", text[a:b]) for a, b in zip(at, [*at[1:], len(text)])]
+
+    def own_source(x: str) -> bool:
+        return _LIES.search(x) is not None or any(
+            f["p"].startswith(("from", "off", "out")) or is_part(x[: f.start()])
+            for f in _PART_FROM.finditer(x)
+        )
+
+    n = next((k for k, x in enumerate(entries) if k and own_source(x)), len(entries))
+    if n < len(entries):  # "..., jah and ith from my shako": the jah too
+        while n > 1 and is_part(entries[n - 1]):
+            n -= 1
+    names = []
+    for x in entries[:n]:
+        lies = _LIES.search(x)
+        names.append(_undetermined(_RELATIVE.sub("", x[: lies.start()] if lies else x)))
+    items = [x for x in names if x and not _HOLDER.match(x)]
+    rest = text[at[n] :] if n < len(entries) else ""
+    return ([] if _HOLDER.match(names[0]) else items), rest
 
 
 def read_part_removals(text: str, is_filler: Callable[[str], bool]) -> list[PartOff]:
@@ -361,20 +388,26 @@ def read_part_removals(text: str, is_filler: Callable[[str], bool]) -> list[Part
     my cube" is not one (a place), nor "delete the ethereal lore" (a word about the item)."""
     found = []
 
-    def add(at: int, parts: list[tuple[str, str]], items: list[str]) -> None:
-        found.extend((at, PartOff(p, x, kind)) for p, kind in parts for x in items)
+    def kinds(said: str) -> list[tuple[str, str | None]]:
+        return [(x, _part_kind(x, is_filler)) for x in _part_names(said)]
 
-    def clause(start: int) -> str:
-        end = _PART_END.search(text, start)
-        return text[start : end.start() if end else len(text)].strip()
+    def is_part(said: str) -> bool:
+        got = kinds(said)
+        return bool(got) and all(k for _, k in got)
 
-    for m in _PART_START.finditer(text):
-        said = clause(m.end())
+    def add(at: int, parts: list[tuple[str, str]], text: str, none=()) -> None:
+        items, rest = _part_items(text, is_part)
+        found.extend(
+            (at, PartOff(p, x, kind)) for p, kind in parts for x in items or none
+        )
+        if rest:
+            taken(at, rest)
+
+    def taken(at: int, said: str) -> None:
         for f in _PART_FROM.finditer(said):
-            names = [_undetermined(x) for x in _LISTED.split(said[: f.start()])]
-            parts = [(x, _part_kind(x, is_filler)) for x in names if x]
-            if not parts or not all(k for _, k in parts):
+            if not is_part(said[: f.start()]):
                 continue
+            parts = kinds(said[: f.start()])
             rest = said[f.end() :]
             if (
                 f["p"] == "of"
@@ -384,25 +417,29 @@ def read_part_removals(text: str, is_filler: Callable[[str], bool]) -> list[Part
                 continue  # "the jewel of fervor": its name
             if f["p"].startswith("out"):  # "the eth out of my stealth": the rune
                 parts = [(x, "fillers" if x == "eth" else k) for x, k in parts]
-            add(m.start(), parts, _part_items(rest))
-            break
+            add(at, parts, rest)
+            return
+
+    def clause(start: int) -> str:
+        end = _PART_END.search(text, start)
+        return text[start : end.start() if end else len(text)].strip()
+
+    for m in _PART_START.finditer(text):
+        taken(m.start(), clause(m.end()))
     for m in _UNSOCKET.finditer(text):
         said = clause(m.end())
         if m["v"] == "corrupt":
-            add(m.start(), [("corruption", "corruption")], _part_items(said))
+            add(m.start(), [("corruption", "corruption")], said)
             continue
         f = _PART_FROM.search(said)
-        names = [
-            _undetermined(x)
-            for x in _LISTED.split(said[: f.start()] if f else said)
-            if x
-        ]
-        if names and all(_part_kind(x, is_filler) == "fillers" for x in names):
-            items = _part_items(said[f.end() :]) if f else []
-            add(m.start(), [(x, "fillers") for x in names], items or [""])
-        else:
-            add(m.start(), [("runes, gems or jewels", "fillers")], _part_items(said))
+        parts = kinds(said[: f.start()] if f else said)
+        if parts and all(k == "fillers" for _, k in parts):
+            add(m.start(), parts, said[f.end() :] if f else "", ("",))
+            continue
+        if f and said[: f.start()] in ("everything", "all"):
+            said = said[f.end() :]
+        add(m.start(), [("runes, gems or jewels", "fillers")], said)
     for m in _NOT_ETHEREAL.finditer(text):
         kind = "ethereal" if m["p"].startswith("eth") else "corruption"
-        add(m.start(), [(kind, kind)], _part_items(m["x"]))
+        add(m.start(), [(kind, kind)], m["x"])
     return [p for _, p in sorted(found, key=lambda f: f[0])]

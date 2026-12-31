@@ -5748,14 +5748,21 @@ class Resolver:
         return sorted(hits, key=copy_number, reverse=True)
 
     def _is_person(self, text: str, who: str) -> bool:
-        """Is `text` a character ("my sorc", "bob") and not an item, as the runeword Mosaic is?"""
+        """Is `text` a character ("my sorc", "bob", "my level 90 paladin") and not an item, as the runeword Mosaic
+        is?"""
         q = catalog.fold(text)
         names = [catalog.fold(c["name"]) for c in self.characters()]
         if q in names:
             return True
-        if any(q in ws for ws in catalog.CLASS_WORDS.values()):
-            m = self.cat.find(q)
-            return not (m.ok and m.how in ("exact", "alias"))
+        described = re.sub(r" (?:(?:level|lvl) )?\d+$", "", q).split()
+        if not set(described) & {*_PREPOSITIONS, "off", "out", "my", "the"}:
+            for i in range(len(described)):  # not "the helm on my sorc": an item
+                end = " ".join(described[i:])
+                if end in names or any(
+                    end in ws for ws in catalog.CLASS_WORDS.values()
+                ):
+                    m = self.cat.find(end)
+                    return not (m.ok and m.how in ("exact", "alias"))
         start = len(q) >= 4 and any(n.startswith(q) for n in names)
         return start and not self._mine(who, q, stash=True)
 

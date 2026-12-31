@@ -76,10 +76,14 @@ class RemovePartPlans(unittest.TestCase):
             "remove the corruption from my lore",
             "remove the name from my lore",
             "remove the personalization from my lore",
+            "remove all the runes that are in my lore",
+            "delete the runes which are in my lore",
+            "remove the runes i put in my lore",
+            "unsocket everything from my lore",
             "my helm is a lore, remove the runes from my helm",
         ):
             said = self.kept(request, "lore")
-            self.assertIn("Lore", said)
+            self.assertIn("from Lore (Cap),", said)
             self.assertIn("Character tab", said)
 
     def test_what_cannot_be_removed(self):
@@ -116,6 +120,10 @@ class RemovePartPlans(unittest.TestCase):
                 plan = self.read(request, item)
                 self.assertEqual((plan.steps, len(plan.asks)), ([], 1))
 
+    def test_an_item_on_a_character(self):
+        self.kept("remove the runes from the lore on my paladin", "lore")
+        self.kept("delete ber from the inventory, ort from my lore", "lore")
+
     def test_a_delete_beside_it(self):
         request = "remove the runes from my spirit shield and delete my boots"
         plan = self.read(request, "spirit shield", "boots")
@@ -130,6 +138,17 @@ class RemovePartPlans(unittest.TestCase):
             ("remove the key of terror from my stash", "key of terror"),
             ("delete the ber in my inventory", "ber"),
             ("delete the ber from my paladin", "ber"),
+            ("delete the ber from my level 90 paladin", "ber"),
+            ("delete the ber from my gold paladin", "ber"),
+            ("delete the ber on me", "ber"),
+            ("delete the ber from him", "ber"),
+            ("delete the ber that is in my inventory", "ber"),
+            ("delete ber from the inventory, lore from my head", "ber", "lore"),
+            (
+                "delete ber from the inventory, key of terror from my stash",
+                "ber",
+                "key of terror",
+            ),
             ("delete the lore from my character", "lore"),
             ("remove my lore from my head", "lore"),
             ("delete the ethereal shako", "shako"),
@@ -161,6 +180,34 @@ class ReadPartRemovals(unittest.TestCase):
             ("get rid of all the gems in my shako", ("gems", "shako")),
             ("take the ber out of the lore helm", ("ber", "lore helm")),
             ("take ber off lore", ("ber", "lore")),
+            ("remove all the runes that are in my lore", ("runes", "lore")),
+            ("delete the runes which are in my lore", ("runes", "lore")),
+            ("delete the ber that's in my lore", ("ber", "lore")),
+            ("delete the ber i have in my lore", ("ber", "lore")),
+            ("remove the runes i put in my lore", ("runes", "lore")),
+            ("remove the runes currently socketed in my lore", ("runes", "lore")),
+            ("remove the runes from the lore that is in my stash", ("runes", "lore")),
+            ("remove the runes from it", ("runes", "it")),
+            (
+                "remove the runes from my lore and my boots",
+                ("runes", "lore"),
+                ("runes", "boots"),
+            ),
+            (
+                "remove the runes from my lore and heart of the oak",
+                ("runes", "lore"),
+                ("runes", "heart of the oak"),
+            ),
+            ("delete the ber from my lore, boots from my stash", ("ber", "lore")),
+            (
+                "delete ber from my inventory, jah and ber from my lore",
+                ("jah", "lore"),
+                ("ber", "lore"),
+            ),
+            (
+                "unsocket everything from my lore",
+                ("runes, gems or jewels", "lore"),
+            ),
             ("remove the ber and jah from my lore", ("ber", "lore"), ("jah", "lore")),
             ("remove the runes from the lore in my stash", ("runes", "lore")),
             ("remove the runes from my merc's insight", ("runes", "merc's insight")),
@@ -186,6 +233,13 @@ class ReadPartRemovals(unittest.TestCase):
         for request in (
             "remove the key of terror from my stash",
             "delete the ber in my cube",
+            "delete the runes that are in my stash",
+            "delete the ber on me",
+            "delete the ber from him",
+            "delete the ber from her",
+            "delete the ber i have on myself",
+            "delete ber from the inventory, lore from my stash",
+            "delete the ber from my stash and the lore",
             "remove the jewel from my inventory",
             "delete the ber in the shared stash tab 2",
             "delete the ber from my character",
