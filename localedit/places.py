@@ -100,6 +100,21 @@ _OFF_FORMS = (
         rf"{_OFF_TO}(?=$|[.;!?](?:\s|$)|\s+(?:and|then)\b|\s*,)"
     ),
 )
+# an item taken out of one of the character's places: "take the lore out of my stash and put it in the cube", "take
+# my lore from my stash to my inventory". "get the lore from my stash" is not one.
+_OUT_X = (
+    r"(?:(?:the|that|this|" + "|".join(_OWNERS) + r")\s+)?"
+    r"(?P<x>(?!\s)(?:(?!\b(?:take|taking|get|pull|grab|out\s+of|off)\b).)+?)"
+)
+_TAKE_OUT = re.compile(
+    rf"\b(?:(?:take|taking|pull|grab)\s+{_OUT_X}\s+(?:out\s+of|from)"
+    rf"|get\s+{_OUT_X.replace('<x>', '<gx>')}\s+out\s+of)"
+    rf"\s+(?:{_DET}\s+)?(?P<src>{_PLACE})\b"
+    rf"(?:\s+(?:to|into)\s+(?:{_DET}\s+)?(?P<to>{_PLACE})\b|{_OFF_TO})"
+)
+_NOT_TAKEN_OUT = re.compile(
+    r"\d|^an?\s|^rid\s+of\b|\b(?:gold|points?|skills?|stats?|levels?|then)\b"
+)
 # where a worn item is: "off my head", "off my merc", not "the ethereal off my lore"
 _WEARER = re.compile(
     r"\b(?:heads?|hands?|fingers?|neck|feet|foot|waist|body|chest|char|character|merc|mercenary|hireling)$"
@@ -125,6 +140,7 @@ class Move(NamedTuple):
     said: str  # the item with the words for its source, as written
     at: int  # where the words for the destination start
     sure: bool  # the words alone say it is a move of an item the character has
+    more: bool = False  # a take-out only: the request goes on after it
 
 
 class TakeOff(NamedTuple):
@@ -172,14 +188,40 @@ def read_move(text: str, owned: bool = False) -> Move | None:
     return None
 
 
+def read_take_outs(text: str) -> list[Move]:
+    """Every clause of `text` that takes an item out of a place, in order: "take the lore out of my stash". It goes
+    to the inventory when the clause names no other place. `at` is where the words for its source end."""
+    out = []
+    for m in _TAKE_OUT.finditer(text):
+        g = "x" if m.group("x") else "gx"
+        x = m.group(g)
+        if len(x.split()) > 5 or _NOT_TAKEN_OUT.search(x) or _MORE.search(x):
+            continue
+        to = "stash" if m.group("s") else m.group("to") or m.group("p") or "inventory"
+        at = m.end("src")
+        out.append(
+            Move(
+                x,
+                place_named(m.group("src")),
+                place_named(to),
+                text[m.start(g) : at],
+                at,
+                True,
+                m.end() < len(text),
+            )
+        )
+    return out
+
+
 def read_moves(text: str) -> list[Move]:
-    """Every move clause of `text` about one item or a list of them, in order."""
+    """Every move clause of `text` about one item or a list of them, in order, those that take it out of a place
+    too."""
     out = []
     for m in _TO_PLACE.finditer(text):
         mv = None if _ONWARD.match(text, m.end()) else read_move(text[: m.end()])
         if mv and mv.at == m.start() and not _MORE.search(mv.item):
             out.append(mv)
-    return out
+    return sorted(out + read_take_outs(text), key=lambda mv: mv.at)
 
 
 def is_destination(text: str, start: int, end: int, moving: bool = False) -> bool:

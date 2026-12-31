@@ -35,6 +35,7 @@ from .places import (
     read_move,
     read_take_off,
     read_take_offs,
+    read_take_outs,
     split_source,
     takes_off,
 )
@@ -844,11 +845,13 @@ def _clause_text(request: str) -> str:
 def move_request(request: str) -> tuple[str, str] | None:
     """(the item, the place) when the request moves an item the character has: "unequip my helm" and "take off
     my boots" (to the inventory), "move my amulet to my stash", "stash my torch", "put the shako in my stash in
-    the cube" (the shako). None for a new item ("put a shako in my stash") and for wearing one ("put my shako
-    on")."""
+    the cube" (the shako), "take the shako out of my stash" (to the inventory). None for a new item ("put a shako
+    in my stash") and for wearing one ("put my shako on")."""
     text = _clause_text(request)
     if off := read_take_off(text):
         x, where = off
+    elif outs := read_take_outs(text):
+        x, where = outs[0].item, outs[0].dest
     elif mv := read_move(text, owned=True):
         x, where = mv.item, mv.dest  # the resolver reads the source, for the copy there
     elif m := _STASH_IT.search(text):
@@ -3026,6 +3029,15 @@ def ground(
         or re.search(r"\b(?:delete|destroy|trash)\w*\b", raw) is not None
     )
     offs = [] if deleting else read_take_offs(_clause_text(request))
+    # "take the lore out of my stash": alone it is read by move_request below, beside other changes one by one here
+    outs = [] if deleting else read_take_outs(_clause_text(request))
+    if (
+        offs
+        or len(outs) > 1
+        or any(o.more for o in outs)
+        or any(c.get("do") == "move" for c in out)
+    ):
+        offs = [*offs, *outs]
     any_off = not deleting and takes_off(raw)
     if offs or any_off:
         for i, c in enumerate(out):
@@ -3050,11 +3062,15 @@ def ground(
                     **({"character": c["character"]} if "character" in c else {}),
                 }
                 notes.append(
-                    f"remove -> move to the {where} (the request takes it off, it does not delete it)"
+                    f"remove -> move to the {where} (the request takes it off or out, it does not delete it)"
                 )
     mv = None if fr or deleting else move_request(request)
     # "take the lore off and level me to 80": the move alone is not the answer to all of it
     part = len(offs) > 1 or any(o.more for o in offs)
+    # "take the shako out of my stash and equip it": wearing it is no move
+    wears = outs and re.search(
+        r"\b(?:equip|wear)\b|\bput\s+(?:it|them)\s+on\b", raw.lower()
+    )
     if mv and not any(c.get("do") == "move" for c in out):
         x, where = mv
         xt = tokens(x)
@@ -3067,7 +3083,8 @@ def ground(
         hit = [
             c
             for c in out
-            if c.get("do") in ("remove", "give", "equip")
+            if c.get("do")
+            in (("remove", "give") if wears else ("remove", "give", "equip"))
             and said(split_source(str(c.get("item", "")))[0], xt)
         ]
         if (
