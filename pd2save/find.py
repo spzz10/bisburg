@@ -5,7 +5,8 @@ plus one per non-zero shared-stash currency counter) and matches a query against
 Nothing here opens or writes a file; `SaveManager.op_find` feeds it parsed saves.
 
 Matching: every word of the query must start a word of the entry's name, base name, code or
-quality ("ist" finds the Ist Rune but not Wristguards; "shako" finds Harlequin Crest (Shako)).
+quality ("ist" finds the Ist Rune but not Wristguards; "shako" finds Harlequin Crest (Shako)). A plural
+of a whole word matches it too ("runes" finds the Ist Rune but not a Runner).
 
 Roll quality (DECISIONS 49): each matched item gets its variable rolls' lines with their legal ranges
 (`roll_lines`) and, behind the scenes, its mean position in range (`roll_quality`, 0 worst .. 1
@@ -51,6 +52,26 @@ def _words(s: str) -> list[str]:
     if cur:
         out.append("".join(cur))
     return [w.replace("'", "") for w in out]
+
+
+def _singulars(w: str) -> tuple[str, ...]:
+    """The singular forms a lower-cased query word may have ("runes": "run" and "rune")."""
+    out = []
+    if len(w) > 4 and w.endswith("ies"):
+        out.append(w[:-3] + "y")
+    if len(w) > 4 and w.endswith("es"):
+        out.append(w[:-2])
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        out.append(w[:-1])
+    return tuple(out)
+
+
+def _all_match(q: list[str], hay: list[str]) -> bool:
+    """Every query word starts a word of `hay`, or is the plural of a whole one."""
+    return all(
+        any(h.startswith(w) for h in hay) or any(s in hay for s in _singulars(w))
+        for w in q
+    )
 
 
 def _place(it: Item, shared: bool, section: str) -> dict:
@@ -176,14 +197,14 @@ def _score(e: dict, q: list[str], qs: str) -> int | None:
         + _words(e.get("base", ""))
         + [e["code"].lower(), e.get("quality", "")]
     )
-    if not all(any(h.startswith(w) for h in hay) for w in q):
+    if not _all_match(q, hay):
         return None
     name = e["name"].lower()
     if name == qs or e["code"].lower() == qs:
         return 0
     if name.startswith(qs):
         return 1
-    if all(any(h.startswith(w) for h in name_words) for w in q):
+    if _all_match(q, name_words):
         return 2
     return 3
 

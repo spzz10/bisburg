@@ -1037,7 +1037,7 @@ class App:
         )
         names = [
             n
-            for n in dict.fromkeys(e.name for e in named + rv.cat.pieces(raw)[:6])
+            for n in dict.fromkeys(e.name for e in named + rv.cat.pieces(raw)[:12])
             if n.lower() != raw.lower()
         ]
 
