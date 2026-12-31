@@ -29,7 +29,7 @@ from .catalog import (
     skill_nicknames,
 )
 from .commands import GIVE_MAX, MAX_GOLD, MAX_SOCKETS
-from .places import DEST_PLACE, OWNER, VERB, place_named, read_move
+from .places import DEST_PLACE, OWNER, VERB, place_named, read_move, split_source
 
 MERC_WORDS = (
     "merc",
@@ -2159,6 +2159,13 @@ def ground(
                 cmd["character"] = one
             else:
                 drop("character", "not in the request")
+        if do in ("remove", "edit", "corrupt", "copy") and "item" in cmd:
+            # "shako in my stash": the resolver reads the place in the request itself. Before the check below, as
+            # the model may write "from my stash" for the request's "in my stash"
+            item, place = split_source(str(cmd["item"]))
+            if place:
+                notes.append(f"{do}: item {cmd['item']!r} -> {item!r}")
+                cmd["item"] = item
         for k in ("item", "base"):
             if k in cmd and not said(str(cmd[k]), itoks):
                 # "giant thresher" written for "thresher": the words of it the player did write, if they
@@ -3055,7 +3062,7 @@ def ground(
             c
             for c in out
             if c.get("do") in ("remove", "give", "equip")
-            and said(str(c.get("item", "")), xt)
+            and said(split_source(str(c.get("item", "")))[0], xt)
         ]
         if (
             (hit or all(c.get("do") == "ask" for c in out))

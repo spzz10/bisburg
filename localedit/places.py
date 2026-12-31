@@ -95,6 +95,16 @@ def place_named(words: str) -> str:
     return PLACES[" ".join(words.split())]
 
 
+def split_source(text: str) -> tuple[str, str | None]:
+    """An item's text without the words for where it lies, and that place: "shako in my stash" is ("shako",
+    "stash"). (text, None) when it does not end in such words, or when more than one item's name is left ("ber in
+    the shako in my stash")."""
+    m = _FROM.match(text.lower())
+    if not m or _MORE.search(m.group("x")):
+        return text, None
+    return text[: m.end("x")], place_named(m.group("p"))
+
+
 def read_move(text: str, owned: bool = False) -> Move | None:
     """The move clause `text` ends with: "put my shako in my stash". With `owned`, only one that is surely about
     an item the character has: "put my ..." or "move ...", not "put a ...", and "put the ..." only when it names
