@@ -29,7 +29,15 @@ from .catalog import (
     skill_nicknames,
 )
 from .commands import GIVE_MAX, MAX_GOLD, MAX_SOCKETS
-from .places import DEST_PLACE, OWNER, VERB, place_named, read_move, split_source
+from .places import (
+    OWNER,
+    names_items,
+    read_move,
+    read_take_off,
+    read_take_offs,
+    split_source,
+    takes_off,
+)
 
 MERC_WORDS = (
     "merc",
@@ -383,12 +391,6 @@ REPLACE = re.compile(
     r"\b(?:replac\w*|swap\w*|switch\w*|exchang\w*|chang\w*|trade\w*)\b.*\b(?:with|for|to|into)\b"
 )
 DELETE_WORDS = ("delete", "deletes", "destroy", "trash", "rid", "away", "erase", "nuke")
-# an item the character has, taken off: "unequip my helm", "take off my boots and put them in the cube"
-_UNEQUIP = re.compile(
-    rf"\b(?:unequip|un-equip|take\s+off|remove\s+and\s+keep)\s+(?:{OWNER}|the)\s+(?P<x>.+?)"
-    rf"(?:\s+and\s+(?:{VERB}|leave)\s+(?:it|them)\s+{DEST_PLACE})?$"
-)
-_TAKE_OFF = re.compile(rf"\btake\s+{OWNER}\s+(?P<x>.+?)\s+off$")
 _STASH_IT = re.compile(rf"^(?:please\s+|pls\s+)?stash\s+{OWNER}\s+(?P<x>.+)$")
 _OWNER = re.compile(rf"^(?:my\s+|the\s+)?({_POSS_OWNER})\s+(.+)$", re.I)
 NUMBER_WORDS = {
@@ -834,17 +836,19 @@ def amounts(text: str) -> list[int]:
     ]
 
 
+def _clause_text(request: str) -> str:
+    """The request as `places` reads it: lower-cased, single spaces, no "please" at the end."""
+    return _TAIL.sub("", " ".join(normalize_apostrophes(request).lower().split()))
+
+
 def move_request(request: str) -> tuple[str, str] | None:
     """(the item, the place) when the request moves an item the character has: "unequip my helm" and "take off
     my boots" (to the inventory), "move my amulet to my stash", "stash my torch", "put the shako in my stash in
     the cube" (the shako). None for a new item ("put a shako in my stash") and for wearing one ("put my shako
     on")."""
-    text = _TAIL.sub("", " ".join(normalize_apostrophes(request).lower().split()))
-    m = _UNEQUIP.search(text)
-    if m:
-        x, where = m.group("x"), place_named(m.group("p") or "inventory")
-    elif m := _TAKE_OFF.search(text):
-        x, where = m.group("x"), "inventory"
+    text = _clause_text(request)
+    if off := read_take_off(text):
+        x, where = off
     elif mv := read_move(text, owned=True):
         x, where = mv.item, mv.dest  # the resolver reads the source, for the copy there
     elif m := _STASH_IT.search(text):
@@ -852,13 +856,7 @@ def move_request(request: str) -> tuple[str, str] | None:
     else:
         return None
     x = x.strip()
-    if (
-        not x
-        or len(x.split()) > (9 if re.search(r",|\band\b", x) else 5)
-        or re.search(r"\b(?:gold|points?|skills?|stats?|then)\b", x)
-    ):
-        return None
-    return x, where
+    return (x, where) if names_items(x) else None
 
 
 def name_tokens(toks: list[str]) -> list[str]:
@@ -3027,13 +3025,19 @@ def ground(
         _any(toks, DELETE_WORDS)
         or re.search(r"\b(?:delete|destroy|trash)\w*\b", raw) is not None
     )
-    if not deleting and re.search(
-        r"\b(?:unequip\w*|un-equip\w*|tak(?:e|ing)\s+off)\b|\btake\s+(?:my|his|her)\s+.+\s+off\b",
-        raw,
-    ):
+    offs = [] if deleting else read_take_offs(_clause_text(request))
+    any_off = not deleting and takes_off(raw)
+    if offs or any_off:
         for i, c in enumerate(out):
             if c.get("do") == "remove":
                 it = str(c["item"])
+                name = split_source(it)[0]
+                where = next(
+                    (o.dest for o in offs if said(name, name_tokens(tokens(o.item)))),
+                    "inventory" if any_off else None,
+                )
+                if where is None:
+                    continue  # "take the ethereal off my lore": not the item taken off
                 if (
                     fold(it) + "s" in fold(request).split()
                     and fold(it) not in fold(request).split()
@@ -3042,19 +3046,21 @@ def ground(
                 out[i] = {
                     "do": "move",
                     "item": it,
-                    "where": "inventory",
+                    "where": where,
                     **({"character": c["character"]} if "character" in c else {}),
                 }
                 notes.append(
-                    "remove -> move to the inventory (the request takes it off, it does not delete it)"
+                    f"remove -> move to the {where} (the request takes it off, it does not delete it)"
                 )
     mv = None if fr or deleting else move_request(request)
+    # "take the lore off and level me to 80": the move alone is not the answer to all of it
+    part = len(offs) > 1 or any(o.more for o in offs)
     if mv and not any(c.get("do") == "move" for c in out):
         x, where = mv
         xt = tokens(x)
         # "my torch and anni": each of them
         xs = [
-            re.sub(r"^(?:my|his|her|their|the)\s+", "", p.strip())
+            re.sub(rf"^(?:{OWNER}|the)\s+", "", p.strip())
             for p in re.split(r"\s*(?:,|\band\b|&|\+)\s*", x)
             if p.strip()
         ]
@@ -3065,7 +3071,7 @@ def ground(
             and said(split_source(str(c.get("item", "")))[0], xt)
         ]
         if (
-            (hit or all(c.get("do") == "ask" for c in out))
+            (hit or (not part and all(c.get("do") == "ask" for c in out)))
             and xs
             and all(
                 len(p.split()) <= 4
@@ -3097,7 +3103,7 @@ def ground(
             )
     gt = (
         None
-        if fr or deleting or mv
+        if fr or deleting or (mv and not part)
         else _GIVE_TO.search(_TAIL.sub("", " ".join(raw.split())))
     )
     if gt and not any(c.get("do") == "move" for c in out):

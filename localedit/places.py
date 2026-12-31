@@ -75,6 +75,43 @@ _MORE = re.compile(
     r"|(?<!\band)(?<!\bof)(?<!\ball)(?<!\bboth)\s(?:the|an?)\s"
 )
 _TO_PLACE = re.compile(rf"\b{DEST_PLACE}\b")
+
+# a worn item taken off: "unequip my helm", "take off my boots and put them in the cube", "take the lore off"
+_OFF_DET = rf"(?:(?:{OWNER}|the|that|this|these|those|both|all)\s+)*"
+_NEXT = r"(?:\s*,\s*(?:(?:and|then)\s+)*|\s+(?:and|then)\s+(?:then\s+)?)"
+# "and boots" is one more item, "and give me a shako" another clause
+_CLAUSE = (
+    rf"(?:{VERB}|make|give|gimme|get|add|edit|corrupt|copy|duplicate|dupe|clone|delete|remove|destroy|trash|equip"
+    r"|unequip|un-equip|wear|take|taking|reroll|upgrade|change|turn|insert|replace|swap|create|spawn|use|fix|repair"
+    r"|level|lvl|set|max|minmax|respec|reset|unlock|complete|finish|leave|i|then)\b"
+)
+_OFF_TO = (
+    rf"(?:{_NEXT}(?:(?:{VERB}|leave)\s+(?:it|them)\s+{DEST_PLACE}|(?P<s>stash)\s+(?:it|them))\b)?"
+    r"(?:\s+for\s+me\b)?"
+)
+_OFF_FORMS = (
+    re.compile(
+        rf"\b(?:unequip|un-equip|tak(?:e|ing)\s+off|remove\s+and\s+keep)\s+{_OFF_DET}(?P<x>\S.*?)"
+        rf"(?:\s+for\s+me)?{_OFF_TO}(?=$|[.;!?](?:\s|$)|\s+then\b|{_NEXT}{_CLAUSE})"
+    ),
+    re.compile(
+        rf"\btak(?:e|ing)\s+{_OFF_DET}(?P<x>(?!\s)(?:(?!\b(?:take|taking|off)\b).)+?)\s+off"
+        rf"(?:\s+for\s+me|\s+(?:of\s+)?(?:{OWNER}|the)\s+(?P<of>[\w']+(?:\s+(?!(?:and|then)\b)[\w']+)?))?"
+        rf"{_OFF_TO}(?=$|[.;!?](?:\s|$)|\s+(?:and|then)\b|\s*,)"
+    ),
+)
+# where a worn item is: "off my head", "off my merc", not "the ethereal off my lore"
+_WEARER = re.compile(
+    r"\b(?:heads?|hands?|fingers?|neck|feet|foot|waist|body|chest|char|character|merc|mercenary|hireling)$"
+)
+_NOT_ITEMS = re.compile(r"\b(?:gold|points?|skills?|stats?|then)\b")
+_NOT_WORN = re.compile(
+    r"\d|\b(?:levels?|sockets?)\b|^(?:an?|some)\s|^(?:it|them|the|this|that|these|those|both|all)$"
+)
+# a request to take something off, also one read_take_offs finds no item in ("take off my 4os monarch")
+_TAKES_OFF = re.compile(
+    r"\b(?:unequip\w*|un-equip\w*|tak(?:e|ing)\s+off)\b|\btake\s+(?:my|his|her)\s+.+\s+off\b"
+)
 # what follows the place an item is in: "the shako in the shared stash to my inventory", "... on my merc", "... away"
 _ONWARD = re.compile(
     r"\s+(?:(?:over|back)\s+)?(?:in|into|inside|to|on|onto|away|out)\b"
@@ -88,6 +125,12 @@ class Move(NamedTuple):
     said: str  # the item with the words for its source, as written
     at: int  # where the words for the destination start
     sure: bool  # the words alone say it is a move of an item the character has
+
+
+class TakeOff(NamedTuple):
+    item: str
+    dest: str
+    more: bool  # the request goes on after it, or names an item it comes off ("the jah off my lore")
 
 
 def place_named(words: str) -> str:
@@ -155,3 +198,39 @@ def is_destination(text: str, start: int, end: int, moving: bool = False) -> boo
         and not _MORE.search(mv.item)
         and not _ONWARD.match(text, end)
     )
+
+
+def names_items(x: str) -> bool:
+    """Can the text a move clause has for its item be one, or a list of them?"""
+    return (
+        bool(x)
+        and len(x.split()) <= (9 if re.search(r",|\band\b", x) else 5)
+        and not _NOT_ITEMS.search(x)
+    )
+
+
+def read_take_offs(text: str) -> list[TakeOff]:
+    """Every clause of `text` that takes a worn item off, in order: "take the lore off", "unequip my helm and put
+    it in my stash". An item goes to the inventory when the clause names no place."""
+    found = []
+    for rx in _OFF_FORMS:
+        for m in rx.finditer(text):
+            x = m.group("x").strip()
+            if not names_items(x) or _NOT_WORN.search(x):
+                continue
+            dest = "stash" if m.group("s") else place_named(m.group("p") or "inventory")
+            of = m.groupdict().get("of")
+            more = m.end() < len(text) or bool(of and not _WEARER.search(of))
+            found.append((m.start(), TakeOff(x, dest, more)))
+    return [t for _, t in sorted(found)]
+
+
+def read_take_off(text: str) -> tuple[str, str] | None:
+    """(the item, the place it goes to) of the first clause that takes a worn item off."""
+    offs = read_take_offs(text)
+    return (offs[0].item, offs[0].dest) if offs else None
+
+
+def takes_off(text: str) -> bool:
+    """Does `text` ask to take something off, whether or not its item can be read?"""
+    return _TAKES_OFF.search(text) is not None
