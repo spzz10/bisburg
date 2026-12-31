@@ -54,8 +54,11 @@ _NOT_VERB = "".join(
     for w in ("the", "shared", *_OWNERS, "a", "of", "in", "into", "inside", "from")
 )
 _ANY_MOVE = re.compile(
-    rf"^(?:.*\s)?{_NOT_VERB}{VERB}\s+(?:(?:{_DET}|an?)\s+)?(?P<x>.+?)\s+(?P<to>{DEST_PLACE})$"
+    rf"^(?:.*\s)?{_NOT_VERB}(?P<v>{VERB})\s+(?:(?:{_DET}|an?)\s+)?(?P<x>.+?)\s+(?P<to>{DEST_PLACE})$"
 )
+# "put my shako", "move the shako", "put it": surely an item the character has, going somewhere. "drop the shako in
+# the shared stash" may be about the one lying there
+_SURE = re.compile(rf"(?:{'|'.join(_MOVE_ONLY)})\s|{VERB}\s+(?:{OWNER}|it|them)\s")
 _FROM = re.compile(
     rf"^(?P<x>.+?)\s+{_SOURCE}\s+(?:{_DET}\s+)?(?P<p>{_PLACE})$"
 )  # "shako in my stash"
@@ -67,8 +70,10 @@ _MORE = re.compile(
     r"|reroll|upgrade|change|turn|insert|replace|swap|create|spawn|use|fix|repair)\b"
     r"|(?<!\band)(?<!\bof)(?<!\ball)(?<!\bboth)\s(?:the|an?)\s"
 )
-# what follows the place an item is in: "the shako in the shared stash to my inventory", "... on my merc"
-_ONWARD = re.compile(r"\s+(?:(?:over|back)\s+)?(?:in|into|inside|to|on|onto)\b")
+# what follows the place an item is in: "the shako in the shared stash to my inventory", "... on my merc", "... away"
+_ONWARD = re.compile(
+    r"\s+(?:(?:over|back)\s+)?(?:in|into|inside|to|on|onto|away|out)\b"
+)
 
 
 class Move(NamedTuple):
@@ -77,6 +82,7 @@ class Move(NamedTuple):
     dest: str
     said: str  # the item with the words for its source, as written
     at: int  # where the words for the destination start
+    sure: bool  # the words alone say it is a move of an item the character has
 
 
 def place_named(words: str) -> str:
@@ -98,20 +104,26 @@ def read_move(text: str, owned: bool = False) -> Move | None:
                 place_named(m.group("p")),
                 said,
                 m.start("to"),
+                owned
+                or _SURE.match(text, m.start("v")) is not None
+                or re.match(r"(?:into|to)\b", m.group("to")) is not None,
             )
     return None
 
 
-def is_destination(text: str, start: int, end: int) -> bool:
+def is_destination(text: str, start: int, end: int, moving: bool = False) -> bool:
     """Is the place phrase text[start:end] where a move puts its item ("put my shako in the shared stash"), and
     not where the item is ("put a ber in the shako in the shared stash", "move the shako in the shared stash to
     my inventory"). Not said of a move that names its source too ("put the shako in my stash in the shared
-    stash"): which copy goes is not read from the source yet, and another one must not go in its place."""
+    stash"): which copy goes is not read from the source yet, and another one must not go in its place.
+    "drop the shako in the shared stash" can mean either: a destination only with `moving`, for a command that is
+    a move."""
     mv = read_move(text[:end])
     return (
         mv is not None
         and mv.at == start
         and mv.source is None
+        and (mv.sure or moving)
         and not _MORE.search(mv.item)
         and not _ONWARD.match(text, end)
     )

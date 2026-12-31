@@ -4179,10 +4179,13 @@ class Resolver:
             fixed[r["key"]] = stored
         return self._to_range(label, out, cmd) if out else fixed
 
-    def _mine(self, who: str, q: str, stash: bool = False) -> list[dict]:
+    def _mine(
+        self, who: str, q: str, stash: bool = False, moving: bool = False
+    ) -> list[dict]:
         """The items of `who` (the mercenary's too) whose name matches `q`; with `stash` the items of the shared
         stash the character opens in the game too (the hardcore one for a hardcore character): only the ones
-        there when the request says "in/from the shared stash", else only when the character has none."""
+        there when the request says "in/from the shared stash" (`moving`: see _says_shared), else only when the
+        character has none."""
         hits = self.mgr.run(
             "find",
             {
@@ -4209,7 +4212,7 @@ class Resolver:
         )
         if self._pin:
             return own + shared
-        if self._says_shared():
+        if self._says_shared(moving):
             return shared
         return own or shared or tail
 
@@ -4310,8 +4313,10 @@ class Resolver:
         if self._new_item:
             return dict(self._new_item)
 
+        moving = cmd.get("do") == "move"
+
         def mine(q: str) -> list[dict]:
-            return self._mine(who, q, stash)
+            return self._mine(who, q, stash, moving)
 
         sides = [w for w in ("left", "right") if w in self._said.split()]
         ws = [
@@ -4362,7 +4367,7 @@ class Resolver:
             got = (
                 side  # "my boots" are the character's, "my merc's helm" the mercenary's
             )
-        if not got and stash and self._says_shared():
+        if not got and stash and self._says_shared(moving):
             return Ask(
                 f'{charview._of(self._shared(who)).capitalize()} has no item matching "{cmd["item"]}".'
             )
@@ -5080,11 +5085,13 @@ class Resolver:
             f"Put {h['name']} from {at(h)} on {whom}{where}; what was there goes to {at(h)}",
         )
 
-    def _says_shared(self) -> bool:
+    def _says_shared(self, moving: bool = False) -> bool:
         """Does the request name the shared stash as where the item is ("the shako in the shared stash"), and not
-        only as where it goes ("put my shako in the shared stash")."""
+        only as where it goes ("put my shako in the shared stash")? `moving` for a move command: only then is it
+        where "the shako" of "drop the shako in the shared stash" goes, never for a delete or an edit."""
         return any(
-            _container(m) == "shared" and not is_destination(self._said, *m.span())
+            _container(m) == "shared"
+            and not is_destination(self._said, *m.span(), moving)
             for m in OWNED_PLACE.finditer(self._said)
         )
 

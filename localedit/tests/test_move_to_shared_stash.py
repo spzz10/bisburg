@@ -20,6 +20,14 @@ else:
 WHO, SHARED = "Ninety", "shared"
 NAMES = "needs a whole table set (string.tbl)"
 SHAKO = "uap"
+NONE_THERE = 'The shared stash has no item matching "shako".'
+DELETES = (
+    "drop the shako in the shared stash",
+    "toss the shako in the shared stash",
+    "throw the shako in the shared stash",
+    "dump the shako in the shared stash",
+    "throw the shako in the shared stash away",
+)
 LIE = {"equipped": 141, "stash": 98}  # {place: defense} before a request
 VERBS = (
     "put place store drop throw move keep stash send stick toss dump transfer".split()
@@ -157,13 +165,62 @@ class MoveToSharedStash(Sandbox):
         self.assertEqual((step.args["owner"], step.args["key"]), (SHARED, key))
         self.write(plan)
 
+    def only_the_shared_one(self, request: str, cmd: dict, op: str) -> dict:
+        """The plan is one `op` on the shared stash's shako, and writing it leaves the worn one as it was."""
+        old = self.shakos()
+        (step,) = self.read(request, cmd).steps
+        self.assertEqual(
+            (step.op, step.args["owner"], step.args["key"]),
+            (op, SHARED, old[SHARED][0]),
+        )
+        files = {f: f.read_bytes() for f in self.save.iterdir() if f.is_file()}
+        self.write(self.read(request, cmd))
+        new = self.shakos()
+        self.assertEqual(new["equipped"], old["equipped"])
+        for f, data in files.items():
+            f.write_bytes(data)
+        return new
+
+    def no_own_spare(self) -> None:
+        key = self.shakos()["stash"][0]
+        self.mgr.run("item_remove", {"owner": WHO, "key": key})
+
+    def test_delete_the_one_there(self):
+        self.no_own_spare()
+        remove = {"do": "remove", "item": "shako"}
+        worn = self.shakos()
+        for request in DELETES:  # none there: never the worn one instead
+            with self.subTest(request, there=False):
+                plan = self.read(request, remove)
+                self.assertEqual(plan.steps, [])
+                self.assertEqual([a.question for a in plan.asks], [NONE_THERE])
+        self.assertEqual(self.shakos(), worn)
+        self.give("shared stash")
+        for request in DELETES:
+            with self.subTest(request, there=True):
+                new = self.only_the_shared_one(request, remove, "item_remove")
+                self.assertEqual(new, worn)
+
+    def test_keep_and_edit_the_one_there(self):
+        self.no_own_spare()
+        self.give("shared stash")
+        cmd = {"do": "edit", "item": "shako", "ethereal": True}
+        request = "keep the shako in the shared stash but make it ethereal"
+        old = self.shakos()[SHARED]
+        new = self.only_the_shared_one(request, cmd, "item_edit")
+        self.assertNotEqual(new[SHARED], old)
+
+    def test_the_shako_with_a_move_command(self):
+        cmd = models("shared stash")[0]
+        self.moved("put the shako in the shared stash", "equipped", SHARED, [cmd])
+
     def test_none_there(self):
         cmd = {"do": "edit", "item": "shako", "rolls": "perfect"}
         plan = self.read("make the shako in the shared stash perfect", cmd)
         self.assertEqual(plan.steps, [])
         self.assertEqual(
             [a.question for a in plan.asks],
-            ['The shared stash has no item matching "shako".'],
+            [NONE_THERE],
         )
 
     def test_out_of_the_shared_stash(self):
@@ -227,6 +284,17 @@ class IsDestination(unittest.TestCase):
                     if places.place_named(m.group("p")) == "shared stash"
                 ]
                 self.assertEqual(places.is_destination(request, *m.span()), want)
+
+    def test_the_item_by_the_command(self):
+        """ "the shako" or a bare "shako": where it goes for a move command only."""
+        for verb in VERBS:
+            for item in ("the shako", "shako"):
+                request = f"{verb} {item} in the shared stash"
+                (m,) = places.OWNED_PLACE.finditer(request)
+                sure = verb in ("move", "transfer")
+                with self.subTest(request):
+                    self.assertEqual(places.is_destination(request, *m.span()), sure)
+                    self.assertTrue(places.is_destination(request, *m.span(), True))
 
     def test_read_move(self):
         mv = places.read_move("put the shako in my bag in the shared stash")
