@@ -34,6 +34,7 @@ from .places import (
     names_items,
     read_move,
     read_take_off,
+    read_delete_beside_move,
     read_take_offs,
     read_take_outs,
     split_source,
@@ -3031,7 +3032,13 @@ def ground(
     offs = [] if deleting else read_take_offs(_clause_text(request))
     # "take the lore out of my stash": alone it is read by move_request below, beside other changes one by one here
     outs = [] if deleting else read_take_outs(_clause_text(request))
-    if (
+    # "take my lore off and delete the grim tread": the lore is moved, only the grim tread is deleted
+    kept, gone = (
+        read_delete_beside_move(_clause_text(request)) if deleting else ([], [])
+    )
+    if kept:
+        offs = kept
+    elif (
         offs
         or len(outs) > 1
         or any(o.more for o in outs)
@@ -3050,6 +3057,18 @@ def ground(
                 )
                 if where is None:
                     continue  # "take the ethereal off my lore": not the item taken off
+                if kept and (
+                    any(said(name, name_tokens(tokens(g))) for g in gone)
+                    or len(
+                        {
+                            o.dest
+                            for o in kept
+                            if said(name, name_tokens(tokens(o.item)))
+                        }
+                    )
+                    > 1
+                ):
+                    continue  # a delete clause names it too, or two moves do: it stays as the model wrote it
                 if (
                     fold(it) + "s" in fold(request).split()
                     and fold(it) not in fold(request).split()

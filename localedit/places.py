@@ -178,6 +178,19 @@ _HOLDER = re.compile(
 )
 _LIES = re.compile(rf"\s+(?:in|inside|on|from)\s+(?:{_DET}\s+)?(?={_HOLDER.pattern})")
 
+# a clause that deletes items, not one that moves them: "delete the grim tread", "get rid of my boots and gloves"
+_DELETE = re.compile(
+    r"\b(?:delet(?:e|ing)|destroy(?:ing)?|trash(?:ing)?|eras(?:e|ing)|nuk(?:e|ing)|get(?:ting)?\s+rid\s+of"
+    rf"|throw(?:ing)?\s+away)\s+{_OFF_DET}(?P<x>\S.*?)"
+    rf"(?=$|[.;!?](?:\s|$)|\s+then\b|{_NEXT}{_CLAUSE})"
+)
+# the item of the clause before: "take off my lore and destroy it"
+_PRONOUN = re.compile(
+    r"^(?:it|them|em|'em|those|these|that|this|both|all|(?:both|all)\s+of\s+them|them\s+(?:both|all))$"
+)
+# "the lore i took off", "the boots that are in my stash": the item alone
+_RELATIVE_TAIL = re.compile(r"\s+(?:that|thats|that's|which|i|i've|ive|we|you)\s.*$")
+
 
 class PartOff(NamedTuple):
     part: str  # as written, without "the", "my", "all"
@@ -328,6 +341,28 @@ def read_take_off(text: str) -> tuple[str, str] | None:
 def takes_off(text: str) -> bool:
     """Does `text` ask to take something off, whether or not its item can be read?"""
     return _TAKES_OFF.search(text) is not None
+
+
+def read_delete_beside_move(text: str) -> tuple[list[TakeOff], list[str]]:
+    """The two kinds of clause of a request that deletes something: (every clause that takes an item off, takes it
+    out of a place or moves it, with the place it goes to; every item a delete clause names). "take my lore off and
+    delete the grim tread" is ([lore -> inventory], ["grim tread"]). No clause of the first kind when a delete
+    clause names its item by a pronoun ("take off my lore and destroy it"): that item is deleted."""
+    gone: list[str] = []
+    for m in _DELETE.finditer(text):
+        x = _RELATIVE_TAIL.sub("", m.group("x").strip())
+        if _PRONOUN.match(x):
+            return [], []
+        gone += [
+            p
+            for p in (re.sub(f"^{_PART_DET.pattern}", "", w) for w in _LISTED.split(x))
+            if p
+        ]
+    kept = [
+        *read_take_offs(text),
+        *(TakeOff(mv.item, mv.dest, mv.more) for mv in read_moves(text)),
+    ]
+    return [t for t in kept if not _PRONOUN.match(t.item)], gone
 
 
 def _part_kind(piece: str, is_filler: Callable[[str], bool]) -> str | None:
