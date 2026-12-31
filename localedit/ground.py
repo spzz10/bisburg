@@ -29,6 +29,7 @@ from .catalog import (
     skill_nicknames,
 )
 from .commands import GIVE_MAX, MAX_GOLD, MAX_SOCKETS
+from .places import DEST_PLACE, OWNER, VERB, place_named, read_move
 
 MERC_WORDS = (
     "merc",
@@ -382,26 +383,13 @@ REPLACE = re.compile(
     r"\b(?:replac\w*|swap\w*|switch\w*|exchang\w*|chang\w*|trade\w*)\b.*\b(?:with|for|to|into)\b"
 )
 DELETE_WORDS = ("delete", "deletes", "destroy", "trash", "rid", "away", "erase", "nuke")
-_PLACES = r"(?P<p>shared\s+stash|stash|inventory|inv|bags?|backpack|cube)"
-# an item the character has, moved: "unequip my helm", "take off my boots", "move my amulet to my stash"
+# an item the character has, taken off: "unequip my helm", "take off my boots and put them in the cube"
 _UNEQUIP = re.compile(
-    r"\b(?:unequip|un-equip|take\s+off|remove\s+and\s+keep)\s+(?:my|his|her|their|the)\s+(?P<x>.+?)"
-    rf"(?:\s+and\s+(?:put|keep|leave|store|stash)\s+(?:it|them)\s+(?:in|into)\s+(?:my\s+|the\s+)?{_PLACES})?$"
+    rf"\b(?:unequip|un-equip|take\s+off|remove\s+and\s+keep)\s+(?:{OWNER}|the)\s+(?P<x>.+?)"
+    rf"(?:\s+and\s+(?:{VERB}|leave)\s+(?:it|them)\s+{DEST_PLACE})?$"
 )
-_TAKE_OFF = re.compile(r"\btake\s+(?:my|his|her|their)\s+(?P<x>.+?)\s+off$")
-_MOVE = re.compile(
-    r"\b(?:move|put|store|stash|place|transfer|send|keep|stick|throw|toss|drop|dump)\s+"
-    r"(?:my|his|her|their)\s+(?P<x>.+?)\s+(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?"
-    rf"{_PLACES}$"
-)
-_STASH_IT = re.compile(
-    r"^(?:please\s+|pls\s+)?stash\s+(?:my|his|her|their)\s+(?P<x>.+)$"
-)
-# "move lore to my stash": moving is never making, with or without a "my"
-_MOVE_ANY = re.compile(
-    r"\b(?:move|transfer|relocate|shift)\s+(?:my\s+|the\s+|his\s+|her\s+|their\s+)?(?P<x>.+?)\s+"
-    rf"(?:in|into|to|inside)\s+(?:my\s+|the\s+|his\s+|her\s+)?{_PLACES}$"
-)
+_TAKE_OFF = re.compile(rf"\btake\s+{OWNER}\s+(?P<x>.+?)\s+off$")
+_STASH_IT = re.compile(rf"^(?:please\s+|pls\s+)?stash\s+{OWNER}\s+(?P<x>.+)$")
 _OWNER = re.compile(rf"^(?:my\s+|the\s+)?({_POSS_OWNER})\s+(.+)$", re.I)
 NUMBER_WORDS = {
     "one": 1,
@@ -851,33 +839,25 @@ def move_request(request: str) -> tuple[str, str] | None:
     my boots" (to the inventory), "move my amulet to my stash", "stash my torch". None for a new item ("put a
     shako in my stash") and for wearing one ("put my shako on")."""
     text = _TAIL.sub("", " ".join(normalize_apostrophes(request).lower().split()))
-    for rx, place in (
-        (_UNEQUIP, "inventory"),
-        (_TAKE_OFF, "inventory"),
-        (_MOVE, None),
-        (_MOVE_ANY, None),
-        (_STASH_IT, "stash"),
+    m = _UNEQUIP.search(text)
+    if m:
+        x, where = m.group("x"), place_named(m.group("p") or "inventory")
+    elif m := _TAKE_OFF.search(text):
+        x, where = m.group("x"), "inventory"
+    elif mv := read_move(text, owned=True):
+        x, where = mv.said, mv.dest  # the source is not used yet
+    elif m := _STASH_IT.search(text):
+        x, where = m.group("x"), "stash"
+    else:
+        return None
+    x = x.strip()
+    if (
+        not x
+        or len(x.split()) > (9 if re.search(r",|\band\b", x) else 5)
+        or re.search(r"\b(?:gold|points?|skills?|stats?|then)\b", x)
     ):
-        m = rx.search(text)
-        if not m:
-            continue
-        x = m.group("x").strip()
-        where = " ".join((m.groupdict().get("p") or place or "").split())
-        where = {
-            "inv": "inventory",
-            "bag": "inventory",
-            "bags": "inventory",
-            "backpack": "inventory",
-        }.get(where, where)
-        if (
-            not x
-            or len(x.split()) > (9 if re.search(r",|\band\b", x) else 5)
-            or where not in ("inventory", "stash", "cube", "shared stash")
-            or re.search(r"\b(?:gold|points?|skills?|stats?|then)\b", x)
-        ):
-            return None
-        return x, where
-    return None
+        return None
+    return x, where
 
 
 def name_tokens(toks: list[str]) -> list[str]:

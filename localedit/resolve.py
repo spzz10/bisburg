@@ -47,6 +47,7 @@ from .ground import (
     WAYPOINT_WORDS,
     quests_named,
 )
+from .places import OWNED_PLACE, is_destination, place_named
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
 # level (the stock game's are the level x 10,000 and 2,500,000; brain inventory-gold-limit-5-million and
@@ -98,31 +99,20 @@ _PLACE = {
 }
 # A line whose number grows with the character's level, as a character shows it and as the shared stash does.
 _PER_LEVEL = re.compile(r"based on character level|per (?:character )?level", re.I)
-# an item the player has, named by where it is: "the shako in my stash", "the insight from the shared stash"
-_OWNED_PLACE = re.compile(
-    r"\b(?:in|from|out of|inside)\s+(?:my|the|his|her)\s+(?P<p>shared stash|stash|inventory|inv"
-    r"|bags?|backpack|cube)\b"
-)
-_PLACE_WORD = {
-    "stash": "stash",
-    "inventory": "inventory",
-    "inv": "inventory",
-    "bag": "inventory",
-    "bags": "inventory",
-    "backpack": "inventory",
-    "cube": "cube",
-}
-_PLACE_WORD["shared stash"] = "shared"
+
+
+def _container(m: re.Match) -> str:
+    """The container an OWNED_PLACE match names, as the item listings write it."""
+    p = place_named(m.group("p"))
+    return "shared" if p == "shared stash" else p
+
+
 # after an item's name, these start another item: "my shako with a ber from my stash" is the Ber's place
 _NEXT_ITEM = re.compile(r" (?:with|using|and|an?|my)\b|(?<! of) the\b")
 # a new clause; "my soj and the shako" is a list inside one
 _CLAUSE = re.compile(r"\b(?:and|then|also|but)\b(?! (?:the|my|his|her|an?)\b)")
 _COPY_ASKED = re.compile(r"(?<!\bthe )\b(?:cop(?:y|ies)|duplicate|dupe|clone)\b")
 _NEW_ASKED = re.compile(r"\b(?:(?:give|get|make) me|gimme|create|spawn)\b")
-# "put my shako in my stash": the place it goes to; "put a ber in the shako in my stash" is not
-_PUT_ASKED = re.compile(
-    r"\b(?:put|place|store|drop)\b(?!.*\b(?:in|to|of|on|into|inside)\b)"
-)
 _PREPOSITIONS = ("in", "to", "of", "on", "into", "inside", "from", "with", "for", "and")
 # words between "my" and an item's name that keep it the player's: "my spare soj", "my other shako"
 _SPARE_WORDS = ("spare", "extra", "other", "own", "old", "second", "2nd", "backup")
@@ -4300,16 +4290,13 @@ class Resolver:
             if self._asks_new(before):
                 continue
             rest = " ".join(ws[j:])
-            m = _OWNED_PLACE.search(rest)
+            m = OWNED_PLACE.search(rest)
             gap = rest[: m.start()] if m else ""
             near = m and j - i + len(gap.split()) <= 4
-            goes = (
-                near
-                and m.group().startswith("in")
-                and _PUT_ASKED.search(_CLAUSE.split(before)[-1])
-            )
+            at = len(" ".join(ws[:j])) + 1  # where `rest` starts
+            goes = near and is_destination(self._said, at + m.start(), at + m.end())
             if near and not goes and not _NEXT_ITEM.search(" " + gap):
-                out.add(_PLACE_WORD[m.group("p")])
+                out.add(_container(m))
             else:
                 out.add("")
         return out if len(out) == 1 and not out & {"", "shared"} else set()
@@ -4375,14 +4362,7 @@ class Resolver:
             got = (
                 side  # "my boots" are the character's, "my merc's helm" the mercenary's
             )
-        if (
-            not got
-            and stash
-            and any(
-                m.group("p") == "shared stash"
-                for m in _OWNED_PLACE.finditer(self._said)
-            )
-        ):
+        if not got and stash and self._says_shared():
             return Ask(
                 f'{charview._of(self._shared(who)).capitalize()} has no item matching "{cmd["item"]}".'
             )
@@ -4964,7 +4944,7 @@ class Resolver:
                     j += 1
                 if self._says_item(said[j : j + 3], cmd["item"], entry):
                     owned = True
-        for m in _OWNED_PLACE.finditer(
+        for m in OWNED_PLACE.finditer(
             self._said
         ):  # "the shako in my stash": the item's name just before it
             before = self._said[: m.start()].split()[-4:]
@@ -4973,7 +4953,7 @@ class Resolver:
                 for k in range(len(before))
             ):
                 owned = True
-                place = _PLACE_WORD.get(m.group("p"), "stash")
+                place = _container(m)
         if self._pin:  # a copy the player clicked: theirs, wherever it is
             owned, place = True, None
         if not owned:
@@ -5101,9 +5081,11 @@ class Resolver:
         )
 
     def _says_shared(self) -> bool:
-        """Does the request name the shared stash as where the item is ("the shako in the shared stash")."""
+        """Does the request name the shared stash as where the item is ("the shako in the shared stash"), and not
+        only as where it goes ("put my shako in the shared stash")."""
         return any(
-            m.group("p") == "shared stash" for m in _OWNED_PLACE.finditer(self._said)
+            _container(m) == "shared" and not is_destination(self._said, *m.span())
+            for m in OWNED_PLACE.finditer(self._said)
         )
 
     def _edit_item(self, cmd: dict, who: str):
@@ -5736,10 +5718,7 @@ class Resolver:
             mine = [
                 h for h in mine if h.get("container") != "mercenary" and h.get("key")
             ]
-        places = {
-            _PLACE_WORD.get(m.group("p"), "stash")
-            for m in _OWNED_PLACE.finditer(self._said)
-        } - {"shared"}
+        places = {_container(m) for m in OWNED_PLACE.finditer(self._said)} - {"shared"}
         if places and [
             h for h in mine if h.get("container") in places
         ]:  # "remove the shako in my cube": that one
@@ -5874,7 +5853,7 @@ class Resolver:
         words = self._said.split()
         if (
             self._pin
-            or _OWNED_PLACE.search(self._said)
+            or OWNED_PLACE.search(self._said)
             or any(
                 w in words
                 for w in (
