@@ -102,6 +102,11 @@ class DeleteBesideMove(unittest.TestCase):
                 two,
                 {"head": "stash"},
             ),
+            (
+                "delete the grim tread and pull the key of terror out of my stash",
+                remove("grim tread", KEY),
+                {"key": "inventory"},
+            ),
         ):
             self.plans(request, cmds, moved, ("feet",))
 
@@ -124,6 +129,17 @@ class DeleteBesideMove(unittest.TestCase):
             ),
             ("delete my lore and my boots", remove("lore", "boots"), ("head", "feet")),
             ("delete the lore i took off", remove("lore"), ("head",)),
+            (
+                "take off my lore and boots and delete both of them",
+                remove("lore", "boots"),
+                ("head", "feet"),
+            ),
+            ("take my lore off and throw it away", remove("lore"), ("head",)),
+            (
+                "take my lore off and delete my boots and that lore",
+                remove("lore", "boots"),
+                ("head", "feet"),
+            ),
         ):
             self.plans(request, cmds, {}, removed)
         # which of the two rings goes is asked, as for any delete of "rings": none is moved

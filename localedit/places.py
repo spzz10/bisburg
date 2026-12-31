@@ -179,10 +179,17 @@ _HOLDER = re.compile(
 _LIES = re.compile(rf"\s+(?:in|inside|on|from)\s+(?:{_DET}\s+)?(?={_HOLDER.pattern})")
 
 # a clause that deletes items, not one that moves them: "delete the grim tread", "get rid of my boots and gloves"
+# where it ends: another clause, also one of the verbs below or of a take-out that _CLAUSE does not list
+_DELETE_END = (
+    rf"(?=$|[.;!?](?:\s|$)|\s+then\b|{_NEXT}(?:{_CLAUSE}"
+    r"|(?:pull|grab|eras(?:e|ing)|nuk(?:e|ing)|deleting|destroying|trashing|getting|throwing)\b))"
+)
 _DELETE = re.compile(
-    r"\b(?:delet(?:e|ing)|destroy(?:ing)?|trash(?:ing)?|eras(?:e|ing)|nuk(?:e|ing)|get(?:ting)?\s+rid\s+of"
-    rf"|throw(?:ing)?\s+away)\s+{_OFF_DET}(?P<x>\S.*?)"
-    rf"(?=$|[.;!?](?:\s|$)|\s+then\b|{_NEXT}{_CLAUSE})"
+    r"\b(?:(?:delet(?:e|ing)|destroy(?:ing)?|trash(?:ing)?|eras(?:e|ing)|nuk(?:e|ing)|get(?:ting)?\s+rid\s+of"
+    rf"|(?:throw(?:ing)?|toss(?:ing)?|tak(?:e|ing))\s+away)\s+(?P<x>\S.*?){_DELETE_END}"
+    # "throw it away", "take my boots away"
+    r"|(?:throw(?:ing)?|toss(?:ing)?|tak(?:e|ing))\s+"
+    rf"(?P<x2>(?:(?!\b(?:and|then|take|taking|throw|throwing|toss|tossing|away)\b|[,.;!?]).)+?)\s+away\b{_DELETE_END})"
 )
 # the item of the clause before: "take off my lore and destroy it"
 _PRONOUN = re.compile(
@@ -350,17 +357,25 @@ def read_delete_beside_move(text: str) -> tuple[list[TakeOff], list[str]]:
     clause names its item by a pronoun ("take off my lore and destroy it"): that item is deleted."""
     gone: list[str] = []
     for m in _DELETE.finditer(text):
-        x = _RELATIVE_TAIL.sub("", m.group("x").strip())
-        if _PRONOUN.match(x):
+        x = (m.group("x") or m.group("x2")).strip()
+        if _PRONOUN.match(_RELATIVE_TAIL.sub("", x)):
             return [], []
-        gone += [
-            p
-            for p in (re.sub(f"^{_PART_DET.pattern}", "", w) for w in _LISTED.split(x))
-            if p
-        ]
+        for w in _LISTED.split(x):
+            p = _RELATIVE_TAIL.sub("", re.sub(f"^{_PART_DET.pattern}", "", w))
+            if _PRONOUN.match(p):
+                return [], []
+            if p:
+                gone.append(p)
+    if not gone:  # a delete clause not read: every item of it stays deleted
+        return [], []
     kept = [
         *read_take_offs(text),
-        *(TakeOff(mv.item, mv.dest, mv.more) for mv in read_moves(text)),
+        *(
+            TakeOff(mv.item, mv.dest, mv.more)
+            for mv in read_moves(text)
+            if mv.sure
+            or mv.source is not None  # not "drop the shako in the shared stash"
+        ),
     ]
     return [t for t in kept if not _PRONOUN.match(t.item)], gone
 
