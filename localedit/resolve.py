@@ -345,6 +345,22 @@ _PHRASE_END = set(
     "to into with on in from for like as than so using at by if when because please pls plz "
     "too now first again i that which".split()
 )
+# The mercenary in a folded request (Resolver._on_merc): "my merc", and "my mercs weapon" for "my merc's weapon".
+_MERC = {"merc", "mercenary", "hireling"}
+_MERCS = {"mercs", "mercenarys", "mercenaries", "hirelings"}
+_MERC_ADJ = {"old", "current", "new", "worn", "equipped", "left", "right", "eth"}
+_MERC_HAS = set(
+    "has have had wears wearing uses using holds holding carries got".split()
+)
+_MERC_AT = {"on", "off", "from", "of", "by", "in", "out"}
+_PUTS = {"put", "place", "equip", "wear", "throw", "stick", "slap"}
+# words that end what is said of the mercenary's item: another owner, another verb, something that is no item
+_MERC_STOP = set(
+    "my his her their to into with for like as than so if when because but then while is are "
+    "delete remove destroy trash drop sell toss make give get move copy duplicate dupe clone corrupt slam "
+    "unequip take put equip wear revive resurrect edit change set reroll upgrade swap level lvl levels "
+    "name type aura please pls plz thanks now too".split()
+)
 _TIER = {
     "elite",
     "exceptional",
@@ -4326,6 +4342,163 @@ class Resolver:
         src = out.pop() if len(out) == 1 else None
         return None if src == "shared stash" else src  # that one: see _says_shared
 
+    def _on_merc(self, item: str) -> bool:
+        """Does the request call this command's item the mercenary's: "my merc's weapon", "the helm on my merc",
+        "the weapon my merc has"? A mercenary in another clause does not count ("delete my weapon and revive my
+        merc"). A clicked choice says itself which item it is."""
+        ws = self._said.split()
+        if self._pin or not (_MERC | _MERCS) & set(ws):
+            return False
+        named = catalog.fold(item).split()
+        if len(named) > 1 and (_MERC | _MERCS) & set(named):
+            return True
+        # the words that follow a comma, and those that follow the end of a sentence
+        cuts, stops, n = set(), set(), 0
+        for part in re.split(r"([;.!?,])", self._raw):
+            if part in (";", ".", "!", "?", ","):
+                cuts.add(n)
+                if part != ",":
+                    stops.add(n)
+            else:
+                n += len(catalog.fold(part).split())
+
+        def tied(i: int, j: int, loose: bool = False) -> bool:
+            """Is the item named by the words i to j the mercenary's? `loose`: these words may be no item."""
+            d = i - 1
+            while d >= 0 and ws[d] in _MERC_ADJ:
+                d -= 1
+            det = ws[d] if d >= 0 else ""
+            before = [k for k in range(i) if ws[k] in _MERC | _MERCS]
+            if det in ("his", "her", "their") and before:
+                return "character" not in (self._cmd or {})
+            for k in range(i - 1, max(-1, i - 10), -1):  # "my mercs helm and boots"
+                if k + 1 in stops or ws[k] in _MERC_STOP:
+                    break
+                if ws[k] in _MERCS:
+                    return True
+                if ws[k] in _MERC:  # "my merc weapon", not "revive my merc"
+                    e = k + 1
+                    while e < i and ws[e] in _MERC_ADJ:
+                        e += 1
+                    slot = any(ws[e] in v for v in SLOT_WORDS.values())
+                    if k + 1 not in cuts and not loose and (e == i or slot):
+                        return True
+                    break
+            if det != "my" and before and ws[0] in ("on", "from", "off"):
+                if before[0] <= 2:  # "from my merc, remove the helm"
+                    return True
+            for k in range(j, min(len(ws), j + 8)):  # "the helm and boots on my merc"
+                if k in stops:
+                    break
+                e = k
+                while e < len(ws) and ws[e] in _MERC_AT:
+                    e += 1
+                if e > k:
+                    puts = ws[k] in ("on", "in") and _PUTS & set(ws[:i])
+                    while e < len(ws) and e < k + 6 and ws[e] not in _MERC | _MERCS:
+                        if ws[e] not in _OWNER | _MERC_ADJ | {"act", "dead"} and not (
+                            ws[e].isdigit()
+                        ):
+                            break
+                        e += 1
+                    on = e < len(ws) and ws[e] in _MERC | _MERCS
+                    return bool(on and not puts and k not in cuts)
+                # "the weapon (that) my merc has", not "my helm, my merc has a better one"
+                e += ws[e] in ("that", "which")
+                e += e < len(ws) and ws[e] in ("my", "the")
+                if e + 1 < len(ws) and ws[e] in _MERC | _MERCS and k not in cuts:
+                    e += 1
+                    e += ws[e] == "is" and e + 1 < len(ws)
+                    after = ws[e + 1] if e + 1 < len(ws) else ""
+                    return ws[e] in _MERC_HAS and after not in ("a", "an", "no")
+                if ws[k] in _MERC_STOP or (ws[k] == "the" and det == "my"):
+                    break
+            return False
+
+        at = self._mentions(item)
+        if not at:  # "helmet" where the command says "helm"
+            same = {w for v in SLOT_WORDS.values() if set(named) & set(v) for w in v}
+            at = [(i, i + 1) for i, w in enumerate(ws) if w in same - _MERC_ADJ]
+        if not at:  # a misspelt name: what is said of the mercenary and is no other command's item
+            others = {
+                k
+                for c in self._cmds
+                if c.get("item") and catalog.fold(c["item"]) != catalog.fold(item)
+                for i, j in self._mentions(c["item"])
+                for k in range(i, j)
+            }
+            skip = others | {
+                k
+                for k, w in enumerate(ws)
+                if w in _MERC_STOP | _MERC | _MERCS | _MERC_AT | _OWNER | {"and"}
+            }
+            return any(tied(k, k + 1, True) for k in range(len(ws)) if k not in skip)
+        said = [tied(i, j) for i, j in at]
+        same = [
+            c
+            for c in self._cmds
+            if catalog.fold(c.get("item") or "") == catalog.fold(item)
+        ]
+        n = next((k for k, c in enumerate(same) if c is self._cmd), 0)
+        # "make my merc's weapon ethereal and delete my weapon": each command its own mention
+        return said[n if len(same) == len(said) else 0]
+
+    def _merc_item(self, cmd: dict, who: str):
+        """The item of `who`'s mercenary the command names, as _own_item gives it: what it wears in the slot
+        named, else the one with that name. An Ask when it has none; never the character's own item."""
+        text = " ".join(
+            w
+            for w in catalog.fold(cmd["item"]).split()
+            if w not in _MERC | _MERCS | _FILLER
+        )
+        mi = self.mgr.run("show", {"name": who, "section": "mercenary"}).get(
+            "mercenary"
+        )
+        mi = mi or {}
+        items = [
+            i for i in mi.get("items") or [] if i.get("key") and not mi.get("dead")
+        ]
+        slots = [f"equipped {sl}" for sl, v in SLOT_WORDS.items() if text in v]
+        got = [i for i in items if i.get("where") in slots]
+        if slots == ["equipped left hand"]:  # not a second weapon or a quiver
+            got = [i for i in got if i.get("kind") == "armor"]
+        if slots == ["equipped right hand"] and not got:  # a bow is in either hand
+            got = [i for i in items if i.get("kind") == "weapon"][:1]
+        ws = [] if slots else text.split()
+        for n in range(len(ws), 0, -1):
+            q = " ".join(ws[:n])
+            m = self.cat.find(q)
+            full = m.ok and m.how in ("exact", "alias")
+            if n < len(ws) and not full:
+                continue  # "insight polearm" is an Insight; "grim tread" is not a Grim Fist
+            names = [q, m.entry.name] if full else [q]
+            for name in names:
+                worn = {
+                    f"equipped {h.get('slot')}"
+                    for h in self._mine(who, name)
+                    if h.get("container") == "mercenary"
+                }
+                got = got or [i for i in items if i.get("where") in worn]
+            if got or full:
+                break  # "deaths fathom" is Death's Fathom, not a Death Suit
+        if not got:
+            return Ask(
+                f'{who}\'s mercenary has no item matching "{text or cmd["item"]}".'
+            )
+        if len(got) > 1:
+            return Ask(
+                f'{who}\'s mercenary has {len(got)} items matching "{text}". Which one?',
+                sorted({i["name"] for i in got}),
+            )
+        return {
+            "key": got[0]["key"],
+            "merc": True,
+            "name": got[0]["name"],
+            "place": "the mercenary",
+            "owner": who,
+            "from": f"{who}'s mercenary",
+        }
+
     def _own_item(
         self,
         cmd: dict,
@@ -4342,6 +4515,8 @@ class Resolver:
 
         if self._new_item:
             return dict(self._new_item)
+        if self._on_merc(cmd["item"]):
+            return self._merc_item(cmd, who)
 
         moving = cmd.get("do") == "move"
 
@@ -4360,13 +4535,10 @@ class Resolver:
         if source:
             places = {source}
         got = []
-        merc_said = any(
-            w in self._said.split() for w in ("merc", "mercs", "mercenary", "hireling")
-        )
         slot1 = [
             sl for sl, words in SLOT_WORDS.items() if catalog.fold(cmd["item"]) in words
         ]
-        if len(slot1) == 1 and not merc_said:
+        if len(slot1) == 1:
             # "my helm", "my boots": what the character wears there, whatever else has that word in its name
             got = self._only_pinned(
                 [
@@ -4397,11 +4569,8 @@ class Resolver:
             if got:
                 break
         got = [h for h in got if h.get("container") in places] or got
-        side = [h for h in got if (h.get("container") == "mercenary") == merc_said]
-        if side and len(side) < len(got):
-            got = (
-                side  # "my boots" are the character's, "my merc's helm" the mercenary's
-            )
+        # "my boots" are the character's (the mercenary's: _merc_item)
+        got = [h for h in got if h.get("container") != "mercenary"] or got
         if not got and stash and self._says_shared(moving):
             return Ask(
                 f'{charview._of(self._shared(who)).capitalize()} has no item matching "{cmd["item"]}".'
@@ -5255,7 +5424,9 @@ class Resolver:
         ):  # "the shako in the shared stash", a corpse/golem item, or a choice of copies: never a new one instead
             return (
                 it
-                if self._says_shared() or "no item matching" not in it.question
+                if self._says_shared()
+                or "no item matching" not in it.question
+                or self._on_merc(cmd["item"])
                 else (self._as_new(cmd, selected) or it)
             )
         pv = self.mgr.run(
@@ -5828,14 +5999,14 @@ class Resolver:
         part = self._part_removed(cmd, who)
         if part:
             return self._keep_item(cmd, who, part, selected)
-        mine = self._mine(
-            who, cmd["item"], stash=True
-        )  # the shared stash's items too (_mine)
         words = self._said.split()
-        merc_said = any(w in words for w in ("merc", "mercs", "mercenary", "hireling"))
-        if not merc_said:  # "my helm" is the character's, not the mercenary's (whose items are not deleted here)
+        mine = []
+        if not self._on_merc(cmd["item"]):  # the mercenary's: _own_item, below
+            # the shared stash's items too (_mine); "my helm" is not the mercenary's
             mine = [
-                h for h in mine if h.get("container") != "mercenary" and h.get("key")
+                h
+                for h in self._mine(who, cmd["item"], stash=True)
+                if h.get("container") != "mercenary" and h.get("key")
             ]
         places = {_container(m) for m in OWNED_PLACE.finditer(self._said)} - {"shared"}
         there = [h for h in mine if h.get("container") in places]
@@ -6059,7 +6230,7 @@ class Resolver:
     def _worn_many(self, cmd: dict, who: str) -> list[dict]:
         """The worn items a command means when it names several ("my rings", "both sojs", "all my charms" is not
         worn): empty when it means one."""
-        if self._pin:
+        if self._pin or self._on_merc(cmd["item"]):
             return []
         words = self._said.split()
         name = catalog.fold(cmd["item"])
@@ -6124,6 +6295,7 @@ class Resolver:
                 "no item matching" in it.question
                 and where != "shared stash"
                 and to == who
+                and not self._on_merc(cmd["item"])
             ):
                 return self._off_counter(who, cmd["item"], where) or it
             return it
