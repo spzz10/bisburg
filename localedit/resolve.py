@@ -5754,10 +5754,10 @@ class Resolver:
                 h for h in mine if h.get("container") != "mercenary" and h.get("key")
             ]
         places = {_container(m) for m in OWNED_PLACE.finditer(self._said)} - {"shared"}
-        if places and [
-            h for h in mine if h.get("container") in places
-        ]:  # "remove the shako in my cube": that one
-            mine = [h for h in mine if h.get("container") in places]
+        there = [h for h in mine if h.get("container") in places]
+        if there:  # "remove the shako in my cube": that one
+            mine = there
+        placed = bool(there) or self._says_shared()  # the place words picked a copy
         if not mine:  # "the lore helm", "the anni": the name's start, a short name, the item worn in a slot
             it = self._own_item(cmd, who, stash=True)
             if isinstance(it, Ask):
@@ -5811,6 +5811,7 @@ class Resolver:
                 who,
                 self._mine(who, re.sub(r" [(][^)]*[)]$", "", it["name"]), stash=True),
                 it["name"],
+                placed,
             )
             if alike:
                 return self._which_copy(
@@ -5842,7 +5843,7 @@ class Resolver:
                 for h in self._last_copy_first(mine[:40])
             ]
         alike = (
-            self._worn_and_spare(who, mine, mine[0]["name"])
+            self._worn_and_spare(who, mine, mine[0]["name"], placed)
             if len({h["name"] for h in mine}) == 1
             else []
         )
@@ -5881,14 +5882,17 @@ class Resolver:
             f"Delete {h['name']} from {self._from(who, h)} (a backup is kept)",
         )
 
-    def _worn_and_spare(self, who: str, hits: list[dict], name: str) -> list[dict]:
+    def _worn_and_spare(
+        self, who: str, hits: list[dict], name: str, placed: bool
+    ) -> list[dict]:
         """For a delete: the copies of `name` when one is worn and another is not ("remove my shako" with one on
-        the head and one in the stash), so the player says which goes; empty when the request already says
-        where, when a choice was clicked, or when the copies are all alike in that (three Ber Runes: any one)."""
+        the head and one in the stash), so the player says which goes; empty when the request names the place of
+        a copy (`placed`; a place none lies in says nothing), when a choice was clicked, or when the copies are
+        all alike in that (three Ber Runes: any one)."""
         words = self._said.split()
         if (
             self._pin
-            or OWNED_PLACE.search(self._said)
+            or placed
             or any(
                 w in words
                 for w in (
