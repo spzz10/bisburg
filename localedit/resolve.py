@@ -47,7 +47,14 @@ from .ground import (
     WAYPOINT_WORDS,
     quests_named,
 )
-from .places import OWNED_PLACE, is_destination, place_named, read_moves
+from .places import (
+    OWNED_PLACE,
+    PartOff,
+    is_destination,
+    place_named,
+    read_moves,
+    read_part_removals,
+)
 
 # The most gold PD2 lets a character carry and its stash hold: constants in PD2's own code, the same at every
 # level (the stock game's are the level x 10,000 and 2,500,000; brain inventory-gold-limit-5-million and
@@ -5740,10 +5747,80 @@ class Resolver:
 
         return sorted(hits, key=copy_number, reverse=True)
 
+    def _is_person(self, text: str, who: str) -> bool:
+        """Is `text` a character ("my sorc", "bob") and not an item, as the runeword Mosaic is?"""
+        q = catalog.fold(text)
+        names = [catalog.fold(c["name"]) for c in self.characters()]
+        if q in names:
+            return True
+        if any(q in ws for ws in catalog.CLASS_WORDS.values()):
+            m = self.cat.find(q)
+            return not (m.ok and m.how in ("exact", "alias"))
+        start = len(q) >= 4 and any(n.startswith(q) for n in names)
+        return start and not self._mine(who, q, stash=True)
+
+    def _part_removed(self, cmd: dict, who: str) -> PartOff | None:
+        """The part of an item the request removes, when this delete was written for it: the command names that item
+        ("lore" for "remove the runes from my lore") or the part itself ("runes")."""
+
+        def words(x: str) -> set[str]:
+            return {catalog._singular(w) for w in catalog.fold(x).split()} - _FILLER
+
+        item = words(cmd["item"]) - {"all", "both", "every", "each"}
+        kinds = {"rune", "gem", "jewel", "filler"}
+        key = None
+        for p in read_part_removals(self._raw, self._is_filler):
+            of = words(p.item)
+            if self._is_person(p.item, who):
+                continue  # "the ber from my sorc": hers, not in an item
+            if p.item in ("it", "them") or (of and (of <= item or item <= of)):
+                return p
+            part = words(p.part)
+            if item <= part or (part <= item and item - part <= kinds):
+                return p
+            if of:  # "my helm" for the Lore on the head
+                if key is None:
+                    it = self._own_item(cmd, who, stash=True)
+                    key = "" if isinstance(it, Ask) else it["key"]
+                it = self._own_item(dict(cmd, item=p.item), who, stash=True)
+                if key and not isinstance(it, Ask) and it["key"] == key:
+                    return p
+        return None
+
+    def _keep_item(self, cmd: dict, who: str, p: PartOff, selected):
+        """The answer to a request that takes a part from an item: never a delete."""
+        named = p.item if p.item not in ("", "it", "them") else ""
+        text = named or (cmd["item"] if p.item else "")
+        c = {k: v for k, v in cmd.items() if k in ("do", "item", "character")}
+        c["item"] = text
+        if p.kind == "ethereal" and text:
+            c.update(do="edit", ethereal=False)
+            it = self._edit_item(c, who)
+            # an item the character does not have is not made new, as an edit would
+            return it if isinstance(it, Ask) else self._c_edit(c, selected)
+        it = self._own_item(c, who, stash=True) if text else None
+        name = it["name"] if isinstance(it, dict) else text or "the item it is in"
+        how = {
+            "corruption": "The editor cannot take a corruption off an item. The item's edit options in the "
+            "Character tab are where its sockets and rolls are changed.",
+            "name": "I cannot take a personalized name off from here. Click the item in the Character tab: its "
+            "edit options have Clear under Personalize, and are where sockets and rolls are changed.",
+        }.get(
+            p.kind,
+            "I cannot do that from here. Click the item in the Character tab: its edit options are where "
+            "sockets and rolls are changed.",
+        )
+        return Ask(
+            f"Nothing is deleted. You asked to take something ({p.part}) from {name}, not to delete it. {how}"
+        )
+
     def _c_remove(self, cmd, selected):
         who = self._who(cmd, selected)
         if isinstance(who, Ask):
             return who
+        part = self._part_removed(cmd, who)
+        if part:
+            return self._keep_item(cmd, who, part, selected)
         mine = self._mine(
             who, cmd["item"], stash=True
         )  # the shared stash's items too (_mine)

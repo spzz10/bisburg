@@ -6,6 +6,7 @@ apostrophes or punctuation) alike.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import NamedTuple
 
 # a place as the player says it: its canonical name
@@ -131,6 +132,52 @@ _TAKES_OFF = re.compile(
 _ONWARD = re.compile(
     r"\s+(?:(?:over|back)\s+)?(?:in|into|inside|to|on|onto|away|out)\b"
 )
+
+# a part or a property taken from an item, which itself stays: "remove the runes from my lore", "unsocket my lore"
+_PART_VERB = (
+    r"(?:remov(?:e|ing)|delet(?:e|ing)|destroy(?:ing)?|clear(?:ing)?|empty(?:ing)?|strip(?:ping)?|trash|erase"
+    r"|tak(?:e|ing)|pull(?:ing)?|get(?:ting)?\s+rid\s+of)"
+)
+_PART_START = re.compile(rf"\b{_PART_VERB}\s+(?:(?:out|off|away)\s+)?")
+_PART_FROM = re.compile(
+    r"\s+(?P<p>from|off(?:\s+of)?|out(?:\s+of)?|of|inside|in|on)\s+"
+)
+_PART_DET = re.compile(
+    rf"(?:(?:{_DET}|its|this|that|these|those|any|all|both|every|each|an?|one|two|three|four|five|six|\d+|of)\s+)+"
+)
+# where the clause ends: another change, or words after the item
+_PART_END = re.compile(
+    rf"[.;!?](?:\s|$)|{_NEXT}(?={_CLAUSE}|{_PART_VERB}\b|un-?(?:socket|corrupt)|put\b)"
+    rf"|\s+(?={_PART_VERB}\s|un-?(?:socket|corrupt))"
+    r"|\s+(?:but|please|pls|thanks|so|because|without|instead|then|for\s+me)\b"
+)
+_ETHEREAL = re.compile(r"(?:eth|ethereal|ethereality|ethereal\s+(?:state|property))")
+_CORRUPTION = re.compile(r"corrupt(?:ions?|ed)(?:\s+(?:stats?|mods?|bonus|outcome))?")
+_NAME = re.compile(
+    r"(?:(?:personali[sz]ed|custom|character|player)\s+)?name|personali[sz]ation"
+)
+_SOCKETS = re.compile(r"(?:(?:open|empty|extra)\s+)?sockets?")
+_FILLERS = re.compile(
+    r"(?:[\w'-]+\s+){0,2}(?:runes?|gems?|jewels?|fillers?)(?:\s+of\s+\w+)?"
+)
+_LISTED = re.compile(r"\s*(?:,|&|\+|\band\b)\s*")
+_UNSOCKET = re.compile(r"\bun-?(?P<v>socket|corrupt)(?:ing)?\s+")
+_NOT_ETHEREAL = re.compile(
+    rf"\b(?:make|making|turn)\s+(?:{_DET}\s+)?(?P<x>(?!(?:me|an?|{_DET})\b)(?:(?!\b(?:make|and|then)\b).)+?)\s+"
+    r"(?:not\s+(?:be\s+)?|no\s+longer\s+(?:be\s+)?|non(?:\s+|-)?|un-?)(?P<p>eth(?:ereal)?|corrupted)\b"
+)
+# a place or a character the things lie with, not an item they are part of: "the ber in my cube", "off my sorc"
+_HOLDER = re.compile(
+    rf"(?:personal\s+|private\s+)?(?:{_PLACE}|tab|page|storage|account|save|game|ground|floor)\b"
+    rf"|(?:.*\s)?(?:{_PLACE}|char|character|merc|mercenary|hireling|mule|tab|page)(?:\s+\d+)?$"
+)
+_LIES = re.compile(rf"\s+(?:in|inside|on|from)\s+(?:{_DET}\s+)?(?={_HOLDER.pattern})")
+
+
+class PartOff(NamedTuple):
+    part: str  # as written, without "the", "my", "all"
+    item: str  # the item it is taken from; "" when the request names none ("unsocket the ber")
+    kind: str  # "ethereal", "corruption", "name", "sockets" or "fillers"
 
 
 class Move(NamedTuple):
@@ -276,3 +323,86 @@ def read_take_off(text: str) -> tuple[str, str] | None:
 def takes_off(text: str) -> bool:
     """Does `text` ask to take something off, whether or not its item can be read?"""
     return _TAKES_OFF.search(text) is not None
+
+
+def _part_kind(piece: str, is_filler: Callable[[str], bool]) -> str | None:
+    for kind, rx in (
+        ("ethereal", _ETHEREAL),
+        ("corruption", _CORRUPTION),
+        ("name", _NAME),
+        ("sockets", _SOCKETS),
+        ("fillers", _FILLERS),
+    ):
+        if rx.fullmatch(piece):
+            return kind
+    words = piece.split()
+    if words and (is_filler(piece) or all(map(is_filler, words))):
+        return "fillers"
+    return None
+
+
+def _undetermined(text: str) -> str:
+    m = _PART_DET.match(text)
+    return (text[m.end() :] if m else text).strip(" ,")
+
+
+def _part_items(text: str) -> list[str]:
+    """The items of "my lore and my boots in my stash", without those words that are a place or a character."""
+    at = _LIES.search(text)
+    names = [
+        _undetermined(x) for x in _LISTED.split(text[: at.start()] if at else text)
+    ]
+    return [x for x in names if x and not _HOLDER.match(x)]
+
+
+def read_part_removals(text: str, is_filler: Callable[[str], bool]) -> list[PartOff]:
+    """Every part or property `text` takes from an item, in order: "remove the runes from my lore", "unsocket my
+    lore", "make my lore not ethereal". `is_filler` says whether a name is a rune, gem or jewel. "delete the ber in
+    my cube" is not one (a place), nor "delete the ethereal lore" (a word about the item)."""
+    found = []
+
+    def add(at: int, parts: list[tuple[str, str]], items: list[str]) -> None:
+        found.extend((at, PartOff(p, x, kind)) for p, kind in parts for x in items)
+
+    def clause(start: int) -> str:
+        end = _PART_END.search(text, start)
+        return text[start : end.start() if end else len(text)].strip()
+
+    for m in _PART_START.finditer(text):
+        said = clause(m.end())
+        for f in _PART_FROM.finditer(said):
+            names = [_undetermined(x) for x in _LISTED.split(said[: f.start()])]
+            parts = [(x, _part_kind(x, is_filler)) for x in names if x]
+            if not parts or not all(k for _, k in parts):
+                continue
+            rest = said[f.end() :]
+            if (
+                f["p"] == "of"
+                and parts[-1][1] == "fillers"
+                and not re.match(rf"{OWNER}\s", rest)
+            ):
+                continue  # "the jewel of fervor": its name
+            if f["p"].startswith("out"):  # "the eth out of my stealth": the rune
+                parts = [(x, "fillers" if x == "eth" else k) for x, k in parts]
+            add(m.start(), parts, _part_items(rest))
+            break
+    for m in _UNSOCKET.finditer(text):
+        said = clause(m.end())
+        if m["v"] == "corrupt":
+            add(m.start(), [("corruption", "corruption")], _part_items(said))
+            continue
+        f = _PART_FROM.search(said)
+        names = [
+            _undetermined(x)
+            for x in _LISTED.split(said[: f.start()] if f else said)
+            if x
+        ]
+        if names and all(_part_kind(x, is_filler) == "fillers" for x in names):
+            items = _part_items(said[f.end() :]) if f else []
+            add(m.start(), [(x, "fillers") for x in names], items or [""])
+        else:
+            add(m.start(), [("runes, gems or jewels", "fillers")], _part_items(said))
+    for m in _NOT_ETHEREAL.finditer(text):
+        kind = "ethereal" if m["p"].startswith("eth") else "corruption"
+        add(m.start(), [(kind, kind)], _part_items(m["x"]))
+    return [p for _, p in sorted(found, key=lambda f: f[0])]

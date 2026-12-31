@@ -144,8 +144,9 @@ class OneCopy(Plans):
             [f"{SORC}'s skills are already that: Blizzard 0 (nothing to take off)."],
         )
         steps, asks = self.facts("take the runes out of my lore", remove("lore"))
-        self.assertEqual([op for op, _ in steps], ["item_remove"])
-        self.assertEqual(asks, [])
+        self.assertEqual(steps, [])
+        self.assertEqual(len(asks), 1)
+        self.assertIn("Nothing is deleted", asks[0])
 
 
 @unittest.skipIf(NO_DATA or not BASE_STRINGS, NO_DATA or NAMES)

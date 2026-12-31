@@ -166,8 +166,9 @@ class TakeOffPlans(unittest.TestCase):
 
     def test_not_the_item_taken_off(self):
         for what in ("ethereal", "sockets"):
-            (step,) = self.steps(f"take the {what} off my lore", remove("lore"))
-            self.assertEqual(step.op, "item_remove")
+            plan = self.read(f"take the {what} off my lore", remove("lore"))
+            self.assertEqual(plan.steps, [])
+            self.assertEqual(len(plan.asks), 1)
 
     def test_not_items(self):
         level = [{"do": "level", "level": 70}]
