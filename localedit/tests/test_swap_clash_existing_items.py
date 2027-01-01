@@ -39,7 +39,7 @@ class SwapClashExistingItems(Sandbox):
         self.assertTrue(plan.steps)
         for s in plan.steps:
             self.mgr.run(s.op, s.args)
-        self.assertTrue(rehearse._set2(self.mgr, self.name))
+        self.assertIn(12, rehearse._worn(self.mgr, self.name))  # swap left
 
     def _base_of(self, step) -> str:
         spec = step.args.get("forge") or step.args.get("spec") or {}

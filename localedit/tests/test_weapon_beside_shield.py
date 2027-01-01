@@ -115,7 +115,7 @@ class WeaponBesideShield(Sandbox):
         self.assertEqual(len(eq), 1)
         self.assertEqual(self._base_of(eq[0]), spec["base"])
 
-    def test_named_two_handed_base_beside_shield_is_kept(self):
+    def test_named_two_handed_base_beside_shield_asks_which(self):
         plan = rehearse.rehearse(
             Resolver(self.mgr),
             [
@@ -125,12 +125,17 @@ class WeaponBesideShield(Sandbox):
             self.name,
             "equip hoto in an archon staff and spirit",
         )
-        self.assertEqual([a.question for a in plan.asks], [])
-        eq = [s for s in plan.steps if s.op == "equip_item"]
-        self.assertEqual(len(eq), 2)
-        base = self._base_of(eq[0])
-        self.assertEqual(base, "6ws")
-        self.assertTrue(TABLES.item(base).twohanded)
+        # the staff takes both hands: neither item silently takes the other off, and its base stays as named
+        self.assertEqual(plan.steps, [])
+        self.assertEqual(len(plan.asks), 1)
+        self.assertIn("can't both be held", plan.asks[0].question)
+        self.assertEqual(
+            [p["commands"] for p in plan.asks[0].picks],
+            [
+                [{"do": "equip", "item": "hoto", "base": "archon staff"}],
+                [{"do": "equip", "item": "spirit"}],
+            ],
+        )
 
     def test_merc_equip_beside_character_shield_is_unaffected(self):
         self.mgr.run("set_level", {"name": self.name, "level": 95})

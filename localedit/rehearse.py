@@ -25,12 +25,13 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from pd2save.ops import Refused, SaveManager, stash_owner
+from pd2save import sheet as sheetmod
+from pd2save.ops import Refused, SaveManager, item_key, stash_owner
 from pd2save.tooltip import clean
 
 from .catalog import fold
 from .commands import check
-from .resolve import Ask, Resolver, Step, on_swap
+from .resolve import Ask, Resolver, Step, _pinned, on_swap
 
 SAVE_GLOBS = ("*.d2s", "*.stash")
 # the requirement check's words (pd2save.sheet._reqs_ok, the game's own test with gear counted)
@@ -204,13 +205,10 @@ class _NewFill:
             ),
         }
 
-    def close(self, new: dict | None, res: dict | None) -> None:
+    def close(self) -> None:
         """After the edit: with a question, everything is put back and each choice carries both commands."""
         asks = self.plan.asks[self.asked :]
         if not asks:
-            for p in self.placed:  # the filled item has another key
-                if new and res and p["key"] == new["key"]:
-                    p["key"] = res["key"]
             return
         for f, data in self.files.items():
             f.write_bytes(data)
@@ -251,17 +249,14 @@ def rehearse(
         cmds = [  # each such edit right after the item it fills
             x for c in cmds if id(c) not in fills for x in makes.get(id(c), (c,))
         ]
-        pair = new = done = None
+        pair = None
         srv._cmds = cmds  # "max blizzard, 1 point in teleport": each skills command sees the others
         srv._shield_cache = {}
         placed: list[
             dict
-        ] = []  # what this request put on weapon set II: {"who", "key", "where", "name", "cmd"}
-        prior_set2: dict[
-            str, set[str]
-        ] = {}  # keys already on weapon set II before this request touched it
+        ] = []  # what this request put on its characters: {"who", "loc", "name", "cmd", "key"}
         unmade: set[str] = set()  # new characters the copy refused to make (strict)
-        for cmd in cmds:
+        for at, cmd in enumerate(cmds):
             if (
                 unmade
                 and cmd.get("do") != "ask"
@@ -273,25 +268,30 @@ def rehearse(
             elif id(cmd) in fills:
                 new = pair.made()
                 if new is None:
-                    pair.close(None, None)
+                    pair.close()
                     continue
                 srv._new_item = new
-            srv._swap_hand = _free_hand(placed) if on_swap(cmd) else None
+            srv._swap_hand = (
+                _free_hand(placed, srv._who(cmd, cur)) if on_swap(cmd) else None
+            )
             srv._beside_shield = srv.beside_shield(cmd, cmds, cur)
+            srv._beside_weapon = srv.beside_weapon(cmd, cmds, cur)
             try:
                 res = srv.resolve([cmd], cur, request)
             finally:
                 srv._swap_hand = None
                 srv._beside_shield = False
+                srv._beside_weapon = ""
                 srv._new_item = None
             plan.asks += res.asks
             plan.info += res.info
             for s in res.steps:
+                was: dict = {}
                 try:
-                    if on_swap(cmd) and s.op == "equip_item":
-                        who = s.args["name"]
-                        if who not in prior_set2:
-                            prior_set2[who] = set(_set2(sb, who))
+                    if s.op == "equip_item":
+                        was = _worn(sb, s.args["name"])
+                        if not s.args.get("slot") and not on_swap(cmd):
+                            _choose_slot(sb, s, placed, _named(cmds[at + 1 :], s, cur))
                     # written with the same seed, a new item has the key the later steps of this plan name it by
                     s.seed = s.seed or f"{random.getrandbits(64):016x}"
                     random.seed(s.seed)
@@ -325,16 +325,9 @@ def rehearse(
                         )
                     )
                     break
-                if on_swap(cmd) and s.op == "equip_item":
-                    clash = _swap_clash(
-                        sb,
-                        s.args["name"],
-                        cmd,
-                        placed,
-                        cmds,
-                        prior_set2.get(s.args["name"], frozenset()),
-                    )
-                    if clash:  # two items of this request for one hand of set II: the player picks, nothing is done
+                if s.op == "equip_item":
+                    clash = _clash(sb, s, cmd, was, placed, cmds, fills)
+                    if clash:  # two items of this request for one place: the player picks, nothing is done
                         return Plan(asks=[clash])
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
@@ -343,65 +336,169 @@ def rehearse(
                     ]  # what follows without a name is about the new character
                     plan.created.append(cur)
             if id(cmd) in fills:
-                pair.close(new, done)
+                pair.close()
         _finish(plan, real, sb, before)
     return plan
 
 
-def _set2(sb: SaveManager, who: str) -> dict:
-    """What `who` holds on weapon set II: {key: (where, name)}."""
-    return {
-        h["key"]: (h["where"], h.get("name") or "")
-        for h in sb.run("items", {"owner": who})["items"]
-        if h.get("key")
-        and h.get("where") in ("equipped swap right", "equipped swap left")
-    }
+RINGS = (sheetmod.SLOT_LOC["right ring"], sheetmod.SLOT_LOC["left ring"])
 
 
-def _free_hand(placed: list[dict]) -> str | None:
-    """The hand of weapon set II this request's earlier set II items left free; None when none or both are taken."""
-    taken = {p["where"] for p in placed}
-    if taken == {"equipped swap right"}:
+def _worn(sb: SaveManager, who: str) -> dict:
+    """What `who` wears, both weapon sets: {body location: item}."""
+    _, ch = sb.load_char(who)
+    return {o.location: o for o in ch.items.items if o.mode == sheetmod.MODE_EQUIPPED}
+
+
+def _free_hand(placed: list[dict], who) -> str | None:
+    """The hand of weapon set II this request's earlier items left free; None when none or both are taken."""
+    right, left = sheetmod.HANDS[2]
+    taken = {p["loc"] for p in placed if p["who"] == who} & {right, left}
+    if taken == {right}:
         return "left hand"
-    if taken == {"equipped swap left"}:
+    if taken == {left}:
         return "right hand"
     return None
 
 
-def _swap_clash(
+def _named(later: list[dict], s: Step, cur: str | None) -> set[str]:
+    """The slots the request's later commands name for the character of step `s`: an item without a slot leaves
+    them free."""
+    who = fold(s.args["name"])
+    return {
+        c["slot"]
+        for c in later
+        if c.get("do") == "equip"
+        and c.get("slot")
+        and not c.get("merc")
+        and fold(str(c.get("character") or cur or "")) == who
+    }
+
+
+def _choose_slot(sb: SaveManager, s: Step, placed: list[dict], named: set[str]) -> None:
+    """The slot of an equip step that names none, written into the step before it is tried. A ring takes an empty
+    finger, else one this request did not fill. A weapon takes the right hand, or the left one beside a weapon
+    this request put in the right, when the class can hold both. Anything else keeps its own place."""
+    t, who = sb.tables, s.args["name"]
+    spec = {k: v for k, v in s.args.items() if k not in ("name", "slot", "weapon_set")}
+    it = sb._whatif_item(who, sb._item_spec(**spec))[0]
+    choices = sheetmod.slot_choices(t, it)
+    _, ch = sb.load_char(who)
+    worn = _worn(sb, who)
+    mine = {p["loc"] for p in placed if p["who"] == who}
+    if "right ring" in choices:
+        names = ("right ring", "left ring")
+        locs = dict(zip(names, RINGS))
+        free = [n for n in names if locs[n] not in mine and n not in named]
+        slot = next((n for n in free if locs[n] not in worn), (free or names)[0])
+    elif "left hand" in choices and t.is_type(it.code, "weap"):
+        if sheetmod.hands_misfit(t, it, it, ch.class_id):
+            return  # this class never holds two of these
+        ws = s.args.get("weapon_set") or sheetmod.compute(ch, t)["weapon_set"]
+        right, left = sheetmod.HANDS[ws]
+        beside = (
+            right in mine
+            and right in worn
+            and not sheetmod.hands_misfit(t, it, worn[right], ch.class_id)
+        ) or "right hand" in named
+        slot = (
+            "left hand"
+            if beside and left not in mine and "left hand" not in named
+            else "right hand"
+        )
+    else:
+        return
+    s.args["slot"] = slot
+    s.line = s.line.replace(f" on {who};", f" on {who} ({slot});", 1)
+
+
+def _clash(
     sb: SaveManager,
-    who: str,
+    s: Step,
     cmd: dict,
+    was: dict,
     placed: list[dict],
     cmds: list[dict],
-    prior: set[str] | frozenset[str] = frozenset(),
+    fills: dict,
 ) -> Ask | None:
-    """After a set II step ran on the copy: record what it put there, or, when it took off an item this request
-    put there a step before (two weapons for a character that holds one, a two-handed weapon and a shield), the
-    question which of the two goes on set II. Each choice is the request without the other item."""
-    now = _set2(sb, who)
-    lost = [p for p in placed if p["who"] == who and p["key"] not in now]
-    known = {p["key"] for p in placed} | prior
+    """After an equip step ran on the copy (`was`: what was worn before it): record what it put on, or, when it
+    took off an item this request put on a step before (a third ring, two weapons for a character that holds one,
+    a two-handed weapon and a shield), the question which to wear. Each choice is the request without the rest."""
+    who = s.args["name"]
+    now = _worn(sb, who)
+
+    def same(loc: int) -> bool:
+        return loc in now and item_key(now[loc]) == item_key(was[loc])
+
+    # one an earlier step took off again on purpose is no longer this request's
+    placed[:] = [p for p in placed if p["who"] != who or p["loc"] in was]
+    lost = [p for p in placed if p["who"] == who and not same(p["loc"])]
+    own = s.args.get("key")  # an item the character has
     new = [
-        {"who": who, "key": k, "where": w, "name": n, "cmd": cmd}
-        for k, (w, n) in now.items()
-        if k not in known
+        {
+            "who": who,
+            "loc": k,
+            "name": o.describe(sb.tables)["name"],
+            "cmd": cmd,
+            "key": own,
+        }
+        for k, o in now.items()
+        if k not in was or not same(k)
     ]
     if not lost:
         placed += new
         return None
-    a, b = lost[0], (new[0] if new else {"name": cmd.get("item", ""), "cmd": cmd})
-    q = (
-        f"{a['name']} and {b['name']} can't both go on weapon set II: it holds a weapon and a shield (two weapons "
-        "only for a Barbarian, or an Assassin with two claws), and a two-handed weapon takes both hands. "
-        "Which one goes there?"
-    )
-    picks = []
-    for keep, drop in ((a, b), (b, a)):
-        rest = [c for c in cmds if c is not drop["cmd"]]
+    b = new[0] if new else {"name": cmd.get("item", ""), "cmd": cmd, "loc": None}
+    locs = {p["loc"] for p in lost}
+    if locs & set(RINGS):  # any two of the three
+        rings = [p for p in placed if p["who"] == who and p["loc"] in RINGS] + [b]
+        sets = [[p for p in rings if p is not out] for out in reversed(rings)]
+        q = (
+            f"{_and(rings)} can't all be worn: there are two ring fingers. Which go on?"
+            if len(rings) > 2
+            else f"{_and(rings)} can't both go on the same finger. Which one goes there?"
+        )
+        every = rings
+    else:
+        every, sets = [*lost, b], [lost, [b]]
+        both = f"{_and(every)} can't {'both' if len(every) == 2 else 'all'}"
+        holds = (
+            "holds a weapon and a shield (two weapons only for a Barbarian, or an Assassin with two claws), and a "
+            "two-handed weapon takes both hands."
+        )
+        if on_swap(cmd):
+            q = f"{both} go on weapon set II: it {holds} Which one goes there?"
+        elif locs & {*sheetmod.HANDS[1], *sheetmod.HANDS[2]}:
+            q = f"{both} be held: a character {holds} Which one goes on?"
+        else:
+            q = f"{both} be worn in the same place. Which one goes on?"
+    labels, picks = [], []
+    for keep in sets:
+        label = _and(keep)
+        if label in labels:  # three of the same ring
+            continue
+        labels.append(label)
+        drop = {id(p["cmd"]) for p in every if not any(p is k for k in keep)}
+        if drop & {id(k["cmd"]) for k in keep}:
+            continue  # one command made both
+        # a choice is run without the request's words, so "my soj" is named by its key, or a new one would be made
+        pins = {
+            id(p["cmd"]): _pinned(p["name"], p["key"]) for p in keep if p.get("key")
+        }
+        rest = [
+            dict(c, item=pins[id(c)]) if pins.get(id(c)) else c
+            for c in cmds
+            if id(c) not in drop
+            and not (id(c) in fills and id(fills[id(c)][0]) in drop)
+        ]
         if 0 < len(rest) <= 4 and not any(check(c) for c in rest):
-            picks.append({"label": keep["name"], "commands": rest})
-    return Ask(q, [a["name"], b["name"]], picks if len(picks) == 2 else [])
+            picks.append({"label": label, "commands": rest})
+    return Ask(q, labels, picks if len(picks) == len(labels) else [])
+
+
+def _and(items: list[dict]) -> str:
+    names = [p["name"] for p in items]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names)
 
 
 def _finish(

@@ -562,6 +562,9 @@ class Resolver:
         # another equip command in the same request puts a shield on this character's main hands (rehearse sets it):
         # a runeword weapon without a named base or kind picks its best one-handed base so both end up held
         self._beside_shield: bool = False
+        # the item type a runeword weapon's base must be to be held beside another weapon of the same request
+        # ("weap" one-handed for a Barbarian, "h2h" claws for an Assassin; "" = no such pair; rehearse sets it)
+        self._beside_weapon: str = ""
         # per-request memo for _is_shield_cmd keyed by id(cmd), reset by rehearse when it sets _cmds
         self._shield_cache: dict[int, bool] = {}
         self._forge_class: str | None = (
@@ -1043,6 +1046,49 @@ class Resolver:
                 return True
         return False
 
+    def _is_weapon_cmd(self, c: dict) -> bool:
+        """Whether an equip command's item is a weapon; a bare runeword also made in armour is the armour."""
+        m = self.cat.find(str(c.get("item") or ""))
+        if not (m.ok and m.entry):
+            return False
+        code = m.entry.code
+        if m.entry.kind == "runeword":
+            if not c.get("base"):
+                r = baserank.rank_bases(
+                    self.t, m.entry.name, None, "auto", None, None, None
+                )
+                kinds = {g["kind"] for g in r.get("groups", []) if g.get("ranked")}
+                return kinds == {"weapons"} or (
+                    "weapons" in kinds and c.get("slot") == "right hand"
+                )
+            bm = self.cat.base(str(c["base"]))
+            code = bm.entry.code if bm.ok and bm.entry else None
+        return bool(code and self.t.is_type(code, "weap"))
+
+    def beside_weapon(
+        self, cmd: dict, cmds: list[dict], selected: str | None = None
+    ) -> str:
+        """The item type `cmd`'s weapon must be to be held beside a weapon another equip in `cmds` puts on the same
+        character's main hands (see _beside_weapon), or "" when there is none or the class holds only one."""
+
+        def main(c: dict) -> bool:
+            return (
+                c.get("do") == "equip"
+                and not c.get("merc")
+                and c.get("slot") != "weapon swap"
+                and catalog.fold(str(c.get("character") or selected or "")) == name
+            )
+
+        name = catalog.fold(str(cmd.get("character") or selected or ""))
+        others = [c for c in cmds if c is not cmd and main(c)]
+        if not main(cmd) or cmd.get("base") or not others:
+            return ""
+        who = self._who(cmd, selected)
+        if isinstance(who, Ask):
+            return ""
+        kind = {4: "weap", 6: "h2h"}.get(self._class_id(who), "")
+        return kind if kind and any(self._is_weapon_cmd(c) for c in others) else ""
+
     def _equip_strength(self, who: str, cmd: dict, mi: dict | None):
         """Effective strength for equipping a runeword on `who` (or its mercenary when `mi` is set).
 
@@ -1316,6 +1362,25 @@ class Resolver:
                 ):
                     # paired with a shield on the main hands ("hoto and spirit"): a one-handed weapon so both end up held
                     codes = one_handed()
+                if (
+                    self._beside_weapon
+                    and merc_act is None
+                    and slot != "weapon swap"
+                    and codes
+                    and self.t.is_type(codes[0], "weap")
+                ):
+                    # beside another weapon ("a grief and a beast" on a Barbarian): a base both can be held with
+
+                    def pairs(c: str) -> bool:
+                        return self.t.is_type(c, self._beside_weapon) and not getattr(
+                            self.t.item(c), "twohanded", True
+                        )
+
+                    if any(
+                        pairs(c) and (not has_said or self.cat.is_kind(c, said))
+                        for c in usable
+                    ):
+                        codes = [c for c in codes if pairs(c)]
                 return codes
 
             tiers: list[tuple[str | None, str | None]] = []
