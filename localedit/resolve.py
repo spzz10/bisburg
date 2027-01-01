@@ -593,6 +593,8 @@ class Resolver:
         # the items this request's earlier commands moved (rehearse sets it): {"owner", "key", "name", "places"}, as
         # they are now and the places they were taken from
         self._moved: list[dict] = []
+        # the player's own items this request's earlier commands put on, alike: {"name", "places"}
+        self._put_on: list[dict] = []
         # the last resolve asked as the place the request names has no copy of the item to wear (_spare)
         self._none_there = False
         # what _with_fillers read, by name: the fillers of new items and the items asked back
@@ -5414,7 +5416,11 @@ class Resolver:
                 return None
             got = moved([x for x in self._moved if place in x["places"]])
             if not got:
-                if not here:
+                names = (catalog.fold(cmd["item"]), catalog.fold(full.entry.name) if full.ok else "")
+                if not here or any(
+                    place in x["places"] and catalog.fold(x["name"]) in names
+                    for x in self._put_on
+                ):  # the copy from there is on already: this is one more ("... and give my merc a griffons")
                     return None
                 away = (
                     charview._of(self._shared(who))
@@ -5523,9 +5529,14 @@ class Resolver:
         return len(at) == 1 and at[0][1] <= len(self._said[: m.start()].split())
 
     def _says_new(self, item: str) -> bool:
-        """Does the request name a new one as well ("take my shako out of my stash and wear a new shako")?"""
+        """Does the request name a new one to wear ("take my shako out of my stash and wear a new shako")? Not one
+        after "wear it": "take the soj out of my stash and put it on and a new soj on my right ring"."""
+        named = self._mentions(item)
+        m = _WEAR_IT.search(self._said)
+        it = len(self._said[: m.start()].split()) if m else len(self._said)
         return any(
-            self._article(i) in ("new", "another") for i, _ in self._mentions(item)
+            self._article(i) in ("new", "another") and not named[0][0] < it < i
+            for i, _ in named
         )
 
     def _article(self, i: int) -> str:

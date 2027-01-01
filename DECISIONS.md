@@ -16,6 +16,9 @@ Choices made in the app's behaviour, newest first, with the reason for each.
   of the player's and makes the same one to wear after it, or puts the item on and then deletes it, now does nothing
   and asks: wear it, or delete it. So "delete my shako and wear a new shako" is asked about too; that costs one more
   message, the other reading costs the item.
+- When the request has already put on the copy from that place, one more of the same item is a new one, without a
+  question: "wear the griffons from my stash and give my merc a griffons". So "wear both sojs from my stash" with one
+  there wears it and makes the second, as the plan says.
 - A button for one copy never makes a new item: when that copy is not found, the chat says so.
 - Otherwise new items are made as before: no place in the request ("put my griffons on" with none owned), "a new" one,
   or one with other sockets, rolls or a corruption.

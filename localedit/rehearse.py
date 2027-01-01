@@ -260,6 +260,7 @@ def rehearse(
         gone: list[str] = []  # the names of the items this request deletes
         moved: list[dict] = []  # the items its steps moved (Resolver._moved)
         deleted: list[dict] = []  # the items its steps deleted (Resolver.replaces)
+        put_on: list[dict] = []  # the player's own items its steps put on (Resolver._put_on)
         unasked: set[int] = set()  # remove commands the request does not ask for
         unmade: set[str] = set()  # new characters the copy refused to make (strict)
         for at, cmd in enumerate(cmds):
@@ -282,7 +283,7 @@ def rehearse(
             )
             srv._beside_shield = srv.beside_shield(cmd, cmds, cur)
             srv._beside_weapon = srv.beside_weapon(cmd, cmds, cur)
-            srv._moved = moved
+            srv._moved, srv._put_on = moved, put_on
             try:
                 res = srv.resolve([cmd], cur, request)
                 if deleted and cmd.get("do") == "equip":
@@ -292,7 +293,7 @@ def rehearse(
                 if srv._none_there:  # the request was read: no other reading of it, and nothing is done
                     return _none_there(rv, plan, res, cmd, cmds, cur, request, unasked)
             finally:
-                srv._moved = []
+                srv._moved, srv._put_on = [], []
                 srv._swap_hand = None
                 srv._beside_shield = False
                 srv._beside_weapon = ""
@@ -305,14 +306,14 @@ def rehearse(
                     res = Result(asks=[no])
             plan.asks += res.asks
             plan.info += res.info
-            # only an equip that follows asks what was moved or deleted
+            # only an equip that follows asks what was moved, deleted or put on
             later = any(c.get("do") == "equip" for c in cmds[at + 1 :])
             lists: dict = {}  # each owner's items before this command
             for s in res.steps:
                 was: dict = {}
                 lay = None
                 try:
-                    if later and s.op in ("item_move", "item_remove"):
+                    if later and s.args.get("key") and s.op in _OWN_STEPS:
                         lay = _lies(sb, s.args["owner"], s.args["key"], lists)
                     p = _put_on(sb, s, placed) if s.op == "item_remove" else None
                     if p:  # "wear it" and "delete it" of one item the player has: nothing is done
@@ -374,6 +375,9 @@ def rehearse(
                         return Plan(asks=asks, clash=True)
                 if lay and s.op == "item_remove":
                     deleted.append(dict(lay, who=srv._who(cmd, cur)))
+                elif lay and s.op != "item_move":
+                    was_in = [x["places"] for x in moved if x["key"] == lay["key"]]
+                    put_on.append(dict(lay, places={lay["place"]}.union(*was_in)))
                 elif lay:
                     _track(moved, lay, s, done)
                 plan.steps.append(s)
@@ -394,6 +398,10 @@ def _drop_unasked(asks: list[Ask], unasked: set[int]) -> None:
     not ask for (by id) are left out of it."""
     for pick in (p for a in asks for p in a.picks):
         pick["commands"] = [c for c in pick["commands"] if id(c) not in unasked]
+
+
+# the steps about an item the player has, by its key, that a later equip of the request has to know of
+_OWN_STEPS = ("item_move", "item_remove", "equip_item", "merc_equip")
 
 
 def _none_there(
