@@ -33,6 +33,8 @@ from .places import (
     OWNER,
     names_items,
     read_move,
+    read_own_moves,
+    read_stashes,
     read_take_off,
     read_delete_beside_move,
     read_take_offs,
@@ -393,7 +395,6 @@ REPLACE = re.compile(
     r"\b(?:replac\w*|swap\w*|switch\w*|exchang\w*|chang\w*|trade\w*)\b.*\b(?:with|for|to|into)\b"
 )
 DELETE_WORDS = ("delete", "deletes", "destroy", "trash", "rid", "away", "erase", "nuke")
-_STASH_IT = re.compile(rf"^(?:please\s+|pls\s+)?stash\s+{OWNER}\s+(?P<x>.+)$")
 _OWNER = re.compile(rf"^(?:my\s+|the\s+)?({_POSS_OWNER})\s+(.+)$", re.I)
 NUMBER_WORDS = {
     "one": 1,
@@ -855,8 +856,8 @@ def move_request(request: str) -> tuple[str, str] | None:
         x, where = outs[0].item, outs[0].dest
     elif mv := read_move(text, owned=True):
         x, where = mv.item, mv.dest  # the resolver reads the source, for the copy there
-    elif m := _STASH_IT.search(text):
-        x, where = m.group("x"), "stash"
+    elif stashes := read_stashes(text):
+        x, where = stashes[0].item, stashes[0].dest
     else:
         return None
     x = x.strip()
@@ -3032,6 +3033,15 @@ def ground(
     offs = [] if deleting else read_take_offs(_clause_text(request))
     # "take the lore out of my stash": alone it is read by move_request below, beside other changes one by one here
     outs = [] if deleting else read_take_outs(_clause_text(request))
+    # "move my amulet to my stash and make me level 90": the moves (take-outs too) beside other clauses. One that
+    # ends the request is read by move_request below.
+    moves = []
+    if not deleting:
+        text = _clause_text(request)
+        moves = [*read_own_moves(text), *read_stashes(text)]
+        moves = [o for o in moves if names_items(o.item)]
+    if len(moves) + len(offs) < 2 and not any(o.more for o in moves):
+        moves = []
     # "take my lore off and delete the grim tread": the lore is moved, only the grim tread is deleted
     kept, gone = (
         read_delete_beside_move(_clause_text(request)) if deleting else ([], [])
@@ -3045,6 +3055,7 @@ def ground(
         or any(c.get("do") == "move" for c in out)
     ):
         offs = [*offs, *outs]
+    offs = [*offs, *moves]
     any_off = not deleting and takes_off(raw)
     if offs or any_off:
         for i, c in enumerate(out):

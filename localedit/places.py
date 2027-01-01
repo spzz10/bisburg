@@ -116,6 +116,15 @@ _TAKE_OUT = re.compile(
 _NOT_TAKEN_OUT = re.compile(
     r"\d|^an?\s|^rid\s+of\b|\b(?:gold|points?|skills?|stats?|levels?|then)\b"
 )
+# one more item of the move before it: "move my amulet to my stash and my boots to the cube" (a folded request has no
+# comma), unless a verb starts another clause in it
+_MOVE_ON = re.compile(rf"(?:{_NEXT}|\s+){_DET}\s+(?P<x>\S.*?)\s+")
+_NEXT_CLAUSE = re.compile(rf"{_NEXT}{_CLAUSE}")
+# "stash my torch and anni": to the stash. A clause of its own, up to the next one
+_STASH_IT = re.compile(
+    rf"(?:^|[.;!?]\s+|{_NEXT})(?:(?:please|pls)\s+)?stash\s+{OWNER}\s+(?P<x>\S.*?)"
+    rf"(?=$|[.;!?](?:\s|$)|\s+then\b|{_NEXT}{_CLAUSE})"
+)
 # where a worn item is: "off my head", "off my merc", not "the ethereal off my lore"
 _WEARER = re.compile(
     r"\b(?:heads?|hands?|fingers?|neck|feet|foot|waist|body|chest|char|character|merc|mercenary|hireling)$"
@@ -212,7 +221,7 @@ class Move(NamedTuple):
     said: str  # the item with the words for its source, as written
     at: int  # where the words for the destination start
     sure: bool  # the words alone say it is a move of an item the character has
-    more: bool = False  # a take-out only: the request goes on after it
+    more: bool = False  # the request goes on after it
 
 
 class TakeOff(NamedTuple):
@@ -287,13 +296,51 @@ def read_take_outs(text: str) -> list[Move]:
 
 def read_moves(text: str) -> list[Move]:
     """Every move clause of `text` about one item or a list of them, in order, those that take it out of a place
-    too."""
+    too. The verb of a sure one carries over: "move my amulet to my stash and my boots to the cube" is two."""
     out = []
+    end = None  # of the last clause, when it is a sure one
     for m in _TO_PLACE.finditer(text):
-        mv = None if _ONWARD.match(text, m.end()) else read_move(text[: m.end()])
+        if _ONWARD.match(text, m.end()):
+            continue
+        mv = None if end is None else _move_on(text, end, m)
+        mv = mv or read_move(text[: m.end()])
         if mv and mv.at == m.start() and not _MORE.search(mv.item):
-            out.append(mv)
+            out.append(mv._replace(more=m.end() < len(text)))
+            end = m.end() if mv.sure else None
     return sorted(out + read_take_outs(text), key=lambda mv: mv.at)
+
+
+def _move_on(text: str, start: int, to: re.Match) -> Move | None:
+    """The move text[start:] goes on with after a sure one, up to its destination `to`: "and my boots to the
+    cube"."""
+    m = _MOVE_ON.fullmatch(text, start, to.start())
+    if not m or _NEXT_CLAUSE.search(m.group("x")):
+        return None
+    said = m.group("x")
+    x, src = split_source(said)
+    if not names_items(x) or _MORE.search(x):
+        return None
+    return Move(x, src, place_named(to.group("p")), said, to.start(), True)
+
+
+def read_own_moves(text: str) -> list[TakeOff]:
+    """The moves of `read_moves` that are surely about an item the character has (not "put the shako in my stash"),
+    but for those of a pronoun ("... and put it in the cube")."""
+    return [
+        TakeOff(mv.item, mv.dest, mv.more)
+        for mv in read_moves(text)
+        if (mv.sure or mv.source is not None) and not _PRONOUN.match(mv.item)
+    ]
+
+
+def read_stashes(text: str) -> list[TakeOff]:
+    """Every clause "stash my torch" of `text`, in order; not one that names another place ("stash my torch in the
+    cube" is a move of read_moves). `more`: the request has another clause, before or after it."""
+    return [
+        TakeOff(m.group("x"), "stash", m.start() > 0 or m.end() < len(text))
+        for m in _STASH_IT.finditer(text)
+        if not _TO_PLACE.search(m.group("x"))
+    ]
 
 
 def is_destination(text: str, start: int, end: int, moving: bool = False) -> bool:
@@ -368,15 +415,7 @@ def read_delete_beside_move(text: str) -> tuple[list[TakeOff], list[str]]:
                 gone.append(p)
     if not gone:  # a delete clause not read: every item of it stays deleted
         return [], []
-    kept = [
-        *read_take_offs(text),
-        *(
-            TakeOff(mv.item, mv.dest, mv.more)
-            for mv in read_moves(text)
-            if mv.sure
-            or mv.source is not None  # not "drop the shako in the shared stash"
-        ),
-    ]
+    kept = [*read_take_offs(text), *read_own_moves(text)]
     return [t for t in kept if not _PRONOUN.match(t.item)], gone
 
 
