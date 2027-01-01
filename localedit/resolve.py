@@ -50,6 +50,7 @@ from .ground import (
 from .places import (
     OWNED_PLACE,
     PartOff,
+    delete_licence,
     is_destination,
     place_named,
     read_moves,
@@ -280,6 +281,16 @@ def _worn_in(h: dict, slot: str) -> bool:
 
 # a choice's pin on an item the player has: the start of its key, so the click takes that copy and no other
 _PIN = re.compile(r" @([0-9a-f]{10}(?:-\d+)?)$")
+# words with an item's name that tell which copy is meant, or what the player thinks of it (_names_row)
+_WHICH = frozenset(
+    "my his her their old spare extra other useless worn equipped left right eth ethereal corrupted magic rare crafted "
+    "unique set socketed unsocketed plain normal superior perfect bad crappy stupid current whole entire item items "
+    "single last first unidentified unid personalized upgraded desecrated shitty damn fucking garbage trash stash "
+    "stashed inventory".split()
+)
+_SOCKETS_SAID = re.compile(r"\b\d+\s*(?:os|soc(?:k|kets?|keted)?)\b")
+# the words of SLOT_WORDS that are no name for what is worn there
+_NOT_A_SLOT = {"right", "left", "main", "off", "swap", "switch", "set", "second"}
 _ROLL_PIN = re.compile(
     r" @(\d+)$"
 )  # a stat's pin: which of the item's changeable rolls
@@ -6285,6 +6296,121 @@ class Resolver:
             "item_remove",
             {"owner": h["owner"], "key": h["key"]},
             f"Delete {h['name']} from {self._from(who, h)} (a backup is kept)",
+        )
+
+    def _names_row(self, text: str, row: dict, typos: bool = True) -> bool:
+        """Do the words `text` name the item `row` (an items listing row), every one of them: its name, base, kind,
+        slot or short name (also misspelt, with `typos`), with words that tell copies apart? "torch stats" does not
+        name the torch."""
+        ws = catalog.fold(_SOCKETS_SAID.sub(" ", text)).split()
+        called = set(catalog.fold(f"{row['name']} {row.get('base') or ''}").split())
+        if ws[1:] and ws[-1] in ("eth", "ethereal") and ws[-1] not in called:
+            return False  # "enigma's ethereal": a property of it
+        ws = [w for w in ws if w not in _FILLER | _WHICH]
+        own = called | {str(row.get("quality") or "")}
+        own |= {"runeword"} if row.get("runeword") else set()
+        slot = str(row.get("where") or "").removeprefix("equipped ")
+        own |= set(SLOT_WORDS.get(slot, ())) - _NOT_A_SLOT
+
+        def has(w: str) -> bool:
+            one = catalog._singular(w)
+            kinds = catalog.KIND_WORDS.get(w) or catalog.KIND_WORDS.get(one) or ()
+            return (
+                bool({w, one} & own)
+                or any(self.t.is_type(row["code"], k) for k in kinds)
+                or (len(w) > 3 and any(o.startswith(one) for o in called))
+            )
+
+        def short(q: str) -> bool:
+            if typos:  # slow for words no table name has: once a phrase
+                if q not in self._found:
+                    m = self.cat.find(q)
+                    self._found[q] = [m.entry] if m.ok else m.choices
+                got = self._found[q]
+            else:
+                got = self.cat._named(q, list)
+            name = catalog.fold(re.sub(r" [(][^)]*[)]$", "", row["name"]))
+            # "gc": the base it is made on
+            return any(
+                catalog.fold(e.name) in (name, catalog.fold(row.get("base") or ""))
+                for e in got
+            )
+
+        rest = [w for w in ws if not has(w)]
+        return bool(ws) and (not rest or short(" ".join(ws)) or short(" ".join(rest)))
+
+    def unasked_delete(
+        self, cmd: dict, res: Result, selected, request: str, gone: list[str]
+    ) -> Ask | None:
+        """The one check every delete of a chat request passes: the question to ask instead of `res`, what `cmd` (a
+        remove) came to, when the request has no delete clause for an item of it (places.delete_licence). A question
+        which copy goes is checked too, as its buttons are run without the request. `gone`: the names of the items
+        this request's earlier commands delete; those of `res` are added when it stands."""
+        steps = [s for s in res.steps if s.op == "item_remove"]
+        pins = {
+            _pin_of(s.args["key"]): s.line.removesuffix(" (a backup is kept)")
+            for s in steps
+        }
+        for a in res.asks:
+            for c in (c for p in a.picks for c in p["commands"]):
+                m = _PIN.search(str(c.get("item") or ""))
+                if m and c.get("do") == "remove":
+                    pins.setdefault(m.group(1), f"Delete {c['item'][: m.start()]}")
+        who = self._who(cmd, selected)
+        if not pins or isinstance(who, Ask):
+            return None
+        self._found: dict[str, list] = {}  # _names_row: what a phrase names
+        held = []
+        for o in (who, self._shared(who)):
+            try:
+                held += self.mgr.run("items", {"owner": o})["items"]
+            except Refused:  # no shared stash file
+                continue
+        rows = [r for r in held if _pin_of(r.get("key")) in pins]
+        raw = catalog.normalize_apostrophes(request).lower()
+
+        def before(text: str, pronoun: str, row: dict) -> bool:
+            """Is `row` the item a pronoun after `text` stands for: for "it", the last item named there."""
+            ws = text.replace(",", " ").split()
+            for end in range(len(ws), 0, -1):
+                for n in range(min(4, end), 0, -1):
+                    q = " ".join(ws[end - n : end])
+                    if self._names_row(q, row, typos=False):
+                        return True
+                    if pronoun in ("it", "this", "that") and any(
+                        self._names_row(q, r, typos=False) for r in held
+                    ):
+                        return False
+            return False
+
+        names = [re.sub(r" [(][^)]*[)]$", "", r["name"]) for r in rows]
+        why = None
+        for r, name in zip(rows, names):
+            # with "all my charms" each name is counted with the others the command deletes
+            n = len(steps) + gone.count(name) if steps else None
+            no = delete_licence(
+                raw,
+                lambda x, r=r: self._names_row(x, r),
+                lambda x: any(self._names_row(x, h, typos=False) for h in held),
+                lambda x: self._is_person(x, who),
+                lambda t, p, r=r: before(t, p, r),
+                n,
+            )
+            why = why or no
+            if not steps and no is None:
+                return None  # a question which one: one of them is asked for
+        if rows and why is None:
+            gone += names
+            return None
+        names = list(dict.fromkeys(names)) or [str(cmd["item"])]
+        lines = [x.removeprefix("Delete ") for x in dict.fromkeys(pins.values())]
+        more = f" and {len(lines) - 3} more" if len(lines) > 3 else ""
+        why = why or "I could not find that item again"
+        return Ask(
+            f"{f'{names[0]} is' if len(names) == 1 else 'These items are'} not deleted. I read this as deleting {', '.join(lines[:3])}{more}, but your message does not "
+            f'say to delete {"that many" if why.startswith("It asks for") else "it"}. {why}. To delete it, say '
+            f'"delete {names[0]}".',
+            [f"delete {names[0]}"],
         )
 
     def _worn_and_spare(

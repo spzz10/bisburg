@@ -2,6 +2,21 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## After 0.44.1: the chat deletes an item only when a delete clause of the request names it
+
+- "Remove the level requirement from my enigma", "never delete my torch" and "should i delete my torch" all planned a
+  delete of the item, as nothing checked the model's remove command against the request. Every such command now
+  passes one check before its steps are tried: the request needs a delete clause that is not negated, not a question,
+  not taken back, and has the item itself as its object, as many times as the plan deletes. Otherwise that command
+  plans nothing and the chat asks, with a "delete <name>" button. The request's other commands are still planned, so
+  the question says which item is not deleted, not that nothing is.
+- The check reads known wordings. Words it does not know after the item's name make it ask: one click costs less than
+  an item. With "all", "every" or "both", so does a clause that keeps something it cannot tell ("but one").
+- So some requests that were deletes are now asked about: "drop", "dump", "toss" or "throw" an item without "away" or
+  "out" (they may mean a move), a request that ends in "?", and "delete 2 ber runes", which planned one.
+- A question which copy goes is checked as well, and a remove command that fails the check is left out of the other
+  questions' buttons: a button runs its commands without the words of the request.
+
 ## 0.44.0: a low-quality weapon's damage is 3/4 of its base's
 
 - A new character's Hand Axe is low quality and does 2-4 in the game, but the tooltip, the character sheet and the

@@ -31,7 +31,7 @@ from pd2save.tooltip import clean
 
 from .catalog import fold
 from .commands import check
-from .resolve import Ask, Resolver, Step, _pinned, on_swap
+from .resolve import Ask, Resolver, Result, Step, _pinned, on_swap
 
 SAVE_GLOBS = ("*.d2s", "*.stash")
 # the requirement check's words (pd2save.sheet._reqs_ok, the game's own test with gear counted)
@@ -59,7 +59,8 @@ class Plan:
     )  # the touched files as they were: {file: (size, mtime_ns)}
     view: object = None  # rehearse_steps: what `after` made of the copy
     failed: int | None = None  # rehearse_steps: the step the copy refused
-    clash: bool = False  # the question is which of the request's own items to wear: it was read, nothing else to try
+    clash: bool = False  # the question is which of the request's own items to wear, or whether to delete one: the
+    #                      request was read, nothing else to try
 
 
 def stamp(save_dir: Path, names=None) -> dict:
@@ -256,6 +257,8 @@ def rehearse(
         placed: list[
             dict
         ] = []  # what this request put on its characters: {"who", "loc", "name", "cmd", "key"}
+        gone: list[str] = []  # the names of the items this request deletes
+        unasked: set[int] = set()  # remove commands the request does not ask for
         unmade: set[str] = set()  # new characters the copy refused to make (strict)
         for at, cmd in enumerate(cmds):
             if (
@@ -284,6 +287,12 @@ def rehearse(
                 srv._beside_shield = False
                 srv._beside_weapon = ""
                 srv._new_item = None
+            if request and cmd.get("do") == "remove":
+                no = srv.unasked_delete(cmd, res, cur, request, gone)
+                if no:
+                    unasked.add(id(cmd))
+                    plan.clash = True
+                    res = Result(asks=[no])
             plan.asks += res.asks
             plan.info += res.info
             for s in res.steps:
@@ -329,7 +338,16 @@ def rehearse(
                 if s.op == "equip_item":
                     clash = _clash(sb, s, cmd, was, placed, cmds, fills)
                     if clash:  # two items of this request for one place: the player picks, nothing is done
-                        return Plan(asks=[clash], clash=True)
+                        asks = [clash]
+                        for c in cmds[at + 1 :] if request else ():
+                            if c.get("do") == "remove":
+                                r = srv.resolve([c], cur, request)
+                                no = srv.unasked_delete(c, r, cur, request, gone)
+                                if no:
+                                    unasked.add(id(c))
+                                    asks.append(no)
+                        _drop_unasked(asks, unasked)
+                        return Plan(asks=asks, clash=True)
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
                     cur = s.args[
@@ -338,8 +356,16 @@ def rehearse(
                     plan.created.append(cur)
             if id(cmd) in fills:
                 pair.close()
+        _drop_unasked(plan.asks, unasked)
         _finish(plan, real, sb, before)
     return plan
+
+
+def _drop_unasked(asks: list[Ask], unasked: set[int]) -> None:
+    """A choice that carries the rest of the request is run without its words: the remove commands the request does
+    not ask for (by id) are left out of it."""
+    for pick in (p for a in asks for p in a.picks):
+        pick["commands"] = [c for c in pick["commands"] if id(c) not in unasked]
 
 
 RINGS = (sheetmod.SLOT_LOC["right ring"], sheetmod.SLOT_LOC["left ring"])

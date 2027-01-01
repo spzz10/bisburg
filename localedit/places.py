@@ -193,12 +193,17 @@ _DELETE_END = (
     rf"(?=$|[.;!?](?:\s|$)|\s+then\b|{_NEXT}(?:{_CLAUSE}"
     r"|(?:pull|grab|eras(?:e|ing)|nuk(?:e|ing)|deleting|destroying|trashing|getting|throwing)\b))"
 )
+_DELETE_VERB = (
+    r"(?:delet(?:e|ing)|destroy(?:ing)?|trash(?:ing)?|eras(?:e|ing)|nuk(?:e|ing)|get(?:ting)?\s+rid\s+of"
+    r"|(?:throw(?:ing)?|toss(?:ing)?|tak(?:e|ing))\s+away)"
+)
+# "throw it away", "take my boots away"
+_DELETE_AWAY = (
+    r"(?:throw(?:ing)?|toss(?:ing)?|tak(?:e|ing))\s+"
+    rf"(?P<x2>(?:(?!\b(?:and|then|take|taking|throw|throwing|toss|tossing|away)\b|[,.;!?]).)+?)\s+away\b{_DELETE_END}"
+)
 _DELETE = re.compile(
-    r"\b(?:(?:delet(?:e|ing)|destroy(?:ing)?|trash(?:ing)?|eras(?:e|ing)|nuk(?:e|ing)|get(?:ting)?\s+rid\s+of"
-    rf"|(?:throw(?:ing)?|toss(?:ing)?|tak(?:e|ing))\s+away)\s+(?P<x>\S.*?){_DELETE_END}"
-    # "throw it away", "take my boots away"
-    r"|(?:throw(?:ing)?|toss(?:ing)?|tak(?:e|ing))\s+"
-    rf"(?P<x2>(?:(?!\b(?:and|then|take|taking|throw|throwing|toss|tossing|away)\b|[,.;!?]).)+?)\s+away\b{_DELETE_END})"
+    rf"\b(?:{_DELETE_VERB}\s+(?P<x>\S.*?){_DELETE_END}|{_DELETE_AWAY})"
 )
 # the item of the clause before: "take off my lore and destroy it"
 _PRONOUN = re.compile(
@@ -206,6 +211,77 @@ _PRONOUN = re.compile(
 )
 # "the lore i took off", "the boots that are in my stash": the item alone
 _RELATIVE_TAIL = re.compile(r"\s+(?:that|thats|that's|which|i|i've|ive|we|you)\s.*$")
+
+
+# The clauses that may delete an item (delete_licence): those of _DELETE, and the verbs of _PART_VERB that can mean it
+_LICENCE = re.compile(
+    rf"\b(?:(?:{_DELETE_VERB}|remov(?:e|ing)|clear(?:ing)?|strip(?:ping)?|(?:throw|toss)(?:ing)?\s+out)"
+    rf"\s+(?P<x>\S.*?){_DELETE_END}|{_DELETE_AWAY})"
+)
+_SENTENCE_END = re.compile(r"[.;!?]+(?=\s|$)")
+_NEGATION = re.compile(
+    r"\b(?:not|never|without|no|cannot|avoid|stop|undo|cancel|instead\s+of|rather\s+than"
+    r"|\w+n't|(?:do|ca|wo|did|does|is|should|would|could)nt)\b"
+)
+# "never, ever": an order not to do it holds for the whole sentence
+_FORBIDS = re.compile(
+    r"(?:^|,|\band\b)\s*(?:(?:please|pls|and|but|also|just)\s+)*(?:do\s+not|don't|dont|never)\b"
+    r"(?!\s+(?:need|use|like|have|want(?!\s+(?:to|you|u)\b))\b)"
+)
+# a new clause right before the verb: "i don't use my torch, delete it"
+_POLITE = r"(?:\s*\b(?:please|pls|just|now|so|go\s+ahead\s+and)\b)*\s*$"
+_ANEW = re.compile(
+    rf"(?:,|\b(?:so|but)\b){_POLITE}|\b(?:and|so|but)\s+(?:i\s+)?(?:want|wanna|need)(?:\s+to)?{_POLITE}"
+)
+_BUT_ANEW = re.compile(rf"\b(?:so|but)\b{_POLITE}")
+# before the verb: a question about deleting, not a request for it
+_ASKS = re.compile(
+    r"\b(?:should|can|could|may|might|do|did|would|will|must|shall|am|are)\s+(?:i|we)\b|\b(?:do|did)\s+(?:you|u)\b|\b(?:is|was)\s+(?:it|that|this|there)\b"
+    r"|^(?:is|are|does|did|was|will|would)\b(?!\s+(?:you|u)\b)|\b(?:what|how|why|who|where|which|thinking)\b"
+)
+_IF = re.compile(r"\b(?:if|unless|whether|when)\b")
+# the clause taken back right after it: "actually don't", "or maybe not", "never mind"
+_TAKEN_BACK = re.compile(
+    r"[\s,.;:!?-]*(?:(?:or|but|and|actually|wait|oh|maybe|please|no)\b[\s,.]*)*"
+    r"\b(?:no|nope|nah|not|never\s*mind|nvm|jk|just\s+kidding|(?:don't|dont|do\s+not)(?:\s+do\s+(?:it|that))?)"
+    r"\s*(?:$|[,.;!?])"
+)
+# where the words for the items end, and the words after one item that say nothing about it
+_OBJECT_END = re.compile(
+    r"\s+(?:but|except|excluding|besides|so|because|cause|since|without|instead|then)\b.*$"
+)
+_IDLE_TAIL = re.compile(
+    r"(?:[\s.,;!?]+(?:please|pls|plz|thanks|thx|ty|now|asap|too|as\s+well|for\s+me|right\s+(?:now|away)|forever"
+    r"|permanently|for\s+good|completely|immediately|already|ok|okay|lol)\b)*[\s.,;!?]*$"
+)
+# "the helm i'm wearing", "my torch its garbage"; not "my torch of its stats"
+_ASIDE = re.compile(
+    r"\s+(?:(?:i'm|im)\s.*|(?<!\bof )(?<!\bfrom )it'?s\s+(?:(?:just|so|a|total|pure)\s+)*"
+    r"(?:garbage|trash|junk|crap|shit|shitty|bad|useless|worthless|old))$"
+)
+# one more item of the clause; "enigma +2 skills" is no list
+_ALSO = re.compile(
+    r"\s*(?:,|&|\+(?!\s*\d)|\b(?:and|plus|(?:along|together)\s+with)\b)\s*"
+)
+# words that keep an item, and what they keep: "all my charms except my torch", "but not my anni"
+_SPARES = re.compile(
+    rf"\b(?:(?P<all>except(?:\s+for)?|excluding|besides|without|keep|leave|but(?!\s+{_CLAUSE}))|not)"
+    r"\s+(?=(?P<x>[^.;!?]+))"
+)
+_REST = re.compile(r"(?:rest|others?|everything\s+else)\b")
+_STAYS = re.compile(r"\bstays?\b")
+_EVERY = re.compile(r"^(?:all|every|everything|each|both)\b")
+_NUMBERS = {
+    **{"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6},
+    **{"seven": 7, "eight": 8, "nine": 9, "ten": 10},
+}
+# "4 socket monarch" is no count
+_COUNT = re.compile(
+    rf"(?P<n>\d+|{'|'.join(_NUMBERS)})x?\s+(?!(?:os|soc|sock|socket|sockets|socketed)\b)(?:of\s+)?"
+)
+_COUNT_DET = re.compile(rf"(?:{_DET}|this|that|these|those|all|any|every|each|both|of)\s+")
+_CUT = re.compile(r"\s+(?:from|off(?:\s+of)?|out\s+of|of|on|inside|in)\s+")
+_POSSESSIVE = re.compile(r"(?P<who>.+?)(?:'s?|s)\s+(?P<x>.+)")
 
 
 class PartOff(NamedTuple):
@@ -532,3 +608,112 @@ def read_part_removals(text: str, is_filler: Callable[[str], bool]) -> list[Part
         kind = "ethereal" if m["p"].startswith("eth") else "corruption"
         add(m.start(), [(kind, kind)], m["x"])
     return [p for _, p in sorted(found, key=lambda f: f[0])]
+
+
+def _counted(text: str) -> tuple[str, int | None]:
+    """An object without the words before the name, and how many it asks for: "my 2 ber runes" is ("ber runes", 2)."""
+    n = None
+    while True:
+        if m := _COUNT_DET.match(text):
+            text = text[m.end() :]
+        elif n is None and (m := _COUNT.match(text)):
+            n = _NUMBERS.get(m["n"]) or int(m["n"])
+            text = text[m.end() :]
+        else:
+            return text, n
+
+
+def _is_object(
+    said: str,
+    names: Callable[[str], bool],
+    is_person: Callable[[str], bool],
+    before: Callable[[str], bool],
+) -> bool:
+    """Are these words the item itself, alone or with where it lies ("the shako in my stash")? Not a part or a stat
+    of it ("the level requirement from my enigma"): what follows the preposition is then no place."""
+
+    def item(x: str) -> bool:
+        if _PRONOUN.match(x):
+            return before(x)
+        m = _POSSESSIVE.fullmatch(x)
+        return names(x) or bool(m and is_person(m["who"]) and names(m["x"]))
+
+    x = _counted(said)[0]
+    if _PRONOUN.match(said) or item(x):
+        return item(said if _PRONOUN.match(said) else x)
+    for m in _CUT.finditer(x):
+        at = _counted(x[m.end() :])[0]
+        if item(x[: m.start()]) and (
+            _HOLDER.match(at) or _WEARER.search(at) or is_person(at)
+        ):
+            return True
+    return False
+
+
+def delete_licence(
+    text: str,
+    names: Callable[[str], bool],
+    is_held: Callable[[str], bool],
+    is_person: Callable[[str], bool],
+    before: Callable[[str, str], bool],
+    count: int | None,
+) -> str | None:
+    """Why `text` does not ask to delete an item, or None when it does: a delete clause that is not negated and not a
+    question has the item itself as its object. `names` says whether words are that item, `is_held` whether they are any item there, `is_person` whether they are
+    a character, `before(earlier text, pronoun)` whether a pronoun after that text is the item. `count`: how many the
+    plan deletes, None when that is still to be asked."""
+    why, one = "There is no word for deleting an item in it", 0
+    keeps = "It also names something to keep"
+    text = " ".join(text.split())
+    for m in _LICENCE.finditer(text):
+        start = max((e.end() for e in _SENTENCE_END.finditer(text, 0, m.start())), default=0)
+        end = _SENTENCE_END.search(text, m.start())
+        sentence = text[start : end.end() if end else len(text)].strip()
+        lead = text[start : m.start()].strip()
+        said = (m["x"] or m["x2"]).strip()
+        x = _OBJECT_END.sub("", said).strip()
+        parts = [x, *_ALSO.split(x)] if _ALSO.search(x) else [x]
+        entries = [
+            _IDLE_TAIL.sub("", _ASIDE.sub("", _RELATIVE_TAIL.sub("", e))) for e in parts
+        ]
+
+        def earlier(pronoun: str, text=text[: m.start()]) -> bool:
+            return before(text, pronoun)
+
+        mine = [e for e in entries if _is_object(e, names, is_person, earlier)]
+        if not mine:
+            why = f'What it asks to take away is "{x[:60]}"'
+            continue
+        fresh = (_BUT_ANEW if _FORBIDS.search(lead) else _ANEW).search(lead)
+        if _NEGATION.search(lead) and not fresh:
+            return "It says not to"
+        if sentence.endswith("?") or _ASKS.search(lead) or _IF.search(sentence):
+            return "It reads as a question, or as something to do only in some case"
+        # what follows the item's own words: "keep" in "Bastion Keep Map" keeps nothing
+        after = max(text.find(e, m.start()) + len(e) for e in mine)
+        if _TAKEN_BACK.match(text, after):
+            return "It takes that back"
+        every = _EVERY.match(x)
+        if every and (re.search(r"\bother\b", x) or _STAYS.search(sentence)):
+            return keeps
+        for k in _SPARES.finditer(text, after):
+            spared = [_counted(e)[0] for e in _LISTED.split(k["x"])]
+            if any(map(names, spared)):
+                return keeps
+            # "all my charms but one": which one is not known; "and keep my runes" is about others
+            unread = not (is_held(spared[0]) or _REST.match(spared[0]))
+            if every and k["all"] and unread and (not end or k.start() < end.start()):
+                return keeps
+        if count is None:
+            return None
+        for e in mine:
+            n = _counted(e)[1]
+            if re.match(r"both (?!of them$)", e) and len(entries) == 1:
+                n = 2
+            if n is None and not (_EVERY.match(e) or e.endswith("s") or _PRONOUN.match(e)):
+                one += 1  # "my ber rune": one for each time it is named
+                n = min(count, one)
+            if n in (None, count):
+                return None
+            why = f"It asks for {n}, and I found {count} to delete"
+    return why

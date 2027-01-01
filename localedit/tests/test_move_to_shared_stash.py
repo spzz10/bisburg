@@ -196,10 +196,22 @@ class MoveToSharedStash(Sandbox):
                 self.assertEqual([a.question for a in plan.asks], [NONE_THERE])
         self.assertEqual(self.shakos(), worn)
         self.give("shared stash")
-        for request in DELETES:
+        there = self.shakos()
+        for request in DELETES:  # it may mean a move: asked, and the question names the shared one
+            if request.endswith(" away"):
+                continue
             with self.subTest(request, there=True):
-                new = self.only_the_shared_one(request, remove, "item_remove")
-                self.assertEqual(new, worn)
+                plan = self.read(request, remove)
+                self.assertEqual(plan.steps, [])
+                (ask,) = plan.asks
+                self.assertIn("from the shared stash", ask.question)
+        self.assertEqual(self.shakos(), there)
+        for request in (
+            "delete the shako in the shared stash",
+            *(r for r in DELETES if r.endswith(" away")),
+        ):
+            with self.subTest(request):
+                self.only_the_shared_one(request, remove, "item_remove")
 
     def test_keep_and_edit_the_one_there(self):
         self.no_own_spare()
