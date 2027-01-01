@@ -1092,8 +1092,10 @@ class Resolver:
     def _equip_strength(self, who: str, cmd: dict, mi: dict | None):
         """Effective strength for equipping a runeword on `who` (or its mercenary when `mi` is set).
 
-        Returns `(cur_str, reach, str_for)` where `str_for(code)` is the effective strength on the target
-        weapon set after removing any worn items displaced by placing `code` in the target slot.
+        Returns `(cur_str, reach, str_for, can_wear)` where `str_for(code)` is the effective strength on the target
+        weapon set after removing any worn items displaced by placing `code` in the target slot, and
+        `can_wear(code, needs)` whether the stat points to spend cover the strength and dexterity `code` lacks
+        there (None for the mercenary).
         """
         _, ch = self.mgr.load_char(who)
         if mi is None:
@@ -1114,15 +1116,16 @@ class Resolver:
             items = ch.items.items
             ctx0, _ = sheetmod._eval_worn_reqs(ch, self.t, items, ws)
             cur_str = sheetmod.total(ctx0, "strength")
-            cache: dict[tuple, int] = {}
+            cur = (cur_str, sheetmod.total(ctx0, "dexterity"))
+            cache: dict[tuple, tuple[int, int]] = {}
 
-            def str_for(code: str) -> int:
+            def stats_for(code: str) -> tuple[int, int]:
                 try:
                     after, _, _ = sheetmod.place_for_whatif(
                         self.t, ch, items, build_item(self.t, code), slot_arg, ws
                     )
                 except (sheetmod.SheetError, ValueError):
-                    return cur_str
+                    return cur
                 d = self.t.item(code)
                 key = (
                     tuple(
@@ -1133,10 +1136,20 @@ class Resolver:
                 )
                 if key not in cache:
                     ctx, _ = sheetmod._eval_worn_reqs(ch, self.t, after, ws)
-                    cache[key] = sheetmod.total(ctx, "strength")
+                    cache[key] = (
+                        sheetmod.total(ctx, "strength"),
+                        sheetmod.total(ctx, "dexterity"),
+                    )
                 return cache[key]
 
-            return cur_str, cur_str + pts, str_for
+            def can_wear(code: str, needs: dict) -> bool:
+                have = stats_for(code)
+                short = [
+                    max(0, needs.get(k, 0) - n) for k, n in zip(("str", "dex"), have)
+                ]
+                return sum(short) <= pts
+
+            return cur_str, cur_str + pts, lambda code: stats_for(code)[0], can_wear
 
         act = mi["act"]
         lvl = mi["level"]
@@ -1174,7 +1187,7 @@ class Resolver:
                 mcache[key] = have["str"]
             return mcache[key]
 
-        return base_str, None, merc_str_for
+        return base_str, None, merc_str_for, None
 
     def _runeword_spec(
         self,
@@ -1190,6 +1203,7 @@ class Resolver:
         base_code: str | None = None,
         *,
         str_for=None,
+        can_wear=None,
     ) -> tuple[dict, str] | Ask:
         """The forge spec of a runeword: the base the player named, else the best base for the class (the
         base ranking the Upgrades page uses, D872.1) that the wearer can use, on the runeword row made for
@@ -1327,17 +1341,31 @@ class Resolver:
                     )
                 ]
 
+                needs = {b["code"]: b["needs"] for g in groups for b in g["ranked"]}
+
+                def held(kind: str) -> list[str] | None:
+                    """The one-handed weapons of type `kind` in `codes` the character can wear; None when the
+                    runeword has none for them, whatever the tier."""
+
+                    def fits(c: str) -> bool:
+                        return (
+                            self.t.is_type(c, "weap")
+                            and self.t.is_type(c, kind)
+                            and not getattr(self.t.item(c), "twohanded", True)
+                            and (not has_said or self.cat.is_kind(c, said))
+                            and (can_wear is None or can_wear(c, needs[c]))
+                        )
+
+                    if not any(fits(c) for c in usable if c in needs):
+                        return None
+                    return [c for c in codes if fits(c)]
+
                 def one_handed() -> list[str]:
-                    weap = {
-                        b["code"]
-                        for g in groups
-                        if g["kind"] == "weapons"
-                        for b in g["ranked"]
-                    }
                     return [
                         c
                         for c in codes
-                        if c in weap and not getattr(self.t.item(c), "twohanded", True)
+                        if self.t.is_type(c, "weap")
+                        and not getattr(self.t.item(c), "twohanded", True)
                     ]
 
                 if has_said:
@@ -1348,7 +1376,8 @@ class Resolver:
                     if self._swap_hand == "left hand" and has_shld:
                         codes = [c for c in codes if self.t.is_type(c, "shld")]
                     elif has_1h:
-                        codes = one_handed()
+                        fit = held("weap")
+                        codes = one_handed() if fit is None else fit
                 elif (
                     self._beside_shield
                     and merc_act is None
@@ -1361,7 +1390,8 @@ class Resolver:
                     )
                 ):
                     # paired with a shield on the main hands ("hoto and spirit"): a one-handed weapon so both end up held
-                    codes = one_handed()
+                    fit = held("weap")
+                    codes = codes if fit is None else fit
                 if (
                     self._beside_weapon
                     and merc_act is None
@@ -1370,17 +1400,8 @@ class Resolver:
                     and self.t.is_type(codes[0], "weap")
                 ):
                     # beside another weapon ("a grief and a beast" on a Barbarian): a base both can be held with
-
-                    def pairs(c: str) -> bool:
-                        return self.t.is_type(c, self._beside_weapon) and not getattr(
-                            self.t.item(c), "twohanded", True
-                        )
-
-                    if any(
-                        pairs(c) and (not has_said or self.cat.is_kind(c, said))
-                        for c in usable
-                    ):
-                        codes = [c for c in codes if pairs(c)]
+                    fit = held(self._beside_weapon)
+                    codes = codes if fit is None else fit
                 return codes
 
             tiers: list[tuple[str | None, str | None]] = []
@@ -1455,6 +1476,7 @@ class Resolver:
         base_code: str | None = None,
         *,
         str_for=None,
+        can_wear=None,
     ) -> tuple[str, object, str] | Ask:
         """("forge", spec, label) for a unique, set item or runeword; ("code", code, label) for a plain item."""
         eth = cmd.get("ethereal")
@@ -1471,6 +1493,7 @@ class Resolver:
                 cmd,
                 base_code=base_code,
                 str_for=str_for,
+                can_wear=can_wear,
             )
             return r if isinstance(r, Ask) else ("forge", r[0], r[1])
         if e.kind in ("unique", "set"):
@@ -3667,11 +3690,11 @@ class Resolver:
                 return Ask(f"{who} has no mercenary.")
             act = mi.get("act")
         if e.kind == "runeword":
-            eff_str, reach, str_for = self._equip_strength(
+            eff_str, reach, str_for, can_wear = self._equip_strength(
                 who, cmd, mi if merc else None
             )
         else:
-            eff_str, reach, str_for = None, None, None
+            eff_str, reach, str_for, can_wear = None, None, None, None
         s = self._spec(
             e,
             cmd,
@@ -3680,6 +3703,7 @@ class Resolver:
             act,
             reach,
             str_for=str_for,
+            can_wear=can_wear,
         )
         if isinstance(s, Ask):
             return s

@@ -59,6 +59,7 @@ class Plan:
     )  # the touched files as they were: {file: (size, mtime_ns)}
     view: object = None  # rehearse_steps: what `after` made of the copy
     failed: int | None = None  # rehearse_steps: the step the copy refused
+    clash: bool = False  # the question is which of the request's own items to wear: it was read, nothing else to try
 
 
 def stamp(save_dir: Path, names=None) -> dict:
@@ -328,7 +329,7 @@ def rehearse(
                 if s.op == "equip_item":
                     clash = _clash(sb, s, cmd, was, placed, cmds, fills)
                     if clash:  # two items of this request for one place: the player picks, nothing is done
-                        return Plan(asks=[clash])
+                        return Plan(asks=[clash], clash=True)
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
                     cur = s.args[

@@ -63,6 +63,8 @@ def _read(rv: Resolver, request: str, selected: str | None, strict: bool, chars:
         g = g + [dict(c, **({"character": w} if w else {})) for c in more]
         notes = notes + [f"an item the request names and the reading left out: {c['item']!r}" for c in more]
     plan = rehearse(rv, g, selected, request, strict)
+    if plan.clash:   # the request was read: its question is the answer, no other reading of it
+        return Understood(plan, cmds, g, notes, info.get("seconds", 0.0))
     # a new character whose name is taken: the name question is the answer, no other reading of the request
     taken = ground.NAME_TAKEN in notes
     if not plan.steps and not taken:
