@@ -119,6 +119,11 @@ def _container(m: re.Match) -> str:
 _NEXT_ITEM = re.compile(r" (?:with|using|and|an?|my)\b|(?<! of) the\b")
 # a new clause; "my soj and the shako" is a list inside one
 _CLAUSE = re.compile(r"\b(?:and|then|also|but)\b(?! (?:the|my|his|her|an?)\b)")
+# an equip that names its item only by a pronoun: "take the shako out of my stash and wear it"
+_WEAR_IT = re.compile(
+    r"\b(?:wear|equip|use|put on|give) (?:it|them)\b"
+    r"|\b(?:put|stick|throw|slap|pop) (?:it|them) (?:back )?on\b"
+)
 _COPY_ASKED = re.compile(r"(?<!\bthe )\b(?:cop(?:y|ies)|duplicate|dupe|clone)\b")
 _NEW_ASKED = re.compile(r"\b(?:(?:give|get|make) me|gimme|create|spawn)\b")
 _PREPOSITIONS = ("in", "to", "of", "on", "into", "inside", "from", "with", "for", "and")
@@ -585,6 +590,11 @@ class Resolver:
         self._cmds: list[dict] = []
         # the item a request just made, for the edit that fills its sockets (rehearse sets it): that one and no other
         self._new_item: dict | None = None
+        # the items this request's earlier commands moved (rehearse sets it): {"owner", "key", "name", "places"}, as
+        # they are now and the places they were taken from
+        self._moved: list[dict] = []
+        # the last resolve asked as the place the request names has no copy of the item to wear (_spare)
+        self._none_there = False
         # what _with_fillers read, by name: the fillers of new items and the items asked back
         self._filled: set[str] = set()
         # the quality words expand took out of the names the model wrote, by the folded name without them
@@ -1534,6 +1544,7 @@ class Resolver:
     ) -> Result:
         """`request`: the player's words, to choose among several names the one the request spells out in
         full ("colossus" written for "a botd in a colossus voulge")."""
+        self._none_there = False
         self._said = catalog.fold(request)
         self._raw = catalog.normalize_apostrophes(request or "").lower()
         self._slams = sum(
@@ -5294,10 +5305,14 @@ class Resolver:
     def _spare(self, cmd: dict, who: str, merc: bool):
         """An item the player already has, to be put on as it is: only when the request says it is theirs ("my
         shako", "my spare soj", "the shako in my stash", "the insight from the shared stash"). A Step when one
-        item in the character's inventory, stash or cube or the shared stash matches, an Ask when several do,
-        None (a new item is made) otherwise or when the request changes the item (sockets, rolls, a corruption)."""
+        item in the character's inventory, stash or cube or the shared stash matches, an Ask when several do or
+        when the place the request names has none, None (a new item is made) otherwise or when the request changes
+        the item (sockets, rolls, a corruption). An item an earlier command of the request moved out of the place,
+        or that "wear it" stands for, is that very item."""
         if any(cmd.get(k) for k in ("sockets", "corrupt", "rolls", "ethereal", "base")):
             return None
+        if self._moved and catalog.fold(cmd["item"]) in ("it", "them"):
+            cmd = dict(cmd, item=self._moved[-1]["name"])
         said = self._said.split()
         full = self.cat.find(cmd["item"])
         entry = full.entry if full.ok and full.how in ("exact", "alias") else None
@@ -5326,14 +5341,18 @@ class Resolver:
                 place = _container(m)
         if self._pin:  # a copy the player clicked: theirs, wherever it is
             owned, place = True, None
-        if not owned:
+        here = bool(place) and self._lies_in(cmd["item"], place)
+        it = [] if self._pin or not self.wears_it(cmd["item"]) else self._moved
+        if here:  # not one a move took from another place than the request names
+            it = [x for x in it if place in x["places"]]
+        if not owned and not it:
             return None
         owners = (
             who,
             self._shared(who),
         )  # the shared stash the character opens: the hardcore one for hardcore
 
-        def mine(q: str) -> list[dict]:
+        def mine(q: str, place: str | None) -> list[dict]:
             hits = self.mgr.run(
                 "find",
                 {"query": catalog.fold(q)[:60], "limit": 50, "owners": list(owners)},
@@ -5363,22 +5382,61 @@ class Resolver:
 
         ws = catalog.fold(cmd["item"]).split()
         named = entry is not None and entry.kind != "item"
-        got: list[dict] = []
-        for n in range(
-            len(ws), 0, -1
-        ):  # the longest start of the name the character has
-            if named and n < len(ws):
-                break
-            text = " ".join(ws[:n])
-            got = mine(text)
-            if not got:
-                m = self.cat.find(text)
-                if m.ok and m.how in ("exact", "alias"):
-                    got = mine(m.entry.name)
-            if got:
-                break
-        if not got:
+
+        def look(place: str | None) -> list[dict]:
+            for n in range(
+                len(ws), 0, -1
+            ):  # the longest start of the name the character has
+                if named and n < len(ws):
+                    break
+                text = " ".join(ws[:n])
+                got = mine(text, place)
+                if not got:
+                    m = self.cat.find(text)
+                    if m.ok and m.how in ("exact", "alias"):
+                        got = mine(m.entry.name, place)
+                if got:
+                    return got
+            # "the grifons in my stash": the item a new one would be made of
+            return mine(full.entry.name, place) if here and full.ok else []
+
+        def moved(rows: list[dict]) -> list[dict]:
+            keys = {(x["owner"], x["key"]) for x in rows}
+            return [h for h in look(None) if (h["owner"], h["key"]) in keys] if keys else []
+
+        got = moved(it)
+        if not got and not owned:
             return None
+        got = got or look(place)
+        away = ""  # the place the request names, when no copy is there and none was taken from it
+        if not got and place:
+            if self._says_new(cmd["item"]):
+                return None
+            got = moved([x for x in self._moved if place in x["places"]])
+            if not got:
+                if not here:
+                    return None
+                away = (
+                    charview._of(self._shared(who))
+                    if place == "shared"
+                    else f"{who}'s {place}"
+                )
+                name = full.entry.name if full.ok else cmd["item"]
+                self._none_there = True
+                got = look(None)
+                if not got:
+                    return Ask(
+                        f'No {name} is in {away}. Say "a new {name}" to have one made.'
+                    )
+        if not got:
+            return (
+                Ask(
+                    f"I can't find that {cmd['item']} in {who}'s inventory, stash or cube or the shared stash, so "
+                    "nothing is put on."
+                )
+                if self._pin
+                else None
+            )
         whom = f"{who}'s mercenary" if merc else who
 
         def at(h: dict) -> str:
@@ -5395,13 +5453,21 @@ class Resolver:
                 )
             )
 
-        if len(got) > 1 and len({h["name"] for h in got}) == 1 and self._alike(got):
+        if (
+            not away
+            and len(got) > 1
+            and len({h["name"] for h in got}) == 1
+            and self._alike(got)
+        ):
             got = got[
                 :1
             ]  # copies the same in everything but where they lie (two SoJs): any one goes on
-        if len(got) > 1:
+        if len(got) > 1 or away:
             q = (
-                f"{who} has {len(got)} of {got[0]['name']}, and they differ (rolls, sockets or ethereal). Which one?"
+                f"No {name} is in {away}. Put on "
+                + ("this one?" if len(got) == 1 else "one of these?")
+                if away
+                else f"{who} has {len(got)} of {got[0]['name']}, and they differ (rolls, sockets or ethereal). Which one?"
                 if len({h["name"] for h in got}) == 1
                 else f'{who} has {len(got)} items matching "{cmd["item"]}". Which one?'
             )
@@ -5448,6 +5514,104 @@ class Resolver:
             "merc_equip" if merc else "equip_item",
             args,
             f"Put {h['name']} from {at(h)} on {whom}{where}; what was there goes to {at(h)}",
+        )
+
+    def wears_it(self, item: str) -> bool:
+        """Does the request put the item on as "it", after naming it once ("take the shako out ... and wear it")?"""
+        m = _WEAR_IT.search(self._said)
+        at = self._mentions(item) if m else []
+        return len(at) == 1 and at[0][1] <= len(self._said[: m.start()].split())
+
+    def _says_new(self, item: str) -> bool:
+        """Does the request name a new one as well ("take my shako out of my stash and wear a new shako")?"""
+        return any(
+            self._article(i) in ("new", "another") for i, _ in self._mentions(item)
+        )
+
+    def _article(self, i: int) -> str:
+        """The word before the name at word `i` of the request, past "perfect", "eth" and the like."""
+        ws = self._said.split()[:i]
+        words = {"perfect", "eth", "ethereal", "max", "low", "roll", "rolled"}
+        while ws and ws[-1] in words:
+            ws.pop()
+        return ws[-1] if ws else ""
+
+    def _lies_in(self, item: str, place: str) -> bool:
+        """Does the request say the item is in `place` ("the shako in my cube", "a soj from my stash")? Not where a
+        new item or the item itself goes ("make me a shako in my cube"), nor the place of an item named after it.
+        "In" says so only of an item named once and without "a": "put a shako in my stash and equip a shako"."""
+        ws = self._said.split()
+        named = self._mentions(item)
+        for i, j in named:
+            rest = " ".join(ws[j:])
+            m = OWNED_PLACE.search(rest)
+            if not m or _container(m) != place or len(rest[: m.start()].split()) > 4:
+                continue
+            clause = _CLAUSE.split(" ".join(ws[:i]))[-1]
+            new = _COPY_ASKED.search(clause) or (
+                m.group().startswith("in")
+                and (
+                    len(named) > 1
+                    or self._article(i) in ("a", "an", "another", "some", "one", "new")
+                    or _NEW_ASKED.search(clause)
+                    or re.search(r"\bmake\b", clause)
+                )
+            )
+            at = len(" ".join(ws[:j])) + 1  # where `rest` starts
+            if (
+                not new
+                and not _NEXT_ITEM.search(" " + rest[: m.start()])
+                and not is_destination(self._said, at + m.start(), at + m.end(), True)
+            ):
+                return True
+        return False
+
+    def replaces(
+        self, cmd: dict, res: Result, selected, deleted: list[dict]
+    ) -> Ask | None:
+        """The question to ask instead of an equip that came to `res`, when it would make a new one of an item this
+        request deletes ("remove the shako from my stash and wear it"). `deleted`: {"who", "owner", "key", "name",
+        "place"} of each item the earlier commands delete."""
+        who = self._who(cmd, selected)
+        if catalog.fold(cmd["item"]) in ("it", "them"):
+            cmd = dict(cmd, item=deleted[-1]["name"])
+        m = self.cat.find(self._mend(cmd)["item"])
+        names = {catalog.fold(cmd["item"]), catalog.fold(m.entry.name) if m.ok else ""}
+        gone = [
+            d for d in deleted if d["who"] == who and catalog.fold(d["name"]) in names
+        ]
+        own = any(s.args.get("key") for s in res.steps) or any(
+            _PIN.search(str(c.get("item") or ""))
+            for a in res.asks
+            for p in a.picks
+            for c in p["commands"]
+        )  # another copy goes on, or is asked about
+        if not gone or (own and not self.wears_it(cmd["item"])):
+            return None
+        return self.wear_or_delete(cmd, who, gone[0])
+
+    def wear_or_delete(self, cmd: dict, who: str, d: dict) -> Ask:
+        """The question for a request that both puts on (`cmd`) and deletes the item `d` ({"key", "name", "place"})."""
+        name, place = d["name"], d["place"]
+        pin = _pinned(name, d["key"])
+        kept = {k: cmd[k] for k in ("do", "character", "slot", "merc") if k in cmd}
+        drop = {"do": "remove", "character": who, "item": pin}
+        others = "" if len(self._cmds) == 2 else " or changed"
+        q = f"Nothing is deleted{others}. "
+        if place not in (*_PLACE, "shared"):  # worn
+            return self._ask(
+                q + f"{who} already wears the {name}. Do you want to delete it?",
+                [(f"delete the {name} {who} wears", drop if pin else None)],
+            )
+        at = "the shared stash" if place == "shared" else f"my {place}"
+        verb = "give my merc" if cmd.get("merc") else "wear"
+        return self._ask(
+            q + f"Do you want to {verb.replace('my', 'your')} the {name} from {at.replace('my', 'your')} (it stays "
+            "yours), or delete it and get a new one?",
+            [
+                (f"{verb} the {name} in {at}", dict(kept, item=pin) if pin else None),
+                (f"delete the {name} in {at}", drop if pin else None),
+            ],
         )
 
     def _says_shared(self, moving: bool = False) -> bool:

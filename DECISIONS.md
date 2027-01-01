@@ -2,6 +2,24 @@
 
 Choices made in the app's behaviour, newest first, with the reason for each.
 
+## After 0.44.1: an item the request takes from a place and puts on is the player's own
+
+- "Take the griffons out of my stash and wear it" moved the player's Griffon's Eye to the inventory and then made and
+  wore a new one: the commands run one after the other, so the place the request names was empty by then. The chat now
+  remembers which items the request moved and where from, and wears that very item.
+- When the request says the item is in a place ("put on the griffons from my cube") and no copy is there, and none was
+  taken from it, the chat asks: the copies the character has elsewhere, a button each, or that there is none. The
+  whole request waits for the answer, also its other parts: nothing is moved, deleted or made.
+- "In my stash" counts as where the item is only when the request names the item once and without "a": "put a shako in
+  my stash and equip a shako" asks for new items and still makes the worn one. "A shako from my stash" is the player's.
+- "Remove the griffons from my stash and wear it" deleted the item and made a new one. A request that deletes an item
+  of the player's and makes the same one to wear after it, or puts the item on and then deletes it, now does nothing
+  and asks: wear it, or delete it. So "delete my shako and wear a new shako" is asked about too; that costs one more
+  message, the other reading costs the item.
+- A button for one copy never makes a new item: when that copy is not found, the chat says so.
+- Otherwise new items are made as before: no place in the request ("put my griffons on" with none owned), "a new" one,
+  or one with other sockets, rolls or a corruption.
+
 ## After 0.44.1: the chat deletes an item only when a delete clause of the request names it
 
 - "Remove the level requirement from my enigma", "never delete my torch" and "should i delete my torch" all planned a

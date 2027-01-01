@@ -26,7 +26,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from pd2save import sheet as sheetmod
-from pd2save.ops import Refused, SaveManager, item_key, stash_owner
+from pd2save.ops import Refused, SaveManager, item_key, item_keys, stash_owner
 from pd2save.tooltip import clean
 
 from .catalog import fold
@@ -258,6 +258,8 @@ def rehearse(
             dict
         ] = []  # what this request put on its characters: {"who", "loc", "name", "cmd", "key"}
         gone: list[str] = []  # the names of the items this request deletes
+        moved: list[dict] = []  # the items its steps moved (Resolver._moved)
+        deleted: list[dict] = []  # the items its steps deleted (Resolver.replaces)
         unasked: set[int] = set()  # remove commands the request does not ask for
         unmade: set[str] = set()  # new characters the copy refused to make (strict)
         for at, cmd in enumerate(cmds):
@@ -280,9 +282,17 @@ def rehearse(
             )
             srv._beside_shield = srv.beside_shield(cmd, cmds, cur)
             srv._beside_weapon = srv.beside_weapon(cmd, cmds, cur)
+            srv._moved = moved
             try:
                 res = srv.resolve([cmd], cur, request)
+                if deleted and cmd.get("do") == "equip":
+                    no = srv.replaces(cmd, res, cur, deleted)
+                    if no:  # never a new one for an item it deletes: the player picks, nothing is done
+                        return Plan(asks=[no], clash=True)
+                if srv._none_there:  # the request was read: no other reading of it, and nothing is done
+                    return _none_there(rv, plan, res, cmd, cmds, cur, request, unasked)
             finally:
+                srv._moved = []
                 srv._swap_hand = None
                 srv._beside_shield = False
                 srv._beside_weapon = ""
@@ -295,9 +305,23 @@ def rehearse(
                     res = Result(asks=[no])
             plan.asks += res.asks
             plan.info += res.info
+            # only an equip that follows asks what was moved or deleted
+            later = any(c.get("do") == "equip" for c in cmds[at + 1 :])
+            lists: dict = {}  # each owner's items before this command
             for s in res.steps:
                 was: dict = {}
+                lay = None
                 try:
+                    if later and s.op in ("item_move", "item_remove"):
+                        lay = _lies(sb, s.args["owner"], s.args["key"], lists)
+                    p = _put_on(sb, s, placed) if s.op == "item_remove" else None
+                    if p:  # "wear it" and "delete it" of one item the player has: nothing is done
+                        own = (p["who"], srv._shared(p["who"]))
+                        has = (_lies(real, o, p["key"], {}) for o in own)
+                        d = next((x for x in has if x), None)
+                        if d:
+                            ask = srv.wear_or_delete(p["cmd"], p["who"], d)
+                            return Plan(asks=[ask], clash=True)
                     if s.op == "equip_item":
                         was = _worn(sb, s.args["name"])
                         if not s.args.get("slot") and not on_swap(cmd):
@@ -348,6 +372,10 @@ def rehearse(
                                     asks.append(no)
                         _drop_unasked(asks, unasked)
                         return Plan(asks=asks, clash=True)
+                if lay and s.op == "item_remove":
+                    deleted.append(dict(lay, who=srv._who(cmd, cur)))
+                elif lay:
+                    _track(moved, lay, s, done)
                 plan.steps.append(s)
                 if s.op in ("new_character", "import_character") and s.args.get("name"):
                     cur = s.args[
@@ -366,6 +394,67 @@ def _drop_unasked(asks: list[Ask], unasked: set[int]) -> None:
     not ask for (by id) are left out of it."""
     for pick in (p for a in asks for p in a.picks):
         pick["commands"] = [c for c in pick["commands"] if id(c) not in unasked]
+
+
+def _none_there(
+    rv: Resolver, plan: Plan, res: Result, cmd, cmds, cur, request, unasked
+) -> Plan:
+    """The plan for an equip whose named place has no copy: its question and no step. The copies it lists are those
+    of the real files, as the steps before it (a move) are not done either."""
+    now = Resolver(rv.mgr, rv.cat)
+    now._cmds = cmds
+    if plan.steps and not plan.created:
+        again = now.resolve([cmd], cur, request)
+        res = again if now._none_there else res
+    if len(cmds) > 1:
+        res.asks[0].question = "Nothing is changed. " + res.asks[0].question
+    asks = plan.asks + res.asks
+    _drop_unasked(asks, unasked)
+    return Plan(asks=asks, clash=True)
+
+
+def _put_on(sb: SaveManager, s: Step, placed: list[dict]) -> dict | None:
+    """The entry of `placed` for the player's own item that a delete step is about, when this request put it on."""
+    key = s.args["key"]
+    on = [
+        p
+        for p in placed
+        if p["who"] == s.args["owner"]
+        and str(p["key"] or "").split("-")[0] == key.split("-")[0]
+    ]
+    if not on:
+        return None
+    items = sb.load_char(s.args["owner"])[1].items.items
+    it = next((o for o, k in zip(items, item_keys(items)) if k == key), None)
+    if it is None or it.mode != sheetmod.MODE_EQUIPPED:
+        return None
+    return next((p for p in on if p["loc"] == it.location), None)
+
+
+def _lies(sb: SaveManager, owner: str, key: str, lists: dict) -> dict | None:
+    """Where an item of `owner` is: {"owner", "key", "name", "place"}. `lists`: the listings read so far."""
+    if owner not in lists:
+        try:
+            lists[owner] = sb.run("items", {"owner": owner})["items"]
+        except Refused:  # no shared stash file
+            lists[owner] = []
+    for r in lists[owner]:
+        if r.get("key") == key:
+            name = re.sub(r" [(][^)]*[)]$", "", clean(r.get("name") or ""))
+            place = str(r.get("where") or "").split(" ")[0]
+            return {"owner": owner, "key": key, "name": name, "place": place}
+    return None
+
+
+def _track(moved: list[dict], lay: dict, s: Step, done: dict) -> None:
+    """After a move step: the item under its key and owner now, with every place the request took it from."""
+    old = [x for x in moved if (x["owner"], x["key"]) == (lay["owner"], lay["key"])]
+    moved[:] = [x for x in moved if x not in old]
+    places = {lay["place"]}.union(*(x["places"] for x in old))
+    owner = s.args.get("to_owner") or lay["owner"]
+    moved.append(
+        {"owner": owner, "key": done["item"], "name": lay["name"], "places": places}
+    )
 
 
 RINGS = (sheetmod.SLOT_LOC["right ring"], sheetmod.SLOT_LOC["left ring"])
